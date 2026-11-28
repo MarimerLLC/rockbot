@@ -353,12 +353,30 @@ public class PendingActionTests
         var ticket = await _service.EnqueueAsync(Request());
         await _store.TryClaimAsync(ticket!.Id, PendingActionState.Approved, "u", Session, null, default);
 
+        _clock.Advance(TimeSpan.FromMinutes(1));
         var restarted = new PendingActionStore(Path.Combine(_dir, "pending.json"), NullLogger.Instance, _clock);
-        var failed = await restarted.FailInterruptedAsync(default);
+        var failed = await restarted.FailInterruptedAsync(_clock.GetUtcNow(), default);
 
         Assert.AreEqual(ticket.Id, failed.Single().Id);
         Assert.AreEqual(PendingActionState.Failed, failed[0].State);
         StringAssert.Contains(failed[0].Message, "may or may not have completed");
+
+        // Its late outcome doesn't overwrite what the restart recorded.
+        await restarted.CompleteAsync(ticket.Id, succeeded: true, "late", null, default);
+        Assert.AreEqual(PendingActionState.Failed, (await restarted.GetAsync(ticket.Id, default))!.State);
+    }
+
+    [TestMethod]
+    public async Task AnApprovalThisProcessMadeDuringStartup_IsNotReportedInterrupted()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+        var processStart = _clock.GetUtcNow();
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        // The user clicks Approve while the agent is still starting up.
+        await _store.TryClaimAsync(ticket!.Id, PendingActionState.Approved, "u", Session, null, default);
+
+        Assert.AreEqual(0, (await _store.FailInterruptedAsync(processStart, default)).Count);
+        Assert.AreEqual(PendingActionState.Approved, (await _store.GetAsync(ticket.Id, default))!.State);
     }
 
     // ── The relay turn ──────────────────────────────────────────────────────

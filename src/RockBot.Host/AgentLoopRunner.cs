@@ -1871,7 +1871,7 @@ public sealed partial class AgentLoopRunner(
                 object? result;
                 var nativeOutcome = new ToolCallOutcome(); // #686, see RockBotFunctionInvokingChatClient
                 // #685: an external change the user did not ask for is refused, not run.
-                if (await ActionGateContext.CheckAsync(new GateCall(fc.Name, argsSummary, ActionGateContext.SerializeArguments(fc.Arguments)), cancellationToken) is { } refusal)
+                if (await ActionGateContext.CheckAsync(new GateCall(fc.Name, argsSummary, ArgumentsJsonFactory: () => ActionGateContext.SerializeArguments(fc.Arguments)), cancellationToken) is { } refusal)
                 {
                     toolSw.Stop();
                     result = refusal;

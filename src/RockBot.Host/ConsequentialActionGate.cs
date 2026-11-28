@@ -204,11 +204,6 @@ public sealed class ConsequentialActionGateOptions
     /// </summary>
     public double PendingTtlHours { get; set; } = 24;
 
-    /// <summary>
-    /// The autonomy rules file (#871). Relative paths resolve under the agent profile's base path.
-    /// Default <c>action-gate/rules.json</c>.
-    /// </summary>
-    public string RulesPath { get; set; } = "action-gate/rules.json";
 }
 
 /// <summary>
@@ -497,7 +492,8 @@ public sealed class ConsequentialActionGate(
                             cancellationToken)).ConfigureAwait(false);
                     if (asked) return null;
                 }
-                reason = rule is null ? PendingActionReason.NotAsked : PendingActionReason.Rule;
+                // Even under an if-asked rule, approval is needed only because the message didn't ask.
+                reason = PendingActionReason.NotAsked;
                 break;
 
             default:
@@ -506,14 +502,16 @@ public sealed class ConsequentialActionGate(
                 break;
         }
 
-        var pending = pendingActions is not null && call.ArgumentsJson is not null
+        // The exact arguments are only built now that the call is held (#871): most calls never get here.
+        var argumentsJson = pendingActions is not null ? call.ResolveArgumentsJson() : null;
+        var pending = argumentsJson is not null
             ? new PendingActionRequest
             {
                 ToolName = toolName,
                 EffectiveToolName = effective,
                 DisplayName = display,
                 Target = target,
-                ArgumentsJson = call.ArgumentsJson,
+                ArgumentsJson = argumentsJson,
                 Origin = scope.Origin,
                 UserAskedFor = scope.UserAskedFor,
                 SessionId = scope.SessionId,

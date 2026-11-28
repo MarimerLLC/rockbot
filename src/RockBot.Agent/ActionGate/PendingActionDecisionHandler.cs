@@ -144,29 +144,34 @@ internal sealed class PendingActionDecisionHandler(
         {
             await conversationMemory.AddTurnAsync(relaySession,
                 new ConversationTurn("user", DescribeDecision(action, message.Approve, reason), store.Time.GetUtcNow()), ct);
-
-            if (!message.Approve)
-            {
-                HostDiagnostics.ActionGateRejected.Add(1, PendingActionService.Tags(action));
-                logger.LogInformation("Pending action {ActionId} ({Tool}) rejected by {User}", action.Id, action.DisplayName, message.UserId);
-                await RelayAsync(action, relaySession, RejectedTurn(action, reason), ct);
-                return;
-            }
-
-            HostDiagnostics.ActionGateApproved.Add(1, PendingActionService.Tags(action));
-            logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it as queued",
-                action.Id, action.DisplayName, message.UserId);
-
-            var (succeeded, content) = await ExecuteAsync(action, relaySession, ct);
-            var settled = await store.CompleteAsync(action.Id, succeeded,
-                PendingActionSummary.Truncate(content.Replace("\r", " ").Replace("\n", " "), ResultPreviewMaxChars),
-                succeeded ? null : content, ct) ?? action;
-            await audit.AppendAsync(PendingActionAuditEntry.From(settled, settled.State, store.Time.GetUtcNow(),
-                succeeded ? null : content), ct);
-            await service.PublishAsync(settled.ToNotice(), ct);
-
-            await RelayAsync(settled, relaySession, await ResultTurnAsync(settled, relaySession, succeeded, content), ct);
         }
+
+        if (!message.Approve)
+        {
+            HostDiagnostics.ActionGateRejected.Add(1, PendingActionService.Tags(action));
+            logger.LogInformation("Pending action {ActionId} ({Tool}) rejected by {User}", action.Id, action.DisplayName, message.UserId);
+            await using (await workSerializer.AcquireForUserAsync("pending action decision", ct))
+                await RelayAsync(action, relaySession, RejectedTurn(action, reason), ct);
+            return;
+        }
+
+        HostDiagnostics.ActionGateApproved.Add(1, PendingActionService.Tags(action));
+        logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it as queued",
+            action.Id, action.DisplayName, message.UserId);
+
+        // The call itself runs without the agent's work slot: a slow tool mustn't hold up the
+        // user's next message or a scheduled run. Only the turns around it need the slot.
+        var (succeeded, content) = await ExecuteAsync(action, relaySession, ct);
+        var settled = await store.CompleteAsync(action.Id, succeeded,
+            PendingActionSummary.Truncate(content.Replace("\r", " ").Replace("\n", " "), ResultPreviewMaxChars),
+            succeeded ? null : content, ct) ?? action;
+        await audit.AppendAsync(PendingActionAuditEntry.From(settled, settled.State, store.Time.GetUtcNow(),
+            succeeded ? null : content), ct);
+        await service.PublishAsync(settled.ToNotice(), ct);
+
+        var resultTurn = await ResultTurnAsync(settled, relaySession, succeeded, content);
+        await using (await workSerializer.AcquireForUserAsync("pending action result", ct))
+            await RelayAsync(settled, relaySession, resultTurn, ct);
     }
 
     /// <summary>

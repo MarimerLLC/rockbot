@@ -148,17 +148,20 @@ public interface IActionRuleSource
 }
 
 /// <summary>
-/// Autonomy rules kept as a JSON file on the data volume (#871), default
-/// <c>{BasePath}/action-gate/rules.json</c>. Hot-reloadable: the file is re-read (asynchronously)
-/// whenever its timestamp or size changes, checked when the gate needs the rules (only for
-/// consequential calls), so an edit by hand or by <c>set_action_rule</c> takes effect on the next
-/// call without a file watcher, which misses events on some volumes. A file that fails to parse
-/// keeps the previous rules. A missing file means no rules.
+/// The user's autonomy rules (#871): agent state, not configuration, kept like the watch rules in
+/// <c>{BasePath}/action-gate/rules.json</c> and written by <c>set_action_rule</c> /
+/// <c>remove_action_rule</c>. The file is re-read (asynchronously) whenever its timestamp or size
+/// changes, checked when the gate needs the rules (only for consequential calls), so the gate never
+/// acts on a stale copy. A file that fails to parse keeps the previous rules in force and blocks
+/// changes until it is fixed, so a change never overwrites it. A missing file means no rules.
 /// </summary>
 public sealed class ActionRuleStore : IActionRuleSource
 {
     /// <summary>Schema version written at the top of the file.</summary>
     public const int CurrentVersion = 1;
+
+    /// <summary>Where the rules live, under the agent profile's base path.</summary>
+    public const string RelativePath = "action-gate/rules.json";
 
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web)
     {
@@ -172,6 +175,7 @@ public sealed class ActionRuleStore : IActionRuleSource
     private readonly SemaphoreSlim _lock = new(1, 1);
     private ActionRuleSet _current = ActionRuleSet.Empty;
     private (DateTime Stamp, long Length)? _loadedFrom;
+    private string? _loadError;
 
     /// <summary>Creates a store over <paramref name="path"/>.</summary>
     public ActionRuleStore(string path, ILogger<ActionRuleStore>? logger = null, TimeProvider? time = null)
@@ -227,6 +231,11 @@ public sealed class ActionRuleStore : IActionRuleSource
         try
         {
             await ReloadIfChangedAsync(ct).ConfigureAwait(false);
+            // The rules in force came from an earlier file; writing them back would lose whatever
+            // the unreadable file holds.
+            if (_loadError is not null)
+                throw new InvalidOperationException(
+                    $"The rules file {_path} can't be read ({_loadError}); fix or remove it before changing rules.");
             var rules = _current.Rules.ToList();
             change(rules);
             var dir = Path.GetDirectoryName(_path);
@@ -238,6 +247,7 @@ public sealed class ActionRuleStore : IActionRuleSource
             File.Move(temp, _path, overwrite: true);
             _current = new ActionRuleSet(rules);
             _loadedFrom = Stamp();
+            _loadError = null;
         }
         finally
         {
@@ -262,6 +272,7 @@ public sealed class ActionRuleStore : IActionRuleSource
         {
             _current = ActionRuleSet.Empty;
             _loadedFrom = null;
+            _loadError = null;
             return;
         }
 
@@ -274,10 +285,12 @@ public sealed class ActionRuleStore : IActionRuleSource
                 .Where(r => !string.IsNullOrWhiteSpace(r.Id))
                 .ToList();
             _current = new ActionRuleSet(rules);
+            _loadError = null;
             _logger.LogInformation("Loaded {Count} action rule(s) from {Path}", rules.Count, _path);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _loadError = ex.Message;
             _logger.LogError(ex, "Failed to load action rules from {Path}; keeping the previous rules", _path);
         }
         _loadedFrom = stamp;

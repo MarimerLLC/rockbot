@@ -28,10 +28,11 @@ Agent-local writes (files on the volume, memory, skills, rules) are never gated.
 When no rule matches, user turns and their subagents get `if-asked`. Scheduled, A2A, background and
 unknown runs get `auto`. These defaults are #685's behaviour.
 
-## Rules file
+## Rules store
 
-The rules live in `{AgentProfile:BasePath}/action-gate/rules.json`. Override the path with
-`AgentHost:ConsequentialActionGate:RulesPath`.
+The rules are agent state, not configuration, kept like the watch rules in
+`{AgentProfile:BasePath}/action-gate/rules.json` and written by `set_action_rule` and
+`remove_action_rule`. Its format:
 
 ```json
 {
@@ -49,9 +50,10 @@ The rules live in `{AgentProfile:BasePath}/action-gate/rules.json`. Override the
 - `origins` lists `RunOrigin` log names: `user-turn`, `subagent-of-user-turn`, `scheduled`, `a2a`, `background`, `unknown`.
 - An unset criterion matches anything. The most specific matching rule wins (tool > server >
   origins); between equally specific rules, the stricter level wins.
-- The file is re-read, asynchronously, whenever its timestamp or size changes. This is checked when
-  a consequential call is gated, so hand edits take effect on the next call.
-- If the file fails to parse, the previous rules stay in force.
+- The store re-reads the file, asynchronously, whenever its timestamp or size changes. This is checked when
+  a consequential call is gated, so the gate never acts on a stale copy.
+- If the file fails to parse, the previous rules stay in force, and rule changes are refused until
+  the file is fixed, so a change never overwrites it.
 
 Only the user sets rules. `set_action_rule` and `remove_action_rule` require
 `ActionGateScope.IsDirectUserTurn`, the same requirement as #853's watch instructions. A change

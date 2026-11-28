@@ -91,20 +91,32 @@ public sealed class ActionRuleTools
         // Loosening: a new rule that lets calls through without asking; a rule moved to a looser
         // level; or a rule whose criteria change at all — re-pointing an ask rule at another server
         // drops the protection it gave, and widening an auto rule lets more through.
+        // A new rule also loosens when it could override a stricter existing rule: the most specific
+        // match wins, so a narrow "ask" beats a broader "never" for the calls both match.
+        var newSpecificity = new ActionRule { Id = "", Tool = Blank(tool), Server = Blank(server), Origins = originList, Level = parsed }.Specificity;
         var loosens = existing is null
             ? parsed <= ActionAutonomyLevel.IfAsked
+              || (await _store.GetCurrentAsync()).Rules.Any(r => r.Level > parsed && r.Specificity <= newSpecificity)
             : parsed < existing.Level || !SameCriteria(existing, Blank(tool), Blank(server), originList);
         if (loosens && RefuseLoosening() is { } loosenRefusal) return loosenRefusal;
 
-        var rule = await _store.SetAsync(new ActionRule
+        ActionRule rule;
+        try
         {
-            Id = existing?.Id ?? NewId(),
-            Tool = Blank(tool),
-            Server = Blank(server),
-            Origins = originList,
-            Level = parsed,
-            Note = Blank(note),
-        });
+            rule = await _store.SetAsync(new ActionRule
+            {
+                Id = existing?.Id ?? NewId(),
+                Tool = Blank(tool),
+                Server = Blank(server),
+                Origins = originList,
+                Level = parsed,
+                Note = Blank(note),
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Not changed: {ex.Message}";
+        }
         _logger.LogInformation("Action rule set: {Rule}", Describe(rule));
         return $"Rule {(existing is null ? "added" : "updated")}: {Describe(rule)}";
     }
@@ -126,7 +138,14 @@ public sealed class ActionRuleTools
         if (existing.Level > ActionAutonomyLevel.Auto && RefuseLoosening() is { } loosenRefusal)
             return loosenRefusal;
 
-        await _store.RemoveAsync(existing.Id);
+        try
+        {
+            await _store.RemoveAsync(existing.Id);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Not changed: {ex.Message}";
+        }
         _logger.LogInformation("Action rule removed: {Rule}", Describe(existing));
         return $"Rule removed: {Describe(existing)}";
     }

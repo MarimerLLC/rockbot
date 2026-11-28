@@ -8,7 +8,29 @@ namespace RockBot.Host;
 /// <param name="Arguments">A <c>key=value</c> summary or JSON of the arguments, for classification; may be null.</param>
 /// <param name="ArgumentsJson">The exact JSON arguments the tool's executor would receive. Null when
 /// the site can't provide them; such a call can't be queued for approval and is refused as before.</param>
-public sealed record GateCall(string ToolName, string? Arguments, string? ArgumentsJson = null);
+/// <param name="ArgumentsJsonFactory">Builds <paramref name="ArgumentsJson"/> on demand, for sites
+/// that would otherwise serialize every call's arguments: only a held call needs them.</param>
+public sealed record GateCall(string ToolName, string? Arguments, string? ArgumentsJson = null,
+    Func<string>? ArgumentsJsonFactory = null)
+{
+    /// <summary>
+    /// The exact JSON arguments, building them if needed. Null when the site gave none or they
+    /// can't be serialized; the call is then refused rather than queued.
+    /// </summary>
+    public string? ResolveArgumentsJson()
+    {
+        if (ArgumentsJson is not null || ArgumentsJsonFactory is null)
+            return ArgumentsJson;
+        try
+        {
+            return ArgumentsJsonFactory();
+        }
+        catch (Exception ex) when (ex is NotSupportedException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+}
 
 /// <summary>Why the gate held a call back for approval (#871).</summary>
 public enum PendingActionReason

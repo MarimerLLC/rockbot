@@ -56,10 +56,9 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.
         services.TryAddSingleton<IConsequentialActionGate, ConsequentialActionGate>();
-        // #871: the user's autonomy rules for consequential calls, hot-reloaded from the data volume.
+        // #871: the user's autonomy rules for consequential calls: agent state on the data volume.
         services.TryAddSingleton(sp => new ActionRuleStore(
-            Path.Combine(sp.GetRequiredService<IOptions<AgentProfileOptions>>().Value.BasePath,
-                sp.GetRequiredService<IOptions<AgentHostOptions>>().Value.ConsequentialActionGate.RulesPath),
+            Path.Combine(sp.GetRequiredService<IOptions<AgentProfileOptions>>().Value.BasePath, ActionRuleStore.RelativePath),
             sp.GetService<ILogger<ActionRuleStore>>(),
             sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IActionRuleSource>(sp => sp.GetRequiredService<ActionRuleStore>());

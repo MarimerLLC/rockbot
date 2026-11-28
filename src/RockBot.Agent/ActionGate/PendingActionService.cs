@@ -121,6 +121,10 @@ internal sealed class PendingActionService(
 {
     internal static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
 
+    // Approvals decided before this moment belong to an earlier process; see FailInterruptedAsync.
+    // Set before any decision handler can exist (each one takes this service).
+    private readonly DateTimeOffset _startedAt = store.Time.GetUtcNow();
+
     /// <summary>
     /// A call missing a required argument is sent back to the model before it is queued: approving
     /// it would only run it to fail at the tool's own argument check.
@@ -196,7 +200,7 @@ internal sealed class PendingActionService(
     {
         try
         {
-            foreach (var action in await store.FailInterruptedAsync(stoppingToken))
+            foreach (var action in await store.FailInterruptedAsync(_startedAt, stoppingToken))
             {
                 await audit.AppendAsync(PendingActionAuditEntry.From(action, "failed", store.Time.GetUtcNow(), action.Message), stoppingToken);
                 await PublishAsync(action.ToNotice(), stoppingToken);

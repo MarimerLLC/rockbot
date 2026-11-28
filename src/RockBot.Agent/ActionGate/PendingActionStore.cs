@@ -274,6 +274,8 @@ internal sealed class PendingActionStore
         var now = _ledger.Time.GetUtcNow();
         await _ledger.UpdateAsync(id, a =>
         {
+            // Only the claim this handler holds; never rewrite an outcome something else recorded.
+            if (a.State != PendingActionState.Approved) return;
             a.State = succeeded ? PendingActionState.Executed : PendingActionState.Failed;
             a.ResultPreview = resultPreview;
             if (message is not null) a.Message = message;
@@ -308,23 +310,30 @@ internal sealed class PendingActionStore
     }
 
     /// <summary>
-    /// After a restart, an action left <c>approved</c> was claimed but its outcome was never
-    /// recorded: it may or may not have run. Marked failed so the user can see it and check.
+    /// After a restart, an action left <c>approved</c> by an earlier process (decided before
+    /// <paramref name="decidedBefore"/>) was claimed but its outcome was never recorded: it may or
+    /// may not have run. Marked failed so the user can see it and check. One this process approved
+    /// meanwhile is left to its handler.
     /// </summary>
-    public async Task<IReadOnlyList<PendingAction>> FailInterruptedAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<PendingAction>> FailInterruptedAsync(DateTimeOffset decidedBefore, CancellationToken ct)
     {
         var now = _ledger.Time.GetUtcNow();
-        var ids = (await _ledger.ReadAllAsync(ct)).Where(a => a.State == PendingActionState.Approved).Select(a => a.Id).ToList();
+        static bool Interrupted(PendingAction a, DateTimeOffset before) =>
+            a.State == PendingActionState.Approved && (a.DecidedAt is null || a.DecidedAt < before);
+        var ids = (await _ledger.ReadAllAsync(ct)).Where(a => Interrupted(a, decidedBefore)).Select(a => a.Id).ToList();
         var failed = new List<PendingAction>();
         foreach (var id in ids)
         {
+            var changed = false;
             await _ledger.UpdateAsync(id, a =>
             {
+                if (!Interrupted(a, decidedBefore)) return;
+                changed = true;
                 a.State = PendingActionState.Failed;
                 a.Message = "The agent restarted while this approved call was running; it may or may not have completed. Check the target before approving it again.";
                 a.SettledAt = now;
             }, ct);
-            if (await _ledger.GetAsync(id, ct) is { } entry) failed.Add(entry);
+            if (changed && await _ledger.GetAsync(id, ct) is { } entry) failed.Add(entry);
         }
         return failed;
     }

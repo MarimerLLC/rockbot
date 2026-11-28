@@ -242,7 +242,8 @@
                 <div class="message-wrapper agent-message">
                     <CategoryAvatar Kind="agent" />
                     <div class="message-bubble mcp-question-bubble">
-                        <PendingActionCard Message="message" DisplayZone="_displayZone" OnDecide="SubmitApprovalDecision" />
+                        @* Keyed: the card keeps per-card state (reject mode, reason, timer) as the list shifts. *@
+                        <PendingActionCard @key="message.MessageId" Message="message" DisplayZone="_displayZone" OnDecide="SubmitApprovalDecision" />
                     </div>
                 </div>
             }
