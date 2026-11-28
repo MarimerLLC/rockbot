@@ -29,6 +29,12 @@ public sealed record AgentReply
     public string? FollowsQuestionId { get; init; }
 
     /// <summary>
+    /// Set on the agent's reply after the user approved or rejected a pending action
+    /// (<see cref="PendingActionDecision"/>, #871): that action's id. Null on every other reply.
+    /// </summary>
+    public string? FollowsActionId { get; init; }
+
+    /// <summary>
     /// Provenance for an unsolicited reply (subagent completion, scheduled task, A2A
     /// result, idle inbox batch). Null for replies that are a direct response to the
     /// user's current turn. Frontends render a short anchor preamble from this so the

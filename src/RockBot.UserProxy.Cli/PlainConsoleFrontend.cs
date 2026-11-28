@@ -40,4 +40,12 @@ internal sealed class PlainConsoleFrontend(string? viewingSessionId = null) : IU
         Console.Error.WriteLine($"error: {message}");
         return Task.CompletedTask;
     }
+
+    // #871: one line when a call is queued for approval; the agent's reply says the rest.
+    public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
+    {
+        if (notice.State == PendingActionState.Pending)
+            Console.Error.WriteLine($"approval needed {notice.ActionId}: {notice.Summary} (rockbot approvals approve|reject {notice.ActionId})");
+        return Task.CompletedTask;
+    }
 }

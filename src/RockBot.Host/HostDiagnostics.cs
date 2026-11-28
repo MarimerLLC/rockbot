@@ -299,13 +299,8 @@ public static class HostDiagnostics
         Meter.CreateCounter<long>(
             "rockbot.agent.consequential_action.gated",
             unit: "{call}",
-            description: "External-change tool calls refused because the user did not ask for them");
+            description: "External-change tool calls held back (refused or queued for approval) because the user did not ask for them or a rule says so");
 
-    /// <summary>
-    /// The decision model's verdict when the regex read the user message as information-only and the
-    /// gate asked whether the user asked for the change anyway. Tagged <c>rockbot.tool.name</c> and
-    /// <c>rockbot.action_gate.decision</c> (allowed, refused, allowed-on-failure, refused-on-failure).
-    /// </summary>
     /// <summary>
     /// Calls to the shared decision model (<see cref="FoundryDecisionService"/>), tagged
     /// <c>rockbot.decision.purpose</c> and <c>rockbot.decision.outcome</c> (ok, rate-limited,
@@ -326,11 +321,43 @@ public static class HostDiagnostics
             tags: null,
             advice: new InstrumentAdvice<double> { HistogramBucketBoundaries = RequestDurationBuckets });
 
+    /// <summary>
+    /// The decision model's verdict when the regex read the user message as information-only and the
+    /// gate asked whether the user asked for the change anyway. Tagged <c>rockbot.tool.name</c> and
+    /// <c>rockbot.action_gate.decision</c> (allowed, refused, allowed-on-failure, refused-on-failure).
+    /// </summary>
     public static readonly Counter<long> ConsequentialActionDecisions =
         Meter.CreateCounter<long>(
             "rockbot.agent.consequential_action.decisions",
             unit: "{call}",
             description: "Decision-model verdicts on external changes the regex classifier would have refused");
+    /// <summary>
+    /// A consequential call queued for the user's approval instead of running (#871). Tagged
+    /// <c>rockbot.tool.name</c> and <c>rockbot.action_gate.origin</c>.
+    /// </summary>
+    public static readonly Counter<long> ActionGatePending =
+        Meter.CreateCounter<long>("rockbot.action_gate.pending", unit: "{action}",
+            description: "Consequential tool calls queued for the user's approval");
+
+    /// <summary>A pending action the user approved (#871). Tagged like <see cref="ActionGatePending"/>.</summary>
+    public static readonly Counter<long> ActionGateApproved =
+        Meter.CreateCounter<long>("rockbot.action_gate.approved", unit: "{action}",
+            description: "Pending actions the user approved");
+
+    /// <summary>A pending action the user rejected (#871). Tagged like <see cref="ActionGatePending"/>.</summary>
+    public static readonly Counter<long> ActionGateRejected =
+        Meter.CreateCounter<long>("rockbot.action_gate.rejected", unit: "{action}",
+            description: "Pending actions the user rejected");
+
+    /// <summary>A pending action that expired before the user decided (#871). Tagged like <see cref="ActionGatePending"/>.</summary>
+    public static readonly Counter<long> ActionGateExpired =
+        Meter.CreateCounter<long>("rockbot.action_gate.expired", unit: "{action}",
+            description: "Pending actions that expired undecided");
+
+    /// <summary>A consequential call refused by a <c>never</c> autonomy rule (#871). Tagged like <see cref="ActionGatePending"/>.</summary>
+    public static readonly Counter<long> ActionGateNever =
+        Meter.CreateCounter<long>("rockbot.action_gate.never", unit: "{call}",
+            description: "Consequential tool calls refused by a user's never rule");
 
     // ── Follow-up passes ──────────────────────────────────────────────────
 

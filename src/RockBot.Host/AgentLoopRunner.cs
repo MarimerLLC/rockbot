@@ -725,6 +725,9 @@ public sealed partial class AgentLoopRunner(
             {
                 Request = new ActionGateRequest(judgedUserRequest, subagentSynthesis ? null : previousAgentMessage),
             };
+        // #871: the session a call this run queues for approval reports back to.
+        if (gateScope.SessionId is null && !string.IsNullOrEmpty(sessionId))
+            gateScope = gateScope with { SessionId = sessionId };
         using var __________ = ActionGateContext.Set(gateScope, _actionGate);
         var externalChangesNeedRequest = gateScope.RequiresUserInstruction;
 
@@ -1671,7 +1674,7 @@ public sealed partial class AgentLoopRunner(
                     object? result;
                     var textOutcome = new ToolCallOutcome(); // #686, see RockBotFunctionInvokingChatClient
                     // #685: an external change the user did not ask for is refused, not run.
-                    if (await ActionGateContext.CheckAsync(toolName, argsJson, cancellationToken) is { } textRefusal)
+                    if (await ActionGateContext.CheckAsync(new GateCall(toolName, argsJson, string.IsNullOrWhiteSpace(argsJson) ? "{}" : argsJson), cancellationToken) is { } textRefusal)
                     {
                         toolSw.Stop();
                         result = textRefusal;
@@ -1868,7 +1871,7 @@ public sealed partial class AgentLoopRunner(
                 object? result;
                 var nativeOutcome = new ToolCallOutcome(); // #686, see RockBotFunctionInvokingChatClient
                 // #685: an external change the user did not ask for is refused, not run.
-                if (await ActionGateContext.CheckAsync(fc.Name, argsSummary, cancellationToken) is { } refusal)
+                if (await ActionGateContext.CheckAsync(new GateCall(fc.Name, argsSummary, ActionGateContext.SerializeArguments(fc.Arguments)), cancellationToken) is { } refusal)
                 {
                     toolSw.Stop();
                     result = refusal;

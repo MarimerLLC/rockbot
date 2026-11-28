@@ -49,4 +49,12 @@ internal sealed class SpectreConsoleFrontend(string? viewingSessionId = null) : 
         AnsiConsole.MarkupLine($"[red]Error:[/] {Markup.Escape(message)}");
         return Task.CompletedTask;
     }
+
+    // #871: one line when a call is queued for approval; the agent's reply says the rest.
+    public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
+    {
+        if (notice.State == PendingActionState.Pending)
+            AnsiConsole.MarkupLine($"[yellow]Approval needed[/] {Markup.Escape(notice.ActionId)}: {Markup.Escape(notice.Summary)} — run [bold]rockbot approvals approve {Markup.Escape(notice.ActionId)}[/] or [bold]reject[/].");
+        return Task.CompletedTask;
+    }
 }

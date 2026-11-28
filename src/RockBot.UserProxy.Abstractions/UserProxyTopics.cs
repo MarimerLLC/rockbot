@@ -29,6 +29,12 @@ public static class UserProxyTopics
     /// <see cref="McpSignInListRequest"/>), suffixed with the agent name.
     /// </summary>
     public const string McpSignIn = "user.mcp.signin";
+
+    /// <summary>
+    /// Pending-approval traffic from a user interface to the agent (#871): <see cref="PendingActionDecision"/>
+    /// and <see cref="PendingActionListRequest"/>, suffixed with the agent name.
+    /// </summary>
+    public const string ActionDecision = "user.action.decision";
     public const string AgentInfoRequest = "agent.info.request";
     public const string AgentInfoResponse = "agent.info.response";
     public const string ActiveStatusRequest = "agent.status.request";

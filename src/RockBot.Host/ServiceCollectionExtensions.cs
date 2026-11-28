@@ -56,6 +56,14 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.
         services.TryAddSingleton<IConsequentialActionGate, ConsequentialActionGate>();
+        // #871: the user's autonomy rules for consequential calls, hot-reloaded from the data volume.
+        services.TryAddSingleton(sp => new ActionRuleStore(
+            Path.Combine(sp.GetRequiredService<IOptions<AgentProfileOptions>>().Value.BasePath,
+                sp.GetRequiredService<IOptions<AgentHostOptions>>().Value.ConsequentialActionGate.RulesPath),
+            sp.GetService<ILogger<ActionRuleStore>>(),
+            sp.GetService<TimeProvider>()));
+        services.TryAddSingleton<IActionRuleSource>(sp => sp.GetRequiredService<ActionRuleStore>());
+        services.TryAddSingleton<ActionRuleTools>();
         // The shared decision model (Microsoft-Decision-1): second opinion for the gate and the other
         // deterministic checks. Does nothing until DecisionModel:Endpoint/ApiKey/Deployment are set.
         services.Configure<DecisionModelOptions>(_ => { });

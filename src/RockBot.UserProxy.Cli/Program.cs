@@ -31,6 +31,20 @@ app.Configure(config =>
     config.AddCommand<CancelCommand>("cancel")
         .WithDescription("Ask the agent to cancel in-flight work for a session.");
 
+    config.AddBranch("approvals", approvals =>
+    {
+        approvals.SetDescription("Tool calls waiting for your approval before the agent makes an external change.");
+        approvals.AddCommand<ApprovalsListCommand>("list")
+            .WithDescription("List actions waiting for approval (--all includes the last day's settled ones).")
+            .WithExample(["approvals", "list"]);
+        approvals.AddCommand<ApprovalsApproveCommand>("approve")
+            .WithDescription("Approve a pending action: the agent runs it exactly as queued.")
+            .WithExample(["approvals", "approve", "act-0123456789"]);
+        approvals.AddCommand<ApprovalsRejectCommand>("reject")
+            .WithDescription("Reject a pending action so it never runs.")
+            .WithExample(["approvals", "reject", "act-0123456789", "--reason", "wrong day"]);
+    });
+
     config.AddBranch("auth", auth =>
     {
         auth.SetDescription("Authentication flows that connect the agent to external services.");

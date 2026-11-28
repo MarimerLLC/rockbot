@@ -75,6 +75,10 @@ internal static class NotifyEvents
     public static BaseEvent McpSignInStatus(TurnEventMapper mapper, McpSignInStatus status) =>
         mapper.Custom(TurnEventMapper.CustomNames.McpSignInStatus, status);
 
+    /// <summary>A tool call waiting for the user's approval, or a change in its state (#871).</summary>
+    public static BaseEvent PendingAction(TurnEventMapper mapper, PendingActionNotice notice) =>
+        mapper.Custom(TurnEventMapper.CustomNames.PendingAction, notice);
+
     public static BaseEvent AgentName(TurnEventMapper mapper, string agentName) =>
         mapper.Custom(TurnEventMapper.CustomNames.AgentName, new { agentName });
 

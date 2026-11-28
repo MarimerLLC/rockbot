@@ -1,0 +1,348 @@
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Options;
+using RockBot.Llm;
+
+namespace RockBot.Host.Tests;
+
+/// <summary>
+/// #871: the gate asks instead of refusing. A held call is queued with its exact arguments, the
+/// tool doesn't run, and the model is told it awaits the user's approval. Autonomy rules by tool,
+/// server and origin decide when to ask; the defaults are #685's behaviour.
+/// </summary>
+[TestClass]
+public class PendingApprovalGateTests
+{
+    private const string ContextOnly =
+        "Here's the abstract for my Techorama talk on agent swarms. The talk doesn't exist yet.";
+    private const string Instruction = "Schedule three prep blocks for the Techorama talk on my work calendar.";
+    private const string CreateEvent = "calendar-mcp__create_event";
+
+    private static readonly ActionGateScope InfoOnly = new(RunOrigin.UserTurn, UserRequestKind.InformationOnly);
+
+    // ── Pending instead of refused ──────────────────────────────────────────
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task InformationOnlyTurn_QueuesTheExactCall_AndDoesNotRunIt(bool textBased)
+    {
+        var queue = new FakeQueue();
+        var args = new Dictionary<string, object?> { ["title"] = "Prep \"block\" 1", ["path"] = "work" };
+
+        var result = await ConsequentialActionGateTests.RunWithToolAsync(textBased,
+            ConsequentialActionGateTests.Conversation(ContextOnly), CreateEvent, InfoOnly, args,
+            gate: Gate(queue: queue));
+
+        Assert.AreEqual(0, result.Executed.Count, "a held call never runs");
+        Assert.IsTrue(ConsequentialActions.IsPendingApproval(result.ToolResult), result.ToolResult);
+        StringAssert.Contains(result.ToolResult, "approval id act-1");
+        Assert.IsFalse(ConsequentialActions.IsRefusal(result.ToolResult));
+
+        var request = queue.Requests.Single();
+        Assert.AreEqual(CreateEvent, request.ToolName);
+        Assert.AreEqual("calendar-mcp", request.Target);
+        Assert.AreEqual(PendingActionReason.NotAsked, request.Reason);
+        Assert.AreEqual(RunOrigin.UserTurn, request.Origin);
+        Assert.AreEqual("s1", request.SessionId, "the run's session is where the approval reports back");
+        Assert.IsTrue(JsonNode.DeepEquals(JsonNode.Parse("""{"title":"Prep \"block\" 1","path":"work"}"""),
+                JsonNode.Parse(request.ArgumentsJson)),
+            $"the queued arguments are the call's own: {request.ArgumentsJson}");
+
+        var ledger = result.Ledger.Single();
+        Assert.IsFalse(ledger.Succeeded, "a queued call isn't a change the evaluator can count");
+    }
+
+    [TestMethod]
+    public async Task NoQueue_KeepsTheRefusal()
+    {
+        var result = await ConsequentialActionGateTests.RunWithToolAsync(false,
+            ConsequentialActionGateTests.Conversation(ContextOnly), CreateEvent, InfoOnly, gate: Gate());
+
+        Assert.AreEqual(0, result.Executed.Count);
+        Assert.IsTrue(ConsequentialActions.IsRefusal(result.ToolResult), result.ToolResult);
+    }
+
+    [TestMethod]
+    public async Task QueueThatCannotReplayTheTool_RefusesInstead()
+    {
+        var queue = new FakeQueue { Accept = false };
+        var result = await Gate(queue: queue).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), InfoOnly);
+        Assert.IsTrue(ConsequentialActions.IsRefusal(result), result);
+        Assert.AreEqual(1, queue.Requests.Count);
+    }
+
+    [TestMethod]
+    public async Task CallWithoutExactArguments_IsRefused_NotQueued()
+    {
+        var queue = new FakeQueue();
+        var result = await Gate(queue: queue).CheckAsync(CreateEvent, "title=x", InfoOnly);
+        Assert.IsTrue(ConsequentialActions.IsRefusal(result), result);
+        Assert.AreEqual(0, queue.Requests.Count);
+    }
+
+    [TestMethod]
+    public async Task InstructionTurn_RunsAsBefore()
+    {
+        var queue = new FakeQueue();
+        var result = await ConsequentialActionGateTests.RunWithToolAsync(false,
+            ConsequentialActionGateTests.Conversation(Instruction), CreateEvent,
+            new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.Instruction), gate: Gate(queue: queue));
+
+        Assert.AreEqual(1, result.Executed.Count);
+        Assert.AreEqual(0, queue.Requests.Count);
+    }
+
+    [TestMethod]
+    public async Task RequestWithNoUserWords_GetsNoSecondOpinion()
+    {
+        // The turn relaying an approved call's result: approving one call authorizes no other.
+        var decisions = new FakeDecisionService(probability: 0.99);
+        var queue = new FakeQueue();
+        var scope = InfoOnly with { Request = new ActionGateRequest(null, null), SessionId = "s1" };
+
+        var result = await Gate(decisions, queue: queue).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), scope);
+
+        Assert.IsTrue(ConsequentialActions.IsPendingApproval(result), result);
+        Assert.AreEqual(0, decisions.Requests.Count);
+    }
+
+    // ── Autonomy rules ──────────────────────────────────────────────────────
+
+    [TestMethod]
+    [DataRow(RunOrigin.Scheduled)]
+    [DataRow(RunOrigin.A2A)]
+    [DataRow(RunOrigin.Background)]
+    [DataRow(RunOrigin.Unknown)]
+    public async Task Defaults_LetAutomationAct(RunOrigin origin)
+    {
+        var queue = new FakeQueue();
+        Assert.IsNull(await Gate(queue: queue).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), new ActionGateScope(origin)));
+        Assert.AreEqual(0, queue.Requests.Count);
+    }
+
+    [TestMethod]
+    public async Task AskRule_QueuesAPatrolsCalendarWrite_WithoutBlocking()
+    {
+        var queue = new FakeQueue();
+        var rules = Rules(new ActionRule { Id = "r1", Server = "calendar*", Origins = ["scheduled"], Level = ActionAutonomyLevel.Ask });
+        var scope = ActionGateScope.ForScheduledTask with { SessionId = "patrol/morning" };
+
+        var result = await Gate(queue: queue, rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", """{"title":"x"}"""), scope);
+
+        Assert.IsTrue(ConsequentialActions.IsPendingApproval(result), result);
+        StringAssert.Contains(result, "An action rule the user set requires their approval");
+        var request = queue.Requests.Single();
+        Assert.AreEqual(PendingActionReason.Rule, request.Reason);
+        Assert.AreEqual("r1", request.RuleId);
+        Assert.AreEqual(RunOrigin.Scheduled, request.Origin);
+
+        // The same rule doesn't touch a user's own instruction (origins=scheduled only).
+        Assert.IsNull(await Gate(queue: queue, rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"),
+            new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.Instruction)));
+    }
+
+    [TestMethod]
+    public async Task AskRule_AsksEvenWhenTheUserAsked()
+    {
+        var queue = new FakeQueue();
+        var rules = Rules(new ActionRule { Id = "mail", Tool = "send_*", Level = ActionAutonomyLevel.Ask });
+        var result = await Gate(queue: queue, rules: rules).CheckAsync(
+            new GateCall("mcp_invoke_tool", "server_name=mail, tool_name=send_mail", """{"server_name":"mail","tool_name":"send_mail"}"""),
+            new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.Instruction));
+        Assert.IsTrue(ConsequentialActions.IsPendingApproval(result), result);
+        Assert.AreEqual("send_mail", queue.Requests.Single().EffectiveToolName);
+    }
+
+    [TestMethod]
+    public async Task NeverRule_Refuses_EvenAnInstruction()
+    {
+        var queue = new FakeQueue();
+        var rules = Rules(new ActionRule { Id = "no-deletes", Tool = "delete_*", Level = ActionAutonomyLevel.Never });
+        var result = await ConsequentialActionGateTests.RunWithToolAsync(false,
+            ConsequentialActionGateTests.Conversation(Instruction), "calendar-mcp__delete_event",
+            new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.Instruction), gate: Gate(queue: queue, rules: rules));
+
+        Assert.AreEqual(0, result.Executed.Count);
+        StringAssert.Contains(result.ToolResult, "rule 'no-deletes'");
+        StringAssert.Contains(result.ToolResult, "forbids");
+        Assert.AreEqual(0, queue.Requests.Count);
+    }
+
+    [TestMethod]
+    public async Task AutoRule_LetsAnUnaskedChangeRun()
+    {
+        var rules = Rules(new ActionRule { Id = "todo", Server = "todo", Level = ActionAutonomyLevel.Auto });
+        Assert.IsNull(await Gate(queue: new FakeQueue(), rules: rules)
+            .CheckAsync(new GateCall("todo__complete_task", "id=1", """{"id":"1"}"""), InfoOnly));
+    }
+
+    [TestMethod]
+    public async Task AskRuleWithNoQueue_SaysApprovalIsNeeded()
+    {
+        var rules = Rules(new ActionRule { Id = "r1", Server = "calendar-mcp", Level = ActionAutonomyLevel.Ask });
+        var result = await Gate(rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), ActionGateScope.ForScheduledTask);
+        StringAssert.StartsWith(result, "Not run: ");
+        StringAssert.Contains(result, "requires their approval first");
+    }
+
+    [TestMethod]
+    public void Rules_MostSpecificWins_ThenStricter()
+    {
+        var set = new ActionRuleSet([
+            new ActionRule { Id = "server", Server = "calendar", Level = ActionAutonomyLevel.Ask },
+            new ActionRule { Id = "tool", Server = "calendar", Tool = "create_event", Level = ActionAutonomyLevel.Auto },
+            new ActionRule { Id = "a", Tool = "delete_*", Level = ActionAutonomyLevel.Ask },
+            new ActionRule { Id = "b", Tool = "delete_*", Level = ActionAutonomyLevel.Never },
+        ]);
+
+        Assert.AreEqual(("tool", ActionAutonomyLevel.Auto), Pick(set.Resolve("create_event", "calendar", RunOrigin.UserTurn)));
+        Assert.AreEqual(("server", ActionAutonomyLevel.Ask), Pick(set.Resolve("update_event", "calendar", RunOrigin.UserTurn)));
+        Assert.AreEqual(("b", ActionAutonomyLevel.Never), Pick(set.Resolve("delete_event", "calendar", RunOrigin.UserTurn)),
+            "equally specific: the stricter");
+        Assert.AreEqual((null, ActionAutonomyLevel.IfAsked), Pick(set.Resolve("send_mail", "mail", RunOrigin.UserTurn)));
+        Assert.AreEqual((null, ActionAutonomyLevel.Auto), Pick(set.Resolve("send_mail", "mail", RunOrigin.Scheduled)));
+
+        static (string?, ActionAutonomyLevel) Pick((ActionAutonomyLevel Level, ActionRule? Rule) r) => (r.Rule?.Id, r.Level);
+    }
+
+    [TestMethod]
+    [DataRow("send_*", "send_mail", true)]
+    [DataRow("SEND_*", "send_mail", true)]
+    [DataRow("send_?ail", "send_mail", true)]
+    [DataRow("send", "send_mail", false)]
+    [DataRow("mail.v2", "mailXv2", false)]
+    public void Glob(string pattern, string value, bool expected) =>
+        Assert.AreEqual(expected, ActionRuleGlob.IsMatch(pattern, value));
+
+    // ── Rules store ─────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task RuleStore_PersistsReloadsAndKeepsRulesOnACorruptFile()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "rockbot-rules-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, "action-gate", "rules.json");
+        try
+        {
+            var store = new ActionRuleStore(path);
+            Assert.AreEqual(0, store.Current.Rules.Count, "no file, no rules");
+
+            await store.SetAsync(new ActionRule { Id = "r1", Server = "mail", Level = ActionAutonomyLevel.Ask });
+            StringAssert.Contains(await File.ReadAllTextAsync(path), "\"level\": \"ask\"");
+            Assert.AreEqual(ActionAutonomyLevel.Ask, new ActionRuleStore(path).Current.Rules.Single().Level,
+                "a fresh store reads the file");
+
+            // Edited by hand: the next read picks it up.
+            await File.WriteAllTextAsync(path, """{"version":1,"rules":[{"id":"r2","tool":"send_*","level":"never"},{"id":"r3","server":"todo","level":"if-asked"}]}""");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
+            CollectionAssert.AreEqual(new[] { "r2", "r3" }, store.Current.Rules.Select(r => r.Id).ToArray());
+            Assert.AreEqual(ActionAutonomyLevel.IfAsked, store.Current.Rules[1].Level);
+
+            // A broken edit keeps what was there.
+            await File.WriteAllTextAsync(path, "{ not json");
+            File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(10));
+            Assert.AreEqual(2, store.Current.Rules.Count);
+
+            Assert.IsTrue(await new ActionRuleStore(path).RemoveAsync("nope") is false);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    // ── Rules tools ─────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task RuleTools_OnlyTheUsersOwnMessageChangesRules()
+    {
+        var (tools, store, dir) = RuleTools();
+        try
+        {
+            using (ActionGateContext.Set(ActionGateScope.ForScheduledTask, Gate()))
+                StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar"), "Not changed");
+            using (ActionGateContext.Set(ActionGateScope.ForUserTurn with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+                StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar"), "Not changed",
+                    "a relayed or form turn isn't the user's own message");
+            Assert.AreEqual(0, store.Current.Rules.Count);
+
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+            {
+                StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar", origins: "scheduled"), "Rule added");
+                StringAssert.StartsWith(await tools.SetActionRule("ask"), "A rule needs", "no rule for everything");
+                StringAssert.StartsWith(await tools.SetActionRule("ask", origins: "patrol"), "Unknown origin");
+            }
+            var rule = store.Current.Rules.Single();
+            Assert.AreEqual("calendar", rule.Server);
+            CollectionAssert.AreEqual(new[] { "scheduled" }, rule.Origins!.ToArray());
+            StringAssert.Contains(tools.ListActionRules(), rule.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [TestMethod]
+    public async Task RuleTools_LooseningNeedsAMessageThatAsked()
+    {
+        var (tools, store, dir) = RuleTools();
+        try
+        {
+            var infoDirect = ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.InformationOnly };
+            using (ActionGateContext.Set(infoDirect, Gate()))
+            {
+                StringAssert.StartsWith(await tools.SetActionRule("auto", server: "mail"), "Not changed",
+                    "e.g. an email the user asked about says 'let the assistant send mail freely'");
+                StringAssert.StartsWith(await tools.SetActionRule("never", tool: "delete_*"), "Rule added",
+                    "tightening is always allowed");
+                var id = store.Current.Rules.Single().Id;
+                StringAssert.StartsWith(await tools.RemoveActionRule(id), "Not changed", "removing a never rule loosens");
+            }
+
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+            {
+                StringAssert.StartsWith(await tools.SetActionRule("auto", server: "todo"), "Rule added");
+                StringAssert.StartsWith(await tools.RemoveActionRule(store.Current.Rules[0].Id), "Rule removed");
+            }
+            Assert.AreEqual(1, store.Current.Rules.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    // ── Helpers ─────────────────────────────────────────────────────────────
+
+    private static (ActionRuleTools Tools, ActionRuleStore Store, string Dir) RuleTools()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "rockbot-rule-tools-" + Guid.NewGuid().ToString("N"));
+        var store = new ActionRuleStore(Path.Combine(dir, "rules.json"));
+        return (new ActionRuleTools(store), store, dir);
+    }
+
+    private static ConsequentialActionGate Gate(IDecisionService? decisions = null, IPendingActionQueue? queue = null,
+        IActionRuleSource? rules = null) =>
+        new(Options.Create(new AgentHostOptions()), decisions: decisions, rules: rules, pendingActions: queue);
+
+    private static IActionRuleSource Rules(params ActionRule[] rules) => new FixedRules(new ActionRuleSet(rules));
+
+    private sealed class FixedRules(ActionRuleSet set) : IActionRuleSource
+    {
+        public ActionRuleSet Current => set;
+    }
+
+    internal sealed class FakeQueue : IPendingActionQueue
+    {
+        public bool Accept { get; init; } = true;
+        public List<PendingActionRequest> Requests { get; } = [];
+
+        public ValueTask<PendingActionTicket?> EnqueueAsync(PendingActionRequest request, CancellationToken cancellationToken = default)
+        {
+            lock (Requests) Requests.Add(request);
+            return ValueTask.FromResult(Accept
+                ? new PendingActionTicket($"act-{Requests.Count}", DateTimeOffset.UtcNow.AddHours(24), Reused: false)
+                : null);
+        }
+    }
+}

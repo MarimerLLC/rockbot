@@ -62,6 +62,13 @@ internal static class AgUiRestEndpoints
         api.MapGet("/mcp-signin", ListSignInsAsync);
         api.MapPost("/mcp-signin/{server}/start", StartSignInAsync);
 
+        // #871: tool calls waiting for the user's approval.
+        api.MapGet("/approvals", ListApprovalsAsync);
+        api.MapPost("/approvals/{id}/approve", (string id, HttpContext context, UserProxyService proxy, AgUiOptions options, CancellationToken ct) =>
+            DecideApprovalAsync(id, approve: true, context, proxy, options, ct));
+        api.MapPost("/approvals/{id}/reject", (string id, HttpContext context, UserProxyService proxy, AgUiOptions options, CancellationToken ct) =>
+            DecideApprovalAsync(id, approve: false, context, proxy, options, ct));
+
         api.MapPost("/threads/{id}/clear", ClearAsync);
         api.MapGet("/threads/{id}/questions", Questions);
         api.MapGet("/agent", AgentAsync);
@@ -454,6 +461,72 @@ internal static class AgUiRestEndpoints
     /// <c>{"servers": [{"serverName", "state", "connected"}]}</c>. Changes after that arrive on
     /// the notify stream as <c>rockbot.mcp_signin_status</c>.
     /// </summary>
+    /// <summary>
+    /// <c>GET /approvals[?all=true]</c> (#871): the agent's tool calls waiting for approval, newest
+    /// first; with <c>all</c>, also those settled in the last day. Changes after this arrive on the
+    /// notify stream as <c>rockbot.pending_action</c>.
+    /// </summary>
+    private static async Task<IResult> ListApprovalsAsync(HttpContext context, UserProxyService proxy, AgUiOptions options,
+        CancellationToken ct)
+    {
+        if (!proxy.IsConnected)
+            return NotConnected();
+        var all = string.Equals(context.Request.Query["all"], "true", StringComparison.OrdinalIgnoreCase);
+        return await proxy.ListPendingActionsAsync(all, options.RequestTimeout, ct) is { } list
+            ? Json(list)
+            : NoAnswer("the request for the pending approvals");
+    }
+
+    /// <summary>
+    /// <c>POST /approvals/{id}/approve</c> and <c>/reject</c> (#871). The body is optional:
+    /// <c>{"threadId": "...", "reason": "..."}</c>. <c>threadId</c> is where the result of an
+    /// approval with no conversation of its own (from a scheduled, patrol or A2A run) is reported;
+    /// it may be left out when the proxy allows only one thread. Answers <c>202</c>: the outcome
+    /// arrives on the notify stream as <c>rockbot.pending_action</c>, then the agent's reply.
+    /// </summary>
+    private static async Task<IResult> DecideApprovalAsync(string id, bool approve, HttpContext context,
+        UserProxyService proxy, AgUiOptions options, CancellationToken ct)
+    {
+        string? threadId = null;
+        string? reason = null;
+        if (context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0)
+        {
+            JsonElement body;
+            try
+            {
+                body = await JsonSerializer.DeserializeAsync<JsonElement>(context.Request.Body, cancellationToken: ct);
+            }
+            catch (JsonException ex)
+            {
+                return AgUiEndpoints.Refusal(StatusCodes.Status400BadRequest, $"The body is not JSON: {ex.Message}");
+            }
+            if (body.ValueKind == JsonValueKind.Object)
+            {
+                if (body.TryGetProperty("threadId", out var t) && t.ValueKind == JsonValueKind.String) threadId = t.GetString();
+                if (body.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String) reason = r.GetString();
+            }
+        }
+
+        threadId ??= options.ThreadIds() is [var only] ? only : null;
+        if (string.IsNullOrEmpty(threadId))
+            return AgUiEndpoints.Refusal(StatusCodes.Status400BadRequest, "threadId is required.");
+        if (!options.IsThreadAllowed(threadId))
+            return AgUiEndpoints.Refusal(StatusCodes.Status403Forbidden, $"Thread '{threadId}' is not allowed.");
+        if (!proxy.IsConnected)
+            return NotConnected();
+
+        await proxy.SendActionDecisionAsync(new PendingActionDecision
+        {
+            ActionId = id,
+            Approve = approve,
+            Reason = approve ? null : reason,
+            SessionId = threadId,
+            UserId = AgUiIdentity.UserId(context.User, options),
+        }, ct);
+
+        return Json(new { actionId = id, threadId, decision = approve ? "approve" : "reject" }, StatusCodes.Status202Accepted);
+    }
+
     private static async Task<IResult> ListSignInsAsync(UserProxyService proxy, AgUiOptions options, CancellationToken ct)
     {
         if (!proxy.IsConnected)

@@ -211,6 +211,23 @@ public sealed record McpAnswerSubmitted(string QuestionId) : ChatEvent;
 /// <summary>An answer couldn't be sent; the form opens again.</summary>
 public sealed record McpAnswerFailed(string QuestionId, string Reason) : ChatEvent;
 
+// ── Pending approvals (#871) ────────────────────────────────────────────────
+
+/// <summary>
+/// The agent queued a tool call for approval, or one changed state. A new pending action adds a
+/// card; a change updates its card. A settled action with no card is ignored.
+/// </summary>
+public sealed record PendingActionNoticed(PendingActionNotice Notice) : ChatEvent
+{
+    public string MessageId { get; init; } = ChatIds.New();
+}
+
+/// <summary>The user approved or rejected an action. Not accepted when it isn't open or is already being sent.</summary>
+public sealed record ApprovalSubmitted(string ActionId) : ChatEvent;
+
+/// <summary>A decision couldn't be sent; the card opens again.</summary>
+public sealed record ApprovalFailed(string ActionId, string Reason) : ChatEvent;
+
 // ── User actions on the transcript ──────────────────────────────────────────
 
 /// <summary>The user expanded or collapsed a message.</summary>

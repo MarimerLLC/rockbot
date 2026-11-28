@@ -67,6 +67,11 @@ public static class ChatReducer
             State = McpQuestionState.Rejected,
             Reason = x.Reason,
         }),
+        PendingActionNoticed x => OnPendingActionNoticed(state, x),
+        ApprovalSubmitted x => OnApprovalSubmitted(state, x),
+        ApprovalFailed x => state.FindApproval(x.ActionId) is { IsSubmitting: true } failed
+            ? Accept(state with { Messages = state.Messages.Replace(failed, failed with { IsSubmitting = false, ApprovalError = x.Reason }) })
+            : Reject(state),
         MessageExpandToggled x => UpdateMessage(state, x.MessageId, m => m with { IsExpanded = !m.IsExpanded }),
         FeedbackRecorded x => OnFeedbackRecorded(state, x),
         SavedReferenceAdded x => Accept(state with
@@ -101,7 +106,9 @@ public static class ChatReducer
         // in the form" with no form to fill in.
         var now = AsOffset(e.Timestamp);
         var openQuestions = state.Messages
-            .Where(m => m.Category == MessageCategory.McpQuestion && m.IsQuestionOpen(now))
+            .Where(m => (m.Category == MessageCategory.McpQuestion && m.IsQuestionOpen(now))
+                        // #871: approval cards live in the agent's pending-action store, not history.
+                        || (m.Category == MessageCategory.PendingAction && m.IsApprovalOpen(now)))
             .ToList();
 
         var messages = ImmutableList.CreateBuilder<ChatMessage>();
@@ -838,6 +845,70 @@ public static class ChatReducer
                 QuestionState = null,
                 QuestionReason = null,
             }),
+        });
+    }
+
+    // ── Pending approvals (#871) ────────────────────────────────────────────
+
+    /// <summary>
+    /// Adds an approval card for a newly pending action, or updates the card of a known one. A
+    /// settled card stays settled (a late or replayed <c>pending</c> can't reopen it), and a
+    /// settled action nobody showed a card for is ignored. An <c>unavailable</c> notice — a
+    /// decision that came too late — closes an open card with its reason.
+    /// </summary>
+    private static ChatReduction OnPendingActionNoticed(ChatViewState state, PendingActionNoticed e)
+    {
+        var notice = e.Notice;
+        var msg = state.FindApproval(notice.ActionId);
+        if (msg is null)
+        {
+            if (notice.State != PendingActionState.Pending)
+                return Reject(state);
+            return Accept(state with
+            {
+                Messages = state.Messages.Add(new ChatMessage
+                {
+                    MessageId = e.MessageId,
+                    Content = notice.Summary,
+                    IsFromUser = false,
+                    Timestamp = e.Timestamp,
+                    SessionId = notice.SessionId,
+                    Category = MessageCategory.PendingAction,
+                    PendingAction = notice,
+                    IsExpanded = true,
+                }),
+            });
+        }
+
+        var current = msg.PendingAction!;
+        if (PendingActionState.IsSettled(current.State)
+            || (notice.State == PendingActionState.Pending && current.State != PendingActionState.Pending))
+            return Reject(state);
+
+        // "unavailable" answers a decision; it keeps the card's details and closes it.
+        var updated = notice.State == PendingActionState.Unavailable
+            ? current with { State = PendingActionState.Unavailable, Message = notice.Message }
+            : notice;
+        return Accept(state with
+        {
+            Messages = state.Messages.Replace(msg, msg with
+            {
+                PendingAction = updated,
+                IsSubmitting = msg.IsSubmitting && updated.State == PendingActionState.Pending,
+                ApprovalError = null,
+            }),
+        });
+    }
+
+    /// <summary>Marks an approval card as sent. Refused when it's not open or is already being sent.</summary>
+    private static ChatReduction OnApprovalSubmitted(ChatViewState state, ApprovalSubmitted e)
+    {
+        var msg = state.FindApproval(e.ActionId);
+        if (msg is null || msg.IsSubmitting || !msg.IsApprovalOpen(AsOffset(e.Timestamp)))
+            return Reject(state);
+        return Accept(state with
+        {
+            Messages = state.Messages.Replace(msg, msg with { IsSubmitting = true, ApprovalError = null }),
         });
     }
 

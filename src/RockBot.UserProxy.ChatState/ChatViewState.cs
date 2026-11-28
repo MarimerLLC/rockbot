@@ -16,6 +16,9 @@ public enum MessageCategory
 
     /// <summary>A handed-back MCP question, rendered as a form the user answers.</summary>
     McpQuestion,
+
+    /// <summary>A tool call waiting for the user's approval (#871), rendered as an Approve/Reject card.</summary>
+    PendingAction,
 }
 
 public enum FeedbackState { None, ThumbsUp, ThumbsDown }
@@ -167,6 +170,14 @@ public sealed record ChatViewState
 
     public ChatMessage? FindQuestion(string questionId) =>
         Messages.FirstOrDefault(m => m.Question?.QuestionId == questionId);
+
+    /// <summary>The approval card for <paramref name="actionId"/> (#871), if one is shown.</summary>
+    public ChatMessage? FindApproval(string actionId) =>
+        Messages.FirstOrDefault(m => m.PendingAction?.ActionId == actionId);
+
+    /// <summary>Approval cards still waiting for the user's decision, oldest first.</summary>
+    public IReadOnlyList<ChatMessage> OpenApprovals(DateTimeOffset now) =>
+        Messages.Where(m => m.IsApprovalOpen(now)).ToList();
 }
 
 public sealed record ChatMessage
@@ -259,4 +270,17 @@ public sealed record ChatMessage
     /// <summary>True while the question can still be answered: not settled and not past its expiry.</summary>
     public bool IsQuestionOpen(DateTimeOffset now) =>
         Question is not null && !McpQuestionState.IsClosed(QuestionState) && now < Question.ExpiresAt;
+
+    /// <summary>
+    /// The pending action this bubble shows as an approval card, if Category == PendingAction (#871):
+    /// the latest notice the agent sent for it.
+    /// </summary>
+    public PendingActionNotice? PendingAction { get; init; }
+
+    /// <summary>Why the last decision couldn't be sent, if it couldn't.</summary>
+    public string? ApprovalError { get; init; }
+
+    /// <summary>True while the approval can still be decided: pending and not past its expiry.</summary>
+    public bool IsApprovalOpen(DateTimeOffset now) =>
+        PendingAction is { State: PendingActionState.Pending } action && now < action.ExpiresAt;
 }

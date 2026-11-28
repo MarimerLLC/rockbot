@@ -747,10 +747,29 @@ public sealed class UserProxyService(
 
         // Replies to this proxy's MCP sign-in requests.
         if (envelope.MessageType == typeof(McpSignInStartResponse).FullName
-            || envelope.MessageType == typeof(McpSignInListResponse).FullName)
+            || envelope.MessageType == typeof(McpSignInListResponse).FullName
+            || envelope.MessageType == typeof(PendingActionListResponse).FullName)
         {
             if (envelope.CorrelationId is not null && _pendingSignInReplies.TryRemove(envelope.CorrelationId, out var signInReply))
                 signInReply.TrySetResult(envelope);
+            return Task.FromResult(MessageResult.Ack);
+        }
+
+        // A tool call is waiting for the user's approval, or a waiting one changed state (#871).
+        if (envelope.MessageType == typeof(PendingActionNotice).FullName)
+        {
+            try
+            {
+                if (envelope.GetPayload<PendingActionNotice>() is { } notice)
+                {
+                    logger.LogDebug("Pending action {ActionId} is {State}", notice.ActionId, notice.State);
+                    _ = frontend.OnPendingActionAsync(notice, ct);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to handle PendingActionNotice");
+            }
             return Task.FromResult(MessageResult.Ack);
         }
 
@@ -1077,8 +1096,32 @@ public sealed class UserProxyService(
         }
     }
 
+    /// <summary>
+    /// Publishes the user's approval or rejection of a pending action (#871). Fire-and-forget: the
+    /// outcome arrives as a <see cref="PendingActionNotice"/>, and an approved call's result as an
+    /// unsolicited reply with <see cref="AgentReply.FollowsActionId"/>.
+    /// </summary>
+    public async Task SendActionDecisionAsync(PendingActionDecision decision, CancellationToken cancellationToken = default)
+    {
+        var envelope = decision.ToEnvelope<PendingActionDecision>(source: options.ProxyId);
+        await publisher.PublishAsync($"{UserProxyTopics.ActionDecision}.{options.AgentName}", envelope, cancellationToken);
+        logger.LogInformation("Published {Decision} of pending action {ActionId} from session {SessionId}",
+            decision.Approve ? "approval" : "rejection", decision.ActionId, decision.SessionId);
+    }
+
+    /// <summary>
+    /// Asks the agent for its pending actions (#871), newest first. Null when the agent doesn't
+    /// answer in time (or is an older build without approvals).
+    /// </summary>
+    public Task<PendingActionListResponse?> ListPendingActionsAsync(
+        bool includeSettled = false, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        RequestSignInAsync<PendingActionListRequest, PendingActionListResponse>(
+            new PendingActionListRequest { IncludeSettled = includeSettled }, timeout, cancellationToken,
+            UserProxyTopics.ActionDecision);
+
     private async Task<TResponse?> RequestSignInAsync<TRequest, TResponse>(
-        TRequest request, TimeSpan? timeout, CancellationToken cancellationToken) where TResponse : class
+        TRequest request, TimeSpan? timeout, CancellationToken cancellationToken,
+        string topic = UserProxyTopics.McpSignIn) where TResponse : class
     {
         var effectiveTimeout = timeout ?? options.DefaultReplyTimeout;
         var correlationId = Guid.NewGuid().ToString("N");
@@ -1091,7 +1134,7 @@ public sealed class UserProxyService(
                 source: options.ProxyId,
                 correlationId: correlationId,
                 replyTo: UserResponsePointToPointTopic);
-            await publisher.PublishAsync($"{UserProxyTopics.McpSignIn}.{options.AgentName}", envelope, cancellationToken);
+            await publisher.PublishAsync($"{topic}.{options.AgentName}", envelope, cancellationToken);
 
             try
             {

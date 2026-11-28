@@ -115,6 +115,14 @@ internal sealed class StubUserFrontend : IUserFrontend
         return Task.CompletedTask;
     }
 
+    public List<PendingActionNotice> PendingActions { get; } = [];
+
+    public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
+    {
+        PendingActions.Add(notice);
+        return Task.CompletedTask;
+    }
+
     public List<RunStarted> RunsStarted { get; } = [];
     public List<RunHeartbeat> RunHeartbeats { get; } = [];
     public List<RunFinished> RunsFinished { get; } = [];

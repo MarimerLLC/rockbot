@@ -22,7 +22,8 @@ public sealed class RulesTools
         IRulesStore rulesStore,
         AgentClock clock,
         ILogger<RulesTools> logger,
-        UserLocationState? userLocation = null)
+        UserLocationState? userLocation = null,
+        ActionRuleTools? actionRuleTools = null)
     {
         _rulesStore = rulesStore;
         _clock = clock;
@@ -45,6 +46,11 @@ public sealed class RulesTools
             AIFunctionFactory.Create(SetTimezone,
                 new AIFunctionFactoryOptions { Name = "set_timezone" })
         ];
+
+        // #871: the user's autonomy rules for external changes travel with the behavioural rules.
+        if (actionRuleTools is not null)
+            foreach (var tool in actionRuleTools.Tools)
+                _tools.Add(tool);
     }
 
     /// <summary>

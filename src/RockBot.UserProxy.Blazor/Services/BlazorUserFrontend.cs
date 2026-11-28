@@ -36,6 +36,16 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
     /// </summary>
     private string? _primaryAgentName;
 
+    /// <summary>
+    /// A tool call waiting for approval, or a change in one (#871). Every notice is shown: the UI has
+    /// one conversation, and an approval from a scheduled or patrol run belongs to no thread.
+    /// </summary>
+    public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
+    {
+        chatState.Apply(new PendingActionNoticed(notice));
+        return Task.CompletedTask;
+    }
+
     public Task DisplayReplyAsync(AgentReply reply, CancellationToken cancellationToken = default)
     {
         // A handed-back MCP question, shown as a form. It comes from the bridge, not the

@@ -63,6 +63,17 @@
                               OnClick="() => ToggleActivityPanel(ActivityKind.Scheduled)"
                               Expanded="_openActivity == ActivityKind.Scheduled" Controls="@ActivityPanelId" />
             </div>
+            @{
+                var waitingApprovals = state.OpenApprovals(DateTimeOffset.UtcNow).Count;
+            }
+            @if (waitingApprovals > 0)
+            {
+                @* #871: calls waiting for the user's OK; the activity panel lists them. *@
+                <button type="button" class="icon-btn text-btn" @onclick="() => ToggleActivityPanel(ActivityKind.Agent)"
+                        title="Actions waiting for your approval" aria-controls="@ActivityPanelId">
+                    <RbIcon Name="hourglass" Size="14" /> @waitingApprovals<span class="label-wide">&nbsp;to approve</span>
+                </button>
+            }
             <ConnectionPill Connected="ProxyService.IsConnected" AppVersion="@UiVersion" AgentVersion="@state.AgentVersion"
                             OnShowDetails="OpenInfoDialog" />
             <button type="button" class="icon-btn info-btn" @onclick="OpenInfoDialog"
@@ -114,6 +125,7 @@
         @* In the page flow under the header: it pushes the messages down, never floats over them. *@
         <div inert="@ModalOpen">
             <ActivityPanel Id="@ActivityPanelId" Kind="openActivity" Digest="digest" DisplayZone="_displayZone"
+                           Approvals="state.OpenApprovals(DateTimeOffset.UtcNow)" OnDecide="SubmitApprovalDecision"
                            OnKindChanged="kind => _openActivity = kind" OnClose="CloseActivityPanel" />
         </div>
     }
@@ -221,6 +233,16 @@
                     <CategoryAvatar />
                     <div class="message-bubble mcp-question-bubble">
                         <McpQuestionCard Message="message" DisplayZone="_displayZone" OnSubmit="SubmitMcpAnswer" />
+                    </div>
+                </div>
+            }
+            else if (message.Category == MessageCategory.PendingAction)
+            {
+                <!-- A tool call the action gate is holding for the user's approval (#871) -->
+                <div class="message-wrapper agent-message">
+                    <CategoryAvatar Kind="agent" />
+                    <div class="message-bubble mcp-question-bubble">
+                        <PendingActionCard Message="message" DisplayZone="_displayZone" OnDecide="SubmitApprovalDecision" />
                     </div>
                 </div>
             }
@@ -681,6 +703,15 @@
                         ChatState.Apply(new ActiveStatusReconciled(status));
                 }
                 catch { /* non-fatal — stale indicators clear on next user message */ }
+
+                // #871: approval cards for calls queued while this page was closed (or before a restart).
+                try
+                {
+                    var pending = await ProxyService.ListPendingActionsAsync(timeout: TimeSpan.FromSeconds(5));
+                    foreach (var notice in Enumerable.Reverse(pending?.Actions ?? []))
+                        ChatState.Apply(new PendingActionNoticed(notice));
+                }
+                catch { /* non-fatal — new approvals still arrive as notices */ }
             }
             finally
             {
@@ -1052,6 +1083,30 @@
         catch (Exception ex)
         {
             ChatState.Apply(new McpAnswerFailed(submission.QuestionId, $"the answer couldn't be sent ({ex.Message})"));
+        }
+    }
+
+    // #871: the user approved or rejected a call the action gate held back. The decision goes to the
+    // agent; the card updates from its notices, and an approved call's result arrives as a reply.
+    private async Task SubmitApprovalDecision(ApprovalDecision decision)
+    {
+        if (!ChatState.Apply(new ApprovalSubmitted(decision.ActionId)))
+            return;
+
+        try
+        {
+            await ProxyService.SendActionDecisionAsync(new PendingActionDecision
+            {
+                ActionId = decision.ActionId,
+                Approve = decision.Approve,
+                Reason = decision.Reason,
+                SessionId = SessionId,
+                UserId = UserId,
+            });
+        }
+        catch (Exception ex)
+        {
+            ChatState.Apply(new ApprovalFailed(decision.ActionId, $"the decision couldn't be sent ({ex.Message})"));
         }
     }
 

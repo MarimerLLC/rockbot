@@ -55,6 +55,7 @@ browser apps. A small Blazor WebAssembly app in the repository shows a client us
 | `GET /saved`, `GET /saved/{id}`, `POST /saved`, `DELETE /saved/{id}` | The saved responses. See [Saved responses](#saved-responses). |
 | `GET /mcp-signin`, `POST /mcp-signin/{server}/start` | Signing in to an OAuth-protected MCP server. See [MCP sign-in](#mcp-sign-in). |
 | `GET /mcp-oauth/callback` | Where an authorization server sends the browser back. Not called by a client. |
+| `GET /approvals`, `POST /approvals/{id}/approve`, `POST /approvals/{id}/reject` | Tool calls waiting for the user's approval. See [Approvals](#approvals). |
 | `GET /agent` | The agent's name, version and current work. See [Agent info](#agent-info-get-agent). |
 | `GET /agent/introspection` | What the agent is configured with and what it has used: its models, its pricing table, its token usage and cost. See [Introspection](#introspection-get-agentintrospection). |
 | `POST /tickets` | A short-lived URL for an attachment or the notify stream, for a browser request that can't send a token. See [Access tickets](#access-tickets-post-tickets). |
@@ -217,6 +218,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | A subagent's task list changed | `STATE_SNAPSHOT`: `{"taskLists": {"<task id>": [...]}}` with every list of the thread's running background work. Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
 | The agent is still working on a run that ended with `rockbot.reply_pending` | `CUSTOM rockbot.agent_run_started`, `rockbot.heartbeat` and `rockbot.run_finished` (`outcome`, `error`), each with the run's `runId` |
 | An MCP server needs a sign-in, or one finished | `CUSTOM rockbot.mcp_signin_status`: `serverName`, `state`, `signInId`, `message`. See [MCP sign-in](#mcp-sign-in). |
+| A tool call is waiting for the user's approval, or a waiting one changed state | `CUSTOM rockbot.pending_action`: `actionId`, `state`, `toolName`, `target`, `summary`, `arguments`, `reason`, `ruleId`, `origin`, `sessionId`, `createdAt`, `expiresAt`, `decidedBy`, `message`, `resultPreview`. On the conversation's threads, or every thread when `sessionId` is null. See [Approvals](#approvals). |
 | Someone cleared the thread's context | `CUSTOM rockbot.context_cleared`: `threadId`. Drop what you show of the conversation. See [Clearing the context](#clearing-the-context-post-threadsidclear). |
 | The agent's display name changed | `CUSTOM rockbot.agent_name`: `agentName` |
 | The agent (re)started and reports its running background work | `CUSTOM rockbot.active_work`: `work`, the thread's running subagents and workers. Empty after a restart: clear any indicator still showing. |
@@ -904,6 +906,37 @@ or the redirect lands on another replica, the user sees the "start again" page.
 With [app auth](#app-auth) on, starting a sign-in (step 2) needs a token like every other call, so
 only an allowed account can put a `state` on the proxy's list. The callback itself stays open, and
 relays nothing whose `state` isn't on that list.
+
+### Approvals
+
+When the agent's consequential-action gate holds back a tool call that would change something
+outside the agent (an MCP write such as creating an event or sending mail, or a change to its
+scheduled tasks), it queues the exact call for the user's approval instead of refusing it. The
+user's message may not have asked for the change, or one of the user's autonomy rules says to ask.
+The call has not run. Approving it runs exactly that call, with the same tool and arguments and
+no new planning by the model. The agent then replies with the result.
+
+```bash
+curl http://rockbot-agui/approvals            # pending ones, newest first; ?all=true adds the last day's settled ones
+curl -X POST http://rockbot-agui/approvals/act-0123456789/approve \
+  -H 'content-type: application/json' -d '{ "threadId": "agui-session" }'
+curl -X POST http://rockbot-agui/approvals/act-0123456789/reject \
+  -H 'content-type: application/json' -d '{ "threadId": "agui-session", "reason": "wrong day" }'
+```
+
+Both decisions answer `202`. What happens next arrives on the notify stream as
+`CUSTOM rockbot.pending_action`:
+
+- `state` goes `approved` → `executed` or `failed` after an approval.
+- `state` goes to `rejected` after a rejection.
+- `expired` means nobody decided in time. The default is 24 hours (`AgentHost:ConsequentialActionGate:PendingTtlHours`).
+- `unavailable` means a decision named an action that was unknown, already decided, or expired.
+
+After an approval or rejection, the agent's reply arrives as an ordinary message.
+
+`threadId` is where the result of an approval with no conversation of its own is reported. Those
+are approvals from a scheduled task, a patrol or an A2A task, and their notice has `sessionId: null`.
+It may be left out when the proxy allows a single thread.
 
 ### Clearing the context: `POST /threads/{id}/clear`
 

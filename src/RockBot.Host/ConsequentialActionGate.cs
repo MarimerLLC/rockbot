@@ -74,6 +74,14 @@ public sealed record ActionGateScope(RunOrigin Origin, UserRequestKind? UserAske
     /// <summary>A user turn started by the user's own message (<see cref="DirectUserMessage"/>).</summary>
     public bool IsDirectUserTurn => Origin == RunOrigin.UserTurn && DirectUserMessage;
 
+    /// <summary>
+    /// The session the run serves (#871): the conversation for a user turn, the patrol's or task's
+    /// own session id otherwise. Set by <see cref="AgentLoopRunner.RunAsync"/> when the caller left
+    /// it unset; subagents keep their parent's through <see cref="ForSubagent"/>, so a call a subagent
+    /// queues for approval reports back to the user's conversation.
+    /// </summary>
+    public string? SessionId { get; init; }
+
     /// <summary>True when an external change needs the originating user message to have asked for it.</summary>
     public bool RequiresUserInstruction => Origin is RunOrigin.UserTurn or RunOrigin.SubagentOfUserTurn;
 
@@ -189,6 +197,18 @@ public sealed class ConsequentialActionGateOptions
     /// <c>DecisionModel:Uses:ActionGate:Threshold</c> (default 0.5).
     /// </summary>
     public bool AllowOnDecisionFailure { get; set; } = true;
+
+    /// <summary>
+    /// How long a call queued for the user's approval (#871) waits before it expires undecided
+    /// (env: <c>AgentHost__ConsequentialActionGate__PendingTtlHours</c>). Default 24.
+    /// </summary>
+    public double PendingTtlHours { get; set; } = 24;
+
+    /// <summary>
+    /// The autonomy rules file (#871). Relative paths resolve under the agent profile's base path.
+    /// Default <c>action-gate/rules.json</c>.
+    /// </summary>
+    public string RulesPath { get; set; } = "action-gate/rules.json";
 }
 
 /// <summary>
@@ -313,6 +333,54 @@ public static partial class ConsequentialActions
         result is not null && result.StartsWith("Not run: ", StringComparison.Ordinal)
                            && result.Contains("but the user did not ask for that", StringComparison.Ordinal);
 
+    private const string PendingPrefix = "Awaiting the user's approval: ";
+
+    /// <summary>
+    /// The tool result a call queued for the user's approval returns instead of running (#871). Like
+    /// the refusal, it names RockBot's gate as the one holding the call, so the model doesn't tell
+    /// the user the target service refused it.
+    /// </summary>
+    public static string BuildPendingResult(string toolName, string? arguments, PendingActionTicket ticket,
+        PendingActionReason reason)
+    {
+        var target = DescribeTarget(toolName, arguments);
+        var why = reason == PendingActionReason.Rule
+            ? "An action rule the user set requires their approval for this change."
+            : "The gate did not read the user's latest message as a request for this change.";
+        var queued = ticket.Reused ? "This exact call was already queued" : "RockBot's action gate queued this exact call";
+        return $"{PendingPrefix}{DisplayName(toolName, arguments)} would change {target}. {why} " +
+               $"{queued} for the user's approval (approval id {ticket.Id}); it has not run yet, and {target} did not refuse it. " +
+               "The user sees an approval card with Approve and Reject; if they approve, RockBot runs the call exactly as queued and reports the result. " +
+               "Tell the user in one sentence what is waiting for their OK (what, when, where). " +
+               "Do not retry this call, change it, or route it through another tool.";
+    }
+
+    /// <summary>True when <paramref name="result"/> was built by <see cref="BuildPendingResult"/>.</summary>
+    public static bool IsPendingApproval(string? result) =>
+        result is not null && result.StartsWith(PendingPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The tool result when a rule requires approval but the call can't be queued (#871): no approval
+    /// queue in this host, or the dispatch site couldn't supply the exact arguments to replay.
+    /// </summary>
+    public static string BuildApprovalUnavailable(string toolName, string? arguments, string? ruleId)
+    {
+        var target = DescribeTarget(toolName, arguments);
+        return $"Not run: {DisplayName(toolName, arguments)} would change {target}, and an action rule the user set (rule '{ruleId}') requires their approval first, which RockBot can't queue for this call. " +
+               $"RockBot's own action gate stopped this call before it reached {target}; {target} did not refuse it. " +
+               "Propose it to the user in one sentence (what, when, where) and wait for them to approve. " +
+               "Do not retry this call or route it through another tool.";
+    }
+    /// <summary>The tool result a call refused by a <c>never</c> autonomy rule returns (#871).</summary>
+    public static string BuildRuleRefusal(string toolName, string? arguments, string ruleId)
+    {
+        var target = DescribeTarget(toolName, arguments);
+        return $"Not run: {DisplayName(toolName, arguments)} would change {target}, and an action rule the user set (rule '{ruleId}') forbids that. " +
+               $"RockBot's own action gate stopped this call before it reached {target}; {target} did not refuse it. " +
+               "Tell the user the rule blocked it; only the user can change the rule. " +
+               "Do not retry this call or route it through another tool.";
+    }
+
     // Matches server_name=foo (native args summary) and "server_name":"foo" / "serverName":"foo" (JSON).
     [GeneratedRegex(@"server_?name""?\s*[:=]\s*""?(?<name>[A-Za-z0-9_.\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex ServerNameRegex();
@@ -334,25 +402,45 @@ public interface IConsequentialActionGate
     /// <param name="cancellationToken">Cancels a decision-model call.</param>
     ValueTask<string?> CheckAsync(string toolName, string? arguments, ActionGateScope? scope,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// As <see cref="CheckAsync(string, string?, ActionGateScope?, CancellationToken)"/>, with the exact
+    /// arguments a call queued for approval (#871) would replay. Gates that don't queue ignore them.
+    /// </summary>
+    ValueTask<string?> CheckAsync(GateCall call, ActionGateScope? scope, CancellationToken cancellationToken = default) =>
+        CheckAsync(call.ToolName, call.Arguments, scope, cancellationToken);
 }
 
 /// <summary>
-/// The default <see cref="IConsequentialActionGate"/>: refuses a consequential call
-/// (<see cref="ConsequentialActions.IsConsequential"/>) in a run whose originating user message
-/// asked for nothing (<see cref="UserRequestKind.InformationOnly"/>). Runs that do not trace back
-/// to a user message — scheduled tasks, patrol, A2A tasks, dream passes — are never refused.
+/// The default <see cref="IConsequentialActionGate"/>. For each consequential call
+/// (<see cref="ConsequentialActions.IsConsequential"/>) it looks up the autonomy level (#871): the
+/// most specific user-set rule (<see cref="IActionRuleSource"/>), else the origin's default —
+/// <c>if-asked</c> for runs that trace back to a user message, <c>auto</c> for scheduled tasks,
+/// patrol, A2A tasks and background work (#685's behaviour).
+/// <list type="bullet">
+///   <item><c>auto</c> runs the call.</item>
+///   <item><c>if-asked</c> runs it when the originating user message asked for the change; otherwise
+///   it is held for approval. A run with no user message holds it.</item>
+///   <item><c>ask</c> always holds it for approval.</item>
+///   <item><c>never</c> refuses it.</item>
+/// </list>
+/// A held call is queued for the user's approval (<see cref="IPendingActionQueue"/>) with its exact
+/// arguments, and the tool result says so. Without a queue, or for a call whose exact arguments the
+/// dispatch site can't supply, the call is refused as in #685.
 /// </summary>
 /// <remarks>
 /// The information-only reading comes from a regex verb list, which misses requests it has no verb
-/// for ("mark them complete now" was refused in 0.16.14-preview.2). Before refusing, the gate asks
-/// the decision model (<see cref="IDecisionService"/>), when one is configured, whether the
+/// for ("mark them complete now" was refused in 0.16.14-preview.2). Before holding a call back, the
+/// gate asks the decision model (<see cref="IDecisionService"/>), when one is configured, whether the
 /// user asked for this change. The answer is cached per run and effective tool name, so a turn
 /// that completes five todos asks once.
 /// </remarks>
 public sealed class ConsequentialActionGate(
     IOptions<AgentHostOptions> options,
     ILogger<ConsequentialActionGate>? logger = null,
-    IDecisionService? decisions = null) : IConsequentialActionGate
+    IDecisionService? decisions = null,
+    IActionRuleSource? rules = null,
+    IPendingActionQueue? pendingActions = null) : IConsequentialActionGate
 {
     private const double DefaultThreshold = 0.5;
 
@@ -360,34 +448,103 @@ public sealed class ConsequentialActionGate(
     private readonly IDecisionService _decisions = decisions ?? NullDecisionService.Instance;
 
     /// <inheritdoc />
-    public async ValueTask<string?> CheckAsync(string toolName, string? arguments, ActionGateScope? scope,
+    public ValueTask<string?> CheckAsync(string toolName, string? arguments, ActionGateScope? scope,
+        CancellationToken cancellationToken = default) =>
+        CheckAsync(new GateCall(toolName, arguments), scope, cancellationToken);
+
+    /// <inheritdoc />
+    public async ValueTask<string?> CheckAsync(GateCall call, ActionGateScope? scope,
         CancellationToken cancellationToken = default)
     {
+        var (toolName, arguments) = (call.ToolName, call.Arguments);
         var gateOptions = options.Value.ConsequentialActionGate;
-        if (!gateOptions.Enabled || scope is null || scope.AllowsExternalChanges)
+        if (!gateOptions.Enabled || scope is null)
             return null;
         if (!ConsequentialActions.IsConsequential(toolName, arguments, gateOptions.ExternalTools))
             return null;
 
         var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);
+        if (string.IsNullOrEmpty(effective)) effective = toolName;
         var display = ConsequentialActions.DisplayName(toolName, arguments);
-        if (scope.Request is { } request && _decisions.IsEnabled(DecisionPurposes.ActionGate))
+        var target = ConsequentialActions.DescribeTarget(toolName, arguments);
+        var (level, rule) = (rules?.Current ?? ActionRuleSet.Empty).Resolve(effective, target, scope.Origin);
+        var origin = ActionGateScope.LogName(scope.Origin);
+
+        PendingActionReason reason;
+        switch (level)
         {
-            var asked = await request.Decisions.GetOrAdd(effective,
-                _ => AskDecisionModelAsync(request, toolName, arguments, display, gateOptions.AllowOnDecisionFailure,
-                    cancellationToken)).ConfigureAwait(false);
-            if (asked) return null;
+            case ActionAutonomyLevel.Auto:
+                return null;
+
+            case ActionAutonomyLevel.Never:
+                _logger.LogInformation("Consequential action refused by rule {Rule}: {Tool} (origin={Origin})",
+                    rule?.Id, display, origin);
+                HostDiagnostics.ActionGateNever.Add(1,
+                    new KeyValuePair<string, object?>("rockbot.tool.name", effective),
+                    new KeyValuePair<string, object?>("rockbot.action_gate.origin", origin));
+                return ConsequentialActions.BuildRuleRefusal(toolName, arguments, rule?.Id ?? "never");
+
+            case ActionAutonomyLevel.IfAsked when scope.RequiresUserInstruction:
+                if (scope.UserAskedFor != UserRequestKind.InformationOnly)
+                    return null;
+                // A request with no user words (a relayed approval's turn, #871) gets no second opinion.
+                if (scope.Request is { } request && !string.IsNullOrWhiteSpace(request.UserRequest)
+                    && _decisions.IsEnabled(DecisionPurposes.ActionGate))
+                {
+                    var asked = await request.Decisions.GetOrAdd(effective,
+                        _ => AskDecisionModelAsync(request, toolName, arguments, display, gateOptions.AllowOnDecisionFailure,
+                            cancellationToken)).ConfigureAwait(false);
+                    if (asked) return null;
+                }
+                reason = rule is null ? PendingActionReason.NotAsked : PendingActionReason.Rule;
+                break;
+
+            default:
+                // ask, or if-asked on a run no user message started: nobody asked, so ask.
+                reason = PendingActionReason.Rule;
+                break;
         }
 
         _logger.LogInformation(
-            "Consequential action gated: {Tool} (originating request: {UserAskedFor}, origin={Origin})",
+            "Consequential action gated: {Tool} (originating request: {UserAskedFor}, origin={Origin}, level={Level}, rule={Rule})",
             display, CompletionEvalTriggers.LogName(scope.UserAskedFor ?? UserRequestKind.Instruction),
-            ActionGateScope.LogName(scope.Origin));
+            origin, ActionAutonomyLevels.Name(level), rule?.Id ?? "(default)");
         HostDiagnostics.ConsequentialActionGated.Add(1,
             new KeyValuePair<string, object?>("rockbot.tool.name", effective),
-            new KeyValuePair<string, object?>("rockbot.action_gate.origin", ActionGateScope.LogName(scope.Origin)));
+            new KeyValuePair<string, object?>("rockbot.action_gate.origin", origin));
 
-        return ConsequentialActions.BuildRefusal(toolName, arguments);
+        if (pendingActions is not null && call.ArgumentsJson is not null)
+        {
+            PendingActionTicket? ticket = null;
+            try
+            {
+                ticket = await pendingActions.EnqueueAsync(new PendingActionRequest
+                {
+                    ToolName = toolName,
+                    EffectiveToolName = effective,
+                    DisplayName = display,
+                    Target = target,
+                    ArgumentsJson = call.ArgumentsJson,
+                    Origin = scope.Origin,
+                    UserAskedFor = scope.UserAskedFor,
+                    SessionId = scope.SessionId,
+                    RunSessionId = ToolCallSessionContext.SessionId,
+                    Reason = reason,
+                    RuleId = rule?.Id,
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not queue {Tool} for approval; refusing it instead", display);
+            }
+
+            if (ticket is not null)
+                return ConsequentialActions.BuildPendingResult(toolName, arguments, ticket, reason);
+        }
+
+        return reason == PendingActionReason.Rule
+            ? ConsequentialActions.BuildApprovalUnavailable(toolName, arguments, rule?.Id)
+            : ConsequentialActions.BuildRefusal(toolName, arguments);
     }
 
     private async Task<bool> AskDecisionModelAsync(ActionGateRequest request, string toolName, string? arguments,
@@ -455,6 +612,25 @@ public static class ActionGateContext
         Current.Value is { } state
             ? state.Gate.CheckAsync(toolName, arguments, state.Scope, cancellationToken)
             : ValueTask.FromResult<string?>(null);
+
+    /// <summary>
+    /// As <see cref="CheckAsync(string, string?, CancellationToken)"/>, with the call's exact
+    /// arguments, so a call the gate holds back can be queued for the user's approval (#871).
+    /// </summary>
+    public static ValueTask<string?> CheckAsync(GateCall call, CancellationToken cancellationToken = default) =>
+        Current.Value is { } state
+            ? state.Gate.CheckAsync(call, state.Scope, cancellationToken)
+            : ValueTask.FromResult<string?>(null);
+
+    /// <summary>
+    /// The exact JSON a registry or wrapper executor would receive for <paramref name="arguments"/>:
+    /// serialized the way <c>RegistryToolFunction</c> does, <c>{}</c> when there are none (#871).
+    /// </summary>
+    public static string SerializeArguments(IEnumerable<KeyValuePair<string, object?>>? arguments)
+    {
+        var dict = arguments?.ToDictionary(k => k.Key, k => k.Value);
+        return dict is { Count: > 0 } ? System.Text.Json.JsonSerializer.Serialize(dict) : "{}";
+    }
 
     private sealed class Restore(State? previous) : IDisposable
     {

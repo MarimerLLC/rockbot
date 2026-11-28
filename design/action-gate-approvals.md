@@ -1,0 +1,119 @@
+# Consequential-action approvals and autonomy rules (#871)
+
+The consequential-action gate (#685) used to **refuse** an external change the user's message
+didn't ask for. It now **asks**. The planned call is stored with its exact arguments and shown to
+the user as an Approve/Reject card. Per-tool autonomy rules decide when to ask, and they apply to
+scheduled, patrol and A2A runs too.
+
+## What is gated
+
+This is unchanged from #685 (`ConsequentialActions.IsConsequential`). A call is gated when it
+writes and it does one of these:
+
+- reaches an MCP server (`mcp_invoke_tool` or a typed `{server}__{tool}` wrapper);
+- creates or cancels the agent's own scheduled automation;
+- is listed in `AgentHost:ConsequentialActionGate:ExternalTools`.
+
+Agent-local writes (files on the volume, memory, skills, rules) are never gated.
+
+## Autonomy levels
+
+| Level | Behaviour |
+|---|---|
+| `auto` | Run without asking. |
+| `if-asked` | Run when the originating user message asked for it (the regex, then the decision model). Otherwise queue it for approval. On a run no user message started, the call is queued. |
+| `ask` | Always queue for approval, even when the user asked and even from scheduled, patrol or A2A runs. |
+| `never` | Refuse. |
+
+When no rule matches, user turns and their subagents get `if-asked`. Scheduled, A2A, background and
+unknown runs get `auto`. These defaults are #685's behaviour.
+
+## Rules file
+
+The rules live in `{AgentProfile:BasePath}/action-gate/rules.json`. Override the path with
+`AgentHost:ConsequentialActionGate:RulesPath`.
+
+```json
+{
+  "version": 1,
+  "rules": [
+    { "id": "rule-1", "server": "calendar*", "origins": ["scheduled"], "level": "ask", "note": "patrol asks before calendar writes" },
+    { "id": "rule-2", "tool": "send_*", "level": "ask" },
+    { "id": "rule-3", "server": "todo", "level": "auto" }
+  ]
+}
+```
+
+- `tool` is a glob matched against the effective tool name (the generic proxy's target).
+- `server` is a glob matched against the MCP server.
+- `origins` lists `RunOrigin` log names: `user-turn`, `subagent-of-user-turn`, `scheduled`, `a2a`, `background`, `unknown`.
+- An unset criterion matches anything. The most specific matching rule wins (tool > server >
+  origins); between equally specific rules, the stricter level wins.
+- The file is re-read whenever its timestamp or size changes. This is checked when a consequential
+  call is gated, so hand edits take effect on the next call.
+- If the file fails to parse, the previous rules stay in force.
+
+Only the user sets rules. `set_action_rule` and `remove_action_rule` require
+`ActionGateScope.IsDirectUserTurn`, the same requirement as #853's watch instructions. A change
+that loosens policy also requires that the turn didn't read as information-only. Loosening means
+adding an `auto` or `if-asked` rule, moving a rule to a looser level, or removing an `ask` or
+`never` rule. `list_action_rules` is open to any run.
+
+## Pending actions
+
+A gated call that isn't `auto` or `never` becomes a `PendingAction` in
+`{BasePath}/action-gate/pending.json`, a versioned `JsonLedger`.
+
+**What it stores.** The tool name, the exact JSON arguments, a deterministic summary built from those
+arguments (never written by the model), the run's origin, the conversation (null for
+scheduled, patrol and A2A runs), and the created and expiry times (`PendingTtlHours`, default 24).
+
+**What the model sees.** The tool result says the call is awaiting the user's approval, not that it
+was refused. It tells the model not to retry. An identical pending call in the same session returns
+the same id.
+
+**What the user sees.** A `PendingActionNotice` is broadcast on `user.response.{agent}` to every
+frontend:
+- Blazor shows a card in the thread and a list in the activity panel.
+- The CLI prints a line; `rockbot approvals list|approve|reject` acts on it.
+- AG-UI emits `rockbot.pending_action` on the notify stream and serves `GET/POST /approvals`.
+
+**Deciding.** A `PendingActionDecision` on `user.action.decision.{agent}` claims the action
+atomically, so a second decision gets `unavailable`.
+
+On Approve:
+1. The stored call runs verbatim through its executor: the registry for `mcp_invoke_tool` and the
+   scheduling tools, the wrapper catalog for typed wrappers. No model call comes between.
+2. The result is relayed into the conversation as a turn. That is the action's own conversation,
+   or, for a background action, the session it was approved from.
+3. That turn runs as information-only with no user words for the decision model. A further change
+   it attempts is queued again, not run.
+
+On Reject, a note is relayed instead.
+
+**Background runs.** A scheduled or patrol run never waits. The gate only queues the call, so the
+run finishes its turn and the approved call runs later as its own turn.
+
+**Expiry and restarts.** A sweep marks undecided actions `expired` and announces them. An action
+left `approved` by a restart is reported `failed` ("may or may not have completed"), never run
+twice.
+
+**Not queued.** Native AIFunction tools listed in `ExternalTools` have no executor to replay
+them, so the gate keeps #685's refusal for them.
+
+## Audit and metrics
+
+**Audit.** `{BasePath}/action-gate/audit.jsonl` gets one line per event: pending, reused, approved,
+executed, failed, rejected, expired or unavailable. Each line records who decided and when.
+Arguments are not written.
+
+**Metrics** are tagged `rockbot.tool.name` and `rockbot.action_gate.origin`:
+- `rockbot.action_gate.pending`, `.approved`, `.rejected`, `.expired`, `.never`;
+- `rockbot.agent.consequential_action.gated`, which still counts every call held back.
+
+## Not done here
+
+- Editing arguments before approving.
+- Dream-pass rule suggestions from repeated approvals.
+- Push notifications.
+- Agentic-browser submit confirmations.

@@ -55,6 +55,14 @@ public interface IUserFrontend
     Task OnMcpSignInStatusAsync(McpSignInStatus status, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    /// <summary>
+    /// Called when a tool call is queued for the user's approval, or a queued one changes state
+    /// (approved, executed, rejected, expired…) (#871). Frontends with an approval UI show or
+    /// update the card; others ignore it, since the agent's reply says what is waiting.
+    /// </summary>
+    Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     // ── Structured agent events (#795) ──────────────────────────────────────────
     // A run event or task list for a turn whose SendTurnAsync is still waiting goes to that
     // turn's observer; these methods get the ones that arrive after it gave up, or for a turn
