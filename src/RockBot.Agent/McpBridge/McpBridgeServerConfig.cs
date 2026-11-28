@@ -147,6 +147,18 @@ public sealed class McpBridgeServerConfig
     public bool WatchesResources => Subscriptions == true;
 
     /// <summary>
+    /// Show the agent a tool result's <c>structuredContent</c> alongside its content blocks
+    /// (#870). On unless set to false: turn it off for a server whose text is already written
+    /// for the model and whose structured content is a fuller record meant only for programs,
+    /// where showing it only spends tokens.
+    /// Operator policy, like <see cref="Tasks"/>.
+    /// </summary>
+    public bool? StructuredContent { get; set; }
+
+    /// <summary>Whether this entry's results include their structured content.</summary>
+    public bool ShowsStructuredContent => StructuredContent != false;
+
+    /// <summary>
     /// True when the agent may unregister this entry: it created the entry with
     /// <c>mcp_register_server</c>, and the entry carries nothing that tool can't express (#603).
     /// </summary>
@@ -175,6 +187,7 @@ public sealed class McpBridgeServerConfig
         || Tasks is not null
         || TaskTimeoutMinutes is not null
         || Subscriptions is not null
+        || StructuredContent is not null
         || !string.Equals(TransportMode?.Trim() ?? "auto", "auto", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>

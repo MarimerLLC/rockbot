@@ -70,7 +70,7 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
         // A null config means "no attachments block in mcp.json", which is the common case and
         // the one this class exists for — capture is on unless an operator turns it off.
         if (config is { Enabled: false }) return result;
-        if (result.Content is not { Count: > 0 }) return result;
+        if (result.Content is not { Count: > 0 } && StructuredObject(result) is null) return result;
         if (result.IsError == true) return result;
 
         try
@@ -95,7 +95,7 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
         CallToolResult result,
         CancellationToken ct)
     {
-        if (!result.Content!.Any(IsTypedBinary)) return result;
+        if (result.Content is not { Count: > 0 } || !result.Content.Any(IsTypedBinary)) return result;
 
         var rewritten = new List<ContentBlock>(result.Content.Count);
         var capturedCount = 0;
@@ -154,24 +154,95 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
             r.Tools.Any(t => string.Equals(t, toolName, StringComparison.OrdinalIgnoreCase)));
         if (rule is null) return result;
 
-        for (var i = 0; i < result.Content!.Count; i++)
+        // structuredContent reaches the model too (#870), so base64 left in it would undo the
+        // capture. When it holds the same bytes as the captured text block (the SDK default
+        // duplicates the JSON), it reuses that capture: one file, one path. Different bytes, or
+        // bytes only in structuredContent, are captured from it.
+        var structured = StructuredObject(result);
+        var originals = new List<JsonObject>();
+        var content = result.Content ?? [];
+
+        for (var i = 0; i < content.Count; i++)
         {
-            if (result.Content[i] is not TextContentBlock text || string.IsNullOrWhiteSpace(text.Text))
+            if (content[i] is not TextContentBlock text || string.IsNullOrWhiteSpace(text.Text))
                 continue;
 
-            if (JsonNode.Parse(text.Text) is not JsonObject payload)
+            // The JSON may follow a summary line or sit in a code fence; the prose around it stays.
+            if (McpStructuredContent.FindJson(text.Text) is not { } found
+                || ParseObject(found.Json) is not { } payload)
                 continue;
+            originals.Add(payload);
 
             var captured = await TryCaptureFieldAsync(serverName, toolName, payload, rule, ct);
             if (captured is null) continue;
 
-            var rewritten = new List<ContentBlock>(result.Content);
-            rewritten[i] = new TextContentBlock { Text = captured.ToJsonString(JsonOptions) };
-            return new CallToolResult { Content = rewritten, StructuredContent = result.StructuredContent };
+            var rewritten = new List<ContentBlock>(content);
+            rewritten[i] = new TextContentBlock { Text = found.Prefix + captured.ToJsonString(JsonOptions) + found.Suffix };
+
+            var structuredContent = result.StructuredContent;
+            if (structured is not null)
+            {
+                var sameBytes = ReadString(structured, rule.ContentField) is { } bytes
+                    && bytes == ReadString(payload, rule.ContentField);
+                var capturedStructured = sameBytes
+                    ? ApplyCapture(structured, payload, captured, rule.ContentField)
+                    : await TryCaptureFieldAsync(serverName, toolName, structured, rule, ct);
+                if (capturedStructured is not null)
+                    structuredContent = JsonSerializer.SerializeToElement(capturedStructured);
+            }
+
+            return new CallToolResult { Content = rewritten, StructuredContent = structuredContent };
+        }
+
+        // No text block held the bytes. A structured object that repeats one of them would decline
+        // the same way, so only one that differs from every text block is worth trying.
+        if (structured is not null
+            && !originals.Any(o => JsonNode.DeepEquals(o, structured))
+            && await TryCaptureFieldAsync(serverName, toolName, structured, rule, ct) is { } capturedOnly)
+        {
+            return new CallToolResult { Content = content, StructuredContent = JsonSerializer.SerializeToElement(capturedOnly) };
         }
 
         return result;
     }
+
+    /// <summary>
+    /// Applies a capture already made from <paramref name="original"/> to another object holding
+    /// the same bytes: the content field goes, and every field the capture added or changed (path,
+    /// name, size, mime, note) is copied over. Nothing is decoded or written a second time.
+    /// </summary>
+    private static JsonObject ApplyCapture(JsonObject target, JsonObject original, JsonObject captured, string contentField)
+    {
+        var applied = target.DeepClone().AsObject();
+        RemoveProperty(applied, contentField);
+        foreach (var (key, value) in captured)
+        {
+            if (!original.TryGetPropertyValue(key, out var before) || !JsonNode.DeepEquals(before, value))
+                applied[key] = value?.DeepClone();
+        }
+        return applied;
+    }
+
+    private static JsonObject? ParseObject(string json)
+    {
+        try
+        {
+            return JsonNode.Parse(json) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A result's <c>structuredContent</c> as a JSON object, or null when it isn't one or can't be
+    /// read. Never throws: it runs before <see cref="CaptureAsync"/>'s catch-all.
+    /// </summary>
+    private static JsonObject? StructuredObject(CallToolResult result) =>
+        result.StructuredContent is { ValueKind: JsonValueKind.Object } element
+            ? ParseObject(element.GetRawText())
+            : null;
 
     /// <summary>
     /// Decodes and saves the payload a rule points at, returning the response object with the
@@ -210,7 +281,7 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
             // binary as text and destroyed it on the way out. Nothing can recover those bytes,
             // but the response should not be allowed to flood context on its way to being
             // useless. See ReplaceMangledBinary.
-            if (LooksMangled(base64))
+            if (McpStructuredContent.LooksMangled(base64))
                 return ReplaceMangledBinary(serverName, toolName, payload, rule, base64.Length);
 
             logger?.LogDebug(
@@ -251,32 +322,6 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
         rewritten["mime"] = mime;
         rewritten["note"] = CapturedNote;
         return rewritten;
-    }
-
-    /// <summary>
-    /// Whether a string is binary that some server decoded as text and wrecked in the process.
-    /// </summary>
-    /// <remarks>
-    /// U+FFFD is the giveaway: it is what a UTF-8 decoder substitutes for a byte sequence it
-    /// cannot represent, so a PNG run through <c>Encoding.UTF8.GetString</c> comes out studded
-    /// with them. The thresholds keep an ordinary document that happens to carry a couple of
-    /// encoding glitches out of scope — at eight or more in a kilobyte the file is not text
-    /// anyone can use.
-    /// </remarks>
-    private static bool LooksMangled(string value)
-    {
-        const int MinLength = 1024;
-        const int MinReplacementChars = 8;
-
-        if (value.Length < MinLength) return false;
-
-        var count = 0;
-        foreach (var c in value)
-        {
-            if (c != '�') continue;
-            if (++count >= MinReplacementChars) return true;
-        }
-        return false;
     }
 
     /// <summary>

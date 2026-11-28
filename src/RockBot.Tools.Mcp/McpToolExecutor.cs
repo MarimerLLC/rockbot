@@ -71,14 +71,19 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
     /// working-memory chunking) instead of switching it to the multimodal path; a resource link
     /// names <paramref name="serverName"/>, when known, so the model can follow it with
     /// <c>mcp_read_resource</c>.
+    /// <para>
+    /// A result's <c>structuredContent</c> (#870) is appended as one more text block, unless the
+    /// text blocks already say all of it (see <see cref="McpStructuredContent.Render"/>) — so a
+    /// server whose text is only a summary, or that returns structured content and no blocks at
+    /// all, still reaches the model in full. <paramref name="includeStructuredContent"/> false
+    /// (an operator's per-server choice) keeps the result to its content blocks.
+    /// </para>
     /// </summary>
-    internal static IReadOnlyList<ToolContentBlock>? MapContentBlocks(CallToolResult result, string? serverName = null)
+    internal static IReadOnlyList<ToolContentBlock>? MapContentBlocks(
+        CallToolResult result, string? serverName = null, bool includeStructuredContent = true)
     {
-        if (result.Content is null || result.Content.Count == 0)
-            return null;
-
-        var blocks = new List<ToolContentBlock>(result.Content.Count);
-        foreach (var block in result.Content)
+        var blocks = new List<ToolContentBlock>(result.Content?.Count ?? 0);
+        foreach (var block in result.Content ?? [])
         {
             blocks.Add(block switch
             {
@@ -90,7 +95,15 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
                 _ => new ToolContentBlock { Type = block.Type ?? "unknown", Text = $"[{block.Type ?? "unknown"} content block]" }
             });
         }
-        return blocks;
+
+        if (includeStructuredContent && result.StructuredContent is { } structured)
+        {
+            var texts = blocks.Where(b => b.Type == "text" && !string.IsNullOrEmpty(b.Text)).Select(b => b.Text!).ToList();
+            if (McpStructuredContent.Render(structured, texts) is { } rendered)
+                blocks.Add(new ToolContentBlock { Type = "text", Text = rendered });
+        }
+
+        return blocks.Count == 0 ? null : blocks;
     }
 
     private static ToolContentBlock MapEmbeddedResource(ResourceContents resource) => resource switch
