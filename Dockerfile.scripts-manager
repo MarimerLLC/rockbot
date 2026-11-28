@@ -8,7 +8,8 @@ WORKDIR /src
 RUN printf '<configuration><fallbackPackageFolders><clear /></fallbackPackageFolders></configuration>' \
     > /src/NuGet.config
 
-COPY RockBot.slnx .
+# Directory.Build.props carries the shared <Version>; without it the assemblies report 1.0.0
+COPY RockBot.slnx Directory.Build.props ./
 COPY src/ src/
 
 # BuildKit cache mount avoids re-downloading packages on every build
