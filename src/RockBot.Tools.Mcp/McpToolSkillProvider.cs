@@ -94,6 +94,8 @@ internal sealed class McpToolSkillProvider : IToolSkillProvider
           and comes back as a file `path`; use a tool that takes a file path to work with it.
         - A tool result can contain a `[resource link]` naming a server and URI. Read it with
           `mcp_read_resource` when you need what it points to.
+        - A resource can be a catalog of ids a tool takes, such as `foragent://credentials`
+          (credential ids and kinds, never secrets). Read it before passing an id; don't guess one.
         - Resources aren't tools: `mcp_find_tools` doesn't search them and they have no typed
           tools.
 

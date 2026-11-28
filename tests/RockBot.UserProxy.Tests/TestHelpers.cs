@@ -107,6 +107,14 @@ internal sealed class StubUserFrontend : IUserFrontend
         return Task.CompletedTask;
     }
 
+    public List<McpUrlPromptStatus> UrlPromptStatuses { get; } = [];
+
+    public Task OnMcpUrlPromptStatusAsync(McpUrlPromptStatus status, CancellationToken cancellationToken = default)
+    {
+        UrlPromptStatuses.Add(status);
+        return Task.CompletedTask;
+    }
+
     public List<McpSignInStatus> SignInStatuses { get; } = [];
 
     public Task OnMcpSignInStatusAsync(McpSignInStatus status, CancellationToken cancellationToken = default)

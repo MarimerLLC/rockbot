@@ -24,9 +24,12 @@ public sealed class McpServersIndexedHandler(
         // Every reconnect and config reload re-publishes a server's summary; only a moved
         // fingerprint (or a server whose surface is unknown) means its cached schemas are stale.
         // Lookups re-fetch lazily.
+        var previous = index.Servers.ToDictionary(s => s.ServerName, StringComparer.OrdinalIgnoreCase);
+        foreach (var server in message.Servers)
+            LogHintDisagreements(previous.GetValueOrDefault(server.ServerName), server);
+
         if (schemaCache is not null)
         {
-            var previous = index.Servers.ToDictionary(s => s.ServerName, StringComparer.OrdinalIgnoreCase);
             foreach (var server in message.Servers)
             {
                 if (!SurfaceUnchanged(previous.GetValueOrDefault(server.ServerName), server))
@@ -55,6 +58,32 @@ public sealed class McpServersIndexedHandler(
         // Typed {server}__{tool} tools follow the index; a no-op unless some tier's wrapper mode is on.
         if (wrappers is not null)
             await wrappers.ApplyAsync(message, context.CancellationToken);
+    }
+
+    /// <summary>
+    /// Logs each tool whose explicit annotation (#872) disagrees with what its name would suggest,
+    /// since the annotation now decides whether the action gate treats it as a change. Only tools
+    /// whose hints are new or changed since the previous summary, so a reconnect doesn't repeat it.
+    /// </summary>
+    private void LogHintDisagreements(McpServerSummary? previous, McpServerSummary incoming)
+    {
+        foreach (var (tool, hints) in incoming.ToolHints)
+        {
+            if (previous is not null && previous.ToolHints.TryGetValue(tool, out var before) && before == hints)
+                continue;
+            if (hints.Effect is not { } effect)
+                continue;
+
+            var declaredWrites = effect != ToolEffect.ReadOnly;
+            var nameWrites = ToolSideEffects.IsSideEffectingName(tool);
+            if (declaredWrites == nameWrites)
+                continue;
+
+            logger.LogInformation(
+                "MCP tool {Server}/{Tool} is annotated {Effect} but its name reads as {NameReading}; " +
+                "the action gate follows the annotation",
+                incoming.ServerName, tool, effect, nameWrites ? "a write" : "read-only");
+        }
     }
 
     internal static bool SurfaceUnchanged(McpServerSummary? previous, McpServerSummary incoming) =>

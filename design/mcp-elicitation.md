@@ -81,12 +81,42 @@ The C# SDK advertises `elicitation` during `initialize` exactly when
 server never asks. That is a cleaner contract than advertising support and refusing every
 question — the server can pick a different code path at negotiation time.
 
-### Only `form` mode is supported; `url` mode is declined
+### `url` mode is opt-in per server: the link goes to the user (#872)
 
-url mode exists so sensitive flows (OAuth, payment, credential entry) happen in a browser the
-client never sees. A headless agent has no browser and no person attached to the call. The SDK
-advertises form support only, so a url request is a server ignoring our declared capabilities;
-it gets `decline` with that reason.
+url mode exists so sensitive flows (OAuth, payment, credential entry, a captcha) happen in a
+browser the client never sees. The agent has no browser of its own and never opens the link, but
+a person may be reachable. A server whose **own** policy sets `"url": true` gets it:
+
+```json
+"elicitation": { "mode": "auto", "url": true }
+```
+
+- **Advertised to that server only.** The bridge advertises
+  `elicitation: { form: {}, url: {} }` to it, and the SDK's default (form only) to every other
+  server. `url` in `McpBridge:DefaultElicitation` is ignored (`WithoutHandback` clears it): a
+  server has to be trusted to send the user links.
+- **The link goes to the user, not the model.** The coordinator hands it to the bridge's
+  `IMcpUrlElicitationSink`, which publishes an `AgentReply` with content type
+  `application/vnd.rockbot.mcp-url+json` (`McpUrlPrompt`: elicitation id, server, url, message,
+  host). Its `Content` is always a plain line with the link, so a client that doesn't know the
+  type (the CLI) still shows it. Blazor shows an Open card; AG-UI sends `CUSTOM rockbot.mcp_url`.
+- **Which session.** A user call's conversation; a subagent's primary conversation; otherwise
+  (patrol, scheduled and background runs) the `scheduled` broadcast session every client shows.
+- **Answer.** Delivered: `accept` (the user has been shown the link). Not deliverable, not an
+  absolute http(s) URL, no `elicitationId`, calls from two conversations open, or the policy
+  doesn't allow it: `decline` with the reason. It counts toward `maxPerCall`, so a looping server
+  can't flood the user with links. A url request carries no fields, so the sensitive-field,
+  defaults and responder steps don't apply.
+- **Completion.** `notifications/elicitation/complete` from that server publishes
+  `McpUrlPromptStatus { state: completed }` to the same session, and the card closes. The bridge
+  remembers delivered ids for two hours (at most 256); an unknown id is ignored.
+- **The URL never enters model context, records or logs.** The record and the tool result's note
+  keep the mode, the elicitation id and the host; a copy of the link in the server's message is
+  replaced. A link reply has no message id, is not stored in conversation memory, and is never
+  attached to a later user message (`RelatedReplyTracker`).
+
+Not yet: the `-32042 UrlElicitationRequired` error a server returns from a plain (non-task,
+non-MRTR) call. Foragent runs in task mode, where the elicitation arrives as an input request.
 
 ### Every answer is validated against the server's own schema
 
@@ -375,7 +405,8 @@ Omit the block entirely to inherit `McpBridge:DefaultElicitation`.
   capability is not advertised and compliant servers will not ask. It needs its own policy
   (which tier, whose budget, what the server is allowed to see) and is deliberately out of
   scope here.
-- **url-mode elicitation.** Requires a user agent and a person; see above.
+- **url-mode `-32042 UrlElicitationRequired`.** URL mode itself is supported for servers that opt
+  in (see above); the error form a server returns from a plain call is not handled yet.
 - **Credential vocabulary gaps.** `McpSensitiveFieldDetector` misses `pwd`, `passcode`, `TOTP`,
   `PAT`, `accessKey`, "verification code" and acronym-led names like `OTPCode`, and never scans
   the question text itself. Worth closing; the schema validator and "answer only from the call"

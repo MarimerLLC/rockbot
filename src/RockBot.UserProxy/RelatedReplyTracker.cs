@@ -35,13 +35,16 @@ internal sealed class RelatedReplyTracker(TimeProvider? timeProvider = null)
 
     /// <summary>
     /// Remembers <paramref name="reply"/> if a later message could refer to it: a final reply the
-    /// agent stored (it has a <see cref="AgentReply.MessageId"/>), and not an MCP question's form.
+    /// agent stored (it has a <see cref="AgentReply.MessageId"/>), and not an MCP question's form or link.
     /// </summary>
     public void Record(AgentReply reply)
     {
         if (!reply.IsFinal || string.IsNullOrEmpty(reply.MessageId) || string.IsNullOrEmpty(reply.SessionId))
             return;
         if (string.Equals(reply.ContentType, McpQuestionForm.ContentType, StringComparison.OrdinalIgnoreCase))
+            return;
+        // A server's sign-in link is for the user's eyes; it never goes to the model (#872).
+        if (string.Equals(reply.ContentType, McpUrlPrompt.ContentType, StringComparison.OrdinalIgnoreCase))
             return;
 
         lock (_lock)

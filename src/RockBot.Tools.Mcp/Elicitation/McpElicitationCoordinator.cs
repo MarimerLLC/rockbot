@@ -29,6 +29,7 @@ public sealed class McpElicitationCoordinator
     private readonly string _serverName;
     private readonly McpElicitationConfig _config;
     private readonly IMcpElicitationResponder? _responder;
+    private readonly IMcpUrlElicitationSink? _urlSink;
     private readonly ILogger _logger;
     private readonly Dictionary<string, JsonElement> _defaults;
     private readonly List<string> _deniedFields;
@@ -58,11 +59,13 @@ public sealed class McpElicitationCoordinator
         string serverName,
         McpElicitationConfig config,
         IMcpElicitationResponder? responder,
-        ILogger logger)
+        ILogger logger,
+        IMcpUrlElicitationSink? urlSink)
     {
         _serverName = serverName;
         _config = config;
         _responder = responder;
+        _urlSink = urlSink;
         _logger = logger;
 
         // mcp.json can say "defaults": null or "deniedFields": null. Treat that as empty rather
@@ -73,6 +76,9 @@ public sealed class McpElicitationCoordinator
         _deniedFields = config.DeniedFields ?? [];
     }
 
+    /// <summary>Whether this coordinator passes URL-mode links to the user (#872): the policy allows it and a sink is wired.</summary>
+    public bool AcceptsUrlMode => _config.Url && _urlSink is not null;
+
     /// <summary>
     /// Builds a coordinator for a server, or returns null when the server's policy is
     /// <see cref="McpElicitationConfig.ModeOff"/>.
@@ -82,11 +88,16 @@ public sealed class McpElicitationCoordinator
     /// capability, so a well-behaved server never asks in the first place. That is a cleaner
     /// answer than advertising support and refusing every question.
     /// </remarks>
+    /// <param name="urlSink">
+    /// Where a URL-mode elicitation's link goes (#872). Used only when <paramref name="config"/>
+    /// sets <see cref="McpElicitationConfig.Url"/>; without it, URL mode is declined.
+    /// </param>
     public static McpElicitationCoordinator? TryCreate(
         string serverName,
         McpElicitationConfig? config,
         IMcpElicitationResponder? responder,
-        ILogger logger)
+        ILogger logger,
+        IMcpUrlElicitationSink? urlSink = null)
     {
         var effective = config ?? new McpElicitationConfig();
 
@@ -114,7 +125,7 @@ public sealed class McpElicitationCoordinator
                 serverName);
         }
 
-        return new McpElicitationCoordinator(serverName, effective, responder, logger);
+        return new McpElicitationCoordinator(serverName, effective, responder, logger, urlSink);
     }
 
     /// <summary>
@@ -255,30 +266,16 @@ public sealed class McpElicitationCoordinator
                 "this client is configured not to answer questions from this server", scopes);
         }
 
+        if (string.Equals(request.Mode, UrlMode, StringComparison.OrdinalIgnoreCase))
+            return await HandleUrlAsync(request, scopes, ct).ConfigureAwait(false);
+
         if (!string.Equals(request.Mode, "form", StringComparison.OrdinalIgnoreCase))
         {
-            // url mode expects the client to walk a person through a browser flow. A headless
-            // agent has no user agent to hand them, and the SDK only advertises form support,
-            // so any url request is a server ignoring our declared capabilities.
             return Answer(request, McpElicitationActions.Decline,
-                $"'{request.Mode}' mode elicitation needs a browser and a person; this client only supports form mode",
-                scopes);
+                $"'{request.Mode}' mode elicitation is not a mode this client knows", scopes);
         }
 
-        int attempts;
-        bool overCap;
-        lock (_capGate)
-        {
-            attempts = scopes.Max(s => s.Attempts);
-            overCap = attempts >= _config.MaxPerCall;
-            if (!overCap)
-            {
-                foreach (var scope in scopes)
-                    scope.CountAttempt();
-            }
-        }
-
-        if (overCap)
+        if (!TryCountAttempt(scopes, out var attempts))
         {
             return Answer(request, McpElicitationActions.Decline,
                 $"already handled {attempts} question(s) during this tool call (limit {_config.MaxPerCall})",
@@ -432,6 +429,103 @@ public sealed class McpElicitationCoordinator
         }
 
         return Answer(request, McpElicitationActions.Accept, null, scopes, validated.Content);
+    }
+
+    private const string UrlMode = "url";
+
+    /// <summary>
+    /// Counts one question against every call in <paramref name="scopes"/>, unless one of them has
+    /// already reached <see cref="McpElicitationConfig.MaxPerCall"/>. False (nothing counted) when
+    /// over the cap; <paramref name="attempts"/> is then the count that hit it.
+    /// </summary>
+    private bool TryCountAttempt(List<McpElicitationCallScope> scopes, out int attempts)
+    {
+        lock (_capGate)
+        {
+            attempts = scopes.Max(s => s.Attempts);
+            if (attempts >= _config.MaxPerCall)
+                return false;
+
+            foreach (var scope in scopes)
+                scope.CountAttempt();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// A URL-mode elicitation (#872): the server wants a person to finish a step (sign-in, captcha,
+    /// 2FA) in their own browser. With the server's policy allowing it and a sink to show the link,
+    /// the link goes to the user and the answer is <c>accept</c> — they have been shown it; the
+    /// server waits for them on its own terms. Otherwise <c>decline</c>. It counts toward
+    /// <see cref="McpElicitationConfig.MaxPerCall"/> like any question, so a looping server can't
+    /// flood the user with links. The URL is never recorded or logged: only its host.
+    /// </summary>
+    private async ValueTask<ElicitResult> HandleUrlAsync(
+        ElicitRequestParams request, List<McpElicitationCallScope> scopes, CancellationToken ct)
+    {
+        var url = request.Url;
+        var host = Uri.TryCreate(url, UriKind.Absolute, out var uri)
+                   && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            ? uri.Host
+            : null;
+        var message = ScrubUrl(request.Message, url);
+
+        ElicitResult Decline(string reason) =>
+            Answer(request, McpElicitationActions.Decline, reason, scopes,
+                elicitationId: request.ElicitationId, urlHost: host, message: message);
+
+        if (!_config.Url || _urlSink is null)
+        {
+            return Decline("'url' mode elicitation needs a person to open a link, and this client is not " +
+                           "configured to pass links from this server to the user");
+        }
+
+        if (host is null)
+            return Decline("the request's link is not an absolute http(s) URL");
+
+        if (string.IsNullOrWhiteSpace(request.ElicitationId))
+            return Decline("the request carried no elicitationId");
+
+        // The link goes to one conversation. A legacy request attributed to calls from several
+        // sessions can't say whose user should get it.
+        var sessions = scopes.Select(s => s.SessionId).Distinct(StringComparer.Ordinal).ToList();
+        if (sessions.Count > 1)
+            return Decline("calls from more than one conversation were open, so the client can't tell whose user should get the link");
+
+        if (!TryCountAttempt(scopes, out var attempts))
+        {
+            return Decline($"already handled {attempts} question(s) during this tool call (limit {_config.MaxPerCall})");
+        }
+
+        bool delivered;
+        try
+        {
+            delivered = await _urlSink.DeliverAsync(
+                new McpUrlElicitation(_serverName, request.ElicitationId!, url!, host, message, sessions[0]), ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not show the user MCP server {Server}'s link ({Host})", _serverName, host);
+            delivered = false;
+        }
+
+        return delivered
+            ? Answer(request, McpElicitationActions.Accept,
+                $"the user was sent a link to {host} to finish this step in their own browser; RockBot did not open it",
+                scopes, elicitationId: request.ElicitationId, urlHost: host, message: message)
+            : Decline("the link could not be delivered to the user");
+    }
+
+    /// <summary>The server's message with any copy of the link taken out, so it can be recorded and shown to the model.</summary>
+    private static string ScrubUrl(string? message, string? url)
+    {
+        var text = message ?? "(no message)";
+        return string.IsNullOrEmpty(url) ? text : text.Replace(url, "[link sent to the user]", StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -608,21 +702,29 @@ public sealed class McpElicitationCoordinator
         string action,
         string? reason,
         IReadOnlyList<McpElicitationCallScope>? scopes,
-        IReadOnlyDictionary<string, JsonElement>? content = null)
+        IReadOnlyDictionary<string, JsonElement>? content = null,
+        string? elicitationId = null,
+        string? urlHost = null,
+        string? message = null)
     {
         var answeredFields = content is { Count: > 0 }
             ? content.Keys.ToArray()
             : Array.Empty<string>();
 
+        // A url-mode request's link never reaches the record or the log (#872): the caller passes
+        // the message with it taken out, and the host alone.
+        var isUrl = string.Equals(request?.Mode, UrlMode, StringComparison.OrdinalIgnoreCase);
         var record = new McpElicitationRecord
         {
             ServerName = _serverName,
             RequestMode = request?.Mode ?? "form",
-            Message = request?.Message ?? "(no message)",
+            Message = message ?? (isUrl ? ScrubUrl(request?.Message, request?.Url) : request?.Message ?? "(no message)"),
             Action = action,
             Reason = reason,
             RequestedFields = McpElicitationSchemaDescriber.FieldNames(request?.RequestedSchema),
             AnsweredFields = answeredFields,
+            ElicitationId = elicitationId ?? (isUrl ? request?.ElicitationId : null),
+            UrlHost = urlHost,
         };
 
         if (scopes is { Count: > 0 })

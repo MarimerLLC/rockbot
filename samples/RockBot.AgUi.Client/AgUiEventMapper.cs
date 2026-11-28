@@ -562,6 +562,26 @@ public sealed class AgUiEventMapper
                     events.Add(Stamp(new McpQuestionStatusChanged(status), custom));
                 break;
 
+            // #872: an MCP server's link for the user to finish a step in its browser.
+            case RockBotEvents.McpUrl:
+                if (Read(custom.Value, WireJson.Default.UrlValue) is { } link)
+                {
+                    events.Add(Stamp(new McpUrlPromptReceived(new AgentReply
+                    {
+                        Content = link.Text ?? link.Prompt?.Url ?? "",
+                        SessionId = link.SessionId ?? "",
+                        AgentName = link.AgentName ?? "",
+                        IsFinal = true,
+                        ContentType = McpUrlPrompt.ContentType,
+                    }, link.Prompt), custom));
+                }
+                break;
+
+            case RockBotEvents.McpUrlStatus:
+                if (Read(custom.Value, WireJson.Default.McpUrlPromptStatus) is { } linkStatus)
+                    events.Add(Stamp(new McpUrlPromptStatusChanged(linkStatus), custom));
+                break;
+
             case RockBotEvents.ReplyPending:
                 ReplyPending = true;
                 break;

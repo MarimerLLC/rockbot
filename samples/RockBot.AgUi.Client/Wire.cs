@@ -46,6 +46,15 @@ internal sealed record QuestionValue
     public string? Text { get; init; }
 }
 
+/// <summary>The value of a <c>rockbot.mcp_url</c> event (#872).</summary>
+internal sealed record UrlValue
+{
+    public string? SessionId { get; init; }
+    public string? AgentName { get; init; }
+    public McpUrlPrompt? Prompt { get; init; }
+    public string? Text { get; init; }
+}
+
 internal sealed record RunValue
 {
     public string? RunId { get; init; }
@@ -193,6 +202,8 @@ internal sealed record ProblemBody
 [JsonSerializable(typeof(ProblemBody))]
 [JsonSerializable(typeof(McpQuestionForm))]
 [JsonSerializable(typeof(McpQuestionStatus))]
+[JsonSerializable(typeof(UrlValue))]
+[JsonSerializable(typeof(McpUrlPromptStatus))]
 [JsonSerializable(typeof(SubagentStarted))]
 [JsonSerializable(typeof(SubagentFinished))]
 [JsonSerializable(typeof(TaskListItem))]

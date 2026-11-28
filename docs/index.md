@@ -44,6 +44,7 @@ Each agent is an isolated process that reacts to messages, invokes tools, calls 
 - [Blazor UI](blazor-ui)
 - [CLI](cli) — one-shot chat for scripts, turn events as AG-UI JSON lines
 - [AG-UI proxy](agui) — the agent over HTTP and server-sent events, for WASM, mobile and third-party clients
+- [Authenticated browsing (Foragent)](foragent-browser) — signed-in, multi-step browsing through Foragent's MCP tools
 - [NuGet release](nuget-release)
 
 ## Community

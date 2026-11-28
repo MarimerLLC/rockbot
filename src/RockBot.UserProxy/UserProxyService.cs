@@ -724,6 +724,25 @@ public sealed class UserProxyService(
             return Task.FromResult(MessageResult.Ack);
         }
 
+        // A step an MCP server sent the user a link for is done (#872).
+        if (envelope.MessageType == typeof(McpUrlPromptStatus).FullName)
+        {
+            try
+            {
+                var status = envelope.GetPayload<McpUrlPromptStatus>();
+                if (status is not null)
+                {
+                    logger.LogDebug("MCP link {ElicitationId} is {State}", status.ElicitationId, status.State);
+                    _ = frontend.OnMcpUrlPromptStatusAsync(status, ct);
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to handle McpUrlPromptStatus notification");
+            }
+            return Task.FromResult(MessageResult.Ack);
+        }
+
         // Replies to this proxy's introspection requests.
         if (envelope.MessageType == typeof(AgentIntrospectionResponse).FullName)
         {

@@ -48,6 +48,14 @@ public interface IUserFrontend
         Task.CompletedTask;
 
     /// <summary>
+    /// Called when an MCP server reports a step it sent the user a link for
+    /// (<see cref="McpUrlPrompt"/>) as done (#872). Frontends that render the prompt as a card
+    /// mark it completed; others ignore it.
+    /// </summary>
+    Task OnMcpUrlPromptStatusAsync(McpUrlPromptStatus status, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    /// <summary>
     /// Called when an MCP server's OAuth sign-in changes: it now needs the user to sign in, or a
     /// sign-in finished, failed or expired. Frontends with a sign-in prompt show or clear it;
     /// others ignore it, since a tool call to the server says it needs a sign-in anyway.

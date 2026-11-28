@@ -19,6 +19,9 @@ public enum MessageCategory
 
     /// <summary>A tool call waiting for the user's approval (#871), rendered as an Approve/Reject card.</summary>
     PendingAction,
+
+    /// <summary>An MCP server's link for the user to finish a step in their browser (#872), rendered as an Open card.</summary>
+    McpUrlPrompt,
 }
 
 public enum FeedbackState { None, ThumbsUp, ThumbsDown }
@@ -171,6 +174,10 @@ public sealed record ChatViewState
     public ChatMessage? FindQuestion(string questionId) =>
         Messages.FirstOrDefault(m => m.Question?.QuestionId == questionId);
 
+    /// <summary>The link card for an MCP server's <paramref name="elicitationId"/> (#872), if one is shown.</summary>
+    public ChatMessage? FindUrlPrompt(string elicitationId) =>
+        Messages.FirstOrDefault(m => m.UrlPrompt?.ElicitationId == elicitationId);
+
     /// <summary>The approval card for <paramref name="actionId"/> (#871), if one is shown.</summary>
     public ChatMessage? FindApproval(string actionId) =>
         Messages.FirstOrDefault(m => m.PendingAction?.ActionId == actionId);
@@ -276,6 +283,15 @@ public sealed record ChatMessage
     /// the latest notice the agent sent for it.
     /// </summary>
     public PendingActionNotice? PendingAction { get; init; }
+
+    /// <summary>
+    /// The MCP server's link this bubble shows as an Open card, if Category == McpUrlPrompt (#872).
+    /// Null when the prompt couldn't be read; the bubble then shows <see cref="Content"/>.
+    /// </summary>
+    public McpUrlPrompt? UrlPrompt { get; init; }
+
+    /// <summary>True once the server reported the link's step done.</summary>
+    public bool UrlPromptCompleted { get; init; }
 
     /// <summary>Why the last decision couldn't be sent, if it couldn't.</summary>
     public string? ApprovalError { get; init; }

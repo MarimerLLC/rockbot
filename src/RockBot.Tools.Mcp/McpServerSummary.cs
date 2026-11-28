@@ -72,4 +72,34 @@ public sealed record McpServerSummary
     /// connected server can, the agent offers <c>mcp_watch_resource</c> and <c>mcp_unwatch_resource</c>.
     /// </summary>
     public bool Subscriptions { get; init; }
+
+    /// <summary>
+    /// The side-effect annotations of the tools that set them explicitly (#872), keyed by tool
+    /// name: <c>readOnlyHint</c> and <c>destructiveHint</c> as the server declared them. A tool
+    /// that sets neither (no annotations, or only <c>title</c> / <c>openWorldHint</c>) is absent,
+    /// and the agent judges it by its name. An aggregator's proxy tools (<c>invoke_tool</c>, typed
+    /// <c>{server}__{tool}</c>) are absent too: their hints describe the proxy, not the tool reached.
+    /// </summary>
+    public Dictionary<string, McpToolHints> ToolHints { get; init; } = [];
+}
+
+/// <summary>
+/// A tool's explicit MCP side-effect annotations (#872). Null means the server left that hint
+/// out; <see cref="Effect"/> applies the specification's defaults (read-only false, destructive
+/// true) to a missing one.
+/// </summary>
+public sealed record McpToolHints(bool? ReadOnly, bool? Destructive)
+{
+    /// <summary>True when at least one of the hints was set, so the annotations mean something.</summary>
+    public bool IsExplicit => ReadOnly is not null || Destructive is not null;
+
+    /// <summary>
+    /// What the hints say the tool does: read-only, writes, or destructive writes. Null when
+    /// neither hint was set.
+    /// </summary>
+    public RockBot.Host.ToolEffect? Effect => !IsExplicit
+        ? null
+        : ReadOnly == true
+            ? RockBot.Host.ToolEffect.ReadOnly
+            : Destructive == false ? RockBot.Host.ToolEffect.Writes : RockBot.Host.ToolEffect.Destructive;
 }

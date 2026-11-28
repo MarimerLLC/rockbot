@@ -29,6 +29,13 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
                 return;
             }
 
+            // An MCP server's link for the user (#872): in the thread's open run, if there is one.
+            if (string.Equals(reply.ContentType, McpUrlPrompt.ContentType, StringComparison.OrdinalIgnoreCase))
+            {
+                questions.OnUrlPrompt(reply);
+                return;
+            }
+
             // The reply to a form answer goes to the run that resumed the question, if one is
             // waiting for it, and only otherwise to the notify stream: never both.
             if (questions.TryRouteFollowUp(reply))
@@ -55,6 +62,11 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
             questions.OnStatus(status);
             hub.PublishToSession(status.SessionId, m => [NotifyEvents.McpQuestionStatus(m, status)]);
         });
+
+    /// <summary>A link's step is done (#872): every client that shows the card closes it.</summary>
+    public Task OnMcpUrlPromptStatusAsync(McpUrlPromptStatus status, CancellationToken cancellationToken = default) =>
+        Publish(nameof(OnMcpUrlPromptStatusAsync),
+            () => hub.PublishToSession(status.SessionId, m => [NotifyEvents.McpUrlStatus(m, status)]));
 
     // ── Structured events: they carry the raw thread id ──────────────────────
 

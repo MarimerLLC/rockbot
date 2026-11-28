@@ -67,6 +67,14 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
             return Task.CompletedTask;
         }
 
+        // An MCP server's link for the user to finish a step in its browser (#872). Also from the
+        // bridge, so it neither teaches the agent's name nor ends the turn.
+        if (string.Equals(reply.ContentType, McpUrlPrompt.ContentType, StringComparison.OrdinalIgnoreCase))
+        {
+            chatState.Apply(new McpUrlPromptReceived(reply, TryParseUrlPrompt(reply.StructuredData)));
+            return Task.CompletedTask;
+        }
+
         // Learn the primary agent name from the first final reply we see.
         if (reply.IsFinal && _primaryAgentName is null && !string.IsNullOrEmpty(reply.AgentName))
             _primaryAgentName = reply.AgentName;
@@ -185,6 +193,29 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
     {
         chatState.Apply(new McpQuestionStatusChanged(status));
         return Task.CompletedTask;
+    }
+
+    public Task OnMcpUrlPromptStatusAsync(McpUrlPromptStatus status, CancellationToken cancellationToken = default)
+    {
+        chatState.Apply(new McpUrlPromptStatusChanged(status));
+        return Task.CompletedTask;
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions PromptJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    /// <summary>The link card's data, or null when the reply's structured data can't be read.</summary>
+    internal static McpUrlPrompt? TryParseUrlPrompt(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<McpUrlPrompt>(json, PromptJson);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     public Task OnMcpSignInStatusAsync(McpSignInStatus status, CancellationToken cancellationToken = default)

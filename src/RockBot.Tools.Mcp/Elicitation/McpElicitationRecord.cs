@@ -31,6 +31,15 @@ public sealed record McpElicitationRecord
     /// <summary>Field names the bridge actually supplied a value for.</summary>
     public IReadOnlyList<string> AnsweredFields { get; init; } = [];
 
+    /// <summary>A URL-mode elicitation's id (#872); null for form mode.</summary>
+    public string? ElicitationId { get; init; }
+
+    /// <summary>
+    /// The host of a URL-mode elicitation's link (#872); null for form mode. The link itself is
+    /// never recorded: it goes to the user, not the model.
+    /// </summary>
+    public string? UrlHost { get; init; }
+
     /// <summary>Whether the bridge answered <c>accept</c>.</summary>
     public bool IsAccepted => string.Equals(Action, McpElicitationActions.Accept, StringComparison.OrdinalIgnoreCase);
 }

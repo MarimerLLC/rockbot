@@ -211,6 +211,20 @@ public sealed record McpAnswerSubmitted(string QuestionId) : ChatEvent;
 /// <summary>An answer couldn't be sent; the form opens again.</summary>
 public sealed record McpAnswerFailed(string QuestionId, string Reason) : ChatEvent;
 
+// ── MCP links (#872) ────────────────────────────────────────────────────────
+
+/// <summary>
+/// An MCP server sent the user a link to finish a step in their browser. <see cref="Prompt"/> is
+/// null when it couldn't be read; the message then shows the reply's plain text, which has the link.
+/// </summary>
+public sealed record McpUrlPromptReceived(AgentReply Reply, McpUrlPrompt? Prompt) : ChatEvent
+{
+    public string MessageId { get; init; } = ChatIds.New();
+}
+
+/// <summary>The server reported a link's step done.</summary>
+public sealed record McpUrlPromptStatusChanged(McpUrlPromptStatus Status) : ChatEvent;
+
 // ── Pending approvals (#871) ────────────────────────────────────────────────
 
 /// <summary>

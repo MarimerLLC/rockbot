@@ -203,6 +203,54 @@ public sealed class ElicitationFixtureTools
     [McpServerTool(Name = "ping"), Description("Answers pong without asking anything; checks the server is reachable.")]
     public static string Ping() => "pong";
 
+    /// <summary>The link <c>sign_in</c> sends: not a real page, and its query stands in for a one-time token.</summary>
+    public const string SignInUrl = "https://login.fixture.invalid/takeover?token=fixture-one-time-token";
+
+    [McpServerTool(Name = "sign_in"), Description(
+        "Pretends a site needs you to sign in yourself. Sends a URL-mode elicitation (a link for the user to open), " +
+        "then reports the step done. Only a client that accepts URL mode gets the link.")]
+    public static async Task<string> SignIn(
+        RequestContext<CallToolRequestParams> context,
+        [Description("The site to sign in to, e.g. example.com.")] string site,
+        CancellationToken cancellationToken)
+    {
+        const string elicitationId = "fixture-sign-in";
+        if (Answer(context) is not { } answer)
+        {
+            throw new InputRequiredException(
+                new Dictionary<string, InputRequest>
+                {
+                    [Key] = InputRequest.ForElicitation(new ElicitRequestParams
+                    {
+                        Mode = "url",
+                        ElicitationId = elicitationId,
+                        Url = SignInUrl,
+                        Message = $"Sign in to {site} to continue.",
+                    }),
+                },
+                "1");
+        }
+
+        if (answer.Action != "accept")
+            return $"Not signed in to {site} ({answer.Action}).";
+
+        // The step is "finished" at once here; a real server sends this when the user is done.
+        await context.Server.SendNotificationAsync(
+            NotificationMethods.ElicitationCompleteNotification,
+            new ElicitationCompleteNotificationParams { ElicitationId = elicitationId },
+            cancellationToken: cancellationToken);
+        return $"Signed in to {site}.";
+    }
+
+    [McpServerTool(Name = "client_elicitation"), Description(
+        "Reports which elicitation modes the client advertised (form, url).")]
+    public static string ClientElicitation(RequestContext<CallToolRequestParams> context)
+    {
+        // The 2026-07-28 protocol carries them on each request; older ones, from initialize.
+        var elicitation = (context.JsonRpcRequest?.Context?.ClientCapabilities ?? context.Server.ClientCapabilities)?.Elicitation;
+        return $"form={elicitation?.Form is not null}; url={elicitation?.Url is not null}";
+    }
+
     // ── MRTR plumbing ────────────────────────────────────────────────────────
 
     /// <summary>Which question this call is on: 0 for the first call, then the request state's round.</summary>

@@ -163,6 +163,28 @@ internal sealed class McpQuestionRegistry
     }
 
     /// <summary>
+    /// An MCP server's link for the user (#872). It goes into every run open on its thread, as
+    /// <c>CUSTOM rockbot.mcp_url</c>, whatever the run's question mode: it is a link to show, not a
+    /// form to answer, and nothing waits on it. With no run open, or for a broadcast session, it
+    /// goes to the notify stream. Not tracked: the bridge holds the step, and its status closes
+    /// the card on the notify stream.
+    /// </summary>
+    public void OnUrlPrompt(AgentReply reply)
+    {
+        lock (_lock)
+        {
+            if (FindThread(reply.SessionId) is { Runs.Count: > 0 } thread)
+            {
+                foreach (var run in thread.Runs)
+                    run.Emitter.Emit(m => [NotifyEvents.McpUrl(m, reply)]);
+                return;
+            }
+        }
+
+        _hub.PublishToSession(reply.SessionId, m => [NotifyEvents.McpUrl(m, reply)]);
+    }
+
+    /// <summary>
     /// A question changed state. A closed one is forgotten; <c>rejected</c> leaves it open. The
     /// run that resumed it, if any, is told. (The notify stream gets every status as well; that
     /// is the frontend's business.)
