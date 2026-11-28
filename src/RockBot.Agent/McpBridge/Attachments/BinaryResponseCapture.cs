@@ -70,7 +70,7 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
         // A null config means "no attachments block in mcp.json", which is the common case and
         // the one this class exists for — capture is on unless an operator turns it off.
         if (config is { Enabled: false }) return result;
-        if (result.Content is not { Count: > 0 }) return result;
+        if (result.Content is not { Count: > 0 } && StructuredObject(result) is null) return result;
         if (result.IsError == true) return result;
 
         try
@@ -95,7 +95,7 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
         CallToolResult result,
         CancellationToken ct)
     {
-        if (!result.Content!.Any(IsTypedBinary)) return result;
+        if (result.Content is not { Count: > 0 } || !result.Content.Any(IsTypedBinary)) return result;
 
         var rewritten = new List<ContentBlock>(result.Content.Count);
         var capturedCount = 0;
@@ -154,24 +154,73 @@ public sealed class BinaryResponseCapture(IAttachmentStorage storage, ILogger? l
             r.Tools.Any(t => string.Equals(t, toolName, StringComparison.OrdinalIgnoreCase)));
         if (rule is null) return result;
 
-        for (var i = 0; i < result.Content!.Count; i++)
+        // structuredContent reaches the model too (#870), so base64 left in it would undo the
+        // capture. A server that duplicates its JSON there (the SDK default) gets the captured
+        // object in both places; one whose bytes are only in structuredContent is captured there.
+        var structured = StructuredObject(result);
+        var originals = new List<JsonObject>();
+        var content = result.Content ?? [];
+
+        for (var i = 0; i < content.Count; i++)
         {
-            if (result.Content[i] is not TextContentBlock text || string.IsNullOrWhiteSpace(text.Text))
+            if (content[i] is not TextContentBlock text || string.IsNullOrWhiteSpace(text.Text))
                 continue;
 
-            if (JsonNode.Parse(text.Text) is not JsonObject payload)
+            if (TryParseObject(text.Text) is not { } payload)
                 continue;
+            originals.Add(payload);
 
             var captured = await TryCaptureFieldAsync(serverName, toolName, payload, rule, ct);
             if (captured is null) continue;
 
-            var rewritten = new List<ContentBlock>(result.Content);
+            var rewritten = new List<ContentBlock>(content);
             rewritten[i] = new TextContentBlock { Text = captured.ToJsonString(JsonOptions) };
-            return new CallToolResult { Content = rewritten, StructuredContent = result.StructuredContent };
+
+            var structuredContent = result.StructuredContent;
+            if (structured is not null && JsonNode.DeepEquals(structured, payload))
+                structuredContent = JsonSerializer.SerializeToElement(captured);
+            else if (structured is not null
+                && await TryCaptureFieldAsync(serverName, toolName, structured, rule, ct) is { } capturedStructured)
+                structuredContent = JsonSerializer.SerializeToElement(capturedStructured);
+
+            return new CallToolResult { Content = rewritten, StructuredContent = structuredContent };
+        }
+
+        // No text block held the bytes. A structured object that repeats one of them would decline
+        // the same way, so only one that differs from every text block is worth trying.
+        if (structured is not null
+            && !originals.Any(o => JsonNode.DeepEquals(o, structured))
+            && await TryCaptureFieldAsync(serverName, toolName, structured, rule, ct) is { } capturedOnly)
+        {
+            return new CallToolResult { Content = content, StructuredContent = JsonSerializer.SerializeToElement(capturedOnly) };
         }
 
         return result;
     }
+
+    /// <summary>
+    /// A text block's JSON object, or null for anything else. A summary line beside the JSON is
+    /// ordinary prose, not a reason to abandon capture for the whole result.
+    /// </summary>
+    private static JsonObject? TryParseObject(string text)
+    {
+        var trimmed = text.TrimStart();
+        if (trimmed.Length == 0 || trimmed[0] != '{') return null;
+        try
+        {
+            return JsonNode.Parse(trimmed) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>A result's <c>structuredContent</c> as a JSON object, or null when it isn't one.</summary>
+    private static JsonObject? StructuredObject(CallToolResult result) =>
+        result.StructuredContent is { ValueKind: JsonValueKind.Object } element
+            ? JsonNode.Parse(element.GetRawText()) as JsonObject
+            : null;
 
     /// <summary>
     /// Decodes and saves the payload a rule points at, returning the response object with the

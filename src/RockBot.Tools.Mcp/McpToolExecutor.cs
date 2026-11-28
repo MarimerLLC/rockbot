@@ -71,14 +71,16 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
     /// working-memory chunking) instead of switching it to the multimodal path; a resource link
     /// names <paramref name="serverName"/>, when known, so the model can follow it with
     /// <c>mcp_read_resource</c>.
+    /// <para>
+    /// A result's <c>structuredContent</c> (#870) is appended as one more text block, unless a
+    /// text block already carries the same JSON — so a server whose text is only a summary, or
+    /// that returns structured content and no blocks at all, still reaches the model in full.
+    /// </para>
     /// </summary>
     internal static IReadOnlyList<ToolContentBlock>? MapContentBlocks(CallToolResult result, string? serverName = null)
     {
-        if (result.Content is null || result.Content.Count == 0)
-            return null;
-
-        var blocks = new List<ToolContentBlock>(result.Content.Count);
-        foreach (var block in result.Content)
+        var blocks = new List<ToolContentBlock>(result.Content?.Count ?? 0);
+        foreach (var block in result.Content ?? [])
         {
             blocks.Add(block switch
             {
@@ -90,7 +92,58 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
                 _ => new ToolContentBlock { Type = block.Type ?? "unknown", Text = $"[{block.Type ?? "unknown"} content block]" }
             });
         }
-        return blocks;
+
+        if (StructuredContentBlock(result, blocks) is { } structured)
+            blocks.Add(structured);
+
+        return blocks.Count == 0 ? null : blocks;
+    }
+
+    /// <summary>Label on the text block that carries a result's <c>structuredContent</c>.</summary>
+    internal const string StructuredContentLabel = "Structured result (JSON):";
+
+    /// <summary>
+    /// The text block that surfaces <paramref name="result"/>'s <c>structuredContent</c>, or null
+    /// when it has none or a mapped text block already says the same thing.
+    /// </summary>
+    /// <remarks>
+    /// Two duplicate shapes are recognised: a text block that is exactly the JSON (the SDK's
+    /// default, and the spec's backwards-compatibility advice), and one whose first line is a
+    /// summary followed by the JSON. Comparison is semantic, so formatting doesn't matter.
+    /// </remarks>
+    private static ToolContentBlock? StructuredContentBlock(CallToolResult result, IReadOnlyList<ToolContentBlock> blocks)
+    {
+        if (result.StructuredContent is not { } structured
+            || structured.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+
+        foreach (var block in blocks)
+        {
+            if (block.Type != "text" || string.IsNullOrWhiteSpace(block.Text)) continue;
+
+            var text = block.Text.Trim();
+            if (JsonEquals(text, structured)) return null;
+
+            var newline = text.IndexOf('\n');
+            if (newline >= 0 && JsonEquals(text[(newline + 1)..], structured)) return null;
+        }
+
+        return new ToolContentBlock { Type = "text", Text = $"{StructuredContentLabel}\n{JsonSerializer.Serialize(structured)}" };
+    }
+
+    private static bool JsonEquals(string text, JsonElement expected)
+    {
+        text = text.Trim();
+        if (text.Length == 0 || (text[0] != '{' && text[0] != '[')) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return JsonElement.DeepEquals(doc.RootElement, expected);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     private static ToolContentBlock MapEmbeddedResource(ResourceContents resource) => resource switch

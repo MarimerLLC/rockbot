@@ -328,6 +328,110 @@ public class BinaryResponseCaptureTests
         Assert.AreEqual("application/pdf", ParseSingleText(captured).GetProperty("mime").GetString());
     }
 
+    // ── structuredContent (#870) ─────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Capture_DeclaredBase64DuplicatedInStructuredContent_RewritesBoth()
+    {
+        // The SDK default: the same JSON in a text block and in structuredContent. The bridge now
+        // shows structuredContent to the model, so leaving it alone would leak the base64.
+        var payload = new
+        {
+            name = "architecture.png",
+            sha = "abc123",
+            encoding = "base64",
+            content = Convert.ToBase64String(PngBytes)
+        };
+        var result = TextResult(payload);
+        result.StructuredContent = JsonSerializer.SerializeToElement(payload);
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreEqual(1, _storage.Written.Count, "the bytes are saved once");
+        var text = ParseSingleText(captured);
+        var structured = captured.StructuredContent!.Value;
+        Assert.IsFalse(structured.TryGetProperty("content", out _), "the base64 must not survive in structuredContent");
+        Assert.AreEqual(text.GetProperty("path").GetString(), structured.GetProperty("path").GetString());
+        Assert.IsTrue(JsonElement.DeepEquals(text, structured), "both carry the same captured object, so the executor dedups them");
+    }
+
+    [TestMethod]
+    public async Task Capture_DeclaredBase64OnlyInStructuredContent_IsCaptured()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "Fetched architecture.png." }],
+            StructuredContent = JsonSerializer.SerializeToElement(new
+            {
+                name = "architecture.png",
+                encoding = "base64",
+                content = Convert.ToBase64String(PngBytes)
+            })
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreEqual("Fetched architecture.png.", ((TextContentBlock)captured.Content.Single()).Text);
+        var structured = captured.StructuredContent!.Value;
+        Assert.IsFalse(structured.TryGetProperty("content", out _));
+        CollectionAssert.AreEqual(PngBytes, _storage.Files[structured.GetProperty("path").GetString()!]);
+    }
+
+    [TestMethod]
+    public async Task Capture_DeclaredBase64InStructuredContentWithNoBlocks_IsCaptured()
+    {
+        var result = new CallToolResult
+        {
+            Content = [],
+            StructuredContent = JsonSerializer.SerializeToElement(new
+            {
+                name = "architecture.png",
+                content = Convert.ToBase64String(PngBytes)
+            })
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        var structured = captured.StructuredContent!.Value;
+        Assert.IsFalse(structured.TryGetProperty("content", out _));
+        Assert.AreEqual(1, _storage.Written.Count);
+    }
+
+    [TestMethod]
+    public async Task Capture_ProseTextBesideAnImage_WithARule_StillCapturesTheImage()
+    {
+        // Rule 2 used to parse every text block as JSON; prose threw, and the catch-all handed
+        // back the original result, image base64 included.
+        var result = new CallToolResult
+        {
+            Content =
+            [
+                new TextContentBlock { Text = "Here is the diagram:" },
+                new ImageContentBlock { Data = WireShape(PngBytes), MimeType = "image/png" }
+            ]
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreEqual(1, _storage.Written.Count);
+        Assert.IsFalse(captured.Content.OfType<ImageContentBlock>().Any());
+    }
+
+    [TestMethod]
+    public async Task Capture_StructuredContentWithoutBinary_IsUntouched()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "3 results." }],
+            StructuredContent = JsonSerializer.SerializeToElement(new { count = 3 })
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreSame(result, captured);
+        Assert.AreEqual(0, _storage.Written.Count);
+    }
+
     [TestMethod]
     public async Task Capture_StorageFailure_ReturnsOriginalResult()
     {

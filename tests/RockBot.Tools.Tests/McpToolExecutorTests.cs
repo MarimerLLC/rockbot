@@ -335,4 +335,116 @@ public class McpToolExecutorTests
 
         Assert.AreEqual("[resource link] a: docs://a.", McpToolExecutor.MapContentBlocks(result)![0].Text);
     }
+
+    // ── structuredContent (#870) ─────────────────────────────────────────────
+
+    private static readonly JsonElement Structured = JsonSerializer.SerializeToElement(new
+    {
+        count = 3,
+        items = new[] { new { id = 1, title = "alpha" }, new { id = 2, title = "beta" }, new { id = 3, title = "gamma" } }
+    });
+
+    private static string StructuredText => $"{McpToolExecutor.StructuredContentLabel}\n{JsonSerializer.Serialize(Structured)}";
+
+    [TestMethod]
+    public void MapContentBlocks_SummaryTextAndStructuredContent_AppendsTheJson()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "3 results." }],
+            StructuredContent = Structured
+        };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(2, blocks.Count);
+        Assert.AreEqual("3 results.", blocks[0].Text);
+        Assert.AreEqual("text", blocks[1].Type);
+        Assert.AreEqual(StructuredText, blocks[1].Text);
+        Assert.AreEqual($"3 results.\n{StructuredText}", McpToolExecutor.TextFromBlocks(blocks));
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_StructuredContentOnly_IsNotNull()
+    {
+        var result = new CallToolResult { Content = [], StructuredContent = Structured };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result);
+
+        Assert.IsNotNull(blocks);
+        Assert.AreEqual(1, blocks.Count);
+        Assert.AreEqual(StructuredText, blocks[0].Text);
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_StructuredContentOnly_ReturnsTheJsonAsContent()
+    {
+        CallToolDelegate callTool = (_, _) => new ValueTask<CallToolResult>(
+            new CallToolResult { Content = [], StructuredContent = Structured });
+
+        var response = await new McpToolExecutor(callTool).ExecuteAsync(
+            new ToolInvokeRequest { ToolCallId = "call_1", ToolName = "search" }, CancellationToken.None);
+
+        Assert.AreEqual(StructuredText, response.Content);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_TextThatIsTheStructuredJson_IsNotDuplicated()
+    {
+        // The SDK default; formatting differs from the structured element but the JSON is the same.
+        var indented = JsonSerializer.Serialize(Structured, new JsonSerializerOptions { WriteIndented = true });
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = $"\n{indented}\n" }],
+            StructuredContent = Structured
+        };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(1, blocks.Count);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_SummaryLineThenStructuredJson_IsNotDuplicated()
+    {
+        // SocialAgent 1.6.0's workaround shape: a summary line, then the JSON.
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = $"3 results.\n{JsonSerializer.Serialize(Structured)}" }],
+            StructuredContent = Structured
+        };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(1, blocks.Count);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_JsonTextThatDiffersFromStructured_AppendsTheJson()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = """{"count":2}""" }],
+            StructuredContent = Structured
+        };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(2, blocks.Count);
+        Assert.AreEqual(StructuredText, blocks[1].Text);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_NullStructuredContent_AddsNothing()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "hello" }],
+            StructuredContent = JsonSerializer.SerializeToElement<object?>(null)
+        };
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(1, blocks.Count);
+    }
 }

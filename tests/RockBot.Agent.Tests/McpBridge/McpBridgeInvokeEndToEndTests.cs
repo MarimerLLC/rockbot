@@ -42,6 +42,27 @@ public class McpBridgeInvokeEndToEndTests
         Assert.AreEqual("moved 1 to archive", response.Content);
     }
 
+    [TestMethod]
+    public async Task StructuredContent_ReachesTheModelAlongsideTheSummary()
+    {
+        // #870: a server whose text block is only a summary used to lose its structuredContent.
+        var searchPosts = McpServerTool.Create(
+            () => new ModelContextProtocol.Protocol.CallToolResult
+            {
+                Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "3 results." }],
+                StructuredContent = System.Text.Json.JsonSerializer.SerializeToElement(
+                    new { count = 3, ids = new[] { "p1", "p2", "p3" } })
+            },
+            new McpServerToolCreateOptions { Name = "search_posts" });
+        await using var harness = await BridgeHarness.StartAsync([searchPosts]);
+
+        var response = await harness.InvokeAsync("search_posts", "{}");
+
+        Assert.IsFalse(response.IsError, response.Content);
+        StringAssert.StartsWith(response.Content, "3 results.");
+        StringAssert.Contains(response.Content, """{"count":3,"ids":["p1","p2","p3"]}""");
+    }
+
     // ── Unknown names ────────────────────────────────────────────────────────
 
     [TestMethod]
