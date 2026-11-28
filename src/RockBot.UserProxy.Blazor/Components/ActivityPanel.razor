@@ -37,6 +37,17 @@
         @{
             var group = Digest[Kind];
         }
+        @if (Approvals.Count > 0)
+        {
+            @* #871: calls waiting for the user's approval, whichever tab is open. *@
+            <h3 class="activity-section-title">Waiting for your approval</h3>
+            @foreach (var approval in Approvals)
+            {
+                <div class="message-bubble mcp-question-bubble mb-2" @key="approval.MessageId">
+                    <PendingActionCard Message="approval" DisplayZone="DisplayZone" OnDecide="OnDecide" Compact="true" />
+                </div>
+            }
+        }
         <h3 class="activity-section-title">Running</h3>
         @if (group.Running.Count == 0)
         {
@@ -74,6 +85,11 @@
     [Parameter] public EventCallback<ActivityKind> OnKindChanged { get; set; }
 
     [Parameter] public EventCallback OnClose { get; set; }
+
+    /// <summary>Approval cards still open (#871), shown above the tab's work.</summary>
+    [Parameter] public IReadOnlyList<ChatMessage> Approvals { get; set; } = [];
+
+    [Parameter] public EventCallback<ApprovalDecision> OnDecide { get; set; }
 
     private readonly ElementReference[] _tabs = new ElementReference[4];
 

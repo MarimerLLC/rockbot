@@ -193,9 +193,10 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         _logger.LogInformation("Executing tool {Name}(callId={CallId}, args={Args})",
             callContent.Name, callContent.CallId, AgentLoopRunner.FormatArgsForLog(callContent.Arguments));
 
-        // #685: an external change the user did not ask for is refused, not run. The refusal is
+        // #685/#871: an external change the user did not ask for is refused or queued for approval, not run. That is
         // the tool result, recorded as a failed call so the evaluator and relays don't count it.
-        if (await ActionGateContext.CheckAsync(callContent.Name, argsSummary, cancellationToken) is { } refusal)
+        if (await ActionGateContext.CheckAsync(new GateCall(callContent.Name, argsSummary,
+                ArgumentsJsonFactory: () => ActionGateContext.SerializeArguments(callContent.Arguments)), cancellationToken) is { } refusal)
         {
             ToolDiagnostics.Invocations.Add(1,
                 new KeyValuePair<string, object?>("rockbot.tool.name", callContent.Name),

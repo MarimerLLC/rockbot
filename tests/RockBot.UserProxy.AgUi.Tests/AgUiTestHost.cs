@@ -110,6 +110,9 @@ internal sealed class FakeAgent : IAsyncDisposable
 
     public McpSignInListResponse? SignIns { get; set; }
 
+    /// <summary>What the agent answers a <see cref="PendingActionListRequest"/> with (#871).</summary>
+    public PendingActionListResponse? PendingActions { get; set; }
+
     public Func<McpSignInStartRequest, McpSignInStartResponse?>? OnSignInStart { get; set; }
 
     /// <summary>What the agent does with a clear-context request, after recording it.</summary>
@@ -193,6 +196,23 @@ internal sealed class FakeAgent : IAsyncDisposable
                 Record(request);
                 if (OnClear is { } onClear)
                     await onClear(this, request);
+                return MessageResult.Ack;
+            }));
+
+        // #871: decisions and list requests share the action-decision topic, told apart by type.
+        _subscriptions.Add(await subscriber.SubscribeAsync(
+            $"{UserProxyTopics.ActionDecision}.{AgUiTestHost.AgentName}", "fake-agent.action-decision",
+            async (envelope, ct) =>
+            {
+                if (envelope.MessageType == typeof(PendingActionDecision).FullName)
+                    Record(envelope.GetPayload<PendingActionDecision>()!);
+                else if (envelope.MessageType == typeof(PendingActionListRequest).FullName)
+                {
+                    Record(envelope.GetPayload<PendingActionListRequest>()!);
+                    if (PendingActions is { } list && envelope.ReplyTo is { } replyTo)
+                        await _publisher.PublishAsync(replyTo,
+                            list.ToEnvelope<PendingActionListResponse>(source: AgUiTestHost.AgentName, correlationId: envelope.CorrelationId), ct);
+                }
                 return MessageResult.Ack;
             }));
 

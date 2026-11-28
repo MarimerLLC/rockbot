@@ -19,6 +19,7 @@ public static class RockBotEvents
     public const string McpQuestionStatus = "rockbot.mcp_question_status";
     public const string RunFinished = "rockbot.run_finished";
     public const string McpSignInStatus = "rockbot.mcp_signin_status";
+    public const string PendingAction = "rockbot.pending_action";
     public const string AgentName = "rockbot.agent_name";
     public const string Error = "rockbot.error";
     public const string ActiveWork = "rockbot.active_work";

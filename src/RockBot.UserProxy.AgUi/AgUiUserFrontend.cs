@@ -92,6 +92,18 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
     public Task OnMcpSignInStatusAsync(McpSignInStatus status, CancellationToken cancellationToken = default) =>
         ToAll(nameof(OnMcpSignInStatusAsync), m => [NotifyEvents.McpSignInStatus(m, status)]);
 
+    /// <summary>
+    /// A pending approval (#871) goes to its conversation's threads; one from a scheduled, patrol
+    /// or A2A run has no conversation, so every thread hears of it.
+    /// </summary>
+    public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default) =>
+        // "unavailable" answers one thread's decision and goes to that thread only.
+        notice is { State: PendingActionState.Unavailable, AnswersSession: { Length: > 0 } answers }
+            ? Publish(nameof(OnPendingActionAsync), () => hub.PublishToSession(answers, m => [NotifyEvents.PendingAction(m, notice)]))
+        : notice.SessionId is { Length: > 0 } sessionId
+            ? Publish(nameof(OnPendingActionAsync), () => hub.PublishToSession(sessionId, m => [NotifyEvents.PendingAction(m, notice)]))
+            : ToAll(nameof(OnPendingActionAsync), m => [NotifyEvents.PendingAction(m, notice)]);
+
     public Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default) =>
         ToAll(nameof(OnActiveWorkSnapshotAsync), m => [NotifyEvents.ActiveWork(m, snapshot)]);
 

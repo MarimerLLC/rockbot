@@ -1,0 +1,147 @@
+@using RockBot.UserProxy.Blazor.Services
+@implements IDisposable
+
+@* A tool call the agent's consequential-action gate held for the user's approval (#871). The
+   summary and arguments come from the stored call, not from the model; they are rendered as text
+   (@value), never as markup. Approve runs exactly this call; Reject drops it. *@
+
+@if (Message.PendingAction is { } action)
+{
+    var now = DateTimeOffset.UtcNow;
+    var open = Message.IsApprovalOpen(now);
+    var idPrefix = $"approval-{action.ActionId}";
+
+    <div class="mcp-question-header">
+        <span class="category-badge mcp-question-badge">Approval</span>
+        <span class="mcp-question-server">@action.Target</span>
+        <span class="mcp-question-tool">· @action.ToolName</span>
+    </div>
+    <p class="mcp-question-message">@action.Summary</p>
+    @if (!Compact)
+    {
+        <p class="small text-muted mb-1">@ReasonText(action)</p>
+        @if (!string.IsNullOrEmpty(action.Arguments))
+        {
+            <details class="small mb-2">
+                <summary>Exact call</summary>
+                <pre class="mb-0" style="white-space: pre-wrap; word-break: break-word;">@action.Arguments</pre>
+            </details>
+        }
+    }
+
+    @if (open)
+    {
+        <fieldset disabled="@Message.IsSubmitting">
+            @if (_rejecting)
+            {
+                <label class="form-label small mb-1" for="@($"{idPrefix}-reason")">Reason (optional)</label>
+                <input id="@($"{idPrefix}-reason")" class="form-control form-control-sm mb-2" @bind="_reason"
+                       maxlength="500" />
+            }
+            <div class="d-flex align-items-center gap-2 mt-1">
+                @if (_rejecting)
+                {
+                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => DecideAsync(false)">Reject</button>
+                    <button type="button" class="btn btn-sm btn-link" @onclick="() => _rejecting = false">Back</button>
+                }
+                else
+                {
+                    <button type="button" class="btn btn-sm btn-primary" @onclick="() => DecideAsync(true)">Approve</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _rejecting = true">Reject…</button>
+                }
+                @if (Message.IsSubmitting)
+                {
+                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    <span class="small text-muted">Sending…</span>
+                }
+                else
+                {
+                    <span class="small text-muted ms-auto">
+                        Open until @TimeZoneInfo.ConvertTime(action.ExpiresAt, DisplayZone).ToString("ddd HH:mm")
+                    </span>
+                }
+            </div>
+        </fieldset>
+    }
+    else
+    {
+        <div class="mcp-question-closed small mt-2" role="status">@ClosedText(action, now)</div>
+    }
+
+    @if (!string.IsNullOrEmpty(Message.ApprovalError))
+    {
+        <div class="mcp-question-error small mt-2" role="alert">Not sent: @Message.ApprovalError</div>
+    }
+
+    @if (!Compact)
+    {
+        <div class="message-time">
+            @TimeZoneInfo.ConvertTimeFromUtc(Message.Timestamp, DisplayZone).ToString("HH:mm:ss")
+        </div>
+    }
+}
+else
+{
+    <div class="message-content">@Message.Content</div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatMessage Message { get; set; } = default!;
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+    [Parameter] public EventCallback<ApprovalDecision> OnDecide { get; set; }
+
+    /// <summary>The activity panel's short form: no reason line, arguments or timestamp.</summary>
+    [Parameter] public bool Compact { get; set; }
+
+    private bool _rejecting;
+    private string? _reason;
+    private Timer? _expiryTimer;
+    private string? _timedFor;
+
+    protected override void OnParametersSet()
+    {
+        if (Message.PendingAction is not { } action || _timedFor == action.ActionId)
+            return;
+        _timedFor = action.ActionId;
+
+        // Redraw as expired when the time passes, even if the agent's notice is lost.
+        _expiryTimer?.Dispose();
+        var due = action.ExpiresAt - DateTimeOffset.UtcNow;
+        if (due > TimeSpan.Zero && due < TimeSpan.FromDays(7))
+            _expiryTimer = new Timer(_ => InvokeAsync(StateHasChanged), null, due + TimeSpan.FromSeconds(1), Timeout.InfiniteTimeSpan);
+    }
+
+    private async Task DecideAsync(bool approve)
+    {
+        if (Message.PendingAction is not { } action || Message.IsSubmitting)
+            return;
+        await OnDecide.InvokeAsync(new ApprovalDecision(action.ActionId, approve,
+            approve || string.IsNullOrWhiteSpace(_reason) ? null : _reason.Trim()));
+        _rejecting = false;
+    }
+
+    private static string ReasonText(PendingActionNotice action)
+    {
+        var why = action.Reason == "rule"
+            ? "One of your autonomy rules asks for approval before this change."
+            : "Your message didn't read as asking for this change, so RockBot is checking first.";
+        var from = action.SessionId is null && action.Origin is { } origin ? $" From a {origin} run." : "";
+        return why + from;
+    }
+
+    private static string ClosedText(PendingActionNotice action, DateTimeOffset now) => action.State switch
+    {
+        PendingActionState.Approved => "Approved — running…",
+        PendingActionState.Executed => $"Approved and done.{Detail(action.ResultPreview)}",
+        PendingActionState.Failed => $"Approved, but it failed.{Detail(action.Message)}",
+        PendingActionState.Rejected => $"Rejected.{Detail(action.Message)}",
+        PendingActionState.Expired => "Expired without a decision; it did not run.",
+        PendingActionState.Unavailable => $"No longer open.{Detail(action.Message)}",
+        _ when now >= action.ExpiresAt => "Expired without a decision; it did not run.",
+        _ => "Closed.",
+    };
+
+    private static string Detail(string? text) => string.IsNullOrWhiteSpace(text) ? "" : $" {text}";
+
+    public void Dispose() => _expiryTimer?.Dispose();
+}

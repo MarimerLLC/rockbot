@@ -547,6 +547,20 @@ builder.Services.AddRockBotHost(agent =>
     agent.HandleMessage<UserFeedback, UserFeedbackHandler>();
     agent.HandleMessage<McpQuestionAnswer, McpQuestionAnswerHandler>();
     agent.HandleMessage<McpTaskResult, McpTaskResultHandler>();
+    // #871: calls the consequential-action gate holds back wait for the user's approval.
+    agent.Services.AddSingleton(sp => new RockBot.Agent.ActionGate.PendingActionStore(
+        Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentProfileOptions>>().Value.BasePath, "action-gate", "pending.json"),
+        sp.GetRequiredService<ILogger<RockBot.Agent.ActionGate.PendingActionStore>>(),
+        sp.GetService<TimeProvider>()));
+    agent.Services.AddSingleton(sp => new RockBot.Agent.ActionGate.PendingActionAuditLog(
+        Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentProfileOptions>>().Value.BasePath, "action-gate", "audit.jsonl"),
+        sp.GetService<ILogger<RockBot.Agent.ActionGate.PendingActionAuditLog>>()));
+    agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionExecutors>();
+    agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionService>();
+    agent.Services.AddSingleton<IPendingActionQueue>(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionService>());
+    agent.Services.AddHostedService(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionService>());
+    agent.HandleMessage<PendingActionDecision, RockBot.Agent.ActionGate.PendingActionDecisionHandler>();
+    agent.HandleMessage<PendingActionListRequest, RockBot.Agent.ActionGate.PendingActionListRequestHandler>();
     agent.HandleMessage<CancelSessionRequest, CancelSessionHandler>();
     agent.HandleMessage<ClearContextRequest, ClearContextHandler>();
     agent.HandleMessage<ConversationHistoryRequest, ConversationHistoryRequestHandler>();
@@ -562,6 +576,7 @@ builder.Services.AddRockBotHost(agent =>
     agent.SubscribeTo($"{UserProxyTopics.UserMessage}.{agentName}");
     agent.SubscribeTo($"{UserProxyTopics.UserFeedback}.{agentName}");
     agent.SubscribeTo($"{UserProxyTopics.McpAnswer}.{agentName}");
+    agent.SubscribeTo($"{UserProxyTopics.ActionDecision}.{agentName}");
     agent.SubscribeTo($"{McpTaskResult.TopicPrefix}.{agentName}");
     agent.SubscribeTo($"{UserProxyTopics.CancelSession}.{agentName}");
     agent.SubscribeTo($"{UserProxyTopics.ClearContext}.{agentName}");
