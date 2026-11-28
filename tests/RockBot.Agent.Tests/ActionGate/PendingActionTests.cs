@@ -95,6 +95,45 @@ public class PendingActionTests
     }
 
     [TestMethod]
+    public async Task Validate_CatchesAMissingRequiredArgument_InEachSchemaKind()
+    {
+        const string eventSchema = """{"type":"object","properties":{"title":{"type":"string"},"start":{"type":"string"}},"required":["title","start"]}""";
+        var directory = new FakeDirectory(new Dictionary<(string?, string), McpToolEntry>
+        {
+            [("calendar", "create_event")] = Entry("calendar", "create_event", "calendar__create_event", eventSchema),
+            [(null, "calendar__create_event")] = Entry("calendar", "create_event", "calendar__create_event", eventSchema),
+        });
+        var registry = new Registry(_executor, new ToolRegistration
+        {
+            Name = "schedule_task", Description = "d", Source = "test",
+            ParametersSchema = """{"type":"object","properties":{"name":{"type":"string"},"cron":{"type":"string"}},"required":["name","cron"]}""",
+        });
+        var executors = new PendingActionExecutors(new ServiceCollection()
+            .AddSingleton<IToolRegistry>(registry).AddSingleton<IMcpToolDirectory>(directory).BuildServiceProvider());
+        var service = new PendingActionService(_store, _audit, executors, _publisher, new AgentIdentity(AgentName),
+            Options.Create(new AgentHostOptions()), NullLogger<PendingActionService>.Instance);
+
+        // The generic proxy: checked against the downstream tool's schema, inner arguments as an object or a string.
+        StringAssert.StartsWith(await service.ValidateAsync(Request(args: """{"server_name":"calendar","tool_name":"create_event","arguments":{"title":"Lunch"}}""")),
+            "Not queued for the user's approval: 'create_event' was not called: required parameter(s) [start]");
+        Assert.IsNull(await service.ValidateAsync(Request(args:
+            """{"server_name":"calendar","tool_name":"create_event","arguments":"{\"title\":\"x\",\"start\":\"2026-12-01\"}"}""")));
+
+        // A typed wrapper: its own schema.
+        StringAssert.Contains(await service.ValidateAsync(Request(tool: "calendar__create_event", args: """{"start":"2026-12-01"}""")),
+            "[title]");
+        Assert.IsNull(await service.ValidateAsync(Request(tool: "calendar__create_event", args: """{"title":"x","start":"y"}""")));
+
+        // A registry tool: its registration.
+        StringAssert.Contains(await service.ValidateAsync(Request(tool: "schedule_task", args: """{"name":"n"}""")), "[cron]");
+
+        // No schema known: nothing to say.
+        Assert.IsNull(await service.ValidateAsync(Request(args:
+            """{"server_name":"mail","tool_name":"send","arguments":{}}""")));
+        Assert.AreEqual(0, (await _store.ListAsync(default)).Count, "validating queues nothing");
+    }
+
+    [TestMethod]
     public async Task Enqueue_ToolNothingCanReplay_IsNotQueued()
     {
         Assert.IsNull(await _service.EnqueueAsync(Request(tool: "native_send_sms")));
@@ -464,9 +503,20 @@ public class PendingActionTests
         }
     }
 
-    private sealed class Registry(IToolExecutor executor) : IToolRegistry
+    private static McpToolEntry Entry(string server, string tool, string typedName, string schema) =>
+        new(server, tool, new ToolRegistration { Name = typedName, Description = "d", Source = "mcp", ParametersSchema = schema }, null);
+
+    private sealed class FakeDirectory(Dictionary<(string?, string), McpToolEntry> entries) : IMcpToolDirectory
     {
-        public IReadOnlyList<ToolRegistration> GetTools() => [];
+        public McpToolEntry? Resolve(string? serverName, string tool) => entries.GetValueOrDefault((serverName, tool));
+        public IReadOnlyList<McpToolEntry> ForServer(string serverName) => [];
+        public bool IsServerIndexed(string serverName) => true;
+        public IToolExecutor WrapperExecutor => throw new NotSupportedException();
+    }
+
+    private sealed class Registry(IToolExecutor executor, params ToolRegistration[] tools) : IToolRegistry
+    {
+        public IReadOnlyList<ToolRegistration> GetTools() => tools;
         public IToolExecutor? GetExecutor(string toolName) => toolName == "mcp_invoke_tool" ? executor : null;
         public void Register(ToolRegistration registration, IToolExecutor executor) { }
         public bool Unregister(string toolName) => false;

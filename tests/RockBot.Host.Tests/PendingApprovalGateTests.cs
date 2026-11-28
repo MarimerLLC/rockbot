@@ -53,6 +53,23 @@ public class PendingApprovalGateTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ACallThatCannotSucceed_GoesBackToTheModel_NotToTheUser(bool textBased)
+    {
+        const string invalid = "Not queued for the user's approval: 'create_event' was not called: required parameter(s) [start] are missing.";
+        var queue = new FakeQueue { Invalid = invalid };
+
+        var result = await ConsequentialActionGateTests.RunWithToolAsync(textBased,
+            ConsequentialActionGateTests.Conversation(ContextOnly), CreateEvent, InfoOnly, gate: Gate(queue: queue));
+
+        Assert.AreEqual(0, result.Executed.Count);
+        Assert.AreEqual(invalid, result.ToolResult, "the model gets the argument error to fix now");
+        Assert.AreEqual(1, queue.Validated.Count);
+        Assert.AreEqual(0, queue.Requests.Count, "nothing is queued for the user to approve");
+    }
+
+    [TestMethod]
     public async Task NoQueue_KeepsTheRefusal()
     {
         var result = await ConsequentialActionGateTests.RunWithToolAsync(false,
@@ -368,7 +385,15 @@ public class PendingApprovalGateTests
     internal sealed class FakeQueue : IPendingActionQueue
     {
         public bool Accept { get; init; } = true;
+        public string? Invalid { get; init; }
         public List<PendingActionRequest> Requests { get; } = [];
+        public List<PendingActionRequest> Validated { get; } = [];
+
+        public ValueTask<string?> ValidateAsync(PendingActionRequest request, CancellationToken cancellationToken = default)
+        {
+            lock (Validated) Validated.Add(request);
+            return ValueTask.FromResult(Invalid);
+        }
 
         public ValueTask<PendingActionTicket?> EnqueueAsync(PendingActionRequest request, CancellationToken cancellationToken = default)
         {

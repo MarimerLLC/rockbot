@@ -73,4 +73,12 @@ public interface IPendingActionQueue
     /// for the tool), in which case the gate refuses it instead.
     /// </summary>
     ValueTask<PendingActionTicket?> EnqueueAsync(PendingActionRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Checks the call before it is queued. Null when it can be queued; otherwise the tool result
+    /// to return instead (for example, required arguments left out), so the model fixes the call
+    /// now rather than the user approving one that can't succeed.
+    /// </summary>
+    ValueTask<string?> ValidateAsync(PendingActionRequest request, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult<string?>(null);
 }

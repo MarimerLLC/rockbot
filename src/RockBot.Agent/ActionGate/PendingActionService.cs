@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -5,6 +6,7 @@ using Microsoft.Extensions.Options;
 using RockBot.Host;
 using RockBot.Messaging;
 using RockBot.Tools;
+using RockBot.Tools.Mcp;
 using RockBot.UserProxy;
 
 namespace RockBot.Agent.ActionGate;
@@ -24,6 +26,83 @@ internal sealed class PendingActionExecutors(IServiceProvider services)
         var directory = services.GetService<IMcpToolDirectory>();
         return directory?.Resolve(null, toolName) is { Wrapper: not null } ? directory.WrapperExecutor : null;
     }
+
+    /// <summary>
+    /// The error a call would fail with before reaching its tool because a required argument is
+    /// missing, or null when every required key is there or no schema is known. Checks the schema
+    /// the call is really made against: a typed wrapper's own, the downstream tool's for
+    /// <c>mcp_invoke_tool</c> (its inner <c>arguments</c>), a registry tool's registration.
+    /// </summary>
+    public string? MissingRequired(string toolName, string argumentsJson)
+    {
+        JsonElement root;
+        try
+        {
+            using var document = JsonDocument.Parse(argumentsJson);
+            root = document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        if (root.ValueKind != JsonValueKind.Object)
+            return null;
+
+        var directory = services.GetService<IMcpToolDirectory>();
+        if (string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (directory is null
+                || Text(root, "server_name", "serverName") is not { } server
+                || Text(root, "tool_name", "toolName") is not { } tool
+                || directory.Resolve(server, tool)?.Wrapper?.ParametersSchema is not { } downstreamSchema)
+                return null;
+            var inner = Property(root, "arguments") switch
+            {
+                { ValueKind: JsonValueKind.Object } o => o,
+                { ValueKind: JsonValueKind.String } s when TryParseObject(s.GetString()) is { } parsed => parsed,
+                _ => (JsonElement?)null,
+            };
+            return McpCallDiagnostics.DescribeMissingRequired(tool, downstreamSchema, Dictionary(inner));
+        }
+
+        var schema = directory?.Resolve(null, toolName)?.Wrapper?.ParametersSchema
+                     ?? services.GetService<IToolRegistry>()?.GetTools()
+                         .FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase))
+                         ?.ParametersSchema;
+        return schema is null ? null : McpCallDiagnostics.DescribeMissingRequired(toolName, schema, Dictionary(root));
+    }
+
+    private static IReadOnlyDictionary<string, object?> Dictionary(JsonElement? obj) =>
+        obj is { ValueKind: JsonValueKind.Object } o
+            ? o.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone())
+            : new Dictionary<string, object?>();
+
+    private static JsonElement? Property(JsonElement obj, string name)
+    {
+        foreach (var p in obj.EnumerateObject())
+            if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+                return p.Value;
+        return null;
+    }
+
+    private static string? Text(JsonElement obj, params string[] names) =>
+        names.Select(n => Property(obj, n)).FirstOrDefault(v => v is { ValueKind: JsonValueKind.String }) is { } value
+            ? value.GetString()
+            : null;
+
+    private static JsonElement? TryParseObject(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == JsonValueKind.Object ? document.RootElement.Clone() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
@@ -41,6 +120,15 @@ internal sealed class PendingActionService(
     ILogger<PendingActionService> logger) : BackgroundService, IPendingActionQueue
 {
     internal static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
+
+    /// <summary>
+    /// A call missing a required argument is sent back to the model before it is queued: approving
+    /// it would only run it to fail at the tool's own argument check.
+    /// </summary>
+    public ValueTask<string?> ValidateAsync(PendingActionRequest request, CancellationToken cancellationToken = default) =>
+        ValueTask.FromResult(executors.MissingRequired(request.ToolName, request.ArgumentsJson) is { } missing
+            ? $"Not queued for the user's approval: {missing}"
+            : null);
 
     public async ValueTask<PendingActionTicket?> EnqueueAsync(PendingActionRequest request, CancellationToken cancellationToken = default)
     {

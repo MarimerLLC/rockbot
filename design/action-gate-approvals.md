@@ -75,6 +75,13 @@ A gated call that isn't `auto` or `never` becomes a `PendingAction` in
 arguments (never written by the model), the run's origin, the conversation (null for
 scheduled, patrol and A2A runs), and the created and expiry times (`PendingTtlHours`, default 24).
 
+**Checked before it is queued.** A call that leaves out a required argument is not queued: the model
+gets the tool's own "required parameter(s) […] are missing" error with the schema, fixes the call,
+and the corrected call comes through the gate again. The schema is the one the call is really made
+against: a typed wrapper's, the downstream tool's for `mcp_invoke_tool` (its inner `arguments`), or a
+registry tool's registration. With no schema known, the call is queued unchecked. (Seen live: an
+approved todo add without its required `due_date` failed only after approval.)
+
 **What the model sees.** The tool result says the call is awaiting the user's approval, not that it
 was refused. It tells the model not to retry. An identical pending call in the same session returns
 the same id.

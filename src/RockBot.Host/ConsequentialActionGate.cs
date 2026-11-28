@@ -506,6 +506,44 @@ public sealed class ConsequentialActionGate(
                 break;
         }
 
+        var pending = pendingActions is not null && call.ArgumentsJson is not null
+            ? new PendingActionRequest
+            {
+                ToolName = toolName,
+                EffectiveToolName = effective,
+                DisplayName = display,
+                Target = target,
+                ArgumentsJson = call.ArgumentsJson,
+                Origin = scope.Origin,
+                UserAskedFor = scope.UserAskedFor,
+                SessionId = scope.SessionId,
+                RunSessionId = ToolCallSessionContext.SessionId,
+                Reason = reason,
+                RuleId = rule?.Id,
+            }
+            : null;
+
+        // A call that can't succeed as it stands (a required argument left out) goes back to the
+        // model to fix now, before it reaches the user: approving it would only run it to fail.
+        // The corrected call comes through the gate again and is queued then.
+        if (pending is not null)
+        {
+            string? invalid = null;
+            try
+            {
+                invalid = await pendingActions!.ValidateAsync(pending, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "Could not check {Tool} before queuing it; queuing it unchecked", display);
+            }
+            if (invalid is not null)
+            {
+                _logger.LogInformation("Not queuing {Tool} for approval: the call is invalid as it stands", display);
+                return invalid;
+            }
+        }
+
         _logger.LogInformation(
             "Consequential action gated: {Tool} (originating request: {UserAskedFor}, origin={Origin}, level={Level}, rule={Rule})",
             display, CompletionEvalTriggers.LogName(scope.UserAskedFor ?? UserRequestKind.Instruction),
@@ -514,25 +552,12 @@ public sealed class ConsequentialActionGate(
             new KeyValuePair<string, object?>("rockbot.tool.name", effective),
             new KeyValuePair<string, object?>("rockbot.action_gate.origin", origin));
 
-        if (pendingActions is not null && call.ArgumentsJson is not null)
+        if (pending is not null)
         {
             PendingActionTicket? ticket = null;
             try
             {
-                ticket = await pendingActions.EnqueueAsync(new PendingActionRequest
-                {
-                    ToolName = toolName,
-                    EffectiveToolName = effective,
-                    DisplayName = display,
-                    Target = target,
-                    ArgumentsJson = call.ArgumentsJson,
-                    Origin = scope.Origin,
-                    UserAskedFor = scope.UserAskedFor,
-                    SessionId = scope.SessionId,
-                    RunSessionId = ToolCallSessionContext.SessionId,
-                    Reason = reason,
-                    RuleId = rule?.Id,
-                }, cancellationToken).ConfigureAwait(false);
+                ticket = await pendingActions!.EnqueueAsync(pending, cancellationToken).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
