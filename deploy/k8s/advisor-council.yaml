@@ -16,13 +16,12 @@
 #     "transportMode": "streamable-http",
 #     "tasks": true,
 #     "taskTimeoutMinutes": 15,
-#     "elicitation": { "mode": "handback" },
-#     "structuredContent": false
+#     "elicitation": { "mode": "handback" }
 #   }
 #
-# "structuredContent": false keeps the agent to the council's text, which is written for it. The
-# structured content (every persona's full view) is the record for programs, and showing it to
-# the agent too would only spend tokens.
+# The bridge shows the agent the council's structured content alongside its text, so each
+# persona's view, key points and sources reach the agent. The synthesis, already in the text, is
+# not repeated. Add "structuredContent": false to keep the agent to the text alone.
 #
 # The agent's persisted A2A directory (known-agents.json) still lists AdvisorCouncil for 24 h
 # after the last card announcement, so the agent can keep sending invoke_agent to a queue

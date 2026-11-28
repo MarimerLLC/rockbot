@@ -149,8 +149,8 @@ public sealed class McpBridgeServerConfig
     /// <summary>
     /// Show the agent a tool result's <c>structuredContent</c> alongside its content blocks
     /// (#870). On unless set to false: turn it off for a server whose text is already written
-    /// for the model and whose structured content is a fuller record meant for programs (the
-    /// advisor council's per-persona views, for instance), where showing it only spends tokens.
+    /// for the model and whose structured content is a fuller record meant only for programs,
+    /// where showing it only spends tokens.
     /// Operator policy, like <see cref="Tasks"/>.
     /// </summary>
     public bool? StructuredContent { get; set; }

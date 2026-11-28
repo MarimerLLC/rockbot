@@ -497,8 +497,8 @@ mangled into text, become a one-line note whether or not a capture rule exists.
 
 Set `"structuredContent": false` on a server's entry to keep its results to their content blocks.
 Use it for a server whose text is written for the model and whose structured content is a fuller
-record for programs, such as the advisor council's per-persona views. Like `tasks`, it is
-operator policy that `mcp_register_server` can't set.
+record meant only for programs. Like `tasks`, it is operator policy that `mcp_register_server`
+can't set.
 
 ### Argument guards
 
