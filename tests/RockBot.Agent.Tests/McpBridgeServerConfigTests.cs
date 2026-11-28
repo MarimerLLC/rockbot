@@ -393,6 +393,7 @@ public class McpBridgeServerConfigTests
         ["toolTimeoutMs", (Action<McpBridgeServerConfig>)(c => c.ToolTimeoutMs = 5_000)],
         ["transportMode", (Action<McpBridgeServerConfig>)(c => c.TransportMode = "sse")],
         ["subscriptions", (Action<McpBridgeServerConfig>)(c => c.Subscriptions = true)],
+        ["structuredContent", (Action<McpBridgeServerConfig>)(c => c.StructuredContent = false)],
     ];
 
     [TestMethod]

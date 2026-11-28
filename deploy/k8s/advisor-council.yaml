@@ -16,8 +16,13 @@
 #     "transportMode": "streamable-http",
 #     "tasks": true,
 #     "taskTimeoutMinutes": 15,
-#     "elicitation": { "mode": "handback" }
+#     "elicitation": { "mode": "handback" },
+#     "structuredContent": false
 #   }
+#
+# "structuredContent": false keeps the agent to the council's text, which is written for it. The
+# structured content (every persona's full view) is the record for programs, and showing it to
+# the agent too would only spend tokens.
 #
 # The agent's persisted A2A directory (known-agents.json) still lists AdvisorCouncil for 24 h
 # after the last card announcement, so the agent can keep sending invoke_agent to a queue

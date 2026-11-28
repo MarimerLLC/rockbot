@@ -72,12 +72,15 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
     /// names <paramref name="serverName"/>, when known, so the model can follow it with
     /// <c>mcp_read_resource</c>.
     /// <para>
-    /// A result's <c>structuredContent</c> (#870) is appended as one more text block, unless a
-    /// text block already carries the same JSON — so a server whose text is only a summary, or
-    /// that returns structured content and no blocks at all, still reaches the model in full.
+    /// A result's <c>structuredContent</c> (#870) is appended as one more text block, unless the
+    /// text blocks already say all of it (see <see cref="McpStructuredContent.Render"/>) — so a
+    /// server whose text is only a summary, or that returns structured content and no blocks at
+    /// all, still reaches the model in full. <paramref name="includeStructuredContent"/> false
+    /// (an operator's per-server choice) keeps the result to its content blocks.
     /// </para>
     /// </summary>
-    internal static IReadOnlyList<ToolContentBlock>? MapContentBlocks(CallToolResult result, string? serverName = null)
+    internal static IReadOnlyList<ToolContentBlock>? MapContentBlocks(
+        CallToolResult result, string? serverName = null, bool includeStructuredContent = true)
     {
         var blocks = new List<ToolContentBlock>(result.Content?.Count ?? 0);
         foreach (var block in result.Content ?? [])
@@ -93,57 +96,14 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
             });
         }
 
-        if (StructuredContentBlock(result, blocks) is { } structured)
-            blocks.Add(structured);
+        if (includeStructuredContent && result.StructuredContent is { } structured)
+        {
+            var texts = blocks.Where(b => b.Type == "text" && !string.IsNullOrEmpty(b.Text)).Select(b => b.Text!).ToList();
+            if (McpStructuredContent.Render(structured, texts) is { } rendered)
+                blocks.Add(new ToolContentBlock { Type = "text", Text = rendered });
+        }
 
         return blocks.Count == 0 ? null : blocks;
-    }
-
-    /// <summary>Label on the text block that carries a result's <c>structuredContent</c>.</summary>
-    internal const string StructuredContentLabel = "Structured result (JSON):";
-
-    /// <summary>
-    /// The text block that surfaces <paramref name="result"/>'s <c>structuredContent</c>, or null
-    /// when it has none or a mapped text block already says the same thing.
-    /// </summary>
-    /// <remarks>
-    /// Two duplicate shapes are recognised: a text block that is exactly the JSON (the SDK's
-    /// default, and the spec's backwards-compatibility advice), and one whose first line is a
-    /// summary followed by the JSON. Comparison is semantic, so formatting doesn't matter.
-    /// </remarks>
-    private static ToolContentBlock? StructuredContentBlock(CallToolResult result, IReadOnlyList<ToolContentBlock> blocks)
-    {
-        if (result.StructuredContent is not { } structured
-            || structured.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
-            return null;
-
-        foreach (var block in blocks)
-        {
-            if (block.Type != "text" || string.IsNullOrWhiteSpace(block.Text)) continue;
-
-            var text = block.Text.Trim();
-            if (JsonEquals(text, structured)) return null;
-
-            var newline = text.IndexOf('\n');
-            if (newline >= 0 && JsonEquals(text[(newline + 1)..], structured)) return null;
-        }
-
-        return new ToolContentBlock { Type = "text", Text = $"{StructuredContentLabel}\n{JsonSerializer.Serialize(structured)}" };
-    }
-
-    private static bool JsonEquals(string text, JsonElement expected)
-    {
-        text = text.Trim();
-        if (text.Length == 0 || (text[0] != '{' && text[0] != '[')) return false;
-        try
-        {
-            using var doc = JsonDocument.Parse(text);
-            return JsonElement.DeepEquals(doc.RootElement, expected);
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
     }
 
     private static ToolContentBlock MapEmbeddedResource(ResourceContents resource) => resource switch

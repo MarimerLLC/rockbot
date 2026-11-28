@@ -223,8 +223,9 @@ Servers are declared in `mcp.json` (Helm sets `McpBridge__ConfigPath` to
   but skipped with a warning — the bridge runs inside the agent and does not launch server
   processes.
 - Other per-server fields: `allowedTools`, `deniedTools`, `headers`, `auth`, `toolTimeoutMs`,
-  `attachments`, `argGuards`, `elicitation`, `tasks` and `taskTimeoutMinutes` (the last five are
-  described below). `id` and `origin` are written by the bridge.
+  `attachments`, `argGuards`, `elicitation`, `tasks`, `taskTimeoutMinutes` and
+  `structuredContent` (the last six are described below). `id` and `origin` are written by the
+  bridge.
 - An OAuth-protected server (the MCP authorization spec) takes `"auth": { "oauth": { "clientId": … } }`.
   The bridge discovers the authorization server from the server's 401 and keeps and refreshes
   the tokens. The user signs in once from the web chat's banner or `rockbot auth mcp <server>`.
@@ -477,6 +478,27 @@ none.
 
 Set `capture.enabled: false` to disable it for a server. Capture never fails a tool call — any
 error logs and passes the server's original response through untouched.
+
+A rule also covers the result's `structuredContent`. When it repeats the captured text block's
+bytes (the SDK default duplicates the JSON there), it gets the same path, so the file is written
+once. A declared field found only in `structuredContent` is captured from there. JSON after a
+summary line or inside a code fence is captured too, and the prose around it is kept.
+
+### Structured content
+
+A tool result's `structuredContent` reaches the agent as one more text block,
+`Structured result (JSON):` followed by compact JSON. Without it, a server whose text is only a
+summary would lose its data, and a result with structured content but no content blocks would
+read as "(no content)". The block is left out when the text already says all of it: the same
+JSON (whole, after a preamble, or in a code fence), the same scalar, or every string and number
+in it. Where only part is covered, strings of 16 or more characters that a text block already
+contains become `[shown in the text above]`. Strings of 1 KB or more that are base64, or binary
+mangled into text, become a one-line note whether or not a capture rule exists.
+
+Set `"structuredContent": false` on a server's entry to keep its results to their content blocks.
+Use it for a server whose text is written for the model and whose structured content is a fuller
+record for programs, such as the advisor council's per-persona views. Like `tasks`, it is
+operator policy that `mcp_register_server` can't set.
 
 ### Argument guards
 

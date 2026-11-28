@@ -398,6 +398,63 @@ public class BinaryResponseCaptureTests
     }
 
     [TestMethod]
+    public async Task Capture_SameBytesInNonIdenticalStructuredContent_ReusesTheOneCapture()
+    {
+        // The two objects differ (the text has an extra null field) but carry the same bytes:
+        // one file, and both point at it.
+        var base64 = Convert.ToBase64String(PngBytes);
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = JsonSerializer.Serialize(new { name = "a.png", content = base64, sha = (string?)null }) }],
+            StructuredContent = JsonSerializer.SerializeToElement(new { name = "a.png", content = base64 })
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreEqual(1, _storage.Written.Count, "the bytes are saved once");
+        var text = ParseSingleText(captured);
+        var structured = captured.StructuredContent!.Value;
+        Assert.IsFalse(structured.TryGetProperty("content", out _));
+        Assert.IsFalse(structured.TryGetProperty("sha", out _), "structured keeps its own fields");
+        Assert.AreEqual(text.GetProperty("path").GetString(), structured.GetProperty("path").GetString());
+        Assert.AreEqual(PngBytes.Length, structured.GetProperty("size").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task Capture_SummaryLineThenJson_CapturesAndKeepsTheSummary()
+    {
+        // The SocialAgent shape: a summary line, then the JSON, duplicated into structuredContent.
+        var payload = new { name = "a.png", encoding = "base64", content = Convert.ToBase64String(PngBytes) };
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = $"Fetched a.png.\n{JsonSerializer.Serialize(payload)}" }],
+            StructuredContent = JsonSerializer.SerializeToElement(payload)
+        };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        var text = ((TextContentBlock)captured.Content.Single()).Text;
+        StringAssert.StartsWith(text, "Fetched a.png.\n");
+        Assert.IsFalse(text.Contains(payload.content, StringComparison.Ordinal), "the base64 must not survive in the text");
+        var json = JsonDocument.Parse(text["Fetched a.png.\n".Length..]).RootElement;
+        Assert.IsTrue(JsonElement.DeepEquals(json, captured.StructuredContent!.Value), "both carry the same captured object");
+        Assert.AreEqual(1, _storage.Written.Count);
+    }
+
+    [TestMethod]
+    public async Task Capture_UnreadableStructuredContent_PassesThroughWithoutThrowing()
+    {
+        // Deeper than JsonNode's default limit: capture must not fail the call.
+        var json = string.Concat(Enumerable.Repeat("{\"a\":", 100)) + "1" + new string('}', 100);
+        var deep = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 200 }).RootElement.Clone();
+        var result = new CallToolResult { Content = [], StructuredContent = deep };
+
+        var captured = await _capture.CaptureAsync(Server, Tool, result, RuleConfig(), default);
+
+        Assert.AreSame(result, captured);
+    }
+
+    [TestMethod]
     public async Task Capture_ProseTextBesideAnImage_WithARule_StillCapturesTheImage()
     {
         // Rule 2 used to parse every text block as JSON; prose threw, and the catch-all handed

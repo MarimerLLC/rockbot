@@ -344,7 +344,7 @@ public class McpToolExecutorTests
         items = new[] { new { id = 1, title = "alpha" }, new { id = 2, title = "beta" }, new { id = 3, title = "gamma" } }
     });
 
-    private static string StructuredText => $"{McpToolExecutor.StructuredContentLabel}\n{JsonSerializer.Serialize(Structured)}";
+    private static string StructuredText => $"{McpStructuredContent.Label}\n{JsonSerializer.Serialize(Structured)}";
 
     [TestMethod]
     public void MapContentBlocks_SummaryTextAndStructuredContent_AppendsTheJson()
@@ -446,5 +446,148 @@ public class McpToolExecutorTests
         var blocks = McpToolExecutor.MapContentBlocks(result)!;
 
         Assert.AreEqual(1, blocks.Count);
+    }
+
+    private static CallToolResult TextAndStructured(string text, object structured) => new()
+    {
+        Content = [new TextContentBlock { Text = text }],
+        StructuredContent = JsonSerializer.SerializeToElement(structured)
+    };
+
+    [TestMethod]
+    public void MapContentBlocks_TextThatSaysEverythingInTheStructuredContent_AddsNothing()
+    {
+        // The research server's shape: prose for the model, the same facts as structured content.
+        const string answer = "Rust's borrow checker enforces aliasing rules at compile time.";
+        var result = new CallToolResult
+        {
+            Content =
+            [
+                new TextContentBlock { Text = $"Researched as: Rust memory safety\n\n{answer}" },
+                new TextContentBlock { Text = "Sources consulted:\n- The Book — https://doc.rust-lang.org/book/ch04-00.html" }
+            ],
+            StructuredContent = JsonSerializer.SerializeToElement(new
+            {
+                answer,
+                interpretation = "Rust memory safety",
+                interpretationChosen = true,
+                sources = new[] { new { url = "https://doc.rust-lang.org/book/ch04-00.html", title = "The Book" } }
+            })
+        };
+
+        Assert.AreEqual(2, McpToolExecutor.MapContentBlocks(result)!.Count);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_PartlyCoveredStructuredContent_ElidesWhatTheTextAlreadyShows()
+    {
+        // The advisor council's shape: the synthesis is the text, the personas' views are extra.
+        const string synthesis = "Ship the migration behind a flag and measure for two weeks.";
+        var result = TextAndStructured(synthesis, new
+        {
+            synthesis,
+            personas = new[] { new { id = "risk", view = "Rollback must be rehearsed before launch." } }
+        });
+
+        var structured = McpToolExecutor.MapContentBlocks(result)![1].Text!;
+
+        StringAssert.Contains(structured, "Rollback must be rehearsed before launch.");
+        StringAssert.Contains(structured, McpStructuredContent.ShownAboveMarker);
+        Assert.IsFalse(structured.Contains(synthesis, StringComparison.Ordinal), structured);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_NumberTheTextDoesNotMention_StillAddsTheBlock()
+    {
+        var result = TextAndStructured("alpha, beta", new { names = new[] { "alpha", "beta" }, total = 1234 });
+
+        var blocks = McpToolExecutor.MapContentBlocks(result)!;
+
+        Assert.AreEqual(2, blocks.Count);
+        StringAssert.Contains(blocks[1].Text, "1234");
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_Base64InStructuredContent_IsNotShown()
+    {
+        // No capture rule ran (or the result is an error): the bytes still must not flood context.
+        var base64 = Convert.ToBase64String(new byte[3000]);
+        var result = TextAndStructured("Fetched logo.png", new { name = "logo.png", content = base64 });
+
+        var structured = McpToolExecutor.MapContentBlocks(result)![1].Text!;
+
+        Assert.IsFalse(structured.Contains(base64, StringComparison.Ordinal));
+        StringAssert.Contains(structured, "4,000 characters of binary data, not shown");
+        StringAssert.Contains(structured, "logo.png");
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_NonAsciiStructuredContent_IsNotEscaped()
+    {
+        var result = TextAndStructured("1 result.", new { title = "Café — résumé 東京" });
+
+        StringAssert.Contains(McpToolExecutor.MapContentBlocks(result)![1].Text, "Café — résumé 東京");
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_JsonAfterAMultiLinePreamble_IsNotDuplicated()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = $"Results:\n\nPage 1 of 1\n{JsonSerializer.Serialize(Structured)}" }],
+            StructuredContent = Structured
+        };
+
+        Assert.AreEqual(1, McpToolExecutor.MapContentBlocks(result)!.Count);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_JsonInACodeFence_IsNotDuplicated()
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = $"Here you go:\n```json\n{JsonSerializer.Serialize(Structured)}\n```" }],
+            StructuredContent = Structured
+        };
+
+        Assert.AreEqual(1, McpToolExecutor.MapContentBlocks(result)!.Count);
+    }
+
+    [TestMethod]
+    [DataRow("ok", "\"ok\"")]
+    [DataRow("42", "42")]
+    [DataRow("\"ok\"", "\"ok\"")]
+    [DataRow("true", "true")]
+    public void MapContentBlocks_ScalarTheTextAlreadySays_IsNotDuplicated(string text, string structuredJson)
+    {
+        var result = new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = text }],
+            StructuredContent = JsonDocument.Parse(structuredJson).RootElement.Clone()
+        };
+
+        Assert.AreEqual(1, McpToolExecutor.MapContentBlocks(result)!.Count);
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_StructuredContentTurnedOff_KeepsTheContentBlocksOnly()
+    {
+        var result = TextAndStructured("3 results.", new { ids = new[] { "p1", "p2", "p3" } });
+
+        Assert.AreEqual(1, McpToolExecutor.MapContentBlocks(result, includeStructuredContent: false)!.Count);
+        Assert.IsNull(McpToolExecutor.MapContentBlocks(
+            new CallToolResult { Content = [], StructuredContent = Structured }, includeStructuredContent: false));
+    }
+
+    [TestMethod]
+    public void MapContentBlocks_DeeplyNestedStructuredContent_DoesNotThrow()
+    {
+        var json = string.Concat(Enumerable.Repeat("{\"a\":", 100)) + "1" + new string('}', 100);
+        var deep = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 200 }).RootElement.Clone();
+
+        var blocks = McpToolExecutor.MapContentBlocks(new CallToolResult { Content = [], StructuredContent = deep });
+
+        Assert.IsNotNull(blocks);
+        StringAssert.StartsWith(blocks[0].Text, McpStructuredContent.Label);
     }
 }

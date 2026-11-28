@@ -2620,7 +2620,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
 
         result = await CaptureBinaryContentAsync(serverName, server.Config, toolName, result, ct);
 
-        var blocks = McpToolExecutor.MapContentBlocks(result, serverName);
+        var blocks = McpToolExecutor.MapContentBlocks(result, serverName, server.Config.ShowsStructuredContent);
 
         // A question the bridge declined usually means a thin or partial result. Say so in
         // the tool output, or the agent retries the identical call and gets the same answer.
