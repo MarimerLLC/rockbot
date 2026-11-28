@@ -110,6 +110,32 @@ internal sealed class JsonLedger<TEntry> where TEntry : class, ILedgerEntry<TEnt
         MutateAsync(entries => entries.Add(entry.Clone()), ct);
 
     /// <summary>
+    /// Adds <paramref name="entry"/> unless an entry already matches <paramref name="matches"/>, in
+    /// one step: two callers racing to add the same thing can't both add it. Returns a copy of the
+    /// matching entry, or null when <paramref name="entry"/> was added (and written).
+    /// </summary>
+    public async Task<TEntry?> AddUnlessAsync(TEntry entry, Func<TEntry, bool> matches, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            if (Load().FirstOrDefault(matches) is { } existing)
+                return existing.Clone();
+
+            var entries = Load().Select(e => e.Clone()).ToList();
+            entries.Add(entry.Clone());
+            Purge(entries);
+            await WriteAsync(entries);
+            _entries = entries;
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>
     /// Applies <paramref name="update"/> to the entry for <paramref name="key"/>, if there is one,
     /// and writes the ledger. Returns whether the entry existed.
     /// </summary>

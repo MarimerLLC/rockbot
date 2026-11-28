@@ -235,7 +235,7 @@ public class PendingActionTests
     }
 
     [TestMethod]
-    public async Task AnApprovalPastItsExpiry_ExpiresOnTheSpot()
+    public async Task AnApprovalPastItsExpiry_ExpiresOnTheSpot_AndReportsTheExpiry()
     {
         var ticket = await _service.EnqueueAsync(Request());
         _clock.Advance(TimeSpan.FromHours(25));
@@ -244,6 +244,68 @@ public class PendingActionTests
 
         Assert.AreEqual(0, _executor.Calls.Count);
         Assert.AreEqual(PendingActionState.Expired, (await _store.GetAsync(ticket.Id, default))!.State);
+        Assert.AreEqual(PendingActionState.Expired, Notices().Last().State, "announced as the sweep would have");
+        CollectionAssert.AreEqual(new[] { "pending", "expired" }, AuditEvents());
+
+        await _service.SweepAsync(CancellationToken.None);
+        Assert.AreEqual(2, AuditEvents().Length, "and not again by the sweep");
+    }
+
+    [TestMethod]
+    public async Task ADecisionFromAnotherConversation_IsRefused_AndAddressedOnlyToIt()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+
+        await Handler().ProcessAsync(Decision(ticket!.Id, approve: true, session: "agui-thread-b"), CancellationToken.None);
+
+        Assert.AreEqual(0, _executor.Calls.Count);
+        Assert.AreEqual(PendingActionState.Pending, (await _store.GetAsync(ticket.Id, default))!.State, "still the owner's to decide");
+        var notice = Notices().Last();
+        Assert.AreEqual(PendingActionState.Unavailable, notice.State);
+        Assert.AreEqual("agui-thread-b", notice.AnswersSession, "only the deciding session closes its card");
+        StringAssert.Contains(notice.Message, "another conversation");
+    }
+
+    [TestMethod]
+    public async Task IdenticalCallsRacingThroughTheGate_GetOneCard()
+    {
+        var tickets = await Task.WhenAll(Enumerable.Range(0, 12).Select(_ => _service.EnqueueAsync(Request()).AsTask()));
+
+        Assert.AreEqual(1, tickets.Select(t => t!.Id).Distinct().Count());
+        Assert.AreEqual(1, tickets.Count(t => !t!.Reused));
+        Assert.AreEqual(1, (await _store.ListAsync(default)).Count);
+        Assert.AreEqual(1, Notices().Count);
+    }
+
+    [TestMethod]
+    public async Task TheDecision_WaitsForTheTurnThatQueuedIt()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+        var serializer = new GatedSerializer();
+
+        var decision = Handler(serializer).ProcessAsync(Decision(ticket!.Id, approve: true), CancellationToken.None);
+        await serializer.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // The turn that queued it is still writing "it's waiting for your OK".
+        Assert.AreEqual(0, (await _conversation.GetTurnsAsync(Session)).Count, "the decision isn't recorded ahead of that reply");
+        Assert.AreEqual(0, _executor.Calls.Count, "and the call doesn't run alongside it");
+        Assert.AreEqual(PendingActionState.Approved, Notices().Last().State, "though the card shows it approved at once");
+
+        serializer.Release();
+        await decision.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(1, _executor.Calls.Count);
+        StringAssert.StartsWith((await _conversation.GetTurnsAsync(Session))[0].Content, "[Approval]");
+    }
+
+    [TestMethod]
+    public void Summary_KeepsAnOrdinaryToolsArguments_AndUnwrapsOnlyTheProxyEnvelope()
+    {
+        Assert.AreEqual("send on mail: to=boss@x, arguments={\"body\":\"hi\"}",
+            PendingActionSummary.Build("send", "mail", """{"to":"boss@x","arguments":"{\"body\":\"hi\"}"}"""),
+            "a typed tool's own 'arguments' argument doesn't hide the recipient");
+        Assert.AreEqual("send_mail on mail: to=boss@x",
+            PendingActionSummary.Build("send_mail", "mail",
+                """{"server_name":"mail","tool_name":"send_mail","arguments":"{\"to\":\"boss@x\"}"}"""));
     }
 
     [TestMethod]
@@ -341,7 +403,7 @@ public class PendingActionTests
         CancellationToken = CancellationToken.None,
     };
 
-    private PendingActionDecisionHandler Handler()
+    private PendingActionDecisionHandler Handler(IAgentWorkSerializer? serializer = null)
     {
         var llmClient = new RecordingLlm(_events, "Done — lunch with Ana is on your calendar.");
         var agent = new AgentIdentity(AgentName);
@@ -377,7 +439,7 @@ public class PendingActionTests
             new StubSkillStore(), new StubToolRegistry(),
             new RulesTools(new StubRulesStore(), clock, NullLogger<RulesTools>.Instance),
             new ToolGuideTools([], NullLogger<ToolGuideTools>.Instance),
-            new StubWorkSerializer(), new SessionClientCapabilityStore(),
+            serializer ?? new StubWorkSerializer(), new SessionClientCapabilityStore(),
             NullLogger<PendingActionDecisionHandler>.Instance);
     }
 
@@ -422,6 +484,30 @@ public class PendingActionTests
         public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ModelTier tier,
             ChatOptions? options = null, CancellationToken cancellationToken = default) =>
             GetResponseAsync(messages, options, cancellationToken);
+    }
+
+    /// <summary>A work slot held by another turn until <see cref="Release"/>.</summary>
+    private sealed class GatedSerializer : IAgentWorkSerializer
+    {
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _released.TrySetResult();
+
+        public async Task<IAsyncDisposable> AcquireForUserAsync(CancellationToken ct)
+        {
+            Requested.TrySetResult();
+            await _released.Task.WaitAsync(ct);
+            return new Slot();
+        }
+
+        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+            Task.FromResult<IScheduledTaskSlot?>(null);
+
+        private sealed class Slot : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     private sealed class ManualClock(DateTimeOffset start) : TimeProvider

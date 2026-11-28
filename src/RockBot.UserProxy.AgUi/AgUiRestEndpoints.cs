@@ -457,11 +457,6 @@ internal static class AgUiRestEndpoints
     // ── MCP sign-in ──────────────────────────────────────────────────────────
 
     /// <summary>
-    /// <c>GET /mcp-signin</c>: the MCP servers that use OAuth sign-in and where each stands, as
-    /// <c>{"servers": [{"serverName", "state", "connected"}]}</c>. Changes after that arrive on
-    /// the notify stream as <c>rockbot.mcp_signin_status</c>.
-    /// </summary>
-    /// <summary>
     /// <c>GET /approvals[?all=true]</c> (#871): the agent's tool calls waiting for approval, newest
     /// first; with <c>all</c>, also those settled in the last day. Changes after this arrive on the
     /// notify stream as <c>rockbot.pending_action</c>.
@@ -472,8 +467,10 @@ internal static class AgUiRestEndpoints
         if (!proxy.IsConnected)
             return NotConnected();
         var all = string.Equals(context.Request.Query["all"], "true", StringComparison.OrdinalIgnoreCase);
+        // Only what this proxy's threads may decide: their own conversations' actions, and those of
+        // scheduled, patrol and A2A runs, which belong to no conversation.
         return await proxy.ListPendingActionsAsync(all, options.RequestTimeout, ct) is { } list
-            ? Json(list)
+            ? Json(list with { Actions = [.. list.Actions.Where(a => a.SessionId is null || options.IsThreadAllowed(a.SessionId))] })
             : NoAnswer("the request for the pending approvals");
     }
 
@@ -527,6 +524,11 @@ internal static class AgUiRestEndpoints
         return Json(new { actionId = id, threadId, decision = approve ? "approve" : "reject" }, StatusCodes.Status202Accepted);
     }
 
+    /// <summary>
+    /// <c>GET /mcp-signin</c>: the MCP servers that use OAuth sign-in and where each stands, as
+    /// <c>{"servers": [{"serverName", "state", "connected"}]}</c>. Changes after that arrive on
+    /// the notify stream as <c>rockbot.mcp_signin_status</c>.
+    /// </summary>
     private static async Task<IResult> ListSignInsAsync(UserProxyService proxy, AgUiOptions options, CancellationToken ct)
     {
         if (!proxy.IsConnected)

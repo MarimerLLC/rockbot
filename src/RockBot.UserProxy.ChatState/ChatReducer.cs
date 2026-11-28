@@ -854,7 +854,8 @@ public static class ChatReducer
     /// Adds an approval card for a newly pending action, or updates the card of a known one. A
     /// settled card stays settled (a late or replayed <c>pending</c> can't reopen it), and a
     /// settled action nobody showed a card for is ignored. An <c>unavailable</c> notice — a
-    /// decision that came too late — closes an open card with its reason.
+    /// decision that came too late — closes a still-pending card with its reason; it never touches
+    /// a card that is already approved and running.
     /// </summary>
     private static ChatReduction OnPendingActionNoticed(ChatViewState state, PendingActionNoticed e)
     {
@@ -883,6 +884,11 @@ public static class ChatReducer
         var current = msg.PendingAction!;
         if (PendingActionState.IsSettled(current.State)
             || (notice.State == PendingActionState.Pending && current.State != PendingActionState.Pending))
+            return Reject(state);
+
+        // "unavailable" answers one decision that didn't apply. It can only close a card still
+        // waiting for one: a card already approved and running keeps waiting for its outcome.
+        if (notice.State == PendingActionState.Unavailable && current.State != PendingActionState.Pending)
             return Reject(state);
 
         // "unavailable" answers a decision; it keeps the card's details and closes it.

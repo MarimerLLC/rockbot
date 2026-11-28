@@ -49,15 +49,22 @@ The rules live in `{AgentProfile:BasePath}/action-gate/rules.json`. Override the
 - `origins` lists `RunOrigin` log names: `user-turn`, `subagent-of-user-turn`, `scheduled`, `a2a`, `background`, `unknown`.
 - An unset criterion matches anything. The most specific matching rule wins (tool > server >
   origins); between equally specific rules, the stricter level wins.
-- The file is re-read whenever its timestamp or size changes. This is checked when a consequential
-  call is gated, so hand edits take effect on the next call.
+- The file is re-read, asynchronously, whenever its timestamp or size changes. This is checked when
+  a consequential call is gated, so hand edits take effect on the next call.
 - If the file fails to parse, the previous rules stay in force.
 
 Only the user sets rules. `set_action_rule` and `remove_action_rule` require
 `ActionGateScope.IsDirectUserTurn`, the same requirement as #853's watch instructions. A change
 that loosens policy also requires that the turn didn't read as information-only. Loosening means
-adding an `auto` or `if-asked` rule, moving a rule to a looser level, or removing an `ask` or
-`never` rule. `list_action_rules` is open to any run.
+any of these:
+
+- adding an `auto` or `if-asked` rule;
+- moving a rule to a looser level;
+- changing a rule's criteria at all (re-pointing an `ask` rule drops its protection; widening an
+  `auto` rule lets more through);
+- removing any rule stricter than `auto`.
+
+`list_action_rules` is open to any run.
 
 ## Pending actions
 
@@ -80,6 +87,18 @@ frontend:
 
 **Deciding.** A `PendingActionDecision` on `user.action.decision.{agent}` claims the action
 atomically, so a second decision gets `unavailable`.
+
+- **Who may decide.** An action from a conversation can only be decided from that conversation's
+  session. Background runs' actions belong to no conversation and can be decided from anywhere.
+  - Blazor shows only its own conversation's cards and background ones.
+  - AG-UI lists only actions its allowed threads may decide.
+  - The CLI is a trusted bus client, so it decides in the action's own session.
+- **Unavailable notices.** `unavailable` carries `AnswersSession`, and only that session's
+  frontends act on it. Even there it closes a card only while the card is still pending; a card
+  already approved keeps waiting for its outcome.
+- **When the decision is applied.** It waits for the agent's work slot before it is recorded or
+  run. The card appears while the turn that queued the call is still replying, and the
+  conversation must read in order.
 
 On Approve:
 1. The stored call runs verbatim through its executor: the registry for `mcp_invoke_tool` and the

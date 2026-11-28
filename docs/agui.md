@@ -930,7 +930,11 @@ Both decisions answer `202`. What happens next arrives on the notify stream as
 - `state` goes `approved` → `executed` or `failed` after an approval.
 - `state` goes to `rejected` after a rejection.
 - `expired` means nobody decided in time. The default is 24 hours (`AgentHost:ConsequentialActionGate:PendingTtlHours`).
-- `unavailable` means a decision named an action that was unknown, already decided, or expired.
+- `unavailable` means a decision named an action that was unknown, already decided, expired, or
+  another conversation's. It goes only to the thread that sent the decision (`answersSession`).
+
+`GET /approvals` lists only what this proxy's threads may decide: their own conversations' actions,
+and those with no conversation.
 
 After an approval or rejection, the agent's reply arrives as an ordinary message.
 

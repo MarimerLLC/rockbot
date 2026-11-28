@@ -467,7 +467,8 @@ public sealed class ConsequentialActionGate(
         if (string.IsNullOrEmpty(effective)) effective = toolName;
         var display = ConsequentialActions.DisplayName(toolName, arguments);
         var target = ConsequentialActions.DescribeTarget(toolName, arguments);
-        var (level, rule) = (rules?.Current ?? ActionRuleSet.Empty).Resolve(effective, target, scope.Origin);
+        var ruleSet = rules is null ? ActionRuleSet.Empty : await rules.GetCurrentAsync(cancellationToken).ConfigureAwait(false);
+        var (level, rule) = ruleSet.Resolve(effective, target, scope.Origin);
         var origin = ActionGateScope.LogName(scope.Origin);
 
         PendingActionReason reason;

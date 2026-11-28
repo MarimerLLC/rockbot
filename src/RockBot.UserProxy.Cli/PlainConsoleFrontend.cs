@@ -41,10 +41,16 @@ internal sealed class PlainConsoleFrontend(string? viewingSessionId = null) : IU
         return Task.CompletedTask;
     }
 
+    internal static bool IsForThisSession(PendingActionNotice notice, string? viewingSessionId) =>
+        notice.SessionId is null || viewingSessionId is null
+        || string.Equals(notice.SessionId, viewingSessionId, StringComparison.Ordinal);
+
     // #871: one line when a call is queued for approval; the agent's reply says the rest.
     public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
     {
-        if (notice.State == PendingActionState.Pending)
+        // Another conversation's approval is that conversation's business; a background run's
+        // (no session) is shown wherever the user is.
+        if (notice.State == PendingActionState.Pending && IsForThisSession(notice, viewingSessionId))
             Console.Error.WriteLine($"approval needed {notice.ActionId}: {notice.Summary} (rockbot approvals approve|reject {notice.ActionId})");
         return Task.CompletedTask;
     }

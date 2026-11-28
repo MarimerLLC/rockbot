@@ -144,16 +144,16 @@ public sealed class ActionRuleSet(IReadOnlyList<ActionRule> rules)
 public interface IActionRuleSource
 {
     /// <summary>The rules in force now.</summary>
-    ActionRuleSet Current { get; }
+    ValueTask<ActionRuleSet> GetCurrentAsync(CancellationToken cancellationToken = default);
 }
 
 /// <summary>
 /// Autonomy rules kept as a JSON file on the data volume (#871), default
-/// <c>{BasePath}/action-gate/rules.json</c>. Hot-reloadable: the file is re-read whenever its
-/// timestamp or size changes, checked when the gate needs the rules (only for consequential calls),
-/// so an edit by hand or by <c>set_action_rule</c> takes effect on the next call without a
-/// file watcher, which misses events on some volumes. A file that fails to parse keeps the
-/// previous rules. A missing file means no rules.
+/// <c>{BasePath}/action-gate/rules.json</c>. Hot-reloadable: the file is re-read (asynchronously)
+/// whenever its timestamp or size changes, checked when the gate needs the rules (only for
+/// consequential calls), so an edit by hand or by <c>set_action_rule</c> takes effect on the next
+/// call without a file watcher, which misses events on some volumes. A file that fails to parse
+/// keeps the previous rules. A missing file means no rules.
 /// </summary>
 public sealed class ActionRuleStore : IActionRuleSource
 {
@@ -169,8 +169,7 @@ public sealed class ActionRuleStore : IActionRuleSource
     private readonly string _path;
     private readonly ILogger _logger;
     private readonly TimeProvider _time;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
-    private readonly Lock _readLock = new();
+    private readonly SemaphoreSlim _lock = new(1, 1);
     private ActionRuleSet _current = ActionRuleSet.Empty;
     private (DateTime Stamp, long Length)? _loadedFrom;
 
@@ -186,15 +185,17 @@ public sealed class ActionRuleStore : IActionRuleSource
     public string FilePath => _path;
 
     /// <inheritdoc />
-    public ActionRuleSet Current
+    public async ValueTask<ActionRuleSet> GetCurrentAsync(CancellationToken cancellationToken = default)
     {
-        get
+        await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            lock (_readLock)
-            {
-                ReloadIfChanged();
-                return _current;
-            }
+            await ReloadIfChangedAsync(cancellationToken).ConfigureAwait(false);
+            return _current;
+        }
+        finally
+        {
+            _lock.Release();
         }
     }
 
@@ -222,10 +223,11 @@ public sealed class ActionRuleStore : IActionRuleSource
 
     private async Task MutateAsync(Action<List<ActionRule>> change, CancellationToken ct)
     {
-        await _writeLock.WaitAsync(ct).ConfigureAwait(false);
+        await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var rules = Current.Rules.ToList();
+            await ReloadIfChangedAsync(ct).ConfigureAwait(false);
+            var rules = _current.Rules.ToList();
             change(rules);
             var dir = Path.GetDirectoryName(_path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -234,15 +236,12 @@ public sealed class ActionRuleStore : IActionRuleSource
                 JsonSerializer.Serialize(new RulesFile { Version = CurrentVersion, Rules = rules }, JsonOpts), ct)
                 .ConfigureAwait(false);
             File.Move(temp, _path, overwrite: true);
-            lock (_readLock)
-            {
-                _current = new ActionRuleSet(rules);
-                _loadedFrom = Stamp();
-            }
+            _current = new ActionRuleSet(rules);
+            _loadedFrom = Stamp();
         }
         finally
         {
-            _writeLock.Release();
+            _lock.Release();
         }
     }
 
@@ -252,7 +251,7 @@ public sealed class ActionRuleStore : IActionRuleSource
         return info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
     }
 
-    private void ReloadIfChanged()
+    private async Task ReloadIfChangedAsync(CancellationToken ct)
     {
         (DateTime, long)? stamp;
         try { stamp = Stamp(); }
@@ -268,14 +267,16 @@ public sealed class ActionRuleStore : IActionRuleSource
 
         try
         {
-            var file = JsonSerializer.Deserialize<RulesFile>(File.ReadAllText(_path), JsonOpts);
+            await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096, useAsync: true);
+            var file = await JsonSerializer.DeserializeAsync<RulesFile>(stream, JsonOpts, ct).ConfigureAwait(false);
             var rules = (file?.Rules ?? [])
                 .Where(r => !string.IsNullOrWhiteSpace(r.Id))
                 .ToList();
             _current = new ActionRuleSet(rules);
             _logger.LogInformation("Loaded {Count} action rule(s) from {Path}", rules.Count, _path);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex, "Failed to load action rules from {Path}; keeping the previous rules", _path);
         }

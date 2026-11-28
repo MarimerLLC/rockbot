@@ -708,7 +708,7 @@
                 try
                 {
                     var pending = await ProxyService.ListPendingActionsAsync(timeout: TimeSpan.FromSeconds(5));
-                    foreach (var notice in Enumerable.Reverse(pending?.Actions ?? []))
+                    foreach (var notice in Enumerable.Reverse(pending?.Actions ?? []).Where(BlazorUserFrontend.ShowsApproval))
                         ChatState.Apply(new PendingActionNoticed(notice));
                 }
                 catch { /* non-fatal — new approvals still arrive as notices */ }

@@ -37,14 +37,25 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
     private string? _primaryAgentName;
 
     /// <summary>
-    /// A tool call waiting for approval, or a change in one (#871). Every notice is shown: the UI has
-    /// one conversation, and an approval from a scheduled or patrol run belongs to no thread.
+    /// A tool call waiting for approval, or a change in one (#871). Shown when it is this UI's
+    /// conversation's, or a scheduled, patrol or A2A run's (those belong to no conversation). Another
+    /// conversation's approval is decided there: the agent refuses a decision from elsewhere.
     /// </summary>
     public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
     {
+        if (!ShowsApproval(notice))
+            return Task.CompletedTask;
+        // "unavailable" answers one session's decision; another client's stale click isn't ours.
+        if (notice.State == PendingActionState.Unavailable
+            && notice.AnswersSession is { } answers && !string.Equals(answers, ViewingSessionId, StringComparison.Ordinal))
+            return Task.CompletedTask;
         chatState.Apply(new PendingActionNoticed(notice));
         return Task.CompletedTask;
     }
+
+    /// <summary>Whether this UI shows <paramref name="notice"/>'s approval card (#871).</summary>
+    public static bool ShowsApproval(PendingActionNotice notice) =>
+        notice.SessionId is null || string.Equals(notice.SessionId, ViewingSessionId, StringComparison.Ordinal);
 
     public Task DisplayReplyAsync(AgentReply reply, CancellationToken cancellationToken = default)
     {

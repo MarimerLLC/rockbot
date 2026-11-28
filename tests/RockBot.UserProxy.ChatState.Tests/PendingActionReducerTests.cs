@@ -86,6 +86,22 @@ public class PendingActionReducerTests
     }
 
     [TestMethod]
+    public void Unavailable_LeavesARunningCardAlone_SoItsOutcomeStillArrives()
+    {
+        // Tab A approved a slow call; tab B's late click comes back "already approved".
+        var state = ChatReducer.Replay(
+        [
+            new PendingActionNoticed(Notice()) { Timestamp = At(0) },
+            new PendingActionNoticed(Notice(PendingActionState.Approved)) { Timestamp = At(1) },
+        ]);
+
+        Assert.IsFalse(ChatReducer.Apply(state, new PendingActionNoticed(Notice(PendingActionState.Unavailable)
+            with { Message = "It was already approved." }) { Timestamp = At(2) }).Accepted);
+
+        state = ChatReducer.Reduce(state, new PendingActionNoticed(Notice(PendingActionState.Executed)) { Timestamp = At(3) });
+        Assert.AreEqual(PendingActionState.Executed, state.Messages.Single().PendingAction!.State);
+    }
+    [TestMethod]
     public void ASubmitIsRefusedTwice_AndAFailureReopensTheCard()
     {
         var state = ChatReducer.Reduce(ChatViewState.Empty, new PendingActionNoticed(Notice()) { Timestamp = At(0) });

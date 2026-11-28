@@ -86,10 +86,36 @@ internal sealed class PendingActionDecisionHandler(
 
     private async Task ProcessCoreAsync(PendingActionDecision message, CancellationToken ct)
     {
+        // An action from a conversation belongs to that conversation: a decision from any other
+        // session (another AG-UI thread, say) is refused before it can claim it. Background runs'
+        // actions belong to no conversation and can be decided from wherever the user is.
+        if (await store.GetAsync(message.ActionId, ct) is { SessionId: { } owner } owned
+            && !string.Equals(owner, message.SessionId, StringComparison.Ordinal))
+        {
+            const string notYours = "It belongs to another conversation.";
+            logger.LogWarning("Decision on pending action {ActionId} from session {Session} refused: it belongs to {Owner}",
+                message.ActionId, message.SessionId, owner);
+            await audit.AppendAsync(PendingActionAuditEntry.From(owned, "unavailable", store.Time.GetUtcNow(), notYours), ct);
+            await PublishUnavailableAsync(message, owned, notYours, ct);
+            return;
+        }
+
         var newState = message.Approve ? PendingActionState.Approved : PendingActionState.Rejected;
         var reason = string.IsNullOrWhiteSpace(message.Reason) ? null : message.Reason.Trim();
         var (outcome, action) = await store.TryClaimAsync(message.ActionId, newState, message.UserId,
             message.SessionId, message.Approve ? null : reason, ct);
+
+        if (outcome == PendingActionClaim.ExpiredByClaim && action is not null)
+        {
+            // Past its expiry before the sweep got to it: this decision settled it, so it is this
+            // decision's job to report the expiry the sweep would have.
+            const string expired = "It expired before it was decided, so it did not run.";
+            HostDiagnostics.ActionGateExpired.Add(1, PendingActionService.Tags(action));
+            logger.LogInformation("Pending action {ActionId} ({Tool}) expired as it was decided", action.Id, action.DisplayName);
+            await audit.AppendAsync(PendingActionAuditEntry.From(action, "expired", store.Time.GetUtcNow()), ct);
+            await service.PublishAsync(action.ToNotice(message: expired), ct);
+            return;
+        }
 
         if (outcome != PendingActionClaim.Claimed || action is null)
         {
@@ -102,50 +128,61 @@ internal sealed class PendingActionDecisionHandler(
             logger.LogInformation("Decision on pending action {ActionId} not applied: {Outcome}", message.ActionId, outcome);
             if (action is not null)
                 await audit.AppendAsync(PendingActionAuditEntry.From(action, "unavailable", store.Time.GetUtcNow(), why), ct);
-            await service.PublishAsync(action?.ToNotice(PendingActionState.Unavailable, why) ?? new PendingActionNotice
-            {
-                ActionId = message.ActionId,
-                State = PendingActionState.Unavailable,
-                ToolName = "",
-                Target = "",
-                Summary = "",
-                Message = why,
-            }, ct);
+            await PublishUnavailableAsync(message, action, why, ct);
             return;
         }
 
-        var now = store.Time.GetUtcNow();
-        await audit.AppendAsync(PendingActionAuditEntry.From(action, newState, now, reason), ct);
+        await audit.AppendAsync(PendingActionAuditEntry.From(action, newState, store.Time.GetUtcNow(), reason), ct);
         await service.PublishAsync(action.ToNotice(), ct);
 
         var relaySession = action.RelaySessionId ?? message.SessionId;
 
-        // The user's own act, recorded first, so the conversation shows what was decided.
-        await conversationMemory.AddTurnAsync(relaySession,
-            new ConversationTurn("user", DescribeDecision(action, message.Approve, reason), now), ct);
-
-        if (!message.Approve)
+        // The card appears while the turn that queued the call is still writing its "waiting for
+        // your OK" reply. Wait for that turn before recording the decision or running the call, as
+        // a form answer does, so the conversation reads in order and the call doesn't run alongside it.
+        await using (await workSerializer.AcquireForUserAsync("pending action decision", ct))
         {
-            HostDiagnostics.ActionGateRejected.Add(1, PendingActionService.Tags(action));
-            logger.LogInformation("Pending action {ActionId} ({Tool}) rejected by {User}", action.Id, action.DisplayName, message.UserId);
-            await RelayAsync(action, relaySession, RejectedTurn(action, reason), ct);
-            return;
+            await conversationMemory.AddTurnAsync(relaySession,
+                new ConversationTurn("user", DescribeDecision(action, message.Approve, reason), store.Time.GetUtcNow()), ct);
+
+            if (!message.Approve)
+            {
+                HostDiagnostics.ActionGateRejected.Add(1, PendingActionService.Tags(action));
+                logger.LogInformation("Pending action {ActionId} ({Tool}) rejected by {User}", action.Id, action.DisplayName, message.UserId);
+                await RelayAsync(action, relaySession, RejectedTurn(action, reason), ct);
+                return;
+            }
+
+            HostDiagnostics.ActionGateApproved.Add(1, PendingActionService.Tags(action));
+            logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it as queued",
+                action.Id, action.DisplayName, message.UserId);
+
+            var (succeeded, content) = await ExecuteAsync(action, relaySession, ct);
+            var settled = await store.CompleteAsync(action.Id, succeeded,
+                PendingActionSummary.Truncate(content.Replace("\r", " ").Replace("\n", " "), ResultPreviewMaxChars),
+                succeeded ? null : content, ct) ?? action;
+            await audit.AppendAsync(PendingActionAuditEntry.From(settled, settled.State, store.Time.GetUtcNow(),
+                succeeded ? null : content), ct);
+            await service.PublishAsync(settled.ToNotice(), ct);
+
+            await RelayAsync(settled, relaySession, await ResultTurnAsync(settled, relaySession, succeeded, content), ct);
         }
-
-        HostDiagnostics.ActionGateApproved.Add(1, PendingActionService.Tags(action));
-        logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it as queued",
-            action.Id, action.DisplayName, message.UserId);
-
-        var (succeeded, content) = await ExecuteAsync(action, relaySession, ct);
-        var settled = await store.CompleteAsync(action.Id, succeeded,
-            PendingActionSummary.Truncate(content.Replace("\r", " ").Replace("\n", " "), ResultPreviewMaxChars),
-            succeeded ? null : content, ct) ?? action;
-        await audit.AppendAsync(PendingActionAuditEntry.From(settled, settled.State, store.Time.GetUtcNow(),
-            succeeded ? null : content), ct);
-        await service.PublishAsync(settled.ToNotice(), ct);
-
-        await RelayAsync(settled, relaySession, await ResultTurnAsync(settled, relaySession, succeeded, content), ct);
     }
+
+    /// <summary>
+    /// Tells the deciding session its decision didn't apply. Addressed to that session only
+    /// (<see cref="PendingActionNotice.AnswersSession"/>): to other clients the action is unchanged.
+    /// </summary>
+    private Task PublishUnavailableAsync(PendingActionDecision message, PendingAction? action, string why, CancellationToken ct) =>
+        service.PublishAsync((action?.ToNotice(PendingActionState.Unavailable, why) ?? new PendingActionNotice
+        {
+            ActionId = message.ActionId,
+            State = PendingActionState.Unavailable,
+            ToolName = "",
+            Target = "",
+            Summary = "",
+            Message = why,
+        }) with { AnswersSession = message.SessionId }, ct);
 
     /// <summary>
     /// Runs the stored call verbatim: the stored tool name and exact JSON go to the tool's executor.
@@ -217,14 +254,14 @@ internal sealed class PendingActionDecisionHandler(
             ? $"[Approval] I approved the queued action {action.Id}: {action.Summary}"
             : $"[Approval] I rejected the queued action {action.Id}: {action.Summary}" + (reason is null ? "" : $" — {reason}");
 
-    /// <summary>Hands the outcome to the agent and publishes its reply.</summary>
+    /// <summary>Hands the outcome to the agent and publishes its reply. Called holding the agent's work slot.</summary>
     private async Task RelayAsync(PendingAction action, string sessionId, string syntheticTurn, CancellationToken ct)
     {
         var sessionNamespace = $"session/{sessionId}";
         string finalContent;
         try
         {
-            await using (await workSerializer.AcquireForUserAsync("pending action decision", ct))
+            // The caller holds the agent's work slot.
             {
                 await conversationMemory.AddTurnAsync(sessionId,
                     new ConversationTurn("user", syntheticTurn, DateTimeOffset.UtcNow) { AgentName = GateTurnAgentName },

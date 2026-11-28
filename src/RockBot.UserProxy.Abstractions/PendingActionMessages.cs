@@ -59,6 +59,13 @@ public sealed record PendingActionNotice
 
     /// <summary>The start of the tool's result, once an approved call has run.</summary>
     public string? ResultPreview { get; init; }
+
+    /// <summary>
+    /// Set on an <see cref="PendingActionState.Unavailable"/> notice: the session whose decision it
+    /// answers. Only that session's frontends act on it; to everyone else the action is unchanged
+    /// (another tab may be showing it running, or it may still be open for its owner).
+    /// </summary>
+    public string? AnswersSession { get; init; }
 }
 
 /// <summary>States a <see cref="PendingActionNotice"/> reports.</summary>
@@ -83,8 +90,9 @@ public static class PendingActionState
     public const string Expired = "expired";
 
     /// <summary>
-    /// A decision named an action that is unknown or already settled. Sent back to the deciding
-    /// frontend so it can close a stale card.
+    /// A decision named an action that is unknown, already settled, expired, or another
+    /// conversation's. Meant for the deciding session only (<see cref="PendingActionNotice.AnswersSession"/>),
+    /// so it can close a stale card.
     /// </summary>
     public const string Unavailable = "unavailable";
 

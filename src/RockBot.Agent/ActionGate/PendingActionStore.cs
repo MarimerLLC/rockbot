@@ -119,8 +119,12 @@ internal static class PendingActionSummary
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object) return pairs;
 
-            // mcp_invoke_tool: {"server_name":…,"tool_name":…,"arguments":{…}} — show the inner arguments.
-            if (TryGet(root, "arguments", out var inner))
+            // mcp_invoke_tool: {"server_name":…,"tool_name":…,"arguments":{…}} — show the inner
+            // arguments, since the envelope's server and tool are already in the summary. Only for
+            // that envelope: any other tool's "arguments" is just one of its arguments, and the
+            // card must not hide the rest (a mail's recipient, say).
+            var isProxyEnvelope = TryGet(root, "tool_name", out _) || TryGet(root, "toolName", out _);
+            if (isProxyEnvelope && TryGet(root, "arguments", out var inner))
             {
                 if (inner.ValueKind == JsonValueKind.String && inner.GetString() is { } text)
                 {
@@ -132,7 +136,7 @@ internal static class PendingActionSummary
                     }
                     catch (JsonException) { /* not JSON: fall through */ }
                 }
-                else if (inner.ValueKind == JsonValueKind.Object && (TryGet(root, "tool_name", out _) || TryGet(root, "toolName", out _)))
+                else if (inner.ValueKind == JsonValueKind.Object)
                     return Pairs(inner);
             }
 
@@ -183,8 +187,10 @@ internal enum PendingActionClaim
     Unknown,
     /// <summary>Someone already decided it.</summary>
     AlreadyDecided,
-    /// <summary>It expired first.</summary>
+    /// <summary>It had already expired (the sweep, or an earlier decision, settled it).</summary>
     Expired,
+    /// <summary>It was past its expiry and this decision is what marked it expired: audit and announce it.</summary>
+    ExpiredByClaim,
 }
 
 /// <summary>
@@ -213,16 +219,14 @@ internal sealed class PendingActionStore
     public async Task<(PendingAction Action, bool Added)> AddOrReuseAsync(PendingAction candidate, CancellationToken ct)
     {
         var now = _ledger.Time.GetUtcNow();
-        var existing = (await _ledger.ReadAllAsync(ct)).FirstOrDefault(a =>
+        // Looked up and added in one ledger step: two identical calls racing through the gate (parallel
+        // tool calls, a wisp's for_each) get one card, not two that could both be approved.
+        var existing = await _ledger.AddUnlessAsync(candidate, a =>
             a.State == PendingActionState.Pending && a.ExpiresAt > now
             && string.Equals(a.ToolName, candidate.ToolName, StringComparison.OrdinalIgnoreCase)
             && string.Equals(a.SessionId ?? a.RunSessionId, candidate.SessionId ?? candidate.RunSessionId, StringComparison.Ordinal)
-            && string.Equals(a.ArgumentsJson, candidate.ArgumentsJson, StringComparison.Ordinal));
-        if (existing is not null)
-            return (existing, false);
-
-        await _ledger.AddAsync(candidate, ct);
-        return (candidate.Clone(), true);
+            && string.Equals(a.ArgumentsJson, candidate.ArgumentsJson, StringComparison.Ordinal), ct);
+        return existing is not null ? (existing, false) : (candidate.Clone(), true);
     }
 
     public Task<PendingAction?> GetAsync(string id, CancellationToken ct) => _ledger.GetAsync(id, ct);
@@ -249,7 +253,7 @@ internal sealed class PendingActionStore
             {
                 a.State = PendingActionState.Expired;
                 a.SettledAt = now;
-                outcome = PendingActionClaim.Expired;
+                outcome = PendingActionClaim.ExpiredByClaim;
                 return;
             }
             a.State = newState;

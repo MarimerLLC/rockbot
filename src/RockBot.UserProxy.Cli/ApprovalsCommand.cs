@@ -72,12 +72,16 @@ internal static class ApprovalsCommand
         var (action, exit) = await FindPendingAsync(proxy, id, ct);
         if (action is null) return exit;
 
+        // The agent accepts a decision on a conversation's action only from that conversation. The
+        // CLI talks to the bus directly with the operator's credentials (it can already send in any
+        // --session), so it decides in the action's own conversation; a background run's action,
+        // which has none, reports in --session.
         await proxy.SendActionDecisionAsync(new PendingActionDecision
         {
             ActionId = action.ActionId,
             Approve = approve,
             Reason = reason,
-            SessionId = settings.EffectiveSessionId,
+            SessionId = action.SessionId ?? settings.EffectiveSessionId,
             UserId = settings.EffectiveUserId,
         }, ct);
 

@@ -36,9 +36,9 @@ public sealed class ActionRuleTools
 
     [Description("List the user's autonomy rules: which external changes (MCP writes such as calendar, mail and todo " +
                  "changes, and scheduled-task changes) RockBot may make on its own, must ask approval for, or must never make.")]
-    public string ListActionRules()
+    public async Task<string> ListActionRules()
     {
-        var rules = _store.Current.Rules;
+        var rules = (await _store.GetCurrentAsync()).Rules;
         var sb = new StringBuilder();
         sb.AppendLine("Defaults when no rule matches: if-asked for your chat turns (run when your message asked for it, " +
                       "otherwise queue for your approval); auto for scheduled tasks, patrol, A2A and background runs.");
@@ -84,12 +84,16 @@ public sealed class ActionRuleTools
         }
 
         var existing = string.IsNullOrWhiteSpace(id) ? null
-            : _store.Current.Rules.FirstOrDefault(r => string.Equals(r.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+            : (await _store.GetCurrentAsync()).Rules.FirstOrDefault(r => string.Equals(r.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(id) && existing is null)
             return $"No rule with id '{id}'. Use list_action_rules to see the rules, or omit id to add one.";
 
-        // Loosening: a new rule that lets calls through without asking, or a rule moved to a looser level.
-        var loosens = existing is null ? parsed <= ActionAutonomyLevel.IfAsked : parsed < existing.Level;
+        // Loosening: a new rule that lets calls through without asking; a rule moved to a looser
+        // level; or a rule whose criteria change at all — re-pointing an ask rule at another server
+        // drops the protection it gave, and widening an auto rule lets more through.
+        var loosens = existing is null
+            ? parsed <= ActionAutonomyLevel.IfAsked
+            : parsed < existing.Level || !SameCriteria(existing, Blank(tool), Blank(server), originList);
         if (loosens && RefuseLoosening() is { } loosenRefusal) return loosenRefusal;
 
         var rule = await _store.SetAsync(new ActionRule
@@ -111,18 +115,27 @@ public sealed class ActionRuleTools
     {
         if (RefuseChange() is { } refusal) return refusal;
 
-        var existing = _store.Current.Rules.FirstOrDefault(r => string.Equals(r.Id, id?.Trim(), StringComparison.OrdinalIgnoreCase));
+        var existing = (await _store.GetCurrentAsync()).Rules
+            .FirstOrDefault(r => string.Equals(r.Id, id?.Trim(), StringComparison.OrdinalIgnoreCase));
         if (existing is null)
             return $"No rule with id '{id}'. Use list_action_rules to see the rules.";
 
-        // Removing an ask or never rule hands the calls it covered back to the looser default.
-        if (existing.Level >= ActionAutonomyLevel.Ask && RefuseLoosening() is { } loosenRefusal)
+        // Removing any rule stricter than auto can hand the calls it covered to a looser default
+        // (if-asked for chat turns, auto for scheduled, patrol and A2A runs). Only removing an auto
+        // rule can't loosen anything.
+        if (existing.Level > ActionAutonomyLevel.Auto && RefuseLoosening() is { } loosenRefusal)
             return loosenRefusal;
 
         await _store.RemoveAsync(existing.Id);
         _logger.LogInformation("Action rule removed: {Rule}", Describe(existing));
         return $"Rule removed: {Describe(existing)}";
     }
+
+    private static bool SameCriteria(ActionRule existing, string? tool, string? server, IReadOnlyList<string>? origins) =>
+        string.Equals(existing.Tool, tool, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(existing.Server, server, StringComparison.OrdinalIgnoreCase)
+        && (existing.Origins ?? []).OrderBy(o => o, StringComparer.OrdinalIgnoreCase)
+            .SequenceEqual((origins ?? []).OrderBy(o => o, StringComparer.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase);
 
     private static string? RefuseChange() =>
         ActionGateContext.Scope?.IsDirectUserTurn == true

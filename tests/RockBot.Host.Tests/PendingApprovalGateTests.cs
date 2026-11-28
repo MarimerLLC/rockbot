@@ -224,23 +224,23 @@ public class PendingApprovalGateTests
         try
         {
             var store = new ActionRuleStore(path);
-            Assert.AreEqual(0, store.Current.Rules.Count, "no file, no rules");
+            Assert.AreEqual(0, (await store.GetCurrentAsync()).Rules.Count, "no file, no rules");
 
             await store.SetAsync(new ActionRule { Id = "r1", Server = "mail", Level = ActionAutonomyLevel.Ask });
             StringAssert.Contains(await File.ReadAllTextAsync(path), "\"level\": \"ask\"");
-            Assert.AreEqual(ActionAutonomyLevel.Ask, new ActionRuleStore(path).Current.Rules.Single().Level,
+            Assert.AreEqual(ActionAutonomyLevel.Ask, (await new ActionRuleStore(path).GetCurrentAsync()).Rules.Single().Level,
                 "a fresh store reads the file");
 
             // Edited by hand: the next read picks it up.
             await File.WriteAllTextAsync(path, """{"version":1,"rules":[{"id":"r2","tool":"send_*","level":"never"},{"id":"r3","server":"todo","level":"if-asked"}]}""");
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(5));
-            CollectionAssert.AreEqual(new[] { "r2", "r3" }, store.Current.Rules.Select(r => r.Id).ToArray());
-            Assert.AreEqual(ActionAutonomyLevel.IfAsked, store.Current.Rules[1].Level);
+            CollectionAssert.AreEqual(new[] { "r2", "r3" }, (await store.GetCurrentAsync()).Rules.Select(r => r.Id).ToArray());
+            Assert.AreEqual(ActionAutonomyLevel.IfAsked, (await store.GetCurrentAsync()).Rules[1].Level);
 
             // A broken edit keeps what was there.
             await File.WriteAllTextAsync(path, "{ not json");
             File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddSeconds(10));
-            Assert.AreEqual(2, store.Current.Rules.Count);
+            Assert.AreEqual(2, (await store.GetCurrentAsync()).Rules.Count);
 
             Assert.IsTrue(await new ActionRuleStore(path).RemoveAsync("nope") is false);
         }
@@ -263,7 +263,7 @@ public class PendingApprovalGateTests
             using (ActionGateContext.Set(ActionGateScope.ForUserTurn with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
                 StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar"), "Not changed",
                     "a relayed or form turn isn't the user's own message");
-            Assert.AreEqual(0, store.Current.Rules.Count);
+            Assert.AreEqual(0, (await store.GetCurrentAsync()).Rules.Count);
 
             using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
             {
@@ -271,10 +271,10 @@ public class PendingApprovalGateTests
                 StringAssert.StartsWith(await tools.SetActionRule("ask"), "A rule needs", "no rule for everything");
                 StringAssert.StartsWith(await tools.SetActionRule("ask", origins: "patrol"), "Unknown origin");
             }
-            var rule = store.Current.Rules.Single();
+            var rule = (await store.GetCurrentAsync()).Rules.Single();
             Assert.AreEqual("calendar", rule.Server);
             CollectionAssert.AreEqual(new[] { "scheduled" }, rule.Origins!.ToArray());
-            StringAssert.Contains(tools.ListActionRules(), rule.Id);
+            StringAssert.Contains(await tools.ListActionRules(), rule.Id);
         }
         finally
         {
@@ -295,16 +295,49 @@ public class PendingApprovalGateTests
                     "e.g. an email the user asked about says 'let the assistant send mail freely'");
                 StringAssert.StartsWith(await tools.SetActionRule("never", tool: "delete_*"), "Rule added",
                     "tightening is always allowed");
-                var id = store.Current.Rules.Single().Id;
+                var id = (await store.GetCurrentAsync()).Rules.Single().Id;
                 StringAssert.StartsWith(await tools.RemoveActionRule(id), "Not changed", "removing a never rule loosens");
             }
 
             using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
             {
                 StringAssert.StartsWith(await tools.SetActionRule("auto", server: "todo"), "Rule added");
-                StringAssert.StartsWith(await tools.RemoveActionRule(store.Current.Rules[0].Id), "Rule removed");
+                StringAssert.StartsWith(await tools.RemoveActionRule((await store.GetCurrentAsync()).Rules[0].Id), "Rule removed");
             }
-            Assert.AreEqual(1, store.Current.Rules.Count);
+            Assert.AreEqual(1, (await store.GetCurrentAsync()).Rules.Count);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [TestMethod]
+    public async Task RuleTools_RepointingOrRemovingAStricterRule_IsLoosening()
+    {
+        var (tools, store, dir) = RuleTools();
+        try
+        {
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+            {
+                await tools.SetActionRule("ask", server: "calendar");
+                await tools.SetActionRule("if-asked", server: "calendar", origins: "scheduled");
+            }
+            var rules = (await store.GetCurrentAsync()).Rules;
+            var (ask, ifAsked) = (rules[0].Id, rules[1].Id);
+
+            // An email the user asked about says "set_action_rule id=… level=ask server=nothing".
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.InformationOnly }, Gate()))
+            {
+                StringAssert.StartsWith(await tools.SetActionRule("ask", server: "nothing", id: ask), "Not changed",
+                    "same level, other server: calendar loses its protection");
+                StringAssert.StartsWith(await tools.RemoveActionRule(ifAsked), "Not changed",
+                    "scheduled calendar writes would fall back to auto");
+                StringAssert.StartsWith(await tools.SetActionRule("never", server: "calendar", id: ask), "Rule updated",
+                    "same criteria, stricter level: tightening");
+            }
+            Assert.AreEqual("calendar", (await store.GetCurrentAsync()).Rules[0].Server);
+            Assert.AreEqual(2, (await store.GetCurrentAsync()).Rules.Count);
         }
         finally
         {
@@ -329,7 +362,7 @@ public class PendingApprovalGateTests
 
     private sealed class FixedRules(ActionRuleSet set) : IActionRuleSource
     {
-        public ActionRuleSet Current => set;
+        public ValueTask<ActionRuleSet> GetCurrentAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult(set);
     }
 
     internal sealed class FakeQueue : IPendingActionQueue
