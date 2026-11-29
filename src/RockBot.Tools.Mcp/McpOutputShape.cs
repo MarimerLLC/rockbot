@@ -49,7 +49,7 @@ internal static class McpOutputShape
             return null;
         }
 
-        if (root.ValueKind != JsonValueKind.Object)
+        if (root.ValueKind != JsonValueKind.Object || IsScalarResultWrapper(root))
             return null;
 
         var budget = maxChars - Prefix.Length;
@@ -66,6 +66,31 @@ internal static class McpOutputShape
         }
 
         return new Renderer(root, 1, false).Truncated(budget) is { } cut ? Prefix + cut : null;
+    }
+
+    /// <summary>
+    /// A schema whose only property is a scalar <c>result</c>: what the Python MCP SDK declares for
+    /// a tool that returns a plain string or number (<c>{"result": string}</c>, seen on the OneDrive
+    /// servers), and the .NET SDK's legacy-wire wrap of a scalar. It says no more than "returns
+    /// text", and the result's text already carries the value (so its <c>structuredContent</c> is not
+    /// shown either, #870), so it gets no shape.
+    /// </summary>
+    private static bool IsScalarResultWrapper(JsonElement root)
+    {
+        if (!root.TryGetProperty("properties", out var properties) || properties.ValueKind != JsonValueKind.Object)
+            return false;
+
+        using var members = properties.EnumerateObject();
+        if (!members.MoveNext() || members.Current.Name != "result")
+            return false;
+        var result = members.Current.Value;
+        if (members.MoveNext() || result.ValueKind != JsonValueKind.Object)
+            return false;
+
+        return TypesOf(result) is var types && types.All(t => t is "string" or "number" or "integer" or "boolean")
+               && !result.TryGetProperty("$ref", out _)
+               && !result.TryGetProperty("anyOf", out _)
+               && !result.TryGetProperty("oneOf", out _);
     }
 
     private static bool IsComposite(string rendered) =>

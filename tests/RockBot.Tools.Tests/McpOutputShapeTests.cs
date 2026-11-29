@@ -73,6 +73,34 @@ public class McpOutputShapeTests
         Assert.IsNull(Shape(schema));
 
     [TestMethod]
+    [DataRow("""{"properties":{"result":{"title":"Result","type":"string"}},"required":["result"],"title":"list_filesOutput","type":"object"}""",
+        DisplayName = "OneDrive's (Python SDK) wrapped string")]
+    [DataRow("""{"type":"object","properties":{"result":{"type":["integer","null"]}}}""", DisplayName = "wrapped nullable integer")]
+    [DataRow("""{"type":"object","properties":{"result":{}}}""", DisplayName = "wrapped untyped value")]
+    public void ScalarResultWrapper_GivesNull(string schema) =>
+        Assert.IsNull(Shape(schema), "{result: string} says no more than 'returns text'.");
+
+    [TestMethod]
+    public void ResultWrapperAroundStructure_OrBesideOtherFields_IsStillDescribed()
+    {
+        Assert.AreEqual(
+            "Returns JSON: {result: [{id: string}]}",
+            Shape("""{"type":"object","properties":{"result":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}}}}"""));
+        Assert.AreEqual(
+            "Returns JSON: {result: string, count: integer}",
+            Shape("""{"type":"object","properties":{"result":{"type":"string"},"count":{"type":"integer"}}}"""));
+        Assert.AreEqual(
+            "Returns JSON: {count: integer}",
+            Shape("""{"type":"object","properties":{"count":{"type":"integer"}}}"""),
+            "Only a property named result is a wrapper.");
+    }
+
+    [TestMethod]
+    public void OpenDictionary_GivesNull() =>
+        // OwnTracks (Python SDK) declares this for a tool returning a dict.
+        Assert.IsNull(Shape("""{"additionalProperties":true,"title":"owntracks_statusDictOutput","type":"object"}"""));
+
+    [TestMethod]
     public void RealServerSchema_FitsWithNestedNames() =>
         Assert.AreEqual(
             "Returns JSON: {summary: {providerId, periodStart, periodEnd, totalPosts, totalLikes, totalReposts, totalReplies, " +
