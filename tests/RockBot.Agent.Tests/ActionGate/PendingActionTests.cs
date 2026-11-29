@@ -488,6 +488,22 @@ public class PendingActionTests
     }
 
     [TestMethod]
+    public async Task AnEdit_IsNotBlamedForWhatTheQueuedCallAlreadyHad()
+    {
+        // The model sent a key the schema doesn't declare and a wrong-typed value; the call was
+        // queued (only required keys are checked then). The user changes only the start time.
+        const string queued =
+            """{"server_name":"calendar","tool_name":"create_event","arguments":{"title":"Lunch","start":"12:00","timezone":"CET","minutes":"sixty"}}""";
+        var ticket = await _service.EnqueueAsync(Request(args: queued));
+
+        await Handler(executors: SchemaExecutors()).ProcessAsync(Decision(ticket!.Id, approve: true,
+            arguments: """{"title":"Lunch","start":"12:30","timezone":"CET","minutes":"sixty"}"""), CancellationToken.None);
+
+        Assert.AreEqual(1, _executor.Calls.Count, "the edit only touched start, so it isn't refused");
+        StringAssert.Contains(_executor.Calls.Single().Arguments, "\"start\":\"12:30\"");
+    }
+
+    [TestMethod]
     public async Task AnEdit_CannotRetargetTheCall()
     {
         var ticket = await _service.EnqueueAsync(Request());
@@ -606,7 +622,7 @@ public class PendingActionTests
     };
 
     private const string EventSchema =
-        """{"type":"object","properties":{"title":{"type":"string","title":"Title"},"start":{"type":"string","format":"date-time"},"kind":{"type":"string","enum":["meeting","lunch"]},"minutes":{"type":"integer"}},"required":["title","start"]}""";
+        """{"type":"object","properties":{"title":{"type":"string","title":"Title"},"start":{"type":"string","format":"date-time"},"kind":{"type":"string","enum":["meeting","lunch"]},"minutes":{"type":"integer"}},"required":["title","start"],"additionalProperties":false}""";
 
     /// <summary>Executors that know the calendar's create_event schema, and replay through <see cref="_executor"/>.</summary>
     private PendingActionExecutors SchemaExecutors()

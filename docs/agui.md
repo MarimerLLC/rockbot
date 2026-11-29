@@ -970,7 +970,9 @@ checks it against the tool's input schema:
   describes the edited call.
 - **If it doesn't fit**, the thread gets a `pending` notice with `editError` and
   `answersSession`. The action is still pending and can be sent again. Reasons include a required
-  argument left out, an unknown argument, a value of the wrong type or outside its `enum`.
+  argument left out, a value of the wrong type or outside its `enum`, or an argument the schema
+  doesn't declare when it sets `"additionalProperties": false`. Only what the edit changed or added
+  is checked.
 
 Sending `arguments` that match the queued ones is a plain approval. A rejection ignores `arguments`.
 

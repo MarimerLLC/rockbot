@@ -228,9 +228,12 @@ internal sealed class PendingActionDecisionHandler(
         HostDiagnostics.ActionGateEditRefused.Add(1, PendingActionService.Tags(pending));
         logger.LogInformation("Approval with edits of pending action {ActionId} ({Tool}) from {User} refused: {Why}",
             pending.Id, pending.DisplayName, message.UserId, why);
+        // Hashed the way an approval hashes it (the full, rewrapped call), so a refused edit and a
+        // later approval of the same arguments carry the same fingerprint.
+        var wouldRun = PendingActionEditing.Rewrap(pending.ToolName, pending.ArgumentsJson, editedJson).ArgumentsJson ?? editedJson;
         await audit.AppendAsync(PendingActionAuditEntry.From(pending, "edit-refused", store.Time.GetUtcNow(), why) with
         {
-            ArgumentsFingerprint = PendingActionEditing.Fingerprint(editedJson),
+            ArgumentsFingerprint = PendingActionEditing.Fingerprint(wouldRun),
             OriginalArgumentsFingerprint = PendingActionEditing.Fingerprint(pending.ArgumentsJson),
             EditedBy = message.UserId,
         }, ct);

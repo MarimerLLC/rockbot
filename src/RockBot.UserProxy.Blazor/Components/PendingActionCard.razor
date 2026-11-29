@@ -55,7 +55,7 @@
             }
             <div class="d-flex align-items-center gap-2 mt-1">
                 <button type="button" class="btn btn-sm btn-primary" @onclick="ApproveEditedAsync">Approve with edits</button>
-                <button type="button" class="btn btn-sm btn-link" @onclick="() => _edit = null">Cancel</button>
+                <button type="button" class="btn btn-sm btn-link" @onclick="CancelEdit">Cancel</button>
                 @if (Message.IsSubmitting)
                 {
                     <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
@@ -107,7 +107,7 @@
         <div class="mcp-question-closed small mt-2" role="status">@ClosedText(action, now)</div>
     }
 
-    @if (!string.IsNullOrEmpty(Message.ApprovalError))
+    @if (!string.IsNullOrEmpty(Message.ApprovalError) && Message.ApprovalError != _dismissedError)
     {
         <div class="mcp-question-error small mt-2" role="alert">@(_edit is null || !open ? "Not sent" : "Not approved"): @Message.ApprovalError</div>
     }
@@ -135,6 +135,7 @@ else
     private bool _rejecting;
     private string? _reason;
     private ApprovalEditModel? _edit;
+    private string? _dismissedError;
     private Timer? _expiryTimer;
     private string? _timedFor;
 
@@ -160,10 +161,19 @@ else
         _rejecting = false;
     }
 
+    // Leaving the edit hides its error too: the agent's refusal was about the edit, and shown
+    // outside it, it would read as "Not sent". A later error is a new string and shows again.
+    private void CancelEdit()
+    {
+        _edit = null;
+        _dismissedError = Message.ApprovalError;
+    }
+
     private void StartEdit()
     {
         if (Message.PendingAction is { } action)
             _edit = ApprovalEditModel.Start(action);
+        _dismissedError = null;
     }
 
     // The edit stays on screen while it is sent: if the agent refuses it, the card shows why and

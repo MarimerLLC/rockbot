@@ -137,8 +137,10 @@ arguments can change, never the tool or the system it changes.
 - **Deciding.** `PendingActionDecision.ArgumentsJson` carries the edit. Before anything is claimed,
   the agent rebuilds the full call and checks three things:
   1. the effective tool and target are unchanged;
-  2. the arguments fit the schema: required keys present, no unknown keys, top-level types right,
-     strings within their `enum` (`McpCallDiagnostics.DescribeInvalidArguments`);
+  2. the arguments fit the schema: required keys present, top-level types right, strings within
+     their `enum`, and no undeclared keys where the schema says `"additionalProperties": false`
+     (`McpCallDiagnostics.DescribeInvalidArguments`). Only what the edit changed or added is
+     judged: a key or value the queued call already had isn't the user's to fix;
   3. with no schema known, the edit only has to be a JSON object.
 - **Refused edits.** The action stays pending. The deciding session gets a pending notice with
   `EditError` and `AnswersSession`, and its card stays open with the error.
@@ -153,7 +155,8 @@ arguments can change, never the tool or the system it changes.
   - Blazor: an **Edit…** button opens the form, or a JSON editor that checks the JSON before
     sending.
   - CLI: `rockbot approvals approve <id> --args '<json>'`, or `--edit` to open `$VISUAL`/`$EDITOR`.
-    Either one waits for the agent's answer and reports a refused edit.
+    Either one waits for the agent's answer and reports a refused edit. Leaving the editor with
+    nothing changed cancels: nothing is approved.
   - AG-UI: `POST /approvals/{id}/approve` with `{ "arguments": {...} }`.
 - **Routing.** `AnswersSession` now means "only this session acts on the notice" for any notice,
   not only `unavailable`.

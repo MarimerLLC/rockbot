@@ -130,26 +130,42 @@ public static class McpCallDiagnostics
     /// out, keys the schema doesn't declare, top-level values of the wrong JSON type, and string
     /// values outside a declared <c>enum</c>. Returns the problems in words meant for that person,
     /// or an empty list when there are none or no schema is known. Nested values are the tool's to judge.
+    /// <para>
+    /// With <paramref name="original"/> (the arguments before the edit), only what the edit
+    /// introduced is judged: a key or value the call already had, unchanged, is not the person's
+    /// to fix. Undeclared keys are reported only when the schema forbids them
+    /// (<c>"additionalProperties": false</c>); otherwise the tool may accept them.
+    /// </para>
     /// </summary>
-    public static IReadOnlyList<string> DescribeInvalidArguments(string? inputSchema, JsonElement arguments)
+    public static IReadOnlyList<string> DescribeInvalidArguments(string? inputSchema, JsonElement arguments,
+        JsonElement? original = null)
     {
         using var schemaDoc = TryParseObject(inputSchema);
         if (schemaDoc is null || arguments.ValueKind != JsonValueKind.Object) return [];
         var schema = schemaDoc.RootElement;
+        var before = original is { ValueKind: JsonValueKind.Object } o ? o : (JsonElement?)null;
+
+        bool HadKey(string name) => before is { } b && b.TryGetProperty(name, out _);
+        bool Untouched(JsonProperty p) =>
+            before is { } b && b.TryGetProperty(p.Name, out var was) && JsonElement.DeepEquals(was, p.Value);
+        var changed = JsonSerializer.SerializeToElement(
+            arguments.EnumerateObject().Where(p => !Untouched(p)).ToDictionary(p => p.Name, p => p.Value));
 
         var problems = new List<string>();
         var (missing, unknown) = CompareKeys(schema, arguments);
         if (missing.Count > 0)
             problems.Add($"Required argument(s) missing: {string.Join(", ", missing)}.");
-        if (unknown.Count > 0)
-            problems.Add($"The tool has no argument(s) named: {string.Join(", ", unknown)}.");
+        var forbidsExtra = schema.TryGetProperty("additionalProperties", out var extra) && extra.ValueKind == JsonValueKind.False;
+        var added = forbidsExtra ? unknown.Where(k => !HadKey(k)).ToList() : [];
+        if (added.Count > 0)
+            problems.Add($"The tool has no argument(s) named: {string.Join(", ", added)}.");
 
-        foreach (var mismatch in FindTypeMismatches(schema, arguments))
+        foreach (var mismatch in FindTypeMismatches(schema, changed))
             problems.Add(mismatch.Replace(" but you sent ", " but the edit has "));
 
         if (schema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object)
         {
-            foreach (var arg in arguments.EnumerateObject())
+            foreach (var arg in changed.EnumerateObject())
             {
                 if (arg.Value.ValueKind != JsonValueKind.String
                     || !properties.TryGetProperty(arg.Name, out var property)

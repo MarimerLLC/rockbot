@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -173,13 +174,20 @@ internal static class PendingActionEditing
             case "string":
                 if (current is { ValueKind: not JsonValueKind.String })
                     return null;
+                // A format the current value doesn't meet is dropped: a date picker would show
+                // "2026-11-29T09:00" as empty, and the form's check would flag a value the user
+                // never touched.
+                var format = Text(definition, "format") is "email" or "uri" or "date" or "date-time" ? Text(definition, "format") : null;
+                if (format is not null && current is { } text && !FitsFormat(format, text.GetString()!))
+                    format = null;
                 return field with
                 {
-                    Format = Text(definition, "format") is "email" or "uri" or "date" or "date-time" ? Text(definition, "format") : null,
+                    Format = format,
                     MinLength = Int(definition, "minLength"),
                     MaxLength = Int(definition, "maxLength"),
                 };
-            case "number" or "integer" when current is null or { ValueKind: JsonValueKind.Number }:
+            case "number" or "integer" when current is null
+                                            || current is { ValueKind: JsonValueKind.Number } n && RoundTrips(n, SingleType(definition) == "integer"):
                 return field with
                 {
                     Kind = SingleType(definition) == "integer" ? McpQuestionFieldKind.Integer : McpQuestionFieldKind.Number,
@@ -189,8 +197,11 @@ internal static class PendingActionEditing
             case "boolean" when current is null or { ValueKind: JsonValueKind.True or JsonValueKind.False }:
                 return field with { Kind = McpQuestionFieldKind.Boolean };
             case "array" when Property(definition, "items") is { } items && StringEnum(items) is { } options:
+                // An empty list goes to the JSON editor: the form leaves out a multi-select with
+                // nothing chosen, so an untouched [] would vanish from the call.
                 if (current is { } list
                     && (list.ValueKind != JsonValueKind.Array
+                        || list.GetArrayLength() == 0
                         || list.EnumerateArray().Any(v => v.ValueKind != JsonValueKind.String || !options.Contains(v.GetString()!))))
                     return null;
                 return field with
@@ -268,6 +279,32 @@ internal static class PendingActionEditing
 
     private static double? Number(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
+
+    /// <summary>
+    /// True when the form gives <paramref name="value"/> back unchanged. The form shows a number
+    /// through <c>double</c> and writes it back as a long (integer) or double, so a value past
+    /// double's precision (an ID above 2^53) would come back different, or fail the form's check.
+    /// </summary>
+    private static bool RoundTrips(JsonElement value, bool integer)
+    {
+        if (!value.TryGetDouble(out var shown) || !double.IsFinite(shown))
+            return false;
+        var text = shown.ToString(CultureInfo.InvariantCulture);
+        JsonElement? written = integer
+            ? long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var whole) ? JsonSerializer.SerializeToElement(whole) : null
+            : double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ? JsonSerializer.SerializeToElement(number) : null;
+        return written is { } w && JsonElement.DeepEquals(w, value);
+    }
+
+    /// <summary>Whether <paramref name="text"/> passes the form's own check for <paramref name="format"/>.</summary>
+    private static bool FitsFormat(string format, string text) => format switch
+    {
+        "email" => text.Contains('@') && !text.StartsWith('@') && !text.EndsWith('@'),
+        "uri" => Uri.TryCreate(text, UriKind.Absolute, out _),
+        "date" => DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
+        "date-time" => DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
+        _ => true,
+    };
 
     /// <summary>The one declared type, ignoring a <c>"null"</c> alongside it; null when there isn't exactly one.</summary>
     private static string? SingleType(JsonElement definition)

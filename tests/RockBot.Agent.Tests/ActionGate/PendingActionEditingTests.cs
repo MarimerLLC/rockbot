@@ -83,10 +83,34 @@ public class PendingActionEditingTests
     [DataRow("""{"type":"object","properties":{"a":{"type":"string"}}}""", """{"a":null}""", DisplayName = "null value")]
     [DataRow("""{"type":"object","properties":{"a":{"type":"string"}}}""", """{"a":"line one\nline two"}""", DisplayName = "multi-line text")]
     [DataRow("""{"type":"object","properties":{"a":{"enum":["x"]}}}""", """{"a":"y"}""", DisplayName = "value outside enum")]
+    [DataRow("""{"type":"object","properties":{"tags":{"type":"array","items":{"enum":["a"]}}}}""", """{"tags":[]}""", DisplayName = "empty list (the form would drop it)")]
+    [DataRow("""{"type":"object","properties":{"id":{"type":"number"}}}""", """{"id":9007199254740993}""", DisplayName = "number past double precision")]
+    [DataRow("""{"type":"object","properties":{"id":{"type":"integer"}}}""", """{"id":12345678901234567890}""", DisplayName = "integer past long")]
+    [DataRow("""{"type":"object","properties":{"n":{"type":"integer"}}}""", """{"n":3.5}""", DisplayName = "fraction in an integer")]
     [DataRow("""{"type":"object"}""", """{}""", DisplayName = "no properties")]
     [DataRow(null, """{}""", DisplayName = "no schema")]
     public void Fields_AreNull_WhenTheFormCantShowTheCall(string? schema, string args) =>
         Assert.IsNull(PendingActionEditing.BuildFields(schema, args));
+
+    [TestMethod]
+    public void Fields_KeepNumbersThatRoundTrip_AndDropAFormatTheValueDoesntMeet()
+    {
+        const string schema = """
+            {"type":"object","properties":{
+              "due":{"type":"string","format":"date"},
+              "on":{"type":"string","format":"date"},
+              "ratio":{"type":"number"},
+              "id":{"type":"integer"}
+            }}
+            """;
+        var fields = PendingActionEditing.BuildFields(schema,
+            """{"due":"2026-11-29T09:00","on":"2026-11-29","ratio":0.25,"id":9007199254740992}""")!;
+
+        Assert.IsNull(fields[0].Format, "a date picker would show 2026-11-29T09:00 as empty");
+        Assert.AreEqual("date", fields[1].Format);
+        Assert.AreEqual("0.25", fields[2].Default);
+        Assert.AreEqual("9007199254740992", fields[3].Default, "2^53 is still exact");
+    }
 
     [TestMethod]
     public void Diff_ListsChangedAddedAndRemovedArguments()

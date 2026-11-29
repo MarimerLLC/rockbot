@@ -42,7 +42,8 @@ public class ApprovalEditsTests
         Assert.AreEqual("vi", ApprovalEdits.EditorCommand(_ => null, isWindows: false));
     }
 
-    private static PendingActionNotice Notice(string state, string? editError = null, string? answers = null, string id = "act-1") => new()
+    private static PendingActionNotice Notice(string state, string? editError = null, string? answers = null, string id = "act-1",
+        string? editSummary = null, string? decidedBy = null) => new()
     {
         ActionId = id,
         State = state,
@@ -51,34 +52,53 @@ public class ApprovalEditsTests
         Summary = "s",
         EditError = editError,
         AnswersSession = answers,
+        EditSummary = editSummary,
+        DecidedBy = decidedBy,
     };
+
+    private static ApprovalEdits.Outcome Classify(PendingActionNotice notice) => ApprovalEdits.Classify(notice, "act-1", "cli", "me");
 
     [TestMethod]
     public void Classify_ReadsTheAgentsAnswerToThisDecisionOnly()
     {
-        Assert.AreEqual(ApprovalEdits.Outcome.Approved, ApprovalEdits.Classify(Notice(PendingActionState.Approved), "act-1", "cli"));
-        Assert.AreEqual(ApprovalEdits.Outcome.EditRefused,
-            ApprovalEdits.Classify(Notice(PendingActionState.Pending, "bad", "cli"), "act-1", "cli"));
-        Assert.AreEqual(ApprovalEdits.Outcome.Unavailable,
-            ApprovalEdits.Classify(Notice(PendingActionState.Unavailable, answers: "cli"), "act-1", "cli"));
+        Assert.AreEqual(ApprovalEdits.Outcome.Approved,
+            Classify(Notice(PendingActionState.Approved, editSummary: "start: 1 → 2", decidedBy: "me")));
+        Assert.AreEqual(ApprovalEdits.Outcome.Approved,
+            Classify(Notice(PendingActionState.Executed, editSummary: "start: 1 → 2", decidedBy: "me")));
+        Assert.AreEqual(ApprovalEdits.Outcome.EditRefused, Classify(Notice(PendingActionState.Pending, "bad", "cli")));
+        Assert.AreEqual(ApprovalEdits.Outcome.Unavailable, Classify(Notice(PendingActionState.Unavailable, answers: "cli")));
 
-        Assert.AreEqual(ApprovalEdits.Outcome.None, ApprovalEdits.Classify(Notice(PendingActionState.Pending), "act-1", "cli"),
-            "a plain pending notice isn't an answer");
+        Assert.AreEqual(ApprovalEdits.Outcome.None, Classify(Notice(PendingActionState.Pending)), "a plain pending notice isn't an answer");
+        Assert.AreEqual(ApprovalEdits.Outcome.None, Classify(Notice(PendingActionState.Pending, "bad", "web")), "another session's");
         Assert.AreEqual(ApprovalEdits.Outcome.None,
-            ApprovalEdits.Classify(Notice(PendingActionState.Pending, "bad", "web"), "act-1", "cli"), "another session's");
+            Classify(Notice(PendingActionState.Approved, id: "act-2", editSummary: "x", decidedBy: "me")), "another action");
+        Assert.AreEqual(ApprovalEdits.Outcome.None, Classify(Notice(PendingActionState.Approved, decidedBy: "me")),
+            "another client's plain approval: this edit didn't apply, so wait for this decision's own answer");
         Assert.AreEqual(ApprovalEdits.Outcome.None,
-            ApprovalEdits.Classify(Notice(PendingActionState.Approved, id: "act-2"), "act-1", "cli"), "another action");
+            Classify(Notice(PendingActionState.Approved, editSummary: "x", decidedBy: "someone-else")), "someone else's edit");
     }
 
     [TestMethod]
-    public void TheOneLinePrompt_SkipsARefusedEditsNotice()
+    public void TheEditor_OnWindows_GetsTheQuotedPathAsRawText()
+    {
+        var start = ApprovalEdits.EditorStartInfo("notepad", @"C:\Temp Dir\a.json", isWindows: true);
+        Assert.AreEqual("cmd.exe", start.FileName);
+        Assert.AreEqual("/c notepad \"C:\\Temp Dir\\a.json\"", start.Arguments, "cmd /c can't read \\\"-escaped quotes");
+        Assert.AreEqual(0, start.ArgumentList.Count);
+
+        var unix = ApprovalEdits.EditorStartInfo("code --wait", "/tmp/a b.json", isWindows: false);
+        CollectionAssert.AreEqual(new[] { "-c", "code --wait \"$1\"", "sh", "/tmp/a b.json" }, unix.ArgumentList.ToArray());
+    }
+
+    [TestMethod]
+    public async Task TheOneLinePrompt_SkipsARefusedEditsNotice()
     {
         var output = new StringWriter();
         var original = Console.Error;
         Console.SetError(output);
         try
         {
-            new PlainConsoleFrontend("cli").OnPendingActionAsync(Notice(PendingActionState.Pending, "bad", "cli")).Wait();
+            await new PlainConsoleFrontend("cli").OnPendingActionAsync(Notice(PendingActionState.Pending, "bad", "cli"));
         }
         finally
         {

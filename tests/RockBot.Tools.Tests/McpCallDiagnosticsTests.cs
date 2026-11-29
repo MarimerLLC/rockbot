@@ -54,12 +54,32 @@ public class McpCallDiagnosticsTests
     {
         const string withEnum = """{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]}}}""";
 
+        const string closed = """{"type":"object","properties":{"a":{"type":"string"}},"additionalProperties":false}""";
+
         StringAssert.Contains(Invalid("""{"emailId":"e"}""").Single(), "Required argument(s) missing: destination");
-        StringAssert.Contains(Invalid("""{"emailId":"e","destination":"d","folder":"x"}""").Single(), "no argument(s) named: folder");
+        StringAssert.Contains(Invalid("""{"a":"x","folder":"x"}""", closed).Single(), "no argument(s) named: folder");
+        Assert.AreEqual(0, Invalid("""{"emailId":"e","destination":"d","folder":"x"}""").Count,
+            "extra keys are only refused where the schema forbids them");
         StringAssert.Contains(Invalid("""{"emailId":"e","destination":"d","limit":"ten"}""").Single(),
             "'limit' is declared as integer but the edit has a string");
         StringAssert.Contains(Invalid("""{"color":"green"}""", withEnum).Single(), "must be one of: red, blue");
         Assert.AreEqual(0, Invalid("""{"color":"red"}""", withEnum).Count);
+    }
+
+    [TestMethod]
+    public void EditedArguments_AreJudgedOnlyOnWhatTheEditChanged()
+    {
+        const string closed = """{"type":"object","properties":{"a":{"type":"string"},"n":{"type":"integer"}},"additionalProperties":false}""";
+        using var before = JsonDocument.Parse("""{"a":"x","n":"ten","extra":1}""");
+        using var edited = JsonDocument.Parse("""{"a":"y","n":"ten","extra":1}""");
+        Assert.AreEqual(0, McpCallDiagnostics.DescribeInvalidArguments(closed, edited.RootElement, before.RootElement).Count,
+            "the wrong-typed n and the extra key were already there");
+
+        using var worse = JsonDocument.Parse("""{"a":5,"n":"ten","extra":1,"more":2}""");
+        var problems = McpCallDiagnostics.DescribeInvalidArguments(closed, worse.RootElement, before.RootElement);
+        Assert.AreEqual(2, problems.Count);
+        StringAssert.Contains(problems[0], "no argument(s) named: more");
+        StringAssert.Contains(problems[1], "'a' is declared as string");
     }
 
     [TestMethod]

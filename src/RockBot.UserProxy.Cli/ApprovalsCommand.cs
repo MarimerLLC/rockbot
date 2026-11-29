@@ -111,7 +111,7 @@ internal static class ApprovalsCommand
 
         if (openEditor)
         {
-            argumentsText = ApprovalEdits.EditInEditor(action.EditableArguments, out var editorError);
+            (argumentsText, var editorError) = await ApprovalEdits.EditInEditorAsync(action.EditableArguments, ct);
             if (argumentsText is null)
             {
                 AnsiConsole.MarkupLine($"[red]{editorError.EscapeMarkup()}[/]");
@@ -127,6 +127,13 @@ internal static class ApprovalsCommand
         }
         if (ApprovalEdits.Same(edited, action.EditableArguments))
         {
+            // Leaving the editor without a change is how the user backs out of --edit, as with an
+            // empty commit message: nothing is approved.
+            if (openEditor)
+            {
+                AnsiConsole.MarkupLine($"[yellow]No changes; nothing was sent.[/] {action.ActionId.EscapeMarkup()} is still waiting for your decision.");
+                return 1;
+            }
             AnsiConsole.MarkupLine("[yellow]No changes;[/] approving it as queued.");
             return await DecideAsync(proxy, settings, id, approve: true, reason: null, ct);
         }
@@ -135,7 +142,7 @@ internal static class ApprovalsCommand
         var answer = new TaskCompletionSource<(ApprovalEdits.Outcome, PendingActionNotice)>(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnNotice(PendingActionNotice notice)
         {
-            var outcome = ApprovalEdits.Classify(notice, action.ActionId, session);
+            var outcome = ApprovalEdits.Classify(notice, action.ActionId, session, settings.EffectiveUserId);
             if (outcome != ApprovalEdits.Outcome.None)
                 answer.TrySetResult((outcome, notice));
         }
@@ -238,7 +245,7 @@ internal sealed class ApprovalsApproveCommand : AsyncCommand<ApprovalsApproveCom
         public string? Args { get; init; }
 
         [CommandOption("--edit")]
-        [Description("Open the arguments in $VISUAL / $EDITOR first, and approve what you save.")]
+        [Description("Open the arguments in $VISUAL / $EDITOR first, and approve what you save. Leave them unchanged to cancel.")]
         public bool Edit { get; init; }
 
         public override ValidationResult Validate() =>

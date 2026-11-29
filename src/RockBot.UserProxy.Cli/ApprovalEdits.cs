@@ -85,41 +85,41 @@ internal static class ApprovalEdits
         ?? (isWindows ? "notepad" : "vi");
 
     /// <summary>
-    /// Opens <paramref name="json"/> in the user's editor and returns what they saved, or null
-    /// with <paramref name="error"/> when the editor couldn't run or failed. The editor command
-    /// may carry its own arguments (<c>code --wait</c>), so it goes through the shell.
+    /// How the editor is started. The command may carry its own arguments (<c>code --wait</c>), so
+    /// it goes through the shell. On Windows the command line is given as raw text: ArgumentList
+    /// would escape the path's quotes as <c>\"</c>, which <c>cmd /c</c> doesn't understand.
     /// </summary>
-    public static string? EditInEditor(string json, out string? error)
+    internal static ProcessStartInfo EditorStartInfo(string editor, string path, bool isWindows)
     {
-        error = null;
+        var start = isWindows
+            ? new ProcessStartInfo("cmd.exe") { Arguments = $"/c {editor} \"{path}\"" }
+            : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", $"{editor} \"$1\"", "sh", path } };
+        start.UseShellExecute = false;
+        return start;
+    }
+
+    /// <summary>
+    /// Opens <paramref name="json"/> in the user's editor and returns what they saved, or an
+    /// error when the editor couldn't run or failed.
+    /// </summary>
+    public static async Task<(string? Text, string? Error)> EditInEditorAsync(string json, CancellationToken ct)
+    {
         var path = Path.Combine(Path.GetTempPath(), $"rockbot-approval-{Guid.NewGuid():N}.json");
         try
         {
-            File.WriteAllText(path, Indent(json) + Environment.NewLine);
+            await File.WriteAllTextAsync(path, Indent(json) + Environment.NewLine, ct);
             var editor = EditorCommand(Environment.GetEnvironmentVariable, OperatingSystem.IsWindows());
-            var start = OperatingSystem.IsWindows()
-                ? new ProcessStartInfo("cmd.exe") { ArgumentList = { "/c", $"{editor} \"{path}\"" } }
-                : new ProcessStartInfo("/bin/sh") { ArgumentList = { "-c", $"{editor} \"$1\"", "sh", path } };
-            start.UseShellExecute = false;
-
-            using var process = Process.Start(start);
+            using var process = Process.Start(EditorStartInfo(editor, path, OperatingSystem.IsWindows()));
             if (process is null)
-            {
-                error = $"Could not start the editor '{editor}'.";
-                return null;
-            }
-            process.WaitForExit();
+                return (null, $"Could not start the editor '{editor}'.");
+            await process.WaitForExitAsync(ct);
             if (process.ExitCode != 0)
-            {
-                error = $"The editor '{editor}' exited with code {process.ExitCode}; nothing was sent.";
-                return null;
-            }
-            return File.ReadAllText(path);
+                return (null, $"The editor '{editor}' exited with code {process.ExitCode}; nothing was sent.");
+            return (await File.ReadAllTextAsync(path, ct), null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {
-            error = $"Could not edit the arguments: {ex.Message}";
-            return null;
+            return (null, $"Could not edit the arguments: {ex.Message}");
         }
         finally
         {
@@ -141,7 +141,7 @@ internal static class ApprovalEdits
     }
 
     /// <summary>What <paramref name="notice"/> says about this CLI's decision on <paramref name="actionId"/>.</summary>
-    public static Outcome Classify(PendingActionNotice notice, string actionId, string sessionId)
+    public static Outcome Classify(PendingActionNotice notice, string actionId, string sessionId, string userId)
     {
         if (!string.Equals(notice.ActionId, actionId, StringComparison.OrdinalIgnoreCase))
             return Outcome.None;
@@ -150,7 +150,11 @@ internal static class ApprovalEdits
         return notice.State switch
         {
             PendingActionState.Pending when !string.IsNullOrEmpty(notice.EditError) => Outcome.EditRefused,
-            PendingActionState.Approved or PendingActionState.Executed or PendingActionState.Failed => Outcome.Approved,
+            // Only an approval of this edit: another client's plain approval of the same action
+            // carries no EditSummary, and this decision's own "unavailable" answer is still coming.
+            PendingActionState.Approved or PendingActionState.Executed or PendingActionState.Failed
+                when !string.IsNullOrEmpty(notice.EditSummary) && string.Equals(notice.DecidedBy, userId, StringComparison.Ordinal)
+                => Outcome.Approved,
             PendingActionState.Unavailable => Outcome.Unavailable,
             _ => Outcome.None,
         };

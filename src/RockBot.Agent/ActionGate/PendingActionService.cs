@@ -93,7 +93,9 @@ internal sealed class PendingActionExecutors(IServiceProvider services)
 
         var schema = EditableSchema(action.ToolName, action.ArgumentsJson);
         var edited = TryParseObject(editedJson)!.Value;
-        var problems = McpCallDiagnostics.DescribeInvalidArguments(schema, edited);
+        // Judged against the queued arguments: only what the user changed is theirs to fix.
+        var original = TryParseObject(PendingActionEditing.TryGetEditable(action.ToolName, action.ArgumentsJson));
+        var problems = McpCallDiagnostics.DescribeInvalidArguments(schema, edited, original);
         return problems.Count > 0
             ? (null, string.Join(" ", problems))
             : (full, null);
