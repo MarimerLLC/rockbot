@@ -50,7 +50,8 @@ internal sealed class PlainConsoleFrontend(string? viewingSessionId = null) : IU
     {
         // Another conversation's approval is that conversation's business; a background run's
         // (no session) is shown wherever the user is.
-        if (notice.State == PendingActionState.Pending && IsForThisSession(notice, viewingSessionId))
+        // A notice answering one decision (a refused edit) is not a new request for approval.
+        if (notice is { State: PendingActionState.Pending, AnswersSession: null } && IsForThisSession(notice, viewingSessionId))
             Console.Error.WriteLine($"approval needed {notice.ActionId}: {notice.Summary} (rockbot approvals approve|reject {notice.ActionId})");
         return Task.CompletedTask;
     }

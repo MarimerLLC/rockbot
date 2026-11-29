@@ -19,8 +19,21 @@ internal sealed class PendingAction : ILedgerEntry<PendingAction>
     public string DisplayName { get; set; } = "";
     public string Target { get; set; } = "";
 
-    /// <summary>The exact JSON arguments. Never changed after the action is queued.</summary>
+    /// <summary>
+    /// The exact JSON arguments an approval runs. Changed only by an approval with edits (#879),
+    /// in the same step that claims the action; the queued arguments are then kept in
+    /// <see cref="OriginalArgumentsJson"/>.
+    /// </summary>
     public string ArgumentsJson { get; set; } = "{}";
+
+    /// <summary>The arguments as queued, when the user edited them before approving (#879); else null.</summary>
+    public string? OriginalArgumentsJson { get; set; }
+
+    /// <summary>Who edited the arguments before approving (#879).</summary>
+    public string? EditedBy { get; set; }
+
+    /// <summary>What the edit changed, on one line (<see cref="PendingActionEditing.Diff"/>).</summary>
+    public string? EditSummary { get; set; }
 
     /// <summary>Deterministic one-line summary of the call (<see cref="PendingActionSummary.Build"/>).</summary>
     public string Summary { get; set; } = "";
@@ -87,6 +100,7 @@ internal sealed class PendingAction : ILedgerEntry<PendingAction>
         DecidedBy = DecidedBy,
         Message = message ?? Message,
         ResultPreview = ResultPreview,
+        EditSummary = EditSummary,
     };
 }
 
@@ -178,6 +192,9 @@ internal static class PendingActionSummary
     public static string Truncate(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 }
 
+/// <summary>An approval's edit (#879): the full arguments to run, and what changed, on one line.</summary>
+internal sealed record PendingActionEdit(string ArgumentsJson, string Summary);
+
 /// <summary>How a decision on a pending action went.</summary>
 internal enum PendingActionClaim
 {
@@ -235,10 +252,13 @@ internal sealed class PendingActionStore
 
     /// <summary>
     /// Moves a pending action to <paramref name="newState"/> (approved or rejected) if, and only if,
-    /// it is still pending and unexpired. Atomic: two decisions can't both claim it.
+    /// it is still pending and unexpired. Atomic: two decisions can't both claim it. An approval
+    /// with <paramref name="edit"/> (#879) replaces the arguments in the same step, keeping the
+    /// queued ones, so the call that runs is exactly the one that was approved.
     /// </summary>
     public async Task<(PendingActionClaim Outcome, PendingAction? Action)> TryClaimAsync(
-        string id, string newState, string decidedBy, string? decidedInSession, string? message, CancellationToken ct)
+        string id, string newState, string decidedBy, string? decidedInSession, string? message, CancellationToken ct,
+        PendingActionEdit? edit = null)
     {
         var now = _ledger.Time.GetUtcNow();
         var outcome = PendingActionClaim.Unknown;
@@ -261,6 +281,14 @@ internal sealed class PendingActionStore
             a.DecidedAt = now;
             a.DecidedInSession = decidedInSession;
             a.Message = message;
+            if (edit is not null && newState == PendingActionState.Approved)
+            {
+                a.OriginalArgumentsJson = a.ArgumentsJson;
+                a.ArgumentsJson = edit.ArgumentsJson;
+                a.Summary = PendingActionSummary.Build(a.EffectiveToolName, a.Target, edit.ArgumentsJson);
+                a.EditedBy = decidedBy;
+                a.EditSummary = edit.Summary;
+            }
             if (PendingActionState.IsSettled(newState)) a.SettledAt = now;
             outcome = PendingActionClaim.Claimed;
         }, ct);

@@ -379,6 +379,171 @@ public class PendingActionTests
         Assert.AreEqual(PendingActionState.Approved, (await _store.GetAsync(ticket.Id, default))!.State);
     }
 
+    // ── Approve with edits (#879) ───────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Notice_OffersTheDownstreamArgumentsForEditing_WithAFormFromTheSchema()
+    {
+        var service = new PendingActionService(_store, _audit, SchemaExecutors(), _publisher, new AgentIdentity(AgentName),
+            Options.Create(new AgentHostOptions()), NullLogger<PendingActionService>.Instance);
+
+        await service.EnqueueAsync(Request());
+
+        var notice = Notices().Single();
+        Assert.AreEqual("""{"title":"Lunch with Ana","start":"2026-11-29T12:00"}""", notice.EditableArguments,
+            "only the downstream tool's arguments: the proxy's server and tool aren't editable");
+        var fields = notice.EditFields!;
+        CollectionAssert.AreEqual(new[] { "title", "start", "kind", "minutes" }, fields.Select(f => f.Name).ToArray());
+        Assert.AreEqual("\"Lunch with Ana\"", fields[0].Default, "the current value is the field's starting value");
+        Assert.AreEqual("Title", fields[0].Title);
+        Assert.IsTrue(fields[1].Required);
+        Assert.AreEqual("date-time", fields[1].Format);
+        Assert.AreEqual(McpQuestionFieldKind.SingleSelect, fields[2].Kind);
+        Assert.AreEqual(McpQuestionFieldKind.Integer, fields[3].Kind);
+        Assert.IsNull(fields[3].Default, "an argument the call left out starts empty");
+    }
+
+    [TestMethod]
+    public async Task ApproveWithEdits_RunsTheEditedCallVerbatim_KeepingTheEnvelope_AndSaysWhatChanged()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+        var handler = Handler(executors: SchemaExecutors());
+
+        await handler.ProcessAsync(Decision(ticket!.Id, approve: true,
+            arguments: """{"title":"Lunch with Ana","start":"2026-11-29T12:30"}"""), CancellationToken.None);
+
+        var call = _executor.Calls.Single();
+        Assert.AreEqual("mcp_invoke_tool", call.ToolName);
+        Assert.AreEqual(
+            """{"server_name":"calendar","tool_name":"create_event","arguments":{"title":"Lunch with Ana","start":"2026-11-29T12:30"}}""",
+            call.Arguments, "exactly the edited arguments, in the queued envelope");
+        Assert.AreEqual("execute", _events.First(), "no model call between the approval and the call");
+
+        var stored = await _store.GetAsync(ticket.Id, default);
+        Assert.AreEqual(PendingActionState.Executed, stored!.State);
+        Assert.AreEqual(InvokeArgs, stored.OriginalArgumentsJson);
+        Assert.AreEqual("blazor-user", stored.EditedBy);
+        Assert.AreEqual("start: 2026-11-29T12:00 → 2026-11-29T12:30", stored.EditSummary);
+        StringAssert.Contains(stored.Summary, "start=2026-11-29T12:30", "the summary describes what ran");
+
+        var approved = Notices().First(n => n.State == PendingActionState.Approved);
+        Assert.AreEqual(stored.EditSummary, approved.EditSummary);
+        Assert.IsNull(approved.EditableArguments, "a decided action isn't editable");
+
+        var turns = await _conversation.GetTurnsAsync(Session);
+        StringAssert.Contains(turns[0].Content, "I edited and approved the queued action");
+        StringAssert.Contains(turns[0].Content, "start: 2026-11-29T12:00 → 2026-11-29T12:30");
+        StringAssert.Contains(turns[1].Content, "after editing its arguments (start: 2026-11-29T12:00 → 2026-11-29T12:30)");
+        StringAssert.Contains(turns[1].Content, "ran the edited call exactly as approved");
+
+        var approvedLine = AuditLines().Single(l => l.GetProperty("event").GetString() == "approved");
+        Assert.AreEqual("blazor-user", approvedLine.GetProperty("editedBy").GetString());
+        Assert.AreEqual(PendingActionEditing.Fingerprint(InvokeArgs), approvedLine.GetProperty("originalArgumentsFingerprint").GetString());
+        Assert.AreEqual(PendingActionEditing.Fingerprint(call.Arguments!), approvedLine.GetProperty("argumentsFingerprint").GetString());
+        Assert.IsFalse(File.ReadAllText(_audit.FilePath).Contains("12:30"), "fingerprints only: no argument payload in the audit");
+    }
+
+    [TestMethod]
+    public async Task ApproveWithEdits_KeepsStringFormInnerArgumentsAsAString()
+    {
+        const string stringForm = """{"server_name":"calendar","tool_name":"create_event","arguments":"{\"title\":\"x\",\"start\":\"a\"}"}""";
+        var ticket = await _service.EnqueueAsync(Request(args: stringForm));
+
+        await Handler().ProcessAsync(Decision(ticket!.Id, approve: true, arguments: """{"title":"y","start":"a"}"""),
+            CancellationToken.None);
+
+        Assert.AreEqual("""{"server_name":"calendar","tool_name":"create_event","arguments":"{\"title\":\"y\",\"start\":\"a\"}"}""",
+            _executor.Calls.Single().Arguments);
+    }
+
+    [TestMethod]
+    [DataRow("""{"title":"Lunch"}""", "Required argument(s) missing: start", DisplayName = "missing required")]
+    [DataRow("""{"title":"Lunch","start":"x","room":"4"}""", "no argument(s) named: room", DisplayName = "unknown key")]
+    [DataRow("""{"title":"Lunch","start":"x","minutes":"ninety"}""", "'minutes' is declared as integer", DisplayName = "wrong type")]
+    [DataRow("""{"title":"Lunch","start":"x","kind":"party"}""", "must be one of: meeting, lunch", DisplayName = "not in enum")]
+    [DataRow("""[1,2]""", "must be a JSON object", DisplayName = "not an object")]
+    [DataRow("""{not json""", "must be a JSON object", DisplayName = "not JSON")]
+    public async Task ApproveWithInvalidEdits_IsRefused_AndTheActionStaysOpenWithTheError(string edited, string expected)
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+
+        await Handler(executors: SchemaExecutors()).ProcessAsync(Decision(ticket!.Id, approve: true, arguments: edited),
+            CancellationToken.None);
+
+        Assert.AreEqual(0, _executor.Calls.Count, "nothing runs");
+        var stored = await _store.GetAsync(ticket.Id, default);
+        Assert.AreEqual(PendingActionState.Pending, stored!.State, "still waiting for a decision");
+        Assert.AreEqual(InvokeArgs, stored.ArgumentsJson, "the queued call is untouched");
+
+        var refused = Notices().Last();
+        Assert.AreEqual(PendingActionState.Pending, refused.State);
+        StringAssert.Contains(refused.EditError, expected);
+        Assert.AreEqual(Session, refused.AnswersSession, "only the deciding session's card shows it");
+        Assert.IsNotNull(refused.EditableArguments, "the card can still be edited and sent again");
+
+        var line = AuditLines().Last();
+        Assert.AreEqual("edit-refused", line.GetProperty("event").GetString());
+        Assert.AreEqual("blazor-user", line.GetProperty("editedBy").GetString());
+        Assert.AreEqual(0, (await _conversation.GetTurnsAsync(Session)).Count, "no turn for a refused edit");
+    }
+
+    [TestMethod]
+    public async Task AnEdit_CannotRetargetTheCall()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+
+        // The edit is only ever the downstream tool's arguments: a server_name inside it is just
+        // one of those arguments, and the call still goes to the queued server and tool.
+        await Handler().ProcessAsync(Decision(ticket!.Id, approve: true,
+            arguments: """{"server_name":"mail","tool_name":"send","title":"x"}"""), CancellationToken.None);
+
+        using var sent = System.Text.Json.JsonDocument.Parse(_executor.Calls.Single().Arguments!);
+        Assert.AreEqual("calendar", sent.RootElement.GetProperty("server_name").GetString());
+        Assert.AreEqual("create_event", sent.RootElement.GetProperty("tool_name").GetString());
+    }
+
+    [TestMethod]
+    public async Task AnUnchangedEdit_IsAPlainApproval()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+
+        await Handler().ProcessAsync(Decision(ticket!.Id, approve: true,
+            arguments: """{ "start": "2026-11-29T12:00", "title": "Lunch with Ana" }"""), CancellationToken.None);
+
+        Assert.AreEqual(InvokeArgs, _executor.Calls.Single().Arguments, "byte for byte, as queued");
+        var stored = await _store.GetAsync(ticket.Id, default);
+        Assert.IsNull(stored!.OriginalArgumentsJson);
+        Assert.IsNull(stored.EditSummary);
+    }
+
+    [TestMethod]
+    public async Task Reject_IgnoresEditedArguments()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+
+        await Handler().ProcessAsync(Decision(ticket!.Id, approve: false, arguments: """{"title":"other"}"""),
+            CancellationToken.None);
+
+        Assert.AreEqual(0, _executor.Calls.Count);
+        var stored = await _store.GetAsync(ticket.Id, default);
+        Assert.AreEqual(PendingActionState.Rejected, stored!.State);
+        Assert.AreEqual(InvokeArgs, stored.ArgumentsJson);
+    }
+
+    [TestMethod]
+    public async Task AnEditToASettledAction_IsUnavailable()
+    {
+        var ticket = await _service.EnqueueAsync(Request());
+        var handler = Handler();
+        await handler.ProcessAsync(Decision(ticket!.Id, approve: false), CancellationToken.None);
+
+        await handler.ProcessAsync(Decision(ticket.Id, approve: true, arguments: """{"title":"x","start":"y"}"""),
+            CancellationToken.None);
+
+        Assert.AreEqual(0, _executor.Calls.Count);
+        Assert.AreEqual(PendingActionState.Unavailable, Notices().Last().State);
+    }
+
     // ── The relay turn ──────────────────────────────────────────────────────
 
     [TestMethod]
@@ -400,7 +565,7 @@ public class PendingActionTests
         var second = await _service.EnqueueAsync(Request(args: InvokeArgs.Replace("Lunch", "Dinner")));
         await _store.TryClaimAsync(first!.Id, PendingActionState.Rejected, "u", Session, null, default);
 
-        var handler = new PendingActionListRequestHandler(_store, _publisher, NullLogger<PendingActionListRequestHandler>.Instance);
+        var handler = new PendingActionListRequestHandler(_store, Executors(), _publisher, NullLogger<PendingActionListRequestHandler>.Instance);
         await handler.HandleAsync(new PendingActionListRequest(), Context("reply.here"));
         await handler.HandleAsync(new PendingActionListRequest { IncludeSettled = true }, Context("reply.here"));
 
@@ -429,14 +594,33 @@ public class PendingActionTests
         Reason = PendingActionReason.NotAsked,
     };
 
-    private static PendingActionDecision Decision(string id, bool approve, string? reason = null, string session = Session) => new()
+    private static PendingActionDecision Decision(string id, bool approve, string? reason = null, string session = Session,
+        string? arguments = null) => new()
     {
         ActionId = id,
         Approve = approve,
         Reason = reason,
+        ArgumentsJson = arguments,
         SessionId = session,
         UserId = "blazor-user",
     };
+
+    private const string EventSchema =
+        """{"type":"object","properties":{"title":{"type":"string","title":"Title"},"start":{"type":"string","format":"date-time"},"kind":{"type":"string","enum":["meeting","lunch"]},"minutes":{"type":"integer"}},"required":["title","start"]}""";
+
+    /// <summary>Executors that know the calendar's create_event schema, and replay through <see cref="_executor"/>.</summary>
+    private PendingActionExecutors SchemaExecutors()
+    {
+        var directory = new FakeDirectory(new Dictionary<(string?, string), McpToolEntry>
+        {
+            [("calendar", "create_event")] = Entry("calendar", "create_event", "calendar__create_event", EventSchema),
+        });
+        return new PendingActionExecutors(new ServiceCollection()
+            .AddSingleton<IToolRegistry>(new Registry(_executor)).AddSingleton<IMcpToolDirectory>(directory).BuildServiceProvider());
+    }
+
+    private List<System.Text.Json.JsonElement> AuditLines() =>
+        [.. File.ReadAllLines(_audit.FilePath).Select(l => System.Text.Json.JsonDocument.Parse(l).RootElement.Clone())];
 
     private List<PendingActionNotice> Notices() => Published<PendingActionNotice>();
 
@@ -460,7 +644,7 @@ public class PendingActionTests
         CancellationToken = CancellationToken.None,
     };
 
-    private PendingActionDecisionHandler Handler(IAgentWorkSerializer? serializer = null)
+    private PendingActionDecisionHandler Handler(IAgentWorkSerializer? serializer = null, PendingActionExecutors? executors = null)
     {
         var llmClient = new RecordingLlm(_events, "Done — lunch with Ana is on your calendar.");
         var agent = new AgentIdentity(AgentName);
@@ -489,7 +673,7 @@ public class PendingActionTests
             NullLogger<AgentContextBuilder>.Instance);
 
         return new PendingActionDecisionHandler(
-            _store, _audit, Executors(), _service, new ConsequentialActionGate(hostOptions),
+            _store, _audit, executors ?? Executors(), _service, new ConsequentialActionGate(hostOptions),
             _conversation, llmClient, _publisher, agent, agentLoopRunner, agentContextBuilder,
             new McpHandbackEndToEndTests.RecordingWorkingMemory(),
             new MemoryTools(new StubLongTermMemory(), llmClient, profileOptions, NullLogger<MemoryTools>.Instance),

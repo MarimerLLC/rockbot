@@ -21,6 +21,10 @@ namespace RockBot.Agent.ActionGate;
 ///   expired action gets an <see cref="PendingActionState.Unavailable"/> notice back.</item>
 ///   <item>On Approve the stored call runs exactly as queued — the same tool, the same JSON — through
 ///   its executor, with no model in between. A changed call would have been a new action.</item>
+///   <item>On Approve with edits (#879) the edited arguments are checked against the tool's schema
+///   first; an edit that doesn't fit leaves the action pending and the card open with the reason.
+///   One that fits replaces the arguments as the action is claimed, and the edited call runs
+///   verbatim. Only arguments can change, never the tool or its target.</item>
 ///   <item>The outcome is relayed into the conversation as a turn, like a background task's result,
 ///   and the agent's reply goes to the user. That turn runs as information-only with no user words
 ///   to judge, so any further change it attempts is held for approval again, not run.</item>
@@ -100,10 +104,27 @@ internal sealed class PendingActionDecisionHandler(
             return;
         }
 
+        // Approve with edits (#879): the edit is checked before anything is claimed, so an edit that
+        // doesn't fit the tool leaves the action pending and the card open with the error.
+        PendingActionEdit? edit = null;
+        if (message.Approve && message.ArgumentsJson is { } editedJson
+            && await store.GetAsync(message.ActionId, ct) is { State: PendingActionState.Pending } pending
+            && pending.ExpiresAt > store.Time.GetUtcNow())
+        {
+            var (prepared, refusal) = PrepareEdit(pending, editedJson);
+            if (refusal is not null)
+            {
+                await RefuseEditAsync(message, pending, editedJson, refusal, ct);
+                return;
+            }
+            edit = prepared;
+        }
+        // An edit on an action that's no longer pending falls through: the claim reports it unavailable.
+
         var newState = message.Approve ? PendingActionState.Approved : PendingActionState.Rejected;
         var reason = string.IsNullOrWhiteSpace(message.Reason) ? null : message.Reason.Trim();
         var (outcome, action) = await store.TryClaimAsync(message.ActionId, newState, message.UserId,
-            message.SessionId, message.Approve ? null : reason, ct);
+            message.SessionId, message.Approve ? null : reason, ct, edit);
 
         if (outcome == PendingActionClaim.ExpiredByClaim && action is not null)
         {
@@ -156,8 +177,10 @@ internal sealed class PendingActionDecisionHandler(
         }
 
         HostDiagnostics.ActionGateApproved.Add(1, PendingActionService.Tags(action));
-        logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it as queued",
-            action.Id, action.DisplayName, message.UserId);
+        if (action.EditSummary is not null)
+            HostDiagnostics.ActionGateEdited.Add(1, PendingActionService.Tags(action));
+        logger.LogInformation("Pending action {ActionId} ({Tool}) approved by {User}; running it {How}",
+            action.Id, action.DisplayName, message.UserId, action.EditSummary is null ? "as queued" : "with the user's edits");
 
         // The call itself runs without the agent's work slot: a slow tool mustn't hold up the
         // user's next message or a scheduled run. Only the turns around it need the slot.
@@ -172,6 +195,50 @@ internal sealed class PendingActionDecisionHandler(
         var resultTurn = await ResultTurnAsync(settled, relaySession, succeeded, content);
         await using (await workSerializer.AcquireForUserAsync("pending action result", ct))
             await RelayAsync(settled, relaySession, resultTurn, ct);
+    }
+
+    /// <summary>
+    /// Turns an approval's edited arguments into the edit to claim with (#879). No edit when they
+    /// say the same as the queued call (a plain approve); a refusal, in words for the user, when
+    /// the call can't be edited or the edit doesn't fit the tool.
+    /// </summary>
+    private (PendingActionEdit? Edit, string? Refusal) PrepareEdit(PendingAction pending, string editedJson)
+    {
+        if (PendingActionEditing.TryGetEditable(pending.ToolName, pending.ArgumentsJson) is not { } original)
+            return (null, "This call can't be edited. Approve it as queued, or reject it.");
+        if (PendingActionEditing.SameArguments(original, editedJson))
+            return (null, null);
+
+        var (full, error) = executors.PrepareEdit(pending, editedJson);
+        if (error is not null || full is null)
+            return (null, error ?? "The edited arguments must be a JSON object.");
+
+        var changes = PendingActionEditing.Diff(original, editedJson);
+        return (new PendingActionEdit(full,
+            PendingActionSummary.Truncate(string.Join("; ", changes), PendingActionSummary.SummaryMaxChars)), null);
+    }
+
+    /// <summary>
+    /// An edit that doesn't fit: the action stays pending, and the deciding session's card stays
+    /// open with the reason (a pending notice carrying <see cref="PendingActionNotice.EditError"/>).
+    /// </summary>
+    private async Task RefuseEditAsync(PendingActionDecision message, PendingAction pending, string editedJson, string why,
+        CancellationToken ct)
+    {
+        HostDiagnostics.ActionGateEditRefused.Add(1, PendingActionService.Tags(pending));
+        logger.LogInformation("Approval with edits of pending action {ActionId} ({Tool}) from {User} refused: {Why}",
+            pending.Id, pending.DisplayName, message.UserId, why);
+        await audit.AppendAsync(PendingActionAuditEntry.From(pending, "edit-refused", store.Time.GetUtcNow(), why) with
+        {
+            ArgumentsFingerprint = PendingActionEditing.Fingerprint(editedJson),
+            OriginalArgumentsFingerprint = PendingActionEditing.Fingerprint(pending.ArgumentsJson),
+            EditedBy = message.UserId,
+        }, ct);
+        await service.PublishAsync(executors.NoticeFor(pending) with
+        {
+            EditError = why,
+            AnswersSession = message.SessionId,
+        }, ct);
     }
 
     /// <summary>
@@ -227,9 +294,13 @@ internal sealed class PendingActionDecisionHandler(
 
     private async Task<string> ResultTurnAsync(PendingAction action, string relaySession, bool succeeded, string content)
     {
-        var turn = new StringBuilder("[rockbot] The user approved the queued action ")
-            .Append(action.Id).Append(" (").Append(action.Summary).Append("), and RockBot ran it exactly as queued. ")
-            .Append(succeeded ? "It succeeded. " : "It failed. ")
+        var turn = new StringBuilder("[rockbot] The user approved the queued action ").Append(action.Id);
+        if (action.EditSummary is { } changes)
+            turn.Append(" after editing its arguments (").Append(changes).Append("), and RockBot ran the edited call exactly as approved (")
+                .Append(action.Summary).Append("). Describe what actually ran, with the user's changes. ");
+        else
+            turn.Append(" (").Append(action.Summary).Append("), and RockBot ran it exactly as queued. ");
+        turn.Append(succeeded ? "It succeeded. " : "It failed. ")
             .Append("It has already run: do not run it again. ");
 
         if (content.Length > InlineResultMaxChars)
@@ -256,7 +327,9 @@ internal sealed class PendingActionDecisionHandler(
 
     internal static string DescribeDecision(PendingAction action, bool approve, string? reason) =>
         approve
-            ? $"[Approval] I approved the queued action {action.Id}: {action.Summary}"
+            ? action.EditSummary is { } changes
+                ? $"[Approval] I edited and approved the queued action {action.Id} ({changes}): {action.Summary}"
+                : $"[Approval] I approved the queued action {action.Id}: {action.Summary}"
             : $"[Approval] I rejected the queued action {action.Id}: {action.Summary}" + (reason is null ? "" : $" — {reason}");
 
     /// <summary>Hands the outcome to the agent and publishes its reply. Called holding the agent's work slot.</summary>

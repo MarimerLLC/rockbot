@@ -61,11 +61,38 @@ public sealed record PendingActionNotice
     public string? ResultPreview { get; init; }
 
     /// <summary>
-    /// Set on an <see cref="PendingActionState.Unavailable"/> notice: the session whose decision it
-    /// answers. Only that session's frontends act on it; to everyone else the action is unchanged
-    /// (another tab may be showing it running, or it may still be open for its owner).
+    /// The session whose decision this notice answers: an <see cref="PendingActionState.Unavailable"/>
+    /// notice, or a pending one carrying <see cref="EditError"/>. Only that session's frontends act
+    /// on it; to everyone else the action is unchanged (another tab may be showing it running, or
+    /// it may still be open for its owner).
     /// </summary>
     public string? AnswersSession { get; init; }
+
+    /// <summary>
+    /// The part of the call the user may edit before approving (#879), as a JSON object, untruncated:
+    /// the downstream tool's own arguments for a call through <c>mcp_invoke_tool</c> (its server and
+    /// tool can't be changed), otherwise the call's whole arguments. Edits go back in
+    /// <see cref="PendingActionDecision.ArgumentsJson"/> in this same shape. Null when the call
+    /// can't be edited (too large to send, or not a JSON object), and once it is decided.
+    /// </summary>
+    public string? EditableArguments { get; init; }
+
+    /// <summary>
+    /// A form for <see cref="EditableArguments"/>, built from the tool's input schema when every
+    /// argument is a plain value (text, number, yes/no, a choice). Null means edit the JSON instead.
+    /// Field defaults are the call's current values.
+    /// </summary>
+    public IReadOnlyList<McpQuestionField>? EditFields { get; init; }
+
+    /// <summary>
+    /// Why an approval with edits was refused (#879): the edited arguments don't fit the tool. Sent
+    /// on a pending notice addressed to the deciding session (<see cref="AnswersSession"/>); the
+    /// action is still pending, so the card stays open with this error.
+    /// </summary>
+    public string? EditError { get; init; }
+
+    /// <summary>What the user changed, once the call was approved with edits: <c>start: 12:00 → 12:30</c>.</summary>
+    public string? EditSummary { get; init; }
 }
 
 /// <summary>States a <see cref="PendingActionNotice"/> reports.</summary>
@@ -115,6 +142,14 @@ public sealed record PendingActionDecision
 
     /// <summary>The user's optional reason (for a rejection).</summary>
     public string? Reason { get; init; }
+
+    /// <summary>
+    /// Approve with edits (#879): the edited arguments, as a JSON object in the shape of
+    /// <see cref="PendingActionNotice.EditableArguments"/>. Read only when <see cref="Approve"/> is
+    /// true. The agent checks them against the tool's schema and runs them verbatim; the tool and
+    /// its target can't be changed. Null approves the call as queued.
+    /// </summary>
+    public string? ArgumentsJson { get; init; }
 
     /// <summary>The session the decision was made in. An approval with no thread of its own reports there.</summary>
     public required string SessionId { get; init; }

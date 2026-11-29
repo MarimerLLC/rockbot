@@ -91,6 +91,97 @@ internal static class ApprovalsCommand
             : $"[yellow]Rejected[/] {action.ActionId.EscapeMarkup()}: {action.Summary.EscapeMarkup()}.");
         return 0;
     }
+
+    /// <summary>
+    /// Approve with edits (#879): <paramref name="argumentsText"/> from <c>--args</c>, or the
+    /// action's editable arguments opened in the user's editor (<c>--edit</c>). Unlike a plain
+    /// approval it waits for the agent's answer, so an edit that doesn't fit the tool is reported
+    /// here: 0 approved, 1 refused or no longer open, 2 no answer in time.
+    /// </summary>
+    internal static async Task<int> ApproveEditedAsync(UserProxyService proxy, CommonSettings settings, string id,
+        string? argumentsText, bool openEditor, CancellationToken ct)
+    {
+        var (action, exit) = await FindPendingAsync(proxy, id, ct);
+        if (action is null) return exit;
+        if (string.IsNullOrEmpty(action.EditableArguments))
+        {
+            AnsiConsole.MarkupLine($"[red]{action.ActionId.EscapeMarkup()} can't be edited[/] (its arguments are too large or not a JSON object). Approve it as queued, or reject it.");
+            return 1;
+        }
+
+        if (openEditor)
+        {
+            argumentsText = ApprovalEdits.EditInEditor(action.EditableArguments, out var editorError);
+            if (argumentsText is null)
+            {
+                AnsiConsole.MarkupLine($"[red]{editorError.EscapeMarkup()}[/]");
+                return 1;
+            }
+        }
+
+        var edited = ApprovalEdits.TryNormalize(argumentsText, out var error);
+        if (edited is null)
+        {
+            AnsiConsole.MarkupLine($"[red]Not sent:[/] {error.EscapeMarkup()}");
+            return 1;
+        }
+        if (ApprovalEdits.Same(edited, action.EditableArguments))
+        {
+            AnsiConsole.MarkupLine("[yellow]No changes;[/] approving it as queued.");
+            return await DecideAsync(proxy, settings, id, approve: true, reason: null, ct);
+        }
+
+        var session = action.SessionId ?? settings.EffectiveSessionId;
+        var answer = new TaskCompletionSource<(ApprovalEdits.Outcome, PendingActionNotice)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnNotice(PendingActionNotice notice)
+        {
+            var outcome = ApprovalEdits.Classify(notice, action.ActionId, session);
+            if (outcome != ApprovalEdits.Outcome.None)
+                answer.TrySetResult((outcome, notice));
+        }
+
+        proxy.PendingActionNoticed += OnNotice;
+        try
+        {
+            await proxy.SendActionDecisionAsync(new PendingActionDecision
+            {
+                ActionId = action.ActionId,
+                Approve = true,
+                ArgumentsJson = edited,
+                SessionId = session,
+                UserId = settings.EffectiveUserId,
+            }, ct);
+
+            var wait = TimeSpan.FromSeconds(settings.TimeoutSeconds is > 0 ? settings.TimeoutSeconds.Value : 30);
+            (ApprovalEdits.Outcome Outcome, PendingActionNotice Notice) result;
+            try
+            {
+                result = await answer.Task.WaitAsync(wait, ct);
+            }
+            catch (TimeoutException)
+            {
+                AnsiConsole.MarkupLine($"[yellow]Sent the edited approval of {action.ActionId.EscapeMarkup()}, but the agent did not answer within {wait.TotalSeconds:0}s.[/] Check [bold]rockbot approvals list --all[/].");
+                return 2;
+            }
+
+            switch (result.Outcome)
+            {
+                case ApprovalEdits.Outcome.Approved:
+                    AnsiConsole.MarkupLine($"[green]Approved with your edits[/] {action.ActionId.EscapeMarkup()}: {(result.Notice.EditSummary ?? result.Notice.Summary).EscapeMarkup()}. The result will arrive in session '{session.EscapeMarkup()}'.");
+                    return 0;
+                case ApprovalEdits.Outcome.EditRefused:
+                    AnsiConsole.MarkupLine($"[red]Not approved:[/] {result.Notice.EditError.EscapeMarkup()} It is still waiting for your decision.");
+                    return 1;
+                default:
+                    AnsiConsole.MarkupLine($"[yellow]{action.ActionId.EscapeMarkup()} is no longer open.[/] {(result.Notice.Message ?? "").EscapeMarkup()}");
+                    return 1;
+            }
+        }
+        finally
+        {
+            proxy.PendingActionNoticed -= OnNotice;
+        }
+    }
 }
 
 /// <summary><c>rockbot approvals list</c>.</summary>
@@ -133,7 +224,7 @@ internal sealed class ApprovalsListCommand : AsyncCommand<ApprovalsListCommand.S
         });
 }
 
-/// <summary><c>rockbot approvals approve &lt;ID&gt;</c>.</summary>
+/// <summary><c>rockbot approvals approve &lt;ID&gt; [--args JSON | --edit]</c>.</summary>
 internal sealed class ApprovalsApproveCommand : AsyncCommand<ApprovalsApproveCommand.Settings>
 {
     public sealed class Settings : CommonSettings
@@ -141,11 +232,25 @@ internal sealed class ApprovalsApproveCommand : AsyncCommand<ApprovalsApproveCom
         [CommandArgument(0, "<ID>")]
         [Description("The approval id from 'rockbot approvals list'.")]
         public string Id { get; init; } = "";
+
+        [CommandOption("--args <JSON>")]
+        [Description("Approve with these arguments instead (a JSON object): the tool's own arguments, or for a call through mcp_invoke_tool, the downstream tool's. The tool and target can't change.")]
+        public string? Args { get; init; }
+
+        [CommandOption("--edit")]
+        [Description("Open the arguments in $VISUAL / $EDITOR first, and approve what you save.")]
+        public bool Edit { get; init; }
+
+        public override ValidationResult Validate() =>
+            Args is not null && Edit
+                ? ValidationResult.Error("Use --args or --edit, not both.")
+                : base.Validate();
     }
 
     public override Task<int> ExecuteAsync(CommandContext context, Settings settings) =>
-        ApprovalsCommand.RunAsync(settings, (proxy, ct) =>
-            ApprovalsCommand.DecideAsync(proxy, settings, settings.Id, approve: true, reason: null, ct));
+        ApprovalsCommand.RunAsync(settings, (proxy, ct) => settings.Args is null && !settings.Edit
+            ? ApprovalsCommand.DecideAsync(proxy, settings, settings.Id, approve: true, reason: null, ct)
+            : ApprovalsCommand.ApproveEditedAsync(proxy, settings, settings.Id, settings.Args, settings.Edit, ct));
 }
 
 /// <summary><c>rockbot approvals reject &lt;ID&gt; [--reason TEXT]</c>.</summary>

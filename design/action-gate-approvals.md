@@ -119,6 +119,45 @@ On Approve:
 
 On Reject, a note is relayed instead.
 
+### Editing before approving (#879)
+
+A card that is almost right ("lunch at 12:30, not 12:00") can be edited and approved. Only the
+arguments can change, never the tool or the system it changes.
+
+- **What is editable.** For `mcp_invoke_tool`, the downstream tool's own `arguments`. The proxy's
+  `server_name` and `tool_name` are never sent for editing, and an edit is put back into the stored
+  envelope, so a frontend can't name another server or tool. For any other tool, the call's whole
+  arguments; its name is fixed by the action.
+  - A pending notice carries these as `EditableArguments`. A call larger than 4,000 characters, or
+    one whose arguments aren't a JSON object, gets none and can't be edited.
+- **The form.** When the input schema is flat (text, numbers, yes/no, string choices), the notice
+  also carries `EditFields`: the elicitation form model (`McpQuestionField`), with each field
+  starting at the current value. Otherwise the frontend edits the JSON. The schema is the same one
+  the pre-queue check uses (`PendingActionExecutors`), looked up when the notice is built.
+- **Deciding.** `PendingActionDecision.ArgumentsJson` carries the edit. Before anything is claimed,
+  the agent rebuilds the full call and checks three things:
+  1. the effective tool and target are unchanged;
+  2. the arguments fit the schema: required keys present, no unknown keys, top-level types right,
+     strings within their `enum` (`McpCallDiagnostics.DescribeInvalidArguments`);
+  3. with no schema known, the edit only has to be a JSON object.
+- **Refused edits.** The action stays pending. The deciding session gets a pending notice with
+  `EditError` and `AnswersSession`, and its card stays open with the error.
+- **Accepted edits.** The claim replaces `ArgumentsJson` in the same atomic step. The queued
+  arguments move to `OriginalArgumentsJson`, and `EditedBy`, `EditSummary` and a rebuilt `Summary`
+  are recorded. The edited call then runs verbatim, as above.
+- **No-op edits.** An edit equal to the queued arguments (formatting aside) is a plain approval.
+- **What the model sees.** The decision turn ("I edited and approved…") and the result turn ("after
+  editing its arguments (start: 12:00 → 12:30), RockBot ran the edited call exactly as approved")
+  both name the changes, so the reply describes what actually ran.
+- **Frontends.**
+  - Blazor: an **Edit…** button opens the form, or a JSON editor that checks the JSON before
+    sending.
+  - CLI: `rockbot approvals approve <id> --args '<json>'`, or `--edit` to open `$VISUAL`/`$EDITOR`.
+    Either one waits for the agent's answer and reports a refused edit.
+  - AG-UI: `POST /approvals/{id}/approve` with `{ "arguments": {...} }`.
+- **Routing.** `AnswersSession` now means "only this session acts on the notice" for any notice,
+  not only `unavailable`.
+
 **Background runs.** A scheduled or patrol run never waits. The gate only queues the call, so the
 run finishes its turn and the approved call runs later as its own turn.
 
@@ -132,16 +171,18 @@ them, so the gate keeps #685's refusal for them.
 ## Audit and metrics
 
 **Audit.** `{BasePath}/action-gate/audit.jsonl` gets one line per event: pending, reused, approved,
-executed, failed, rejected, expired or unavailable. Each line records who decided and when.
-Arguments are not written.
+executed, failed, rejected, expired, unavailable or edit-refused. Each line records who decided and
+when. Arguments are not written. Instead, each line carries `argumentsFingerprint`, the first 16 hex
+characters of the SHA-256 of the arguments that run. An edited action also carries
+`originalArgumentsFingerprint` and `editedBy`.
 
 **Metrics** are tagged `rockbot.tool.name` and `rockbot.action_gate.origin`:
 - `rockbot.action_gate.pending`, `.approved`, `.rejected`, `.expired`, `.never`;
+- `rockbot.action_gate.edited` (approved with edits, also counted as approved) and `.edit_refused`;
 - `rockbot.agent.consequential_action.gated`, which still counts every call held back.
 
 ## Not done here
 
-- Editing arguments before approving.
 - Dream-pass rule suggestions from repeated approvals.
 - Push notifications.
 - Agentic-browser submit confirmations.

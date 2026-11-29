@@ -61,6 +61,39 @@ public class PendingActionReducerTests
     }
 
     [TestMethod]
+    public void ARefusedEdit_KeepsTheCardOpen_WithTheAgentsReason()
+    {
+        var state = ChatReducer.Replay(
+        [
+            new PendingActionNoticed(Notice() with { EditableArguments = """{"title":"Lunch"}""" }) { Timestamp = At(0) },
+            new ApprovalSubmitted("act-1") { Timestamp = At(1) },
+            new PendingActionNoticed(Notice() with
+            {
+                EditableArguments = """{"title":"Lunch"}""",
+                EditError = "Required argument(s) missing: start.",
+                AnswersSession = "s1",
+            }) { Timestamp = At(2) },
+        ]);
+
+        var card = state.Messages.Single();
+        Assert.IsTrue(card.IsApprovalOpen(new DateTimeOffset(At(3), TimeSpan.Zero)), "still pending: it can be fixed and sent again");
+        Assert.IsFalse(card.IsSubmitting);
+        Assert.AreEqual("Required argument(s) missing: start.", card.ApprovalError);
+        Assert.IsNull(card.PendingAction!.EditError, "the error is the card's, not the action's");
+        Assert.IsNull(card.PendingAction.AnswersSession);
+
+        // Sending again clears it; the approval's notice closes the card.
+        state = ChatReducer.Replay(
+        [
+            new ApprovalSubmitted("act-1") { Timestamp = At(4) },
+            new PendingActionNoticed(Notice(PendingActionState.Approved) with { EditSummary = "start: 12:00 → 12:30" }) { Timestamp = At(5) },
+        ], state);
+        card = state.Messages.Single();
+        Assert.IsNull(card.ApprovalError);
+        Assert.AreEqual("start: 12:00 → 12:30", card.PendingAction!.EditSummary);
+    }
+
+    [TestMethod]
     public void ASettledActionWithNoCard_IsIgnored() =>
         Assert.IsFalse(ChatReducer.Apply(ChatViewState.Empty,
             new PendingActionNoticed(Notice(PendingActionState.Expired)) { Timestamp = At(0) }).Accepted);

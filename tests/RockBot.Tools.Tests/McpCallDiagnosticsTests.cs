@@ -36,6 +36,36 @@ public class McpCallDiagnosticsTests
     private static string? Describe(string argsJson, string? errorText, string? schema = MoveEmailSchema) =>
         McpCallDiagnostics.DescribeArgumentProblem("adjutant", "move_email", schema, Args(argsJson), errorText);
 
+    // ── Edited arguments (#879) ──────────────────────────────────────────────
+
+    private static IReadOnlyList<string> Invalid(string argsJson, string? schema = MoveEmailSchema)
+    {
+        using var doc = JsonDocument.Parse(argsJson);
+        return McpCallDiagnostics.DescribeInvalidArguments(schema, doc.RootElement);
+    }
+
+    [TestMethod]
+    public void EditedArguments_ThatFit_HaveNoProblems() =>
+        Assert.AreEqual(0, Invalid("""{"emailId":"e","destination":"d","accountId":null,"options":{"depth":"deep"}}""").Count,
+            "nulls and nested values are the tool's to judge");
+
+    [TestMethod]
+    public void EditedArguments_ReportMissingUnknownWrongTypeAndEnum()
+    {
+        const string withEnum = """{"type":"object","properties":{"color":{"type":"string","enum":["red","blue"]}}}""";
+
+        StringAssert.Contains(Invalid("""{"emailId":"e"}""").Single(), "Required argument(s) missing: destination");
+        StringAssert.Contains(Invalid("""{"emailId":"e","destination":"d","folder":"x"}""").Single(), "no argument(s) named: folder");
+        StringAssert.Contains(Invalid("""{"emailId":"e","destination":"d","limit":"ten"}""").Single(),
+            "'limit' is declared as integer but the edit has a string");
+        StringAssert.Contains(Invalid("""{"color":"green"}""", withEnum).Single(), "must be one of: red, blue");
+        Assert.AreEqual(0, Invalid("""{"color":"red"}""", withEnum).Count);
+    }
+
+    [TestMethod]
+    public void EditedArguments_WithNoSchema_HaveNoProblems() =>
+        Assert.AreEqual(0, Invalid("""{"anything":1}""", schema: null).Count);
+
     // ── Errors on schema-valid arguments pass through unchanged ──────────────
 
     [TestMethod]

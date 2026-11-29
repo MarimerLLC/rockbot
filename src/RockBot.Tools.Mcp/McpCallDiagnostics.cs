@@ -126,6 +126,47 @@ public static class McpCallDiagnostics
     }
 
     /// <summary>
+    /// Checks arguments a person edited (#879) against the tool's input schema: required keys left
+    /// out, keys the schema doesn't declare, top-level values of the wrong JSON type, and string
+    /// values outside a declared <c>enum</c>. Returns the problems in words meant for that person,
+    /// or an empty list when there are none or no schema is known. Nested values are the tool's to judge.
+    /// </summary>
+    public static IReadOnlyList<string> DescribeInvalidArguments(string? inputSchema, JsonElement arguments)
+    {
+        using var schemaDoc = TryParseObject(inputSchema);
+        if (schemaDoc is null || arguments.ValueKind != JsonValueKind.Object) return [];
+        var schema = schemaDoc.RootElement;
+
+        var problems = new List<string>();
+        var (missing, unknown) = CompareKeys(schema, arguments);
+        if (missing.Count > 0)
+            problems.Add($"Required argument(s) missing: {string.Join(", ", missing)}.");
+        if (unknown.Count > 0)
+            problems.Add($"The tool has no argument(s) named: {string.Join(", ", unknown)}.");
+
+        foreach (var mismatch in FindTypeMismatches(schema, arguments))
+            problems.Add(mismatch.Replace(" but you sent ", " but the edit has "));
+
+        if (schema.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var arg in arguments.EnumerateObject())
+            {
+                if (arg.Value.ValueKind != JsonValueKind.String
+                    || !properties.TryGetProperty(arg.Name, out var property)
+                    || property.ValueKind != JsonValueKind.Object
+                    || !property.TryGetProperty("enum", out var allowed)
+                    || allowed.ValueKind != JsonValueKind.Array)
+                    continue;
+                var values = allowed.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String).Select(v => v.GetString()!).ToList();
+                if (values.Count > 0 && !values.Contains(arg.Value.GetString()!, StringComparer.Ordinal))
+                    problems.Add($"Parameter '{arg.Name}' must be one of: {string.Join(", ", values)}.");
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>
     /// Message for a tool name the server doesn't expose. Lists the real names so the model can
     /// pick one, and catches the common slip of passing a combined <c>server__tool</c> name.
     /// </summary>

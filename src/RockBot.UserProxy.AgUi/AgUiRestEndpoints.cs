@@ -478,14 +478,19 @@ internal static class AgUiRestEndpoints
     /// <c>POST /approvals/{id}/approve</c> and <c>/reject</c> (#871). The body is optional:
     /// <c>{"threadId": "...", "reason": "..."}</c>. <c>threadId</c> is where the result of an
     /// approval with no conversation of its own (from a scheduled, patrol or A2A run) is reported;
-    /// it may be left out when the proxy allows only one thread. Answers <c>202</c>: the outcome
-    /// arrives on the notify stream as <c>rockbot.pending_action</c>, then the agent's reply.
+    /// it may be left out when the proxy allows only one thread. An approval may carry
+    /// <c>"arguments": {...}</c> (#879): the edited arguments, in the shape of the action's
+    /// <c>editableArguments</c>. The agent checks them against the tool's schema and runs exactly
+    /// them; a refused edit arrives as a pending <c>rockbot.pending_action</c> with <c>editError</c>.
+    /// Answers <c>202</c>: the outcome arrives on the notify stream as <c>rockbot.pending_action</c>,
+    /// then the agent's reply.
     /// </summary>
     private static async Task<IResult> DecideApprovalAsync(string id, bool approve, HttpContext context,
         UserProxyService proxy, AgUiOptions options, CancellationToken ct)
     {
         string? threadId = null;
         string? reason = null;
+        string? arguments = null;
         if (context.Request.ContentLength is > 0 || context.Request.Headers.TransferEncoding.Count > 0)
         {
             JsonElement body;
@@ -501,6 +506,12 @@ internal static class AgUiRestEndpoints
             {
                 if (body.TryGetProperty("threadId", out var t) && t.ValueKind == JsonValueKind.String) threadId = t.GetString();
                 if (body.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String) reason = r.GetString();
+                if (approve && body.TryGetProperty("arguments", out var a) && a.ValueKind != JsonValueKind.Null)
+                {
+                    if (a.ValueKind != JsonValueKind.Object)
+                        return AgUiEndpoints.Refusal(StatusCodes.Status400BadRequest, "arguments must be a JSON object.");
+                    arguments = a.GetRawText();
+                }
             }
         }
 
@@ -517,11 +528,13 @@ internal static class AgUiRestEndpoints
             ActionId = id,
             Approve = approve,
             Reason = approve ? null : reason,
+            ArgumentsJson = arguments,
             SessionId = threadId,
             UserId = AgUiIdentity.UserId(context.User, options),
         }, ct);
 
-        return Json(new { actionId = id, threadId, decision = approve ? "approve" : "reject" }, StatusCodes.Status202Accepted);
+        return Json(new { actionId = id, threadId, decision = approve ? "approve" : "reject", edited = arguments is not null },
+            StatusCodes.Status202Accepted);
     }
 
     /// <summary>

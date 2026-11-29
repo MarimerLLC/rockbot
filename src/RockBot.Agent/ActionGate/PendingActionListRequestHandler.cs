@@ -11,6 +11,7 @@ namespace RockBot.Agent.ActionGate;
 /// </summary>
 internal sealed class PendingActionListRequestHandler(
     PendingActionStore store,
+    PendingActionExecutors executors,
     IMessagePublisher publisher,
     ILogger<PendingActionListRequestHandler> logger) : IMessageHandler<PendingActionListRequest>
 {
@@ -27,7 +28,7 @@ internal sealed class PendingActionListRequestHandler(
         var actions = (await store.ListAsync(context.CancellationToken))
             .Where(a => message.IncludeSettled || (!PendingActionState.IsSettled(a.State) && a.ExpiresAt > now))
             .OrderByDescending(a => a.CreatedAt)
-            .Select(a => a.ToNotice())
+            .Select(a => executors.NoticeFor(a))
             .ToList();
 
         await publisher.PublishAsync(replyTo,
