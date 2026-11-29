@@ -612,8 +612,10 @@ Policy is per server, with a bridge-wide `McpBridge:DefaultElicitation` fallback
 
 Behavior:
 
-- **Only `form` mode is answered.** `url` mode expects the client to walk a person through a
-  browser flow; a headless agent has neither, so it is declined with that reason.
+- **`url` mode is declined unless the server's own entry sets `"url": true`.** Then the link goes
+  to the user's chat, never to the model (see `docs/foragent-browser.md`). That holds whether the
+  link comes mid-call or as a `-32042 UrlElicitationRequired` error from a plain call; for the
+  error, the model is told the tool hasn't run and to call it again once the user is done.
 - **Answers are schema-validated.** Values that do not fit the schema the server sent are never
   forwarded — no coercion, so a string where a number was asked for is a decline, not a parse.
   Invented fields are dropped; omitted optional fields are left out so the server's own schema

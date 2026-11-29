@@ -63,7 +63,9 @@ still the right tool for public pages.
   question it asks meanwhile, arrive on their own.
 - **`elicitation.url: true`**: lets Foragent send the user links (URL-mode elicitation). Only a
   server's own entry can set this; `McpBridge:DefaultElicitation` can't. Without it, takeovers are
-  declined and the task can't finish a login that needs the user.
+  declined and the task can't finish a login that needs the user. A plain (non-task) call that
+  fails with `-32042 UrlElicitationRequired` sends its links to the user the same way, and the
+  model is told to call the tool again once the user is done.
 
 The bridge picks up an edited `mcp.json` on its own.
 

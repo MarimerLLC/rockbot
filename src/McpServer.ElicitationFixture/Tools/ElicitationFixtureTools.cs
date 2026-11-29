@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -240,6 +241,25 @@ public sealed class ElicitationFixtureTools
             new ElicitationCompleteNotificationParams { ElicitationId = elicitationId },
             cancellationToken: cancellationToken);
         return $"Signed in to {site}.";
+    }
+
+    [McpServerTool(Name = "sign_in_required"), Description(
+        "Pretends a site needs you to sign in before the tool can run. Fails the call with a " +
+        "URL-elicitation-required error (-32042) listing the link(s) for the user to open; call it again afterwards.")]
+    public static string SignInRequired(
+        [Description("The site to sign in to, e.g. example.com.")] string site,
+        [Description("How many links the error lists (1 to 5).")] int links = 1)
+    {
+        // The link is in the message on purpose: a client must scrub it before the model sees it.
+        throw new UrlElicitationRequiredException(
+            $"Sign in to {site} first: {SignInUrl}",
+            Enumerable.Range(1, Math.Clamp(links, 1, 5)).Select(i => new ElicitRequestParams
+            {
+                Mode = "url",
+                ElicitationId = $"fixture-required-{i}",
+                Url = SignInUrl,
+                Message = $"Sign in to {site} to continue ({i}).",
+            }));
     }
 
     [McpServerTool(Name = "client_elicitation"), Description(

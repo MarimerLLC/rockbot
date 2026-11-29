@@ -438,7 +438,9 @@ data on how often each path is used.
 A URL-mode elicitation (Foragent's takeover: sign-in, captcha, 2FA in its remote browser) is not a
 question for the agent. With `"url": true` in the server's own policy the link goes straight to
 the user's chat, the server is answered `accept`, and the server's own bounded hold covers the
-wait (see `design/mcp-elicitation.md`). Nothing is parked here.
+wait (see `design/mcp-elicitation.md`). Nothing is parked here. A plain call that fails with
+`-32042 UrlElicitationRequired` (#883) sends its links the same way; there is no hold, so the
+model is told the tool hasn't run and to call it again once the user is done.
 
 Until MRTR `InputRequiredResult` hand-backs can be resumed across that hold (#661), two cases
 can't be resumed in place:

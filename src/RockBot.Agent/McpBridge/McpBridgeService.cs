@@ -2832,6 +2832,13 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
 
             await PublishToTargetAsync(error, target, ct);
         }
+        catch (McpProtocolException ex) when (ex.ErrorCode == McpErrorCode.UrlElicitationRequired)
+        {
+            // The server answered (-32042) with links for the user to open (#883): the connection
+            // is alive, so the call is never reconnected and retried. The links go to the user's
+            // chat; the model hears to call the tool again once the user is done.
+            await HandleUrlElicitationRequiredAsync(state, ex, target, ct);
+        }
         catch (McpProtocolException ex) when (ex.ErrorCode is McpErrorCode.InvalidParams or McpErrorCode.MethodNotFound)
         {
             // The server answered, so the connection is alive: reconnecting and retrying would only
