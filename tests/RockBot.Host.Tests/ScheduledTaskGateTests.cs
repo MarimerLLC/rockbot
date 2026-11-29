@@ -40,6 +40,107 @@ public sealed class ScheduledTaskGateTests
     [DataRow("{not json")]
     public void IsEmpty_False(string output) => Assert.IsFalse(ScheduledTaskGate.IsEmpty(output), output);
 
+    // ── structuredContent (#877) ─────────────────────────────────────────────
+
+    /// <summary>What a step's text looks like for a server that sends a summary plus structured content.</summary>
+    private const string SummaryAndRendering = "Searched the inbox.\nStructured result (JSON):\n{\"messages\":[]}";
+
+    private static SavedWispStepOutput Output(string content, object? structured = null) =>
+        new("search", content, "wisp/w1/search/output",
+            structured is null ? null : System.Text.Json.JsonSerializer.SerializeToElement(structured));
+
+    [TestMethod]
+    public void Evaluate_StructuredContentWithNoResults_Skips_ThoughTheTextIsASummary()
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate, [Output(SummaryAndRendering, new { messages = Array.Empty<object>() })]);
+
+        Assert.IsFalse(decision.RunLlm, decision.Reason);
+        Assert.AreEqual(ScheduledRunGateResult.Skipped, decision.Result);
+    }
+
+    [TestMethod]
+    public void Evaluate_SameTextWithoutStructuredContent_PassesAsBefore()
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate, [Output(SummaryAndRendering)]);
+
+        Assert.IsTrue(decision.RunLlm, decision.Reason);
+    }
+
+    [TestMethod]
+    public void Evaluate_StructuredContentWithResults_Passes_ThoughTheTextSaysNone()
+    {
+        // The typed value is the data; a stale or generic sentence doesn't overrule it.
+        var decision = ScheduledTaskGate.Evaluate(Gate, [Output("No new messages.", new { messages = new[] { new { id = "m1" } } })]);
+
+        Assert.IsTrue(decision.RunLlm, decision.Reason);
+        Assert.AreEqual(ScheduledRunGateResult.Passed, decision.Result);
+    }
+
+    [TestMethod]
+    public void Evaluate_Hash_CoversTheStructuredData_WhenTheSummaryStaysTheSame()
+    {
+        // A server with structuredContent: false shows the model only the summary; the data differs.
+        var first = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m1" }, new { id = "m2" } } })]);
+        var second = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = first.LastResultHash },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
+        var repeat = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = second.LastResultHash },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
+
+        Assert.AreNotEqual(first.LastResultHash, second.LastResultHash);
+        Assert.IsTrue(second.RunLlm, second.Reason);
+        Assert.IsFalse(repeat.RunLlm, repeat.Reason);
+    }
+
+    [TestMethod]
+    public void Evaluate_WithoutStructuredContent_HashesTheTextAsBefore()
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate, [Output("""[{"id":"m1"}]""")]);
+
+        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
+    }
+
+    [TestMethod]
+    [DataRow("""{"result":[]}""")]
+    [DataRow("""{"result":"[]"}""")]
+    [DataRow("""{"result":"No messages found."}""")]
+    [DataRow("""{"result":{"messages":[]}}""")]
+    public void Evaluate_SdkResultWrapperAroundNothing_Skips(string structured)
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate,
+            [new SavedWispStepOutput("search", "[]", "wisp/w1/search/output",
+                System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
+
+        Assert.IsFalse(decision.RunLlm, $"{structured}: {decision.Reason}");
+    }
+
+    [TestMethod]
+    [DataRow("""{"result":[{"id":"m1"}]}""")]
+    [DataRow("""{"result":"Found 2 new emails."}""")]
+    public void Evaluate_SdkResultWrapperAroundResults_Passes(string structured)
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate,
+            [new SavedWispStepOutput("search", "x", "wisp/w1/search/output",
+                System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
+
+        Assert.IsTrue(decision.RunLlm, $"{structured}: {decision.Reason}");
+    }
+
+    [TestMethod]
+    public void Evaluate_Outputs_AreJudgedEachOnTheirOwnTerms()
+    {
+        // An empty structured step and a text step with results: the wisp found something.
+        var decision = ScheduledTaskGate.Evaluate(Gate,
+        [
+            Output(SummaryAndRendering, new { messages = Array.Empty<object>() }),
+            Output("""[{"id":"e1"}]"""),
+        ]);
+
+        Assert.IsTrue(decision.RunLlm, decision.Reason);
+        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"e1"}]"""), decision.LastResultHash,
+            "an empty step does not enter the hash");
+    }
+
     [TestMethod]
     public void Evaluate_Results_Pass_AndResetSkips()
     {

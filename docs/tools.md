@@ -101,6 +101,8 @@ public sealed record ToolInvokeResponse(
     string ToolCallId,
     string ToolName,
     string Content,      // Tool output (plain text or JSON)
+    IReadOnlyList<ToolContentBlock>? ContentBlocks,  // Rich blocks (images, audio, ...)
+    JsonElement? StructuredContent,  // MCP structuredContent, typed, for code (omitted when null)
     bool IsError
 );
 
@@ -499,6 +501,17 @@ Set `"structuredContent": false` on a server's entry to keep its results to thei
 Use it for a server whose text is written for the model and whose structured content is a fuller
 record meant only for programs. Like `tasks`, it is operator policy that `mcp_register_server`
 can't set.
+
+Code that wants the data itself reads `ToolInvokeResponse.StructuredContent` instead of parsing
+that text block. It holds the value after binary capture (a captured field carries its file
+path, not base64), is never elided, and is carried whatever the server's `structuredContent`
+setting, which governs only what the model sees. A value over 1 MiB of JSON (as the bus writes
+it, escapes included) is not carried, and a warning is logged; so is one that still carries
+base64 or binary strings, which a capture rule would save to a file instead. A wisp's single
+direct step keeps it on its step result, and a scheduled task's gate judges "nothing new" on it
+when present (looking inside the SDKs' `{"result": …}` wrapper), so a server that sends a summary
+line plus `{"messages":[]}` lets the gate skip. The gate's change hash covers the text and the
+structured JSON, so a summary that stays the same while the data changes still counts as new.
 
 ### Argument guards
 

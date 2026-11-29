@@ -61,6 +61,109 @@ public class McpBridgeInvokeEndToEndTests
         Assert.IsFalse(response.IsError, response.Content);
         StringAssert.StartsWith(response.Content, "3 results.");
         StringAssert.Contains(response.Content, """{"count":3,"ids":["p1","p2","p3"]}""");
+
+        // #877: the typed value rides along for code, after a trip through the bus envelope.
+        Assert.IsNotNull(response.StructuredContent);
+        Assert.IsTrue(System.Text.Json.JsonElement.DeepEquals(
+            System.Text.Json.JsonSerializer.SerializeToElement(new { count = 3, ids = new[] { "p1", "p2", "p3" } }),
+            response.StructuredContent.Value), response.StructuredContent.Value.GetRawText());
+    }
+
+    // ── structuredContent on the response (#877) ─────────────────────────────
+
+    private static McpServerTool FindNote() => McpServerTool.Create(
+        () => new ModelContextProtocol.Protocol.CallToolResult
+        {
+            // Text that contains every long string, so the model's rendering elides them.
+            Content = [new ModelContextProtocol.Protocol.TextContentBlock
+                { Text = "Found the note: the quarterly planning summary is ready for review." }],
+            StructuredContent = System.Text.Json.JsonSerializer.SerializeToElement(new
+            {
+                id = 42,
+                body = "the quarterly planning summary is ready for review",
+            })
+        },
+        new McpServerToolCreateOptions { Name = "find_note" });
+
+    [TestMethod]
+    public async Task StructuredContent_IsCarriedUnelided_WhileTheModelGetsTheElidedRendering()
+    {
+        await using var harness = await BridgeHarness.StartAsync([FindNote()]);
+
+        var response = await harness.InvokeAsync("find_note", "{}");
+
+        Assert.IsFalse(response.IsError, response.Content);
+        StringAssert.Contains(response.Content, "[shown in the text above]");
+        Assert.AreEqual("the quarterly planning summary is ready for review",
+            response.StructuredContent!.Value.GetProperty("body").GetString());
+        Assert.AreEqual(42, response.StructuredContent.Value.GetProperty("id").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task StructuredContent_IsCarried_WhenTheServerHidesItFromTheModel()
+    {
+        await using var harness = await BridgeHarness.StartAsync([FindNote()], configure: c => c.StructuredContent = false);
+
+        var response = await harness.InvokeAsync("find_note", "{}");
+
+        Assert.IsFalse(response.Content!.Contains("Structured result (JSON):", StringComparison.Ordinal),
+            response.Content);
+        Assert.AreEqual(42, response.StructuredContent!.Value.GetProperty("id").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task NoStructuredContent_LeavesTheResponseWithout()
+    {
+        await using var harness = await StartAsync();
+
+        var response = await harness.InvokeAsync("move_email", """{"emailId":"1","destination":"archive"}""");
+
+        Assert.IsNull(response.StructuredContent);
+    }
+
+    [TestMethod]
+    public async Task StructuredContent_CarriesTheCapturedPath_NotTheBase64()
+    {
+        var png = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+        var getFile = McpServerTool.Create(
+            () => new ModelContextProtocol.Protocol.CallToolResult
+            {
+                Content = [new ModelContextProtocol.Protocol.TextContentBlock { Text = "Fetched architecture.png." }],
+                StructuredContent = System.Text.Json.JsonSerializer.SerializeToElement(new
+                {
+                    name = "architecture.png",
+                    encoding = "base64",
+                    content = Convert.ToBase64String(png),
+                })
+            },
+            new McpServerToolCreateOptions { Name = "get_file" });
+        await using var harness = await BridgeHarness.StartAsync([getFile], configure: c => c.Attachments =
+            new RockBot.Agent.McpBridge.Attachments.AttachmentManifest
+            {
+                Capture = new RockBot.Agent.McpBridge.Attachments.AttachmentCaptureConfig
+                {
+                    Rules =
+                    [
+                        new RockBot.Agent.McpBridge.Attachments.AttachmentCaptureRule
+                        {
+                            Tools = ["get_file"],
+                            ContentField = "content",
+                            NameField = "name",
+                            EncodingField = "encoding",
+                        }
+                    ]
+                }
+            });
+
+        var response = await harness.InvokeAsync("get_file", "{}");
+
+        Assert.IsFalse(response.IsError, response.Content);
+        var structured = response.StructuredContent!.Value;
+        Assert.IsFalse(structured.TryGetProperty("content", out _), structured.GetRawText());
+        var path = structured.GetProperty("path").GetString();
+        Assert.IsTrue(File.Exists(path), $"the carried path should be the saved file: {path}");
+        CollectionAssert.AreEqual(png, File.ReadAllBytes(path!));
     }
 
     // ── Unknown names ────────────────────────────────────────────────────────

@@ -1,3 +1,6 @@
+using RockBot.Host;
+using RockBot.Tools;
+
 namespace RockBot.Wisp.Tests;
 
 /// <summary>
@@ -88,6 +91,39 @@ public sealed class SavedWispRunnerTests
 
         Assert.IsTrue(check.ReadOnly, check.Reason);
         Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(longForm), check.ShapeHash);
+    }
+
+    [TestMethod]
+    public async Task RunAsync_CarriesAStepsStructuredContent_ToTheGate()
+    {
+        // #877: a summary-plus-structured result reaches the gate as data, so an empty result set skips.
+        var registry = new FakeToolRegistry();
+        var memory = new ConcurrentWorkingMemory();
+        var options = new WispOptions();
+        var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WispExecutor>.Instance);
+        var spawn = new SpawnWispsExecutor(wispExecutor, executionLog: null, feedbackStore: null, memory, options,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SpawnWispsExecutor>.Instance);
+        var structured = System.Text.Json.JsonDocument.Parse("""{"messages":[]}""").RootElement.Clone();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new DelegateToolExecutor(_ => Task.FromResult(new ToolInvokeResponse
+            {
+                ToolCallId = "c",
+                ToolName = "web_search",
+                Content = "Searched the inbox.\nStructured result (JSON):\n{\"messages\":[]}",
+                StructuredContent = structured,
+            })));
+        var runner = new SavedWispRunner(spawn,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SavedWispRunner>.Instance);
+
+        var run = await runner.RunAsync("""
+            {"description":"new mail","steps":[{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}}]}
+            """, "session-1", CancellationToken.None);
+
+        Assert.IsTrue(run.Succeeded, run.Error);
+        var output = run.Outputs.Single();
+        Assert.IsTrue(System.Text.Json.JsonElement.DeepEquals(structured, output.StructuredContent!.Value));
+        Assert.IsFalse(ScheduledTaskGate.Evaluate(new TaskGate("mail", "new.json"), run.Outputs).RunLlm);
     }
 
     [TestMethod]

@@ -40,7 +40,7 @@ internal sealed class McpToolRegistrar(
                     CallToolDelegate callTool = (args, ct) =>
                         client.CallToolAsync(toolName, args, cancellationToken: ct);
 
-                    var executor = new McpToolExecutor(callTool);
+                    var executor = new McpToolExecutor(callTool, logger);
                     var registration = new ToolRegistration
                     {
                         Name = tool.Name,

@@ -229,6 +229,7 @@ public sealed class McpRecoveryExecutor
                 ToolName = response.ToolName,
                 Content = enrichedContent,
                 ContentBlocks = response.ContentBlocks,
+                StructuredContent = response.StructuredContent,
                 IsError = true
             };
         }
@@ -357,6 +358,7 @@ public sealed class McpRecoveryExecutor
         ToolName = failed.ToolName,
         Content = $"{failed.Content}\n[recovery-trail] {trail}",
         ContentBlocks = failed.ContentBlocks,
+        StructuredContent = failed.StructuredContent,
         IsError = true
     };
 

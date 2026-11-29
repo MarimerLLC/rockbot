@@ -337,7 +337,7 @@ internal sealed class ScheduledTaskHandler(
         if (!run.Succeeded)
             return FailOpen($"the gate wisp {gate.Target} failed: {run.Error}");
 
-        var decision = ScheduledTaskGate.Evaluate(gate, run.Outputs.Select(o => o.Content).ToList());
+        var decision = ScheduledTaskGate.Evaluate(gate, run.Outputs);
         if (!decision.RunLlm)
         {
             // A skip ends the run here, so its count is stored now.

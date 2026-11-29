@@ -373,6 +373,7 @@ internal sealed class WispExecutor(
             StepIndex = index,
             IsSuccess = true,
             Content = call.Content,
+            StructuredContent = call.StructuredContent,
             Duration = stepSw.Elapsed,
             ToolCalls = [call.ToolCall!]
         };
@@ -502,11 +503,14 @@ internal sealed class WispExecutor(
     /// <summary>
     /// The outcome of one tool call made by a direct step: the step's single call, or one element
     /// of a <c>for_each</c> step (#779). <see cref="ToolCall"/> is null when no tool ran (the
-    /// executor wasn't registered).
+    /// executor wasn't registered). <see cref="StructuredContent"/> is the successful response's
+    /// typed result (#877), when the tool returned one.
     /// </summary>
     private sealed record DirectCallOutcome(
         bool Succeeded, string? Content, WispStepError? Error, LoopToolCall? ToolCall)
     {
+        public JsonElement? StructuredContent { get; init; }
+
         public static DirectCallOutcome Failed(WispStepError error, string? content = null, LoopToolCall? call = null) =>
             new(false, content, error, call);
     }
@@ -664,7 +668,10 @@ internal sealed class WispExecutor(
         RecordFetch(step, route, wispId, itemIndex);
 
         return new DirectCallOutcome(true, response.Content, null,
-            NestedCall(step, wispId, route.ToolName, route.Arguments, succeeded: true, itemIndex));
+            NestedCall(step, wispId, route.ToolName, route.Arguments, succeeded: true, itemIndex))
+        {
+            StructuredContent = response.StructuredContent
+        };
     }
 
     /// <summary>

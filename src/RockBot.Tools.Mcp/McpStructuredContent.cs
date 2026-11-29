@@ -25,6 +25,13 @@ internal static class McpStructuredContent
     /// <summary>Strings at least this long are checked for base64 or mangled binary.</summary>
     private const int MinBinaryLength = 1024;
 
+    /// <summary>
+    /// Largest <c>structuredContent</c>, in UTF-8 bytes of its JSON, carried on
+    /// <see cref="ToolInvokeResponse.StructuredContent"/> (#877). A guard against a runaway
+    /// payload on the bus, not a limit any ordinary result comes near.
+    /// </summary>
+    public const int MaxTransportBytes = 1024 * 1024;
+
     /// <summary>How many places in a text block are tried as the start of its JSON.</summary>
     private const int MaxJsonCandidates = 4;
 
@@ -120,6 +127,69 @@ internal static class McpStructuredContent
         }
 
         return $"{Label}\n{json}";
+    }
+
+    /// <summary>
+    /// What a result's <c>structuredContent</c> carries on <see cref="ToolInvokeResponse.StructuredContent"/>
+    /// (#877): the value itself, detached from the result's document, or null when there is none or
+    /// its JSON as the bus writes it (default escaping) is larger than <see cref="MaxTransportBytes"/>
+    /// (<paramref name="dropped"/> then says so, with that size, for the caller to log).
+    /// <paramref name="carriesBinary"/> is true when a carried value still holds a base64 or
+    /// binary-looking string that capture left in place, so the caller can point the operator at a
+    /// capture rule.
+    /// </summary>
+    public static JsonElement? ForTransport(JsonElement? structured, out long? dropped, out bool carriesBinary)
+    {
+        dropped = null;
+        carriesBinary = false;
+        if (structured is not { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } value)
+            return null;
+
+        var size = EncodedSize(value);
+        if (size > MaxTransportBytes)
+        {
+            dropped = size;
+            return null;
+        }
+        carriesBinary = HasBinaryString(value);
+        return value.Clone();
+    }
+
+    /// <summary>
+    /// Bytes <paramref name="value"/> takes when written with the default encoder, as the bus
+    /// serializer writes it; counted, not buffered.
+    /// </summary>
+    private static long EncodedSize(JsonElement value)
+    {
+        using var counter = new CountingStream();
+        using (var writer = new Utf8JsonWriter(counter, new JsonWriterOptions { MaxDepth = 1000 }))
+            value.WriteTo(writer);
+        return counter.Length;
+    }
+
+    private static bool HasBinaryString(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(p => HasBinaryString(p.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(HasBinaryString),
+        JsonValueKind.String => LooksBinary(element.GetString() ?? ""),
+        _ => false,
+    };
+
+    /// <summary>A write-only stream that only counts what is written to it.</summary>
+    private sealed class CountingStream : Stream
+    {
+        private long _length;
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => _length;
+        public override long Position { get => _length; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override void Write(byte[] buffer, int offset, int count) => _length += count;
+        public override void Write(ReadOnlySpan<byte> buffer) => _length += buffer.Length;
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     /// <summary>
