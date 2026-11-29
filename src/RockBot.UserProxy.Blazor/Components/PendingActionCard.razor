@@ -3,7 +3,8 @@
 
 @* A tool call the agent's consequential-action gate held for the user's approval (#871). The
    summary and arguments come from the stored call, not from the model; they are rendered as text
-   (@value), never as markup. Approve runs exactly this call; Reject drops it. *@
+   (@value), never as markup. Approve runs exactly this call; Edit… (#879) changes its arguments
+   first, and the agent runs exactly the edited call; Reject drops it. *@
 
 @if (Message.PendingAction is { } action)
 {
@@ -29,7 +30,41 @@
         }
     }
 
-    @if (open)
+    @if (open && _edit is { } edit && !Compact)
+    {
+        @* #879: edit the arguments, then approve. Only the arguments: the tool and target are fixed. *@
+        <fieldset disabled="@Message.IsSubmitting">
+            <div class="small text-muted mb-2">
+                Change the call's arguments, then approve. The tool and what it changes stay the same.
+            </div>
+            @if (edit.Form is { } form)
+            {
+                <McpFormFields Model="form" IdPrefix="@($"{idPrefix}-edit")" Errors="edit.FieldErrors" />
+                <button type="button" class="btn btn-sm btn-link px-0 mb-2" @onclick="edit.SwitchToJson">Edit as JSON instead</button>
+            }
+            else
+            {
+                <label class="form-label small mb-1" for="@($"{idPrefix}-json")">Arguments (JSON)</label>
+                <textarea id="@($"{idPrefix}-json")" class="form-control form-control-sm font-monospace mb-1" rows="8"
+                          spellcheck="false" aria-invalid="@(edit.JsonError is null ? null : "true")"
+                          @bind="edit.Json" @bind:event="oninput"></textarea>
+                @if (edit.JsonError is { } jsonError)
+                {
+                    <div class="mcp-question-error small mb-1" role="alert">@jsonError</div>
+                }
+            }
+            <div class="d-flex align-items-center gap-2 mt-1">
+                <button type="button" class="btn btn-sm btn-primary" @onclick="ApproveEditedAsync">Approve with edits</button>
+                <button type="button" class="btn btn-sm btn-link" @onclick="CancelEdit">Cancel</button>
+                @if (Message.IsSubmitting)
+                {
+                    <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    <span class="small text-muted">Sending…</span>
+                }
+            </div>
+        </fieldset>
+    }
+    else if (open)
     {
         <fieldset disabled="@Message.IsSubmitting">
             @if (_rejecting)
@@ -47,6 +82,10 @@
                 else
                 {
                     <button type="button" class="btn btn-sm btn-primary" @onclick="() => DecideAsync(true)">Approve</button>
+                    @if (!Compact && !string.IsNullOrEmpty(action.EditableArguments))
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-primary" @onclick="StartEdit">Edit…</button>
+                    }
                     <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => _rejecting = true">Reject…</button>
                 }
                 @if (Message.IsSubmitting)
@@ -68,9 +107,9 @@
         <div class="mcp-question-closed small mt-2" role="status">@ClosedText(action, now)</div>
     }
 
-    @if (!string.IsNullOrEmpty(Message.ApprovalError))
+    @if (!string.IsNullOrEmpty(Message.ApprovalError) && Message.ApprovalError != _dismissedError)
     {
-        <div class="mcp-question-error small mt-2" role="alert">Not sent: @Message.ApprovalError</div>
+        <div class="mcp-question-error small mt-2" role="alert">@(_edit is null || !open ? "Not sent" : "Not approved"): @Message.ApprovalError</div>
     }
 
     @if (!Compact)
@@ -95,6 +134,8 @@ else
 
     private bool _rejecting;
     private string? _reason;
+    private ApprovalEditModel? _edit;
+    private string? _dismissedError;
     private Timer? _expiryTimer;
     private string? _timedFor;
 
@@ -120,6 +161,32 @@ else
         _rejecting = false;
     }
 
+    // Leaving the edit hides its error too: the agent's refusal was about the edit, and shown
+    // outside it, it would read as "Not sent". A later error is a new string and shows again.
+    private void CancelEdit()
+    {
+        _edit = null;
+        _dismissedError = Message.ApprovalError;
+    }
+
+    private void StartEdit()
+    {
+        if (Message.PendingAction is { } action)
+            _edit = ApprovalEditModel.Start(action);
+        _dismissedError = null;
+    }
+
+    // The edit stays on screen while it is sent: if the agent refuses it, the card shows why and
+    // the user fixes what they typed rather than starting over.
+    private async Task ApproveEditedAsync()
+    {
+        if (_edit is null || Message.PendingAction is not { } action || Message.IsSubmitting)
+            return;
+        if (_edit.TryBuild() is not { } arguments)
+            return;
+        await OnDecide.InvokeAsync(new ApprovalDecision(action.ActionId, Approve: true, Reason: null, ArgumentsJson: arguments));
+    }
+
     private static string ReasonText(PendingActionNotice action)
     {
         var why = action.Reason == "rule"
@@ -131,15 +198,18 @@ else
 
     private static string ClosedText(PendingActionNotice action, DateTimeOffset now) => action.State switch
     {
-        PendingActionState.Approved => "Approved — running…",
-        PendingActionState.Executed => $"Approved and done.{Detail(action.ResultPreview)}",
-        PendingActionState.Failed => $"Approved, but it failed.{Detail(action.Message)}",
+        PendingActionState.Approved => $"{ApprovedText(action)} — running…",
+        PendingActionState.Executed => $"{ApprovedText(action)} and done.{Detail(action.ResultPreview)}",
+        PendingActionState.Failed => $"{ApprovedText(action)}, but it failed.{Detail(action.Message)}",
         PendingActionState.Rejected => $"Rejected.{Detail(action.Message)}",
         PendingActionState.Expired => "Expired without a decision; it did not run.",
         PendingActionState.Unavailable => $"No longer open.{Detail(action.Message)}",
         _ when now >= action.ExpiresAt => "Expired without a decision; it did not run.",
         _ => "Closed.",
     };
+
+    private static string ApprovedText(PendingActionNotice action) =>
+        action.EditSummary is { Length: > 0 } changes ? $"Approved with your edits ({changes})" : "Approved";
 
     private static string Detail(string? text) => string.IsNullOrWhiteSpace(text) ? "" : $" {text}";
 

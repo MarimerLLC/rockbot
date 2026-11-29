@@ -1112,6 +1112,8 @@
                 ActionId = decision.ActionId,
                 Approve = decision.Approve,
                 Reason = decision.Reason,
+                // #879: edited arguments; the agent checks them and runs exactly what was approved.
+                ArgumentsJson = decision.Approve ? decision.ArgumentsJson : null,
                 SessionId = SessionId,
                 UserId = UserId,
             });

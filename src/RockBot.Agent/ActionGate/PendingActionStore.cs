@@ -19,8 +19,21 @@ internal sealed class PendingAction : ILedgerEntry<PendingAction>
     public string DisplayName { get; set; } = "";
     public string Target { get; set; } = "";
 
-    /// <summary>The exact JSON arguments. Never changed after the action is queued.</summary>
+    /// <summary>
+    /// The exact JSON arguments an approval runs. Changed only by an approval with edits (#879),
+    /// in the same step that claims the action; the queued arguments are then kept in
+    /// <see cref="OriginalArgumentsJson"/>.
+    /// </summary>
     public string ArgumentsJson { get; set; } = "{}";
+
+    /// <summary>The arguments as queued, when the user edited them before approving (#879); else null.</summary>
+    public string? OriginalArgumentsJson { get; set; }
+
+    /// <summary>Who edited the arguments before approving (#879).</summary>
+    public string? EditedBy { get; set; }
+
+    /// <summary>What the edit changed, on one line (<see cref="PendingActionEditing.Diff"/>).</summary>
+    public string? EditSummary { get; set; }
 
     /// <summary>Deterministic one-line summary of the call (<see cref="PendingActionSummary.Build"/>).</summary>
     public string Summary { get; set; } = "";
@@ -87,6 +100,7 @@ internal sealed class PendingAction : ILedgerEntry<PendingAction>
         DecidedBy = DecidedBy,
         Message = message ?? Message,
         ResultPreview = ResultPreview,
+        EditSummary = EditSummary,
     };
 }
 
@@ -178,6 +192,9 @@ internal static class PendingActionSummary
     public static string Truncate(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 }
 
+/// <summary>An approval's edit (#879): the full arguments to run, and what changed, on one line.</summary>
+internal sealed record PendingActionEdit(string ArgumentsJson, string Summary);
+
 /// <summary>How a decision on a pending action went.</summary>
 internal enum PendingActionClaim
 {
@@ -213,8 +230,8 @@ internal sealed class PendingActionStore
     public TimeProvider Time => _ledger.Time;
 
     /// <summary>
-    /// Adds <paramref name="candidate"/>, unless an identical call (same session, tool and exact
-    /// arguments) is still pending: then returns that one and false.
+    /// Adds <paramref name="candidate"/>, unless the same call is still pending in the same session:
+    /// then returns that one and false.
     /// </summary>
     public async Task<(PendingAction Action, bool Added)> AddOrReuseAsync(PendingAction candidate, CancellationToken ct)
     {
@@ -223,10 +240,29 @@ internal sealed class PendingActionStore
         // tool calls, a wisp's for_each) get one card, not two that could both be approved.
         var existing = await _ledger.AddUnlessAsync(candidate, a =>
             a.State == PendingActionState.Pending && a.ExpiresAt > now
-            && string.Equals(a.ToolName, candidate.ToolName, StringComparison.OrdinalIgnoreCase)
             && string.Equals(a.SessionId ?? a.RunSessionId, candidate.SessionId ?? candidate.RunSessionId, StringComparison.Ordinal)
-            && string.Equals(a.ArgumentsJson, candidate.ArgumentsJson, StringComparison.Ordinal), ct);
+            && IsSameCall(a, candidate), ct);
         return existing is not null ? (existing, false) : (candidate.Clone(), true);
+    }
+
+    /// <summary>
+    /// Whether two calls do the same thing. The same tool with byte-identical arguments, or (#879)
+    /// the same downstream tool on the same server with equal arguments, whichever way it was
+    /// called: through <c>mcp_invoke_tool</c> or the typed <c>{server}__{tool}</c> wrapper, and
+    /// whatever the JSON formatting. Seen live: a model queued <c>add_task</c> through the proxy,
+    /// then retried it through the wrapper, and the user got two cards for one change.
+    /// </summary>
+    internal static bool IsSameCall(PendingAction a, PendingAction b)
+    {
+        if (string.Equals(a.ToolName, b.ToolName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.ArgumentsJson, b.ArgumentsJson, StringComparison.Ordinal))
+            return true;
+        if (!string.Equals(a.EffectiveToolName, b.EffectiveToolName, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(a.Target, b.Target, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return PendingActionEditing.TryGetEditable(a.ToolName, a.ArgumentsJson) is { } x
+               && PendingActionEditing.TryGetEditable(b.ToolName, b.ArgumentsJson) is { } y
+               && PendingActionEditing.SameArguments(x, y);
     }
 
     public Task<PendingAction?> GetAsync(string id, CancellationToken ct) => _ledger.GetAsync(id, ct);
@@ -235,10 +271,13 @@ internal sealed class PendingActionStore
 
     /// <summary>
     /// Moves a pending action to <paramref name="newState"/> (approved or rejected) if, and only if,
-    /// it is still pending and unexpired. Atomic: two decisions can't both claim it.
+    /// it is still pending and unexpired. Atomic: two decisions can't both claim it. An approval
+    /// with <paramref name="edit"/> (#879) replaces the arguments in the same step, keeping the
+    /// queued ones, so the call that runs is exactly the one that was approved.
     /// </summary>
     public async Task<(PendingActionClaim Outcome, PendingAction? Action)> TryClaimAsync(
-        string id, string newState, string decidedBy, string? decidedInSession, string? message, CancellationToken ct)
+        string id, string newState, string decidedBy, string? decidedInSession, string? message, CancellationToken ct,
+        PendingActionEdit? edit = null)
     {
         var now = _ledger.Time.GetUtcNow();
         var outcome = PendingActionClaim.Unknown;
@@ -261,6 +300,14 @@ internal sealed class PendingActionStore
             a.DecidedAt = now;
             a.DecidedInSession = decidedInSession;
             a.Message = message;
+            if (edit is not null && newState == PendingActionState.Approved)
+            {
+                a.OriginalArgumentsJson = a.ArgumentsJson;
+                a.ArgumentsJson = edit.ArgumentsJson;
+                a.Summary = PendingActionSummary.Build(a.EffectiveToolName, a.Target, edit.ArgumentsJson);
+                a.EditedBy = decidedBy;
+                a.EditSummary = edit.Summary;
+            }
             if (PendingActionState.IsSettled(newState)) a.SettledAt = now;
             outcome = PendingActionClaim.Claimed;
         }, ct);

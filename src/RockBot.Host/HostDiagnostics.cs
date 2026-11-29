@@ -344,6 +344,16 @@ public static class HostDiagnostics
         Meter.CreateCounter<long>("rockbot.action_gate.approved", unit: "{action}",
             description: "Pending actions the user approved");
 
+    /// <summary>A pending action the user approved with edited arguments (#879); also counted in <see cref="ActionGateApproved"/>.</summary>
+    public static readonly Counter<long> ActionGateEdited =
+        Meter.CreateCounter<long>("rockbot.action_gate.edited", unit: "{action}",
+            description: "Pending actions the user edited before approving");
+
+    /// <summary>An approval with edits the agent refused: the edit didn't fit the tool (#879).</summary>
+    public static readonly Counter<long> ActionGateEditRefused =
+        Meter.CreateCounter<long>("rockbot.action_gate.edit_refused", unit: "{decision}",
+            description: "Approvals with edits refused because the edited arguments didn't fit the tool");
+
     /// <summary>A pending action the user rejected (#871). Tagged like <see cref="ActionGatePending"/>.</summary>
     public static readonly Counter<long> ActionGateRejected =
         Meter.CreateCounter<long>("rockbot.action_gate.rejected", unit: "{action}",

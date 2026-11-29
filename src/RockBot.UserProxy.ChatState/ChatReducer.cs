@@ -893,7 +893,8 @@ public static class ChatReducer
     /// settled card stays settled (a late or replayed <c>pending</c> can't reopen it), and a
     /// settled action nobody showed a card for is ignored. An <c>unavailable</c> notice — a
     /// decision that came too late — closes a still-pending card with its reason; it never touches
-    /// a card that is already approved and running.
+    /// a card that is already approved and running. A pending notice with an <c>EditError</c>
+    /// (#879) keeps the card open and shows the error.
     /// </summary>
     private static ChatReduction OnPendingActionNoticed(ChatViewState state, PendingActionNoticed e)
     {
@@ -913,7 +914,8 @@ public static class ChatReducer
                     Timestamp = e.Timestamp,
                     SessionId = notice.SessionId,
                     Category = MessageCategory.PendingAction,
-                    PendingAction = notice,
+                    PendingAction = notice with { EditError = null, AnswersSession = null },
+                    ApprovalError = notice.EditError,
                     IsExpanded = true,
                 }),
             });
@@ -932,14 +934,18 @@ public static class ChatReducer
         // "unavailable" answers a decision; it keeps the card's details and closes it.
         var updated = notice.State == PendingActionState.Unavailable
             ? current with { State = PendingActionState.Unavailable, Message = notice.Message }
-            : notice;
+            : notice with { EditError = null, AnswersSession = null };
+
+        // A refused edit (#879) answers this card's own approval: the action is still pending, so
+        // the card stays open, ready to send again, with the agent's reason.
+        var editRefused = notice is { State: PendingActionState.Pending, EditError: { Length: > 0 } };
         return Accept(state with
         {
             Messages = state.Messages.Replace(msg, msg with
             {
                 PendingAction = updated,
-                IsSubmitting = msg.IsSubmitting && updated.State == PendingActionState.Pending,
-                ApprovalError = null,
+                IsSubmitting = !editRefused && msg.IsSubmitting && updated.State == PendingActionState.Pending,
+                ApprovalError = editRefused ? notice.EditError : null,
             }),
         });
     }

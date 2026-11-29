@@ -10,7 +10,7 @@ internal sealed record PendingActionAuditEntry
 {
     public required DateTimeOffset At { get; init; }
 
-    /// <summary>pending, reused, approved, executed, failed, rejected, expired or unavailable.</summary>
+    /// <summary>pending, reused, approved, executed, failed, rejected, expired, unavailable or edit-refused.</summary>
     public required string Event { get; init; }
 
     public required string ActionId { get; init; }
@@ -26,8 +26,20 @@ internal sealed record PendingActionAuditEntry
 
     public string? Message { get; init; }
 
+    /// <summary>Fingerprint of the arguments that run (or would have), never the arguments themselves (#879).</summary>
+    public string? ArgumentsFingerprint { get; init; }
+
+    /// <summary>Fingerprint of the arguments as queued, when the user edited them (#879).</summary>
+    public string? OriginalArgumentsFingerprint { get; init; }
+
+    /// <summary>Who edited the arguments before approving (#879).</summary>
+    public string? EditedBy { get; init; }
+
     public static PendingActionAuditEntry From(PendingAction action, string @event, DateTimeOffset at, string? message = null) => new()
     {
+        ArgumentsFingerprint = PendingActionEditing.Fingerprint(action.ArgumentsJson),
+        OriginalArgumentsFingerprint = action.OriginalArgumentsJson is { } original ? PendingActionEditing.Fingerprint(original) : null,
+        EditedBy = action.EditedBy,
         At = at,
         Event = @event,
         ActionId = action.Id,

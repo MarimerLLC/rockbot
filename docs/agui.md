@@ -220,7 +220,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | A subagent's task list changed | `STATE_SNAPSHOT`: `{"taskLists": {"<task id>": [...]}}` with every list of the thread's running background work. Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
 | The agent is still working on a run that ended with `rockbot.reply_pending` | `CUSTOM rockbot.agent_run_started`, `rockbot.heartbeat` and `rockbot.run_finished` (`outcome`, `error`), each with the run's `runId` |
 | An MCP server needs a sign-in, or one finished | `CUSTOM rockbot.mcp_signin_status`: `serverName`, `state`, `signInId`, `message`. See [MCP sign-in](#mcp-sign-in). |
-| A tool call is waiting for the user's approval, or a waiting one changed state | `CUSTOM rockbot.pending_action`: `actionId`, `state`, `toolName`, `target`, `summary`, `arguments`, `reason`, `ruleId`, `origin`, `sessionId`, `createdAt`, `expiresAt`, `decidedBy`, `message`, `resultPreview`. On the conversation's threads, or every thread when `sessionId` is null. See [Approvals](#approvals). |
+| A tool call is waiting for the user's approval, or a waiting one changed state | `CUSTOM rockbot.pending_action`: `actionId`, `state`, `toolName`, `target`, `summary`, `arguments`, `reason`, `ruleId`, `origin`, `sessionId`, `createdAt`, `expiresAt`, `decidedBy`, `message`, `resultPreview`, `editableArguments`, `editFields`, `editError`, `editSummary`, `answersSession`. On the conversation's threads, or every thread when `sessionId` is null. See [Approvals](#approvals). |
 | Someone cleared the thread's context | `CUSTOM rockbot.context_cleared`: `threadId`. Drop what you show of the conversation. See [Clearing the context](#clearing-the-context-post-threadsidclear). |
 | The agent's display name changed | `CUSTOM rockbot.agent_name`: `agentName` |
 | The agent (re)started and reports its running background work | `CUSTOM rockbot.active_work`: `work`, the thread's running subagents and workers. Empty after a restart: clear any indicator still showing. |
@@ -943,6 +943,38 @@ After an approval or rejection, the agent's reply arrives as an ordinary message
 `threadId` is where the result of an approval with no conversation of its own is reported. Those
 are approvals from a scheduled task, a patrol or an A2A task, and their notice has `sessionId: null`.
 It may be left out when the proxy allows a single thread.
+
+#### Editing before approving
+
+A pending notice may carry `editableArguments`: the part of the call the user may change, as a
+JSON object. For a call through `mcp_invoke_tool` it holds the downstream tool's own arguments; the
+server and tool can't be changed. For any other tool it holds the call's whole arguments. When
+every argument is a plain value, `editFields` describes a form for them, in the same shape as an MCP
+question's fields (see [MCP questions](#mcp-questions)), with each field's
+`default` set to the current value. A notice with no `editableArguments` can't be edited: the call
+is too large or isn't a JSON object.
+
+To approve with changes, send the edited object as `arguments`:
+
+```bash
+curl -X POST http://rockbot-agui/approvals/act-0123456789/approve \
+  -H 'content-type: application/json' \
+  -d '{ "threadId": "agui-session", "arguments": { "title": "Lunch with Ana", "start": "2026-11-29T12:30" } }'
+```
+
+`arguments` must be a JSON object (`400` otherwise), and the answer's `edited` is `true`. The agent
+checks it against the tool's input schema:
+
+- **If it fits**, the agent runs exactly those arguments. The `approved` notice carries
+  `editSummary` (for example `start: 2026-11-29T12:00 → 2026-11-29T12:30`), and the agent's reply
+  describes the edited call.
+- **If it doesn't fit**, the thread gets a `pending` notice with `editError` and
+  `answersSession`. The action is still pending and can be sent again. Reasons include a required
+  argument left out, a value of the wrong type or outside its `enum`, or an argument the schema
+  doesn't declare when it sets `"additionalProperties": false`. Only what the edit changed or added
+  is checked.
+
+Sending `arguments` that match the queued ones is a plain approval. A rejection ignores `arguments`.
 
 ### Clearing the context: `POST /threads/{id}/clear`
 

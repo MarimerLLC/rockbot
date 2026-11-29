@@ -38,8 +38,9 @@ app.Configure(config =>
             .WithDescription("List actions waiting for approval (--all includes the last day's settled ones).")
             .WithExample(["approvals", "list"]);
         approvals.AddCommand<ApprovalsApproveCommand>("approve")
-            .WithDescription("Approve a pending action: the agent runs it exactly as queued.")
-            .WithExample(["approvals", "approve", "act-0123456789"]);
+            .WithDescription("Approve a pending action: the agent runs it exactly as queued, or as edited with --args/--edit.")
+            .WithExample(["approvals", "approve", "act-0123456789"])
+            .WithExample(["approvals", "approve", "act-0123456789", "--edit"]);
         approvals.AddCommand<ApprovalsRejectCommand>("reject")
             .WithDescription("Reject a pending action so it never runs.")
             .WithExample(["approvals", "reject", "act-0123456789", "--reason", "wrong day"]);

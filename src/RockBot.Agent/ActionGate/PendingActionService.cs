@@ -35,42 +35,99 @@ internal sealed class PendingActionExecutors(IServiceProvider services)
     /// </summary>
     public string? MissingRequired(string toolName, string argumentsJson)
     {
-        JsonElement root;
-        try
-        {
-            using var document = JsonDocument.Parse(argumentsJson);
-            root = document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
+        if (TryParseObject(argumentsJson) is not { } root)
             return null;
-        }
-        if (root.ValueKind != JsonValueKind.Object)
+        var (name, schema) = ResolveSchema(toolName, root);
+        if (schema is null)
             return null;
+        var checkedArgs = IsProxy(toolName) ? InnerArguments(root) : root;
+        return McpCallDiagnostics.DescribeMissingRequired(name, schema, Dictionary(checkedArgs));
+    }
 
+    /// <summary>
+    /// The input schema the call is really made against, and the tool it belongs to: the
+    /// downstream tool's for <c>mcp_invoke_tool</c> (which applies to its inner <c>arguments</c>),
+    /// a typed wrapper's own, or a registry tool's registration. Null schema when none is known.
+    /// </summary>
+    private (string ToolName, string? Schema) ResolveSchema(string toolName, JsonElement root)
+    {
         var directory = services.GetService<IMcpToolDirectory>();
-        if (string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase))
+        if (IsProxy(toolName))
         {
             if (directory is null
                 || Text(root, "server_name", "serverName") is not { } server
-                || Text(root, "tool_name", "toolName") is not { } tool
-                || directory.Resolve(server, tool)?.Wrapper?.ParametersSchema is not { } downstreamSchema)
-                return null;
-            var inner = Property(root, "arguments") switch
-            {
-                { ValueKind: JsonValueKind.Object } o => o,
-                { ValueKind: JsonValueKind.String } s when TryParseObject(s.GetString()) is { } parsed => parsed,
-                _ => (JsonElement?)null,
-            };
-            return McpCallDiagnostics.DescribeMissingRequired(tool, downstreamSchema, Dictionary(inner));
+                || Text(root, "tool_name", "toolName") is not { } tool)
+                return (toolName, null);
+            return (tool, directory.Resolve(server, tool)?.Wrapper?.ParametersSchema);
         }
 
         var schema = directory?.Resolve(null, toolName)?.Wrapper?.ParametersSchema
                      ?? services.GetService<IToolRegistry>()?.GetTools()
                          .FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase))
                          ?.ParametersSchema;
-        return schema is null ? null : McpCallDiagnostics.DescribeMissingRequired(toolName, schema, Dictionary(root));
+        return (toolName, schema);
     }
+
+    /// <summary>The schema that applies to the call's editable arguments (#879), or null.</summary>
+    public string? EditableSchema(string toolName, string argumentsJson) =>
+        TryParseObject(argumentsJson) is { } root ? ResolveSchema(toolName, root).Schema : null;
+
+    /// <summary>
+    /// Checks an approval's edit (#879) and builds the call it would run. Error is set, in words
+    /// for the user, when the edit isn't a JSON object, doesn't fit the tool's input schema, or
+    /// would change which tool runs or what it changes.
+    /// </summary>
+    public (string? ArgumentsJson, string? Error) PrepareEdit(PendingAction action, string editedJson)
+    {
+        var (full, error) = PendingActionEditing.Rewrap(action.ToolName, action.ArgumentsJson, editedJson);
+        if (error is not null || full is null)
+            return (null, error ?? "The edited arguments must be a JSON object.");
+
+        // The edit can only reach arguments, but check what the call would be anyway: the tool,
+        // its target and the name it's shown under must be the ones the user is approving.
+        if (!string.Equals(ToolSideEffects.EffectiveToolName(action.ToolName, full),
+                ToolSideEffects.EffectiveToolName(action.ToolName, action.ArgumentsJson), StringComparison.Ordinal)
+            || !string.Equals(ConsequentialActions.DescribeTarget(action.ToolName, full),
+                ConsequentialActions.DescribeTarget(action.ToolName, action.ArgumentsJson), StringComparison.Ordinal))
+            return (null, "An edit can change only the arguments, not which tool runs or what it changes.");
+
+        var schema = EditableSchema(action.ToolName, action.ArgumentsJson);
+        var edited = TryParseObject(editedJson)!.Value;
+        // Judged against the queued arguments: only what the user changed is theirs to fix.
+        var original = TryParseObject(PendingActionEditing.TryGetEditable(action.ToolName, action.ArgumentsJson));
+        var problems = McpCallDiagnostics.DescribeInvalidArguments(schema, edited, original);
+        return problems.Count > 0
+            ? (null, string.Join(" ", problems))
+            : (full, null);
+    }
+
+    /// <summary>
+    /// The notice frontends show for <paramref name="action"/>: <see cref="PendingAction.ToNotice"/>
+    /// plus, while it is pending, what the user may edit and a form for it (#879). The schema is
+    /// looked up now, so a card always offers the tool's current form.
+    /// </summary>
+    public PendingActionNotice NoticeFor(PendingAction action, string? stateOverride = null, string? message = null)
+    {
+        var notice = action.ToNotice(stateOverride, message);
+        if (notice.State != PendingActionState.Pending
+            || PendingActionEditing.TryGetEditable(action.ToolName, action.ArgumentsJson) is not { } editable)
+            return notice;
+        return notice with
+        {
+            EditableArguments = editable,
+            EditFields = PendingActionEditing.BuildFields(EditableSchema(action.ToolName, action.ArgumentsJson), editable),
+        };
+    }
+
+    private static bool IsProxy(string toolName) =>
+        string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase);
+
+    private static JsonElement? InnerArguments(JsonElement root) => Property(root, "arguments") switch
+    {
+        { ValueKind: JsonValueKind.Object } o => o,
+        { ValueKind: JsonValueKind.String } s when TryParseObject(s.GetString()) is { } parsed => parsed,
+        _ => null,
+    };
 
     private static IReadOnlyDictionary<string, object?> Dictionary(JsonElement? obj) =>
         obj is { ValueKind: JsonValueKind.Object } o
@@ -173,7 +230,7 @@ internal sealed class PendingActionService(
             HostDiagnostics.ActionGatePending.Add(1, Tags(action));
             logger.LogInformation("Queued {Tool} for the user's approval as {ActionId} (origin={Origin}, reason={Reason})",
                 action.DisplayName, action.Id, action.Origin, action.Reason);
-            await PublishAsync(action.ToNotice(), cancellationToken);
+            await PublishAsync(executors.NoticeFor(action), cancellationToken);
         }
 
         return new PendingActionTicket(action.Id, action.ExpiresAt, Reused: !added);

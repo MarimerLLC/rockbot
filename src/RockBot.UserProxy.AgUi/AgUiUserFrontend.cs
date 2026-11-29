@@ -109,8 +109,8 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
     /// or A2A run has no conversation, so every thread hears of it.
     /// </summary>
     public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default) =>
-        // "unavailable" answers one thread's decision and goes to that thread only.
-        notice is { State: PendingActionState.Unavailable, AnswersSession: { Length: > 0 } answers }
+        // A notice that answers one thread's decision ("unavailable", or a refused edit) goes to that thread only.
+        notice is { AnswersSession: { Length: > 0 } answers }
             ? Publish(nameof(OnPendingActionAsync), () => hub.PublishToSession(answers, m => [NotifyEvents.PendingAction(m, notice)]))
         : notice.SessionId is { Length: > 0 } sessionId
             ? Publish(nameof(OnPendingActionAsync), () => hub.PublishToSession(sessionId, m => [NotifyEvents.PendingAction(m, notice)]))

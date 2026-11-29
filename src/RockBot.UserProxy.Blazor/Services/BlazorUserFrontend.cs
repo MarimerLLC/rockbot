@@ -45,9 +45,9 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
     {
         if (!ShowsApproval(notice))
             return Task.CompletedTask;
-        // "unavailable" answers one session's decision; another client's stale click isn't ours.
-        if (notice.State == PendingActionState.Unavailable
-            && notice.AnswersSession is { } answers && !string.Equals(answers, ViewingSessionId, StringComparison.Ordinal))
+        // A notice that answers one session's decision ("unavailable", or a refused edit) isn't
+        // ours when another client made it.
+        if (notice.AnswersSession is { } answers && !string.Equals(answers, ViewingSessionId, StringComparison.Ordinal))
             return Task.CompletedTask;
         chatState.Apply(new PendingActionNoticed(notice));
         return Task.CompletedTask;

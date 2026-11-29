@@ -783,6 +783,7 @@ public sealed class UserProxyService(
                 {
                     logger.LogDebug("Pending action {ActionId} is {State}", notice.ActionId, notice.State);
                     _ = frontend.OnPendingActionAsync(notice, ct);
+                    PendingActionNoticed?.Invoke(notice);
                 }
             }
             catch (Exception ex)
@@ -1125,8 +1126,16 @@ public sealed class UserProxyService(
         var envelope = decision.ToEnvelope<PendingActionDecision>(source: options.ProxyId);
         await publisher.PublishAsync($"{UserProxyTopics.ActionDecision}.{options.AgentName}", envelope, cancellationToken);
         logger.LogInformation("Published {Decision} of pending action {ActionId} from session {SessionId}",
-            decision.Approve ? "approval" : "rejection", decision.ActionId, decision.SessionId);
+            !decision.Approve ? "rejection" : decision.ArgumentsJson is null ? "approval" : "approval with edits",
+            decision.ActionId, decision.SessionId);
     }
+
+    /// <summary>
+    /// Raised for every <see cref="PendingActionNotice"/> the agent sends, after the frontend has
+    /// been handed it. Lets a one-shot command (<c>rockbot approvals approve --edit</c>) wait for
+    /// the outcome of its own decision (#879).
+    /// </summary>
+    public event Action<PendingActionNotice>? PendingActionNoticed;
 
     /// <summary>
     /// Asks the agent for its pending actions (#871), newest first. Null when the agent doesn't

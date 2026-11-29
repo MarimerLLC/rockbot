@@ -86,6 +86,24 @@ public sealed class UserProxyServicePendingActionTests
         Assert.AreEqual(0, _frontend.DisplayedReplies.Count);
     }
 
+    [TestMethod]
+    public async Task Notice_IsRaisedForOneShotCommands_AndAnEditTravelsInTheDecision()
+    {
+        var heard = new List<PendingActionNotice>();
+        _service.PendingActionNoticed += heard.Add;
+
+        await _subscriber.GetHandlerForTopic(BroadcastTopic)!(
+            (Notice("act-3") with { EditError = "nope", AnswersSession = "cli-session" })
+                .ToEnvelope<PendingActionNotice>(source: "agent"), CancellationToken.None);
+        await _service.SendActionDecisionAsync(new PendingActionDecision
+        {
+            ActionId = "act-3", Approve = true, ArgumentsJson = """{"title":"x"}""", SessionId = "cli-session", UserId = "u",
+        });
+
+        Assert.AreEqual("nope", heard.Single().EditError);
+        Assert.AreEqual("""{"title":"x"}""", _publisher.Published.Single().Envelope.GetPayload<PendingActionDecision>()!.ArgumentsJson);
+    }
+
     private static PendingActionNotice Notice(string id) => new()
     {
         ActionId = id,
