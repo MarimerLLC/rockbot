@@ -237,6 +237,70 @@ public class McpWrapperCatalogTests
         Assert.AreEqual(widened, Registered("adjutant__send_email")!.ParametersSchema);
     }
 
+    // ── Output schemas (#876) ─────────────────────────────────────────────────
+
+    private const string CountItemsSchema =
+        """{"type":"object","properties":{"count":{"type":"integer"},"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}}}}""";
+
+    [TestMethod]
+    public async Task ToolWithAnOutputSchema_HasItsShapeInTheDescription()
+    {
+        _serverTools["social"] = [Tool("list_posts", description: "Lists posts.") with { OutputSchema = CountItemsSchema }];
+        var catalog = Catalog();
+
+        await catalog.ApplyAsync(Indexed(Summary("social")), CancellationToken.None);
+
+        Assert.AreEqual(
+            "[social] Lists posts. Returns JSON: {count: integer, items: [{id: string}]}",
+            Registered("social__list_posts")!.Description);
+    }
+
+    [TestMethod]
+    public async Task ToolWithoutAnOutputSchema_KeepsItsDescription()
+    {
+        _serverTools["social"] = [Tool("list_posts", description: "Lists posts."), Tool("ping", description: "")];
+        var catalog = Catalog();
+
+        await catalog.ApplyAsync(Indexed(Summary("social")), CancellationToken.None);
+
+        Assert.AreEqual("[social] Lists posts.", Registered("social__list_posts")!.Description);
+        Assert.AreEqual("[social] ping", Registered("social__ping")!.Description);
+        Assert.IsTrue(catalog.TryGet("social__list_posts", out var wrapper));
+        Assert.AreEqual(McpSurfaceFingerprint.Tool("list_posts", "Lists posts.", null), wrapper.Fingerprint,
+            "A tool without an output schema keeps the fingerprint it had before #876.");
+    }
+
+    [TestMethod]
+    public async Task ChangedOutputSchema_ReplacesTheRegistration()
+    {
+        _serverTools["social"] = [Tool("list_posts") with { OutputSchema = CountItemsSchema }];
+        var catalog = Catalog();
+        await catalog.ApplyAsync(Indexed(Summary("social")), CancellationToken.None);
+        var before = Registered("social__list_posts");
+
+        _serverTools["social"] = [Tool("list_posts") with { OutputSchema = CountItemsSchema.Replace("\"count\"", "\"total\"") }];
+        _cache.Invalidate("social");
+        await catalog.ApplyAsync(Indexed(Summary("social")), CancellationToken.None);
+
+        var after = Registered("social__list_posts");
+        Assert.AreNotSame(before, after);
+        StringAssert.Contains(after!.Description, "{total: integer,");
+    }
+
+    [TestMethod]
+    public async Task OutputShapeInTheDescription_IsCapped()
+    {
+        var properties = string.Join(",", Enumerable.Range(0, 200).Select(i => $"\"field{i}\":{{\"type\":\"string\"}}"));
+        _serverTools["social"] = [Tool("wide", description: "Wide.") with { OutputSchema = """{"type":"object","properties":{""" + properties + "}}" }];
+        var catalog = Catalog();
+
+        await catalog.ApplyAsync(Indexed(Summary("social")), CancellationToken.None);
+
+        var description = Registered("social__wide")!.Description;
+        Assert.IsTrue(description.Length <= "[social] Wide. ".Length + McpOutputShape.MaxChars, $"{description.Length} chars");
+        StringAssert.EndsWith(description, "more}");
+    }
+
     [TestMethod]
     public async Task RemovedToolsAndServers_LoseTheirWrappers()
     {

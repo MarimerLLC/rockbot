@@ -7,7 +7,10 @@ using RockBot.Tools.Mcp.Recovery;
 
 namespace RockBot.Tools.Mcp;
 
-/// <summary>One typed wrapper: the registered name and the downstream tool it stands for.</summary>
+/// <summary>
+/// One typed wrapper: the registered name and the downstream tool it stands for.
+/// <see cref="OutputSchema"/> is the tool's declared <c>outputSchema</c> (#876), when it has one.
+/// </summary>
 public sealed record McpWrapperTool(
     string Name,
     string ServerName,
@@ -15,7 +18,8 @@ public sealed record McpWrapperTool(
     string ToolName,
     string? Description,
     string? InputSchema,
-    string Fingerprint);
+    string Fingerprint,
+    string? OutputSchema = null);
 
 /// <summary>
 /// One typed prompt tool (#616): the name it is called by, <c>{server}__{prompt}-prompt</c>, and the
@@ -288,7 +292,8 @@ public sealed class McpWrapperCatalog
                 tool.Name,
                 tool.Description,
                 tool.ParametersSchema,
-                McpSurfaceFingerprint.Tool(tool.Name, tool.Description, tool.ParametersSchema));
+                McpSurfaceFingerprint.Tool(tool.Name, tool.Description, tool.ParametersSchema, tool.OutputSchema),
+                tool.OutputSchema);
         }
 
         return desired;
@@ -454,10 +459,21 @@ public sealed class McpWrapperCatalog
         (string.IsNullOrWhiteSpace(wrapper.Description) ? wrapper.PromptName : wrapper.Description.Trim()) +
         " Returns the server's prompt messages; follow them as instructions.";
 
-    private static string DescriptionFor(McpWrapperTool wrapper) =>
-        string.IsNullOrWhiteSpace(wrapper.Description)
+    /// <summary>
+    /// The typed tool's description: the server's, tagged with the server name, then the shape of
+    /// what it returns when it declares an <c>outputSchema</c> (#876, capped by
+    /// <see cref="McpOutputShape.MaxChars"/>). A tool without one reads as it always did.
+    /// </summary>
+    internal static string DescriptionFor(McpWrapperTool wrapper)
+    {
+        var description = string.IsNullOrWhiteSpace(wrapper.Description)
             ? $"[{wrapper.ServerName}] {wrapper.ToolName}"
             : $"[{wrapper.ServerName}] {wrapper.Description}";
+
+        return McpOutputShape.Describe(wrapper.OutputSchema) is { } shape
+            ? $"{description.TrimEnd()} {shape}"
+            : description;
+    }
 
     /// <summary>The registry source of a server's typed tools.</summary>
     public static string McpWrapperSource(string serverName) => $"mcp:{serverName}";

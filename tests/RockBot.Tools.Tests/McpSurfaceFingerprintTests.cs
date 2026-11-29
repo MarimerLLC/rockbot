@@ -186,6 +186,44 @@ public class McpSurfaceFingerprintTests
             McpSurfaceFingerprint.Server([], [], [Readme(name: "readme", description: "d")]));
     }
 
+    // ── Output schemas (#876) ─────────────────────────────────────────────────
+
+    private const string Output = """{"type":"object","properties":{"count":{"type":"integer"},"items":{"type":"array"}}}""";
+    private const string OutputReordered = """{"properties":{"items":{"type":"array"},"count":{"type":"integer"}},"type":"object"}""";
+
+    [TestMethod]
+    public void NoOutputSchema_KeepsTheFingerprintToolsAndServersHadBefore()
+    {
+        // The same pre-#617 server value as above: a tool without an output schema must keep it.
+        const string before = "408179e4f1171fdb3cc34668b17d82c466e85002e1c8e5c11cd8d844e80efc8e";
+
+        Assert.AreEqual(before, McpSurfaceFingerprint.Server([("x", "d", null)], [], null, new Dictionary<string, string>()));
+        Assert.AreEqual(before, McpSurfaceFingerprint.Server([("x", "d", null)], [], null, new Dictionary<string, string> { ["other"] = Output }));
+        Assert.AreEqual(McpSurfaceFingerprint.Tool("t", "d", Schema), McpSurfaceFingerprint.Tool("t", "d", Schema, null));
+        Assert.AreEqual(McpSurfaceFingerprint.Tool("t", "d", Schema), McpSurfaceFingerprint.Tool("t", "d", Schema, " "));
+    }
+
+    [TestMethod]
+    public void OutputSchema_MovesTheFingerprint()
+    {
+        Assert.AreNotEqual(McpSurfaceFingerprint.Tool("t", "d", Schema), McpSurfaceFingerprint.Tool("t", "d", Schema, Output));
+        Assert.AreNotEqual(
+            McpSurfaceFingerprint.Tool("t", "d", Schema, Output),
+            McpSurfaceFingerprint.Tool("t", "d", Schema, Output.Replace("count", "total")));
+        Assert.AreNotEqual(
+            McpSurfaceFingerprint.Server([("x", "d", null)], []),
+            McpSurfaceFingerprint.Server([("x", "d", null)], [], null, new Dictionary<string, string> { ["x"] = Output }));
+    }
+
+    [TestMethod]
+    public void OutputSchemaKeyOrder_DoesNotMoveTheFingerprint()
+    {
+        Assert.AreEqual(McpSurfaceFingerprint.Tool("t", "d", Schema, Output), McpSurfaceFingerprint.Tool("t", "d", Schema, OutputReordered));
+        Assert.AreEqual(
+            McpSurfaceFingerprint.Server([("x", "d", null)], [], null, new Dictionary<string, string> { ["x"] = Output }),
+            McpSurfaceFingerprint.Server([("x", "d", null)], [], null, new Dictionary<string, string> { ["x"] = OutputReordered }));
+    }
+
     [TestMethod]
     public void Fingerprint_IsFullLengthLowercaseHex()
     {
