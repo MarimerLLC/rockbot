@@ -704,7 +704,8 @@ todoappMcp:
 #                  or seal with helm-secrets / external-secrets for production).
 # create: false → Provide existingSecretName pointing to a pre-existing Secret.
 #                  The Secret must contain all keys listed under data in
-#                  templates/secret.yaml.
+#                  templates/secret.yaml, plus any extra keys the agent needs
+#                  (what secrets.extra would otherwise render).
 # ── OpenRouter app attribution (non-secret) ──────────────────────────────────
 # OpenRouter attributes activity purely from two self-reported headers. With them
 # unset, every call this agent makes lands under "unknown" on the account's
@@ -821,3 +822,17 @@ secrets:
     tenantId: ""            # required when azureFoundryMcp.enabled=true — Azure AD tenant ID
     clientId: ""            # required when azureFoundryMcp.enabled=true — service principal app ID
     clientSecret: ""        # required when azureFoundryMcp.enabled=true — service principal secret
+
+  # ── Extra secret env keys (optional) ────────────────────────────────────────
+  # Rendered into the same Secret, which the agent container loads with envFrom, so
+  # each key becomes an environment variable in the agent only (the other pods read
+  # named keys). Use it for another MCP server's credential that mcp.json references
+  # as ${NAME}, e.g. Foragent's API key (docs/foragent-browser.md):
+  #   extra:
+  #     FORAGENT_API_KEY: "..."
+  # Keys must be environment variable names and must not be a key the chart already
+  # renders (the render fails if one is). Empty values are skipped. Only used with
+  # create: true; with create: false the render fails, so add the keys to your own
+  # Secret instead. Changing only the Secret does not restart the agent:
+  #   kubectl rollout restart deploy/rockbot-agent -n <namespace>
+  extra: {}
