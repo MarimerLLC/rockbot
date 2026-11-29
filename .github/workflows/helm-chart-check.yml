@@ -1,0 +1,29 @@
+# Lints and render-checks the RockBot Helm chart on every change to it.
+# Separate from helm-chart.yml, which runs only on main and publishes the chart.
+name: Helm Chart Check
+
+on:
+  push:
+    paths:
+      - 'deploy/helm/**'
+      - '.github/workflows/helm-chart-check.yml'
+  pull_request:
+    paths:
+      - 'deploy/helm/**'
+      - '.github/workflows/helm-chart-check.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+
+      - name: Render checks
+        run: bash deploy/helm/test-chart.sh

@@ -425,7 +425,9 @@ comm -23 \
 ```
 
 Every key it prints is one the chart no longer renders. Usually that's a leftover, but keep any
-key you added to the secret by hand on purpose; helm never prunes those. Remove the leftovers with
+key you added to the secret by hand on purpose; helm never prunes those. Better, move such keys
+into `secrets.extra` in your values (an MCP server's API key, say), so the chart renders them and
+a reinstall keeps them. Remove the leftovers with
 `kubectl patch secret rockbot-secrets -n $NS --type=json -p '[{"op":"remove","path":"/data/<KEY>"}]'`,
 then restart the agent.
 

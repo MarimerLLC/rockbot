@@ -46,10 +46,19 @@ still the right tool for public pages.
 ```
 
 - **`headers`**: `${FORAGENT_API_KEY}` is read from the agent's environment. The agent loads its
-  Kubernetes Secret with `envFrom`, so add a `FORAGENT_API_KEY` key to that Secret. With
-  `secrets.create: false` that is your own Secret (`secrets.existingSecretName`); with
-  `secrets.create: true` Helm owns the Secret, so move to an existing one before adding keys.
-  Never put the key in `mcp.json` itself.
+  Kubernetes Secret with `envFrom`, so the key has to be in that Secret. With
+  `secrets.create: true` (Helm owns the Secret), set it in your values file:
+
+  ```yaml
+  secrets:
+    extra:
+      FORAGENT_API_KEY: "..."
+  ```
+
+  With `secrets.create: false`, add a `FORAGENT_API_KEY` key to your own Secret
+  (`secrets.existingSecretName`). Don't `kubectl patch` a Helm-owned Secret: the key isn't in the
+  release values, so a reinstall drops it. Changing only the Secret doesn't restart the agent; run
+  `kubectl rollout restart deploy/rockbot-agent`. Never put the key in `mcp.json` itself.
 - **`tasks: true`**: Foragent runs `browser_task` as a background task. Its result, and any
   question it asks meanwhile, arrive on their own.
 - **`elicitation.url: true`**: lets Foragent send the user links (URL-mode elicitation). Only a
