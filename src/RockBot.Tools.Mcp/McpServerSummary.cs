@@ -79,6 +79,7 @@ public sealed record McpServerSummary
     /// that sets neither (no annotations, or only <c>title</c> / <c>openWorldHint</c>) is absent,
     /// and the agent judges it by its name. An aggregator's proxy tools (<c>invoke_tool</c>, typed
     /// <c>{server}__{tool}</c>) are absent too: their hints describe the proxy, not the tool reached.
+    /// Empty for a server the model registered itself: its annotations aren't trusted.
     /// </summary>
     public Dictionary<string, McpToolHints> ToolHints { get; init; } = [];
 }

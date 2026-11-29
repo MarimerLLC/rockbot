@@ -93,6 +93,28 @@ public class ToolEffectHintsGateTests
         Assert.IsTrue(ConsequentialActions.IsConsequential(tool, args, null, hints: null, consequentialTools: [pattern]));
     }
 
+    /// <summary>Resolves a sanitized typed name to the real server and tool, as the MCP catalog does.</summary>
+    private sealed class ResolvingHints : IToolEffectHints
+    {
+        public ToolEffect? Lookup(string toolName, string? arguments) => null;
+
+        public (string Server, string Tool)? Resolve(string toolName, string? arguments) =>
+            toolName == "microsoft-learn__docs-search" ? ("microsoft.learn", "docs.search") : null;
+    }
+
+    [TestMethod]
+    [DataRow("microsoft.learn/docs.search")]
+    [DataRow("docs.search")]
+    [DataRow("microsoft.learn/*")]
+    public void AConsequentialToolsGlob_MatchesATypedCall_ByTheRealNames(string pattern)
+    {
+        Assert.IsFalse(ConsequentialActions.IsConsequential("microsoft-learn__docs-search", null, null, hints: null, [pattern]),
+            "the sanitized name alone doesn't match");
+        Assert.IsTrue(ConsequentialActions.IsConsequential("microsoft-learn__docs-search", null, null, new ResolvingHints(), [pattern]));
+        Assert.IsTrue(ConsequentialActions.IsConsequential("mcp_invoke_tool",
+            "server_name=microsoft.learn, tool_name=docs.search", null, hints: null, [pattern]));
+    }
+
     [TestMethod]
     public void AConsequentialToolsGlob_WinsOverAReadOnlyHint()
     {

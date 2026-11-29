@@ -76,6 +76,10 @@ With the annotations, `browser_task` and `execute_form_batch` are consequential 
 turn whose message only gave information, the call is queued for the user's approval (#871), and
 scheduled runs act on their own as before.
 
+Annotations count only for servers in the operator's `mcp.json`. A server the model registered
+itself with `mcp_register_server` is judged by tool names alone, so it can't exempt its own
+writes by marking them read-only.
+
 **A Foragent build without annotations** needs the gate told instead. In `agent.extraEnv`:
 
 ```yaml

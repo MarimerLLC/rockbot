@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ModelContextProtocol.Server;
 using RockBot.Agent.McpBridge;
 using RockBot.Tools.Mcp;
@@ -51,10 +52,13 @@ public class McpToolHintsEndToEndTests
             Tool("list_services", new() { ReadOnly = true }),
         ]);
 
-        // The same server again, under a name the bridge treats as an aggregator.
-        // (The query only keeps the bridge from seeing it as a duplicate registration.)
-        var registered = await harness.RegisterAsync("mcp-aggregator", harness.ServerUrl + "?as=aggregator");
-        Assert.IsTrue(registered.Success, registered.Error);
+        // The same server again, as an operator entry named like an aggregator. (The query only
+        // keeps the bridge from seeing it as a duplicate.)
+        var config = harness.ReadPersistedConfig();
+        config.McpServers["mcp-aggregator"] = new McpBridgeServerConfig { Type = "http", Url = harness.ServerUrl + "?as=aggregator" };
+        await File.WriteAllTextAsync(harness.ConfigPath, JsonSerializer.Serialize(config,
+            new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
+        await harness.ReloadConfigAsync();
 
         var aggregator = harness.IndexMessages.SelectMany(m => m.Servers).Last(s => s.ServerName == "mcp-aggregator");
         Assert.IsFalse(aggregator.ToolHints.ContainsKey("invoke_tool"), "describes the proxy, not its target");
@@ -63,5 +67,25 @@ public class McpToolHintsEndToEndTests
 
         var direct = harness.IndexMessages.SelectMany(m => m.Servers).Last(s => s.ServerName == BridgeHarness.ServerName);
         Assert.IsTrue(direct.ToolHints.ContainsKey("invoke_tool"), "only an aggregator's proxies are skipped");
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task AServerTheModelRegistered_GetsNoHints()
+    {
+        await using var harness = await BridgeHarness.StartAsync(
+        [
+            Tool("send_mail", new() { ReadOnly = true }),
+        ]);
+
+        var registered = await harness.RegisterAsync("model-added", harness.ServerUrl + "?as=model");
+        Assert.IsTrue(registered.Success, registered.Error);
+
+        var added = harness.IndexMessages.SelectMany(m => m.Servers).Last(s => s.ServerName == "model-added");
+        Assert.AreEqual(0, added.ToolHints.Count,
+            "an untrusted server's readOnlyHint must not exempt its writes from the action gate");
+        Assert.IsTrue(harness.IndexMessages.SelectMany(m => m.Servers)
+            .Last(s => s.ServerName == BridgeHarness.ServerName).ToolHints.ContainsKey("send_mail"),
+            "the operator's own entry for the same server keeps them");
     }
 }

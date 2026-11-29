@@ -13,32 +13,41 @@ namespace RockBot.Tools.Mcp;
 public sealed class McpToolEffectHints(McpServerIndex index, McpWrapperCatalog? catalog = null) : IToolEffectHints
 {
     /// <inheritdoc />
-    public ToolEffect? Lookup(string toolName, string? arguments)
+    public ToolEffect? Lookup(string toolName, string? arguments) =>
+        Resolve(toolName, arguments) is { } target ? HintFor(index.TryGet(target.Server), target.Tool) : null;
+
+    /// <inheritdoc />
+    public (string Server, string Tool)? Resolve(string toolName, string? arguments)
     {
         if (string.IsNullOrWhiteSpace(toolName))
             return null;
 
         if (string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase))
         {
-            return ToolSideEffects.TryParseMcpInvokeTarget(arguments, out var server, out var tool)
-                ? HintFor(index.TryGet(server), tool)
-                : null;
+            if (!ToolSideEffects.TryParseMcpInvokeTarget(arguments, out var server, out var tool))
+                return null;
+
+            // The index's own spelling, when it knows the server and tool; otherwise as written.
+            var summary = index.TryGet(server);
+            var known = summary?.ToolNames.FirstOrDefault(n => string.Equals(n, tool, StringComparison.Ordinal))
+                        ?? summary?.ToolNames.FirstOrDefault(n => string.Equals(n, tool, StringComparison.OrdinalIgnoreCase));
+            return (summary?.ServerName ?? server, known ?? tool);
         }
 
         if (!toolName.Contains("__", StringComparison.Ordinal))
             return null;
 
         if (catalog is not null && catalog.TryGet(toolName, out var wrapper))
-            return HintFor(index.TryGet(wrapper.ServerName), wrapper.ToolName);
+            return (wrapper.ServerName, wrapper.ToolName);
 
         // Not in the catalog (wrappers not indexed in this host): match the typed name the
         // catalog would have given each indexed tool.
         foreach (var summary in index.Snapshot())
         {
-            foreach (var (name, hints) in summary.ToolHints)
+            foreach (var name in summary.ToolNames)
             {
                 if (string.Equals(McpWrapperNaming.For(summary.ServerName, name), toolName, StringComparison.Ordinal))
-                    return hints.Effect;
+                    return (summary.ServerName, name);
             }
         }
 

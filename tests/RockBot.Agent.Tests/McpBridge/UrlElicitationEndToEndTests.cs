@@ -78,7 +78,9 @@ public class UrlElicitationEndToEndTests
             .GetPayload<McpUrlPromptStatus>()!;
         Assert.AreEqual("test", status.SessionId);
         Assert.AreEqual("fixture-sign-in", status.ElicitationId);
+        Assert.AreEqual(BridgeHarness.ServerName, status.Server, "ids are the server's; the card is keyed by both");
         Assert.AreEqual(McpUrlPromptState.Completed, status.State);
+        Assert.IsTrue(prompt.ExpiresAt > DateTimeOffset.UtcNow, "the card stops offering the link on its own");
 
         Assert.IsFalse(harness.BridgeLog.Any(l => l.Message.Contains(Token)), "the link is never logged");
     }
@@ -104,6 +106,83 @@ public class UrlElicitationEndToEndTests
         await harness.InvokeAsync("sign_in", """{"site":"example.com"}""", sessionId: "subagent/t1");
 
         Assert.AreEqual("primary-chat", Prompts(harness).Single().SessionId);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task ACompletionThatArrivesBeforeTheLinkIsOut_IsSentAfterIt()
+    {
+        await using var harness = await StartAsync(url: true);
+        var linkHeld = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        harness.PublishGate = e =>
+        {
+            if (e.MessageType != typeof(AgentReply).FullName || e.GetPayload<AgentReply>()?.ContentType != McpUrlPrompt.ContentType)
+                return Task.CompletedTask;
+            linkHeld.TrySetResult();
+            return release.Task;
+        };
+
+        var call = harness.InvokeAsync("sign_in", """{"site":"example.com"}""", sessionId: "session/test");
+        await linkHeld.Task;
+
+        // The server says the step is done while the link is still on its way (a slow broker).
+        await harness.Bridge.OnUrlElicitationCompleteAsync(BridgeHarness.ServerName, "fixture-sign-in");
+        Assert.IsFalse(harness.PublishedOn(Topic).Any(e => e.MessageType == typeof(McpUrlPromptStatus).FullName),
+            "held until the link is out");
+
+        release.SetResult();
+        await call;
+
+        var kinds = harness.PublishedOn(Topic)
+            .Select(e => e.MessageType == typeof(McpUrlPromptStatus).FullName ? "status"
+                : e.MessageType == typeof(AgentReply).FullName ? "link" : "other")
+            .Where(k => k != "other")
+            .ToList();
+        CollectionAssert.AreEqual(new[] { "link", "status" }, kinds,
+            "the link first, then one completion (the fixture's own later notice finds nothing to close)");
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task ABackgroundTask_SendsTheLink_AsForagentWould()
+    {
+        // Foragent's configuration: "tasks": true and "url": true, the link arriving as a task's
+        // input request rather than through MRTR.
+        var tool = McpServerTool.Create(
+            async (McpServer server, RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams> context, CancellationToken ct) =>
+            {
+                var url = (context.JsonRpcRequest?.Context?.ClientCapabilities ?? server.ClientCapabilities)?.Elicitation?.Url;
+#pragma warning disable MCP9005 // inside a task, the request goes through the task store
+                var answer = await server.ElicitAsync(new ModelContextProtocol.Protocol.ElicitRequestParams
+                {
+                    Mode = "url", ElicitationId = "task-sign-in", Url = ElicitationFixtureTools.SignInUrl, Message = "Sign in.",
+                }, ct);
+#pragma warning restore MCP9005
+                return $"url-advertised={url is not null}; answer={answer.Action}";
+            },
+            new McpServerToolCreateOptions { Name = "browser_task" });
+
+        await using var harness = await BridgeHarness.StartAsync([tool],
+            configure: e =>
+            {
+                e.Tasks = true;
+                e.Elicitation = new McpElicitationConfig { Mode = McpElicitationConfig.ModeAuto, Url = true };
+            },
+            configureBridge: o => o.TaskPollMinMs = 10,
+            taskStore: new ModelContextProtocol.Extensions.Tasks.InMemoryMcpTaskStore { DefaultPollIntervalMs = 20 },
+            configureTasks: t => t.ExecutionModeSelector = _ => ModelContextProtocol.Extensions.Tasks.McpTaskExecutionMode.Optional);
+
+        var started = await harness.InvokeAsync("browser_task", "{}", sessionId: "session/test", canAnswer: true, canReceiveLater: true);
+        StringAssert.Contains(started.Content, "started as a background task");
+
+        var result = await harness.WaitForTaskResultAsync(r => r.Kind == RockBot.Tools.Mcp.McpTaskResult.KindCompleted);
+        StringAssert.StartsWith(result.Content, "url-advertised=True; answer=accept");
+        Assert.IsFalse(result.Content!.Contains(Token), $"the task result holds no link: {result.Content}");
+
+        var reply = Prompts(harness).Single();
+        Assert.AreEqual("test", reply.SessionId);
+        Assert.AreEqual("task-sign-in", JsonSerializer.Deserialize<McpUrlPrompt>(reply.StructuredData!, Json)!.ElicitationId);
     }
 
     [TestMethod]

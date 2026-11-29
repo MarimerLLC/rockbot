@@ -19,14 +19,54 @@ namespace RockBot.Agent.McpBridge;
 /// </summary>
 public sealed partial class McpBridgeService : IMcpUrlElicitationSink
 {
-    /// <summary>How long a delivered link's id is remembered for its completion notice.</summary>
+    /// <summary>
+    /// How long a delivered link is offered and its id remembered for its completion notice. The
+    /// card says the link expired after this, so a lost notice (a restart, a hold that timed out)
+    /// doesn't leave a dead Open button behind.
+    /// </summary>
     private static readonly TimeSpan UrlPromptTtl = TimeSpan.FromHours(2);
 
     /// <summary>At most this many delivered links are remembered; the oldest go first.</summary>
     private const int UrlPromptCapacity = 256;
 
     /// <summary>Delivered links by server and elicitation id: the session their completion goes to.</summary>
-    private readonly ConcurrentDictionary<(string Server, string ElicitationId), (string SessionId, DateTimeOffset At)> _urlPrompts = new();
+    private readonly ConcurrentDictionary<(string Server, string ElicitationId), UrlPromptShown> _urlPrompts = new();
+
+    /// <summary>
+    /// A link being, or already, shown. Its completion must reach the chat after the link itself,
+    /// or the chat drops it as unknown and the card stays open: one that arrives while the link is
+    /// still being published is held and sent by the publisher (as <see cref="FormShown"/> does).
+    /// </summary>
+    private sealed class UrlPromptShown(string sessionId, DateTimeOffset at)
+    {
+        private readonly Lock _gate = new();
+        private bool _published;
+        private bool _completedEarly;
+
+        public string SessionId => sessionId;
+        public DateTimeOffset At => at;
+
+        /// <summary>False when the link is still being published: the completion is held for the publisher.</summary>
+        public bool TryHoldCompletion()
+        {
+            lock (_gate)
+            {
+                if (_published) return true;
+                _completedEarly = true;
+                return false;
+            }
+        }
+
+        /// <summary>Marks the link published; true when a completion arrived meanwhile.</summary>
+        public bool MarkPublished()
+        {
+            lock (_gate)
+            {
+                _published = true;
+                return _completedEarly;
+            }
+        }
+    }
 
     /// <summary>Whether <paramref name="config"/>'s own policy lets the server send the user links.</summary>
     private static bool AllowsUrlElicitation(McpBridgeServerConfig config) =>
@@ -75,6 +115,7 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
     async ValueTask<bool> IMcpUrlElicitationSink.DeliverAsync(McpUrlElicitation elicitation, CancellationToken ct)
     {
         var session = UrlPromptSession(elicitation.SessionId);
+        var now = _time.GetUtcNow();
         var prompt = new UserProxy.McpUrlPrompt
         {
             ElicitationId = elicitation.ElicitationId,
@@ -82,10 +123,13 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             Url = elicitation.Url,
             Message = McpElicitationSchemaDescriber.Flatten(elicitation.Message),
             Host = elicitation.Host,
+            ExpiresAt = now + UrlPromptTtl,
         };
 
-        // Remembered before publishing, so a completion that races the publish still finds it.
-        RememberUrlPrompt(elicitation.ServerName, elicitation.ElicitationId, session);
+        // Remembered before publishing, so a completion that races the publish still finds it;
+        // it is held until the link is out (UrlPromptShown).
+        var key = (elicitation.ServerName, elicitation.ElicitationId);
+        var shown = RememberUrlPrompt(key, session, now);
         try
         {
             await _publisher.PublishAsync($"{UserProxy.UserProxyTopics.UserResponse}.{_agentName}",
@@ -102,7 +146,7 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _urlPrompts.TryRemove((elicitation.ServerName, elicitation.ElicitationId), out _);
+            _urlPrompts.TryRemove(new KeyValuePair<(string, string), UrlPromptShown>(key, shown));
             _logger.LogWarning(ex, "Could not send the user MCP server {Server}'s link ({Host})",
                 elicitation.ServerName, elicitation.Host);
             return false;
@@ -110,6 +154,12 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
 
         _logger.LogInformation("MCP server {Server} asked the user to finish a step at {Host}; link {ElicitationId} sent to session {Session}",
             elicitation.ServerName, elicitation.Host, elicitation.ElicitationId, session);
+
+        // The step finished while the link was on its way: say so now, after the link.
+        if (shown.MarkPublished()
+            && _urlPrompts.TryRemove(new KeyValuePair<(string, string), UrlPromptShown>(key, shown)))
+            await PublishUrlPromptCompletedAsync(elicitation.ServerName, elicitation.ElicitationId, session);
+
         return true;
     }
 
@@ -139,13 +189,12 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         return $"{server} needs you to finish a step in its browser:{message} Open: {prompt.Url}";
     }
 
-    private void RememberUrlPrompt(string server, string elicitationId, string session)
+    private UrlPromptShown RememberUrlPrompt((string Server, string ElicitationId) key, string session, DateTimeOffset now)
     {
-        var now = _time.GetUtcNow();
-        foreach (var (key, value) in _urlPrompts)
+        foreach (var (stale, value) in _urlPrompts)
         {
             if (now - value.At > UrlPromptTtl)
-                _urlPrompts.TryRemove(key, out _);
+                _urlPrompts.TryRemove(stale, out _);
         }
 
         var excess = _urlPrompts.Count - UrlPromptCapacity + 1;
@@ -155,26 +204,40 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
                 _urlPrompts.TryRemove(oldest, out _);
         }
 
-        _urlPrompts[(server, elicitationId)] = (session, now);
+        var shown = new UrlPromptShown(session, now);
+        _urlPrompts[key] = shown;
+        return shown;
     }
 
     /// <summary>The server finished the step it sent a link for: the card in the user's chat closes.</summary>
     internal async Task OnUrlElicitationCompleteAsync(string server, string elicitationId)
     {
-        if (!_urlPrompts.TryRemove((server, elicitationId), out var remembered)
-            || _time.GetUtcNow() - remembered.At > UrlPromptTtl)
+        var key = (server, elicitationId);
+        if (!_urlPrompts.TryGetValue(key, out var shown) || _time.GetUtcNow() - shown.At > UrlPromptTtl)
         {
+            _urlPrompts.TryRemove(key, out _);
             _logger.LogDebug("MCP server {Server} completed elicitation {ElicitationId}, which no link was sent for", server, elicitationId);
             return;
         }
 
+        // Still being published: DeliverAsync sends the completion once the link is out.
+        if (!shown.TryHoldCompletion())
+            return;
+
+        if (_urlPrompts.TryRemove(new KeyValuePair<(string, string), UrlPromptShown>(key, shown)))
+            await PublishUrlPromptCompletedAsync(server, elicitationId, shown.SessionId);
+    }
+
+    private async Task PublishUrlPromptCompletedAsync(string server, string elicitationId, string sessionId)
+    {
         try
         {
             await _publisher.PublishAsync($"{UserProxy.UserProxyTopics.UserResponse}.{_agentName}",
                 new UserProxy.McpUrlPromptStatus
                 {
-                    SessionId = remembered.SessionId,
+                    SessionId = sessionId,
                     ElicitationId = elicitationId,
+                    Server = server,
                     State = UserProxy.McpUrlPromptState.Completed,
                 }.ToEnvelope<UserProxy.McpUrlPromptStatus>(source: _agentName), CancellationToken.None);
             _logger.LogInformation("MCP server {Server} reports link {ElicitationId} done", server, elicitationId);
@@ -182,7 +245,7 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Could not tell session {Session} that link {ElicitationId} is done",
-                remembered.SessionId, elicitationId);
+                sessionId, elicitationId);
         }
     }
 }

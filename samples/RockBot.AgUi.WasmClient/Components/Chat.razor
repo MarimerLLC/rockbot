@@ -77,6 +77,10 @@ else
                                 {
                                     <p class="detail">Done.</p>
                                 }
+                                else if (!link.IsOpenAt(DateTimeOffset.UtcNow))
+                                {
+                                    <p class="detail">This link has expired.</p>
+                                }
                                 else
                                 {
                                     <a href="@link.Url" target="_blank" rel="noopener noreferrer">Open @link.Host</a>

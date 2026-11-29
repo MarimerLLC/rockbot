@@ -78,6 +78,22 @@ public class McpToolEffectHintsTests
     }
 
     [TestMethod]
+    public void Resolve_GivesTheRealNames_ForASanitizedTypedName()
+    {
+        var hints = new McpToolEffectHints(Index(new McpServerSummary
+        {
+            ServerName = "microsoft.learn",
+            ToolNames = ["docs.search"],
+        }));
+
+        Assert.AreEqual(("microsoft.learn", "docs.search"), hints.Resolve("microsoft-learn__docs-search", null));
+        Assert.AreEqual(("microsoft.learn", "docs.search"),
+            hints.Resolve("mcp_invoke_tool", "server_name=MICROSOFT.LEARN, tool_name=Docs.Search"),
+            "the index's own spelling");
+        Assert.IsNull(hints.Resolve("web_browse", null));
+    }
+
+    [TestMethod]
     public async Task TypedName_ResolvesThroughTheCatalog()
     {
         var summary = Foragent() with { ServerName = "for.agent" };

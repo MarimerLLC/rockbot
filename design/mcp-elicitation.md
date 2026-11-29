@@ -108,8 +108,14 @@ a person may be reachable. A server whose **own** policy sets `"url": true` gets
   can't flood the user with links. A url request carries no fields, so the sensitive-field,
   defaults and responder steps don't apply.
 - **Completion.** `notifications/elicitation/complete` from that server publishes
-  `McpUrlPromptStatus { state: completed }` to the same session, and the card closes. The bridge
-  remembers delivered ids for two hours (at most 256); an unknown id is ignored.
+  `McpUrlPromptStatus { server, elicitationId, state: completed }` to the same session, and the
+  card closes. A card is keyed by server and id together, and a server reusing an id after its
+  step is done gets a new card. A completion that arrives while the link is still being
+  published is held and sent after it. The bridge remembers delivered ids for two hours (at most
+  256); an unknown id is ignored.
+- **Expiry.** The prompt carries `expiresAt` (two hours). After that the card says the link
+  expired and a reload drops it, so a lost completion (a restart, a hold that timed out) doesn't
+  leave a dead Open button.
 - **The URL never enters model context, records or logs.** The record and the tool result's note
   keep the mode, the elicitation id and the host; a copy of the link in the server's message is
   replaced. A link reply has no message id, is not stored in conversation memory, and is never

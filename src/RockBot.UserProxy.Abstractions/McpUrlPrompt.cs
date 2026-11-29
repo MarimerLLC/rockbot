@@ -33,17 +33,30 @@ public sealed record McpUrlPrompt
 
     /// <summary>The link's host, to show next to the button so the user knows where it goes.</summary>
     public required string Host { get; init; }
+
+    /// <summary>
+    /// When the card stops offering the link, even if no <see cref="McpUrlPromptStatus"/> arrived
+    /// (the server's hold timed out, or the agent restarted and forgot it). Null from an older agent.
+    /// </summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
+
+    /// <summary>True when the link may still be offered at <paramref name="now"/>.</summary>
+    public bool IsOpenAt(DateTimeOffset now) => ExpiresAt is not { } expires || now < expires;
 }
 
 /// <summary>
 /// A change in the state of an <see cref="McpUrlPrompt"/> (#872), published to
 /// <see cref="UserProxyTopics.UserResponse"/> as its own message type. A frontend ignores an
-/// <see cref="ElicitationId"/> it doesn't know.
+/// <see cref="ElicitationId"/> it doesn't know. Elicitation ids are the server's, so a card is
+/// identified by <see cref="Server"/> and <see cref="ElicitationId"/> together.
 /// </summary>
 public sealed record McpUrlPromptStatus
 {
     public required string SessionId { get; init; }
     public required string ElicitationId { get; init; }
+
+    /// <summary>The server whose link this is (<see cref="McpUrlPrompt.Server"/>). Null from an older agent.</summary>
+    public string? Server { get; init; }
 
     /// <summary>One of <see cref="McpUrlPromptState"/>.</summary>
     public required string State { get; init; }

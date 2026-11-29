@@ -23,6 +23,10 @@ else
     {
         <div class="mcp-question-closed" role="status">Done: @prompt.Server says this step is finished.</div>
     }
+    else if (!prompt.IsOpenAt(DateTimeOffset.UtcNow))
+    {
+        <div class="mcp-question-closed" role="status">This link has expired. Ask again if the step still needs doing.</div>
+    }
     else
     {
         <div class="mcp-url-actions">

@@ -174,9 +174,15 @@ public sealed record ChatViewState
     public ChatMessage? FindQuestion(string questionId) =>
         Messages.FirstOrDefault(m => m.Question?.QuestionId == questionId);
 
-    /// <summary>The link card for an MCP server's <paramref name="elicitationId"/> (#872), if one is shown.</summary>
-    public ChatMessage? FindUrlPrompt(string elicitationId) =>
-        Messages.FirstOrDefault(m => m.UrlPrompt?.ElicitationId == elicitationId);
+    /// <summary>
+    /// The newest link card for <paramref name="elicitationId"/> (#872) from <paramref name="server"/>
+    /// (any server when null), if one is shown. Ids are the server's, so two servers can share one,
+    /// and a server can reuse one once its earlier step is done.
+    /// </summary>
+    public ChatMessage? FindUrlPrompt(string elicitationId, string? server = null) =>
+        Messages.LastOrDefault(m => m.UrlPrompt is { } prompt
+                                    && prompt.ElicitationId == elicitationId
+                                    && (server is null || string.Equals(prompt.Server, server, StringComparison.Ordinal)));
 
     /// <summary>The approval card for <paramref name="actionId"/> (#871), if one is shown.</summary>
     public ChatMessage? FindApproval(string actionId) =>
@@ -292,6 +298,10 @@ public sealed record ChatMessage
 
     /// <summary>True once the server reported the link's step done.</summary>
     public bool UrlPromptCompleted { get; init; }
+
+    /// <summary>True while the link card still offers its link: not done and not past its expiry.</summary>
+    public bool IsUrlPromptOpen(DateTimeOffset now) =>
+        UrlPrompt is { } prompt && !UrlPromptCompleted && prompt.IsOpenAt(now);
 
     /// <summary>Why the last decision couldn't be sent, if it couldn't.</summary>
     public string? ApprovalError { get; init; }

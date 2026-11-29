@@ -750,7 +750,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                     ServerId = config.Id,
                     Fingerprint = fingerprint,
                     ToolFingerprints = toolFingerprints,
-                    ToolHints = ToolHintsOf(name, filteredTools),
+                    ToolHints = ToolHintsOf(name, config, filteredTools),
                     Version = metadata.Version,
                     IdentityHash = config.IdentityHash(),
                     Handback = IsHandbackServer(config) && IsJuly2026OrLater(newClient.NegotiatedProtocolVersion),
@@ -1165,10 +1165,20 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
     /// <c>openWorldHint</c>, is left out, so the agent's name heuristic still judges it. An
     /// aggregator's proxy tools (<c>invoke_tool</c> and typed <c>{server}__{tool}</c>) are left out
     /// too: their hints describe the proxy, not the tool it reaches.
+    /// <para>
+    /// A server the model registered itself (<see cref="McpBridgeServerConfig.IsAgentOwned"/>) gets
+    /// none at all. The MCP spec has clients treat annotations as untrusted unless the server is
+    /// trusted, and a <c>readOnlyHint</c> would let such a server exempt its own writes from the
+    /// action gate. Its tools stay on the name heuristic until the operator adopts the entry.
+    /// </para>
     /// </summary>
-    internal static Dictionary<string, McpToolHints> ToolHintsOf(string serverName, IReadOnlyList<McpClientTool> tools)
+    internal static Dictionary<string, McpToolHints> ToolHintsOf(
+        string serverName, McpBridgeServerConfig config, IReadOnlyList<McpClientTool> tools)
     {
         var hints = new Dictionary<string, McpToolHints>(StringComparer.Ordinal);
+        if (config.IsAgentOwned())
+            return hints;
+
         var aggregator = serverName.Contains("aggregator", StringComparison.OrdinalIgnoreCase);
         foreach (var tool in tools)
         {
@@ -1298,7 +1308,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
             : SameToolFingerprints(current.Summary.ToolFingerprints, toolFingerprints);
         // The fingerprint covers descriptions and schemas, not annotations: a tool that only
         // changed its readOnlyHint still has to reach the action gate (#872).
-        var toolHints = ToolHintsOf(name, tools);
+        var toolHints = ToolHintsOf(name, current.Config, tools);
         unchanged = unchanged && SameToolHints(current.Summary.ToolHints, toolHints);
         if (unchanged)
             return false;

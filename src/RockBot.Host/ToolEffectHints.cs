@@ -27,4 +27,11 @@ public interface IToolEffectHints
     /// null when the tool declared nothing explicit and the heuristic applies.
     /// </summary>
     ToolEffect? Lookup(string toolName, string? arguments);
+
+    /// <summary>
+    /// The MCP server and tool a call reaches, by their real names: a typed wrapper's name is
+    /// sanitized (<c>microsoft-learn__docs-search</c> for <c>microsoft.learn</c>/<c>docs.search</c>),
+    /// so it can't be split back into them. Null when the call isn't an MCP call this knows.
+    /// </summary>
+    (string Server, string Tool)? Resolve(string toolName, string? arguments) => null;
 }

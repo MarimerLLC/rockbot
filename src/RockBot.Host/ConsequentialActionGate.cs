@@ -282,7 +282,9 @@ public static partial class ConsequentialActions
     {
         if (string.IsNullOrWhiteSpace(toolName)) return false;
 
-        if (consequentialTools is { Count: > 0 } && MatchesConsequentialTools(toolName, arguments, consequentialTools))
+        if (consequentialTools is { Count: > 0 }
+            && MatchesConsequentialTools(toolName, arguments, consequentialTools,
+                IsMcpCall(toolName) ? hints?.Resolve(toolName, arguments) : null))
             return true;
 
         if (hints is not null && IsMcpCall(toolName) && hints.Lookup(toolName, arguments) is { } effect)
@@ -296,21 +298,29 @@ public static partial class ConsequentialActions
 
     /// <summary>
     /// True when the call matches one of the <see cref="ConsequentialActionGateOptions.ConsequentialTools"/>
-    /// globs: by effective tool name, or, for an MCP call, by <c>{server}/{tool}</c>.
+    /// globs: by effective tool name, or, for an MCP call, by <c>{server}/{tool}</c>. A typed
+    /// wrapper's name is sanitized (dots become dashes), so <paramref name="target"/> — the real
+    /// server and tool, when <see cref="IToolEffectHints.Resolve"/> knows them — is matched too.
     /// </summary>
-    public static bool MatchesConsequentialTools(string toolName, string? arguments, IEnumerable<string> patterns)
+    public static bool MatchesConsequentialTools(string toolName, string? arguments, IEnumerable<string> patterns,
+        (string Server, string Tool)? target = null)
     {
         var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);
         if (string.IsNullOrEmpty(effective)) effective = toolName;
-        var qualified = IsMcpCall(toolName) && ServerOf(toolName, arguments) is { } server
-            ? $"{server}/{effective}"
-            : null;
+
+        var names = new List<string>(4) { effective };
+        if (IsMcpCall(toolName) && ServerOf(toolName, arguments) is { } server)
+            names.Add($"{server}/{effective}");
+        if (target is { } real)
+        {
+            names.Add(real.Tool);
+            names.Add($"{real.Server}/{real.Tool}");
+        }
 
         foreach (var pattern in patterns)
         {
             if (string.IsNullOrWhiteSpace(pattern)) continue;
-            if (ActionRuleGlob.IsMatch(pattern, effective)) return true;
-            if (qualified is not null && ActionRuleGlob.IsMatch(pattern, qualified)) return true;
+            if (names.Any(name => ActionRuleGlob.IsMatch(pattern, name))) return true;
         }
 
         return false;
