@@ -250,7 +250,13 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         var coordinator = server.Elicitation;
         var scope = state.ElicitationScope;
 
-        // Only this error's links: questions answered earlier in the call are already settled.
+        // Questions the call asked before the error: any the bridge declined still belong in what
+        // the model hears, as every other ending of a call says.
+        var earlier = scope?.Records ?? [];
+
+        // This error's links, matched by id: the scope is still open, so a legacy question from
+        // another call on the server may be recorded on it meanwhile. Each record's message is
+        // scrubbed of every listed link, not just its own, and of anything else URL-shaped.
         var records = new List<McpElicitationRecord>();
         if (coordinator is not null && scope is not null)
         {
@@ -258,22 +264,28 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             {
                 var before = scope.Records.Count;
                 await coordinator.HandleForCallAsync(link, scope, ct);
-                records.AddRange(scope.Records.Skip(before));
+                records.AddRange(scope.Records.Skip(before)
+                    .Where(r => string.Equals(r.RequestMode, "url", StringComparison.OrdinalIgnoreCase)
+                                && string.Equals(r.ElicitationId, link.ElicitationId, StringComparison.Ordinal))
+                    .Select(r => r with { Message = ScrubLinks(r.Message, links) }));
             }
         }
 
+        var declinedEarlier = McpElicitationNote.DescribeDeclined(earlier, GetToolParameterNames(server, request.ToolName));
         var hosts = records.Select(r => r.UrlHost).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        _logger.LogWarning("← MCP {Server}/{Tool} needs the user at {Hosts} ({Sent} of {Links} link(s) sent) in {ElapsedMs}ms",
+        var sent = records.Count(IsSentLink);
+        _logger.Log(sent > 0 ? LogLevel.Information : LogLevel.Warning,
+            "← MCP {Server}/{Tool} needs the user at {Hosts} ({Sent} of {Links} link(s) sent) in {ElapsedMs}ms",
             server.Name, request.ToolName, hosts.Count > 0 ? string.Join(", ", hosts) : "(no usable link)",
-            records.Count(IsSentLink), links.Count, sw.ElapsedMilliseconds);
+            sent, links.Count, sw.ElapsedMilliseconds);
 
-        if (records.Any(IsSentLink))
+        if (sent > 0)
         {
             await PublishToTargetAsync(new ToolInvokeResponse
             {
                 ToolCallId = target.ToolCallId,
                 ToolName = target.ToolName,
-                Content = UrlRequiredText(server.Name, request.ToolName, records),
+                Content = UrlRequiredText(server.Name, request.ToolName, records) + declinedEarlier,
                 IsError = false
             }, target, ct);
             return;
@@ -285,6 +297,15 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
                 ? "the error listed no usable link (each needs mode url, an elicitationId and an http(s) url)."
                 : "this client is not configured to pass links from this server to the user.";
 
+        // Settled for good when the server's policy doesn't let it send links, or no link it listed
+        // is usable. A link that could not be delivered (a broker hiccup), or one over the cap after
+        // earlier questions in this call, may well go through on a fresh call.
+        var policy = server.Config.Elicitation;
+        var final = coordinator is null || scope is null || links.Count == 0
+                    || !AllowsUrlElicitation(server.Config)
+                    || policy?.ResolveMode() == McpElicitationConfig.ModeDecline
+                    || records.All(r => r.UrlHost is null);
+
         await PublishToTargetAsync(new ToolError
         {
             ToolCallId = target.ToolCallId,
@@ -293,8 +314,11 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             Message = ScrubLinks(ex.Message, links)
                       + $"\n\n[rockbot] {McpElicitationSchemaDescriber.Flatten(server.Name)}/{McpElicitationSchemaDescriber.Flatten(request.ToolName)} " +
                       "asked for the user to finish a step in their own browser, and no link was sent: " + reason +
-                      " Calling the tool again will fail the same way; tell the user what it needs instead.",
-            IsRetryable = false
+                      (final
+                          ? " Calling the tool again will fail the same way; tell the user what it needs instead."
+                          : " Calling the tool again once may get the link to the user; if it fails the same way, tell the user what it needs.")
+                      + declinedEarlier,
+            IsRetryable = !final
         }, target, ct);
     }
 
@@ -353,7 +377,8 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         return HttpUrl().Replace(text, "[link withheld]");
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"https?://[^\s""'<>]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    /// <summary>An http(s) URL, leaving off trailing punctuation so "(https://x/a)." keeps its ")."</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"https?://[^\s""'<>]*[^\s""'<>.,;:!?)\]}]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex HttpUrl();
 
     private async Task PublishUrlPromptCompletedAsync(string server, string elicitationId, string sessionId)

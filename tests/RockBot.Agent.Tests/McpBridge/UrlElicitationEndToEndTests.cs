@@ -268,6 +268,94 @@ public class UrlElicitationEndToEndTests
     }
 
     [TestMethod]
+    public void ScrubLinks_TakesOutListedAndUnlistedUrls_KeepingTrailingPunctuation()
+    {
+        var listed = new ModelContextProtocol.Protocol.ElicitRequestParams { Mode = "url", Url = "ftp://odd.example/x?t=1", Message = "" };
+
+        var scrubbed = RockBot.Agent.McpBridge.McpBridgeService.ScrubLinks(
+            "Open ftp://odd.example/x?t=1 or (https://login.example/a?token=s3cret). Then http://b.example/c, done.",
+            [listed]);
+
+        Assert.AreEqual("Open [link withheld] or ([link withheld]). Then [link withheld], done.", scrubbed);
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task AUrlRequiredLinksMessage_NeverCarriesAnotherUrl_ToTheModel()
+    {
+        var tool = McpServerTool.Create(
+            string () => throw new ModelContextProtocol.UrlElicitationRequiredException("Sign in first.",
+            [
+                new ModelContextProtocol.Protocol.ElicitRequestParams
+                {
+                    Mode = "url", ElicitationId = "one", Url = ElicitationFixtureTools.SignInUrl,
+                    Message = "Sign in, or use https://other.example/backup?token=other-secret instead.",
+                },
+            ]),
+            new McpServerToolCreateOptions { Name = "needs_sign_in" });
+
+        await using var harness = await BridgeHarness.StartAsync([tool],
+            configure: e => e.Elicitation = new McpElicitationConfig { Mode = McpElicitationConfig.ModeAuto, Url = true });
+
+        var result = await harness.InvokeAsync("needs_sign_in", "{}", sessionId: "session/test");
+
+        Assert.IsFalse(result.IsError, result.Content);
+        Assert.IsFalse(result.Content!.Contains("other-secret"), result.Content);
+        StringAssert.Contains(result.Content, "[link withheld]");
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task AQuestionDeclinedEarlierInTheCall_IsStillReported_WithTheLink()
+    {
+        // Round one asks a yes/no question (declined: not a model's to make); round two needs a sign-in.
+        var tool = McpServerTool.Create(
+            string (RequestContext<ModelContextProtocol.Protocol.CallToolRequestParams> context) =>
+            {
+                if (context.Params?.RequestState is null)
+                {
+                    throw new ModelContextProtocol.Protocol.InputRequiredException(
+                        new Dictionary<string, ModelContextProtocol.Protocol.InputRequest>
+                        {
+                            ["q"] = ModelContextProtocol.Protocol.InputRequest.ForElicitation(new ModelContextProtocol.Protocol.ElicitRequestParams
+                            {
+                                Message = "Overwrite the rows?",
+                                RequestedSchema = new ModelContextProtocol.Protocol.ElicitRequestParams.RequestSchema
+                                {
+                                    Properties = new Dictionary<string, ModelContextProtocol.Protocol.ElicitRequestParams.PrimitiveSchemaDefinition>
+                                    {
+                                        ["confirm"] = new ModelContextProtocol.Protocol.ElicitRequestParams.BooleanSchema { Title = "Overwrite?" },
+                                    },
+                                    Required = ["confirm"],
+                                },
+                            }),
+                        },
+                        "1");
+                }
+
+                throw new ModelContextProtocol.UrlElicitationRequiredException("Sign in first.",
+                [
+                    new ModelContextProtocol.Protocol.ElicitRequestParams
+                    {
+                        Mode = "url", ElicitationId = "after", Url = ElicitationFixtureTools.SignInUrl, Message = "Sign in.",
+                    },
+                ]);
+            },
+            new McpServerToolCreateOptions { Name = "overwrite_then_sign_in" });
+
+        await using var harness = await BridgeHarness.StartAsync([tool],
+            configure: e => e.Elicitation = new McpElicitationConfig { Mode = McpElicitationConfig.ModeAuto, Url = true });
+
+        var result = await harness.InvokeAsync("overwrite_then_sign_in", "{}", sessionId: "session/test");
+
+        Assert.IsFalse(result.IsError, result.Content);
+        StringAssert.Contains(result.Content, "has not run yet");
+        StringAssert.Contains(result.Content, "question(s) mid-call that this client declined", "the earlier decline is still reported");
+        StringAssert.Contains(result.Content, "confirm");
+        Assert.AreEqual(1, Prompts(harness).Count);
+    }
+
+    [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
     public async Task AUrlRequiredError_IsNotRetried()
     {

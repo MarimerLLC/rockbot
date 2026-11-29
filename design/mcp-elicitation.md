@@ -421,6 +421,11 @@ Omit the block entirely to inherit `McpBridge:DefaultElicitation`.
   capability is not advertised and compliant servers will not ask. It needs its own policy
   (which tier, whose budget, what the server is allowed to see) and is deliberately out of
   scope here.
+- **`-32042` outside a call's first attempt.** A plain call's `-32042` is handled (#883), but
+  two rarer places still treat it as an ordinary failure, so the links never reach the user: the
+  transparent retry after a reconnect (the first attempt hit a dead connection, the retry gets
+  `-32042`), and a background task's `tasks/result` failing with it (task-mode links normally
+  arrive as `input_required`).
 - **Credential vocabulary gaps.** `McpSensitiveFieldDetector` misses `pwd`, `passcode`, `TOTP`,
   `PAT`, `accessKey`, "verification code" and acronym-led names like `OTPCode`, and never scans
   the question text itself. Worth closing; the schema validator and "answer only from the call"
