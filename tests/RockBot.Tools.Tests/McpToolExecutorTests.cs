@@ -462,6 +462,23 @@ public class McpToolExecutorTests
     }
 
     [TestMethod]
+    public async Task ExecuteAsync_CapIsMeasuredAsTheBusWritesIt_NotAsTheServerSentIt()
+    {
+        // 200K CJK characters: about 600 KB of raw UTF-8, but 1.2 MB once escaped as \uXXXX.
+        var cjk = JsonSerializer.SerializeToElement(new { notes = new string('漢', 200_000) },
+            new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Assert.IsTrue(Encoding.UTF8.GetByteCount(cjk.GetRawText()) < McpStructuredContent.MaxTransportBytes);
+
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "Notes." }],
+            StructuredContent = cjk
+        });
+
+        Assert.IsNull(response.StructuredContent);
+    }
+
+    [TestMethod]
     public void Wire_ResponseWithoutStructuredContent_HasNoStructuredContentProperty()
     {
         var response = new ToolInvokeResponse { ToolCallId = "call_1", ToolName = "search", Content = "ok" };

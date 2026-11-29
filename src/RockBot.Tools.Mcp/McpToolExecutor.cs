@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 
 namespace RockBot.Tools.Mcp;
@@ -14,7 +15,7 @@ internal delegate ValueTask<CallToolResult> CallToolDelegate(
 /// <summary>
 /// Executes a tool invocation by calling an MCP server tool.
 /// </summary>
-internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
+internal sealed class McpToolExecutor(CallToolDelegate callTool, ILogger? logger = null) : IToolExecutor
 {
     public async Task<ToolInvokeResponse> ExecuteAsync(ToolInvokeRequest request, CancellationToken ct)
     {
@@ -24,13 +25,22 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
 
         var blocks = MapContentBlocks(result);
 
+        var structured = McpStructuredContent.ForTransport(result.StructuredContent, out var droppedBytes, out var carriesBinary);
+        if (droppedBytes is { } size)
+            logger?.LogWarning(
+                "MCP tool {Tool} structuredContent ({Bytes} bytes) is over the {Max}-byte transport cap; not carried on the response",
+                request.ToolName, size, McpStructuredContent.MaxTransportBytes);
+        else if (carriesBinary)
+            logger?.LogWarning("MCP tool {Tool} structuredContent carries base64 or binary data on the response",
+                request.ToolName);
+
         return new ToolInvokeResponse
         {
             ToolCallId = request.ToolCallId,
             ToolName = request.ToolName,
             ContentBlocks = blocks,
             Content = blocks is not null ? TextFromBlocks(blocks) : null,
-            StructuredContent = McpStructuredContent.ForTransport(result.StructuredContent, out _),
+            StructuredContent = structured,
             IsError = result.IsError == true
         };
     }

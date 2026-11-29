@@ -77,16 +77,53 @@ public sealed class ScheduledTaskGateTests
     }
 
     [TestMethod]
-    public void Evaluate_Hash_IsTakenFromTheText_WithOrWithoutStructuredContent()
+    public void Evaluate_Hash_CoversTheStructuredData_WhenTheSummaryStaysTheSame()
     {
-        const string text = "2 messages.\nStructured result (JSON):\n{\"messages\":[{\"id\":\"m1\"},{\"id\":\"m2\"}]}";
+        // A server with structuredContent: false shows the model only the summary; the data differs.
+        var first = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m1" }, new { id = "m2" } } })]);
+        var second = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = first.LastResultHash },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
+        var repeat = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = second.LastResultHash },
+            [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
 
-        var withStructured = ScheduledTaskGate.Evaluate(Gate,
-            [Output(text, new { messages = new[] { new { id = "m1" }, new { id = "m2" } } })]);
-        var textOnly = ScheduledTaskGate.Evaluate(Gate, [text]);
+        Assert.AreNotEqual(first.LastResultHash, second.LastResultHash);
+        Assert.IsTrue(second.RunLlm, second.Reason);
+        Assert.IsFalse(repeat.RunLlm, repeat.Reason);
+    }
 
-        Assert.AreEqual(textOnly.LastResultHash, withStructured.LastResultHash);
-        Assert.AreEqual(ScheduledTaskGate.OutputHash(text), withStructured.LastResultHash);
+    [TestMethod]
+    public void Evaluate_WithoutStructuredContent_HashesTheTextAsBefore()
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate, [Output("""[{"id":"m1"}]""")]);
+
+        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
+    }
+
+    [TestMethod]
+    [DataRow("""{"result":[]}""")]
+    [DataRow("""{"result":"[]"}""")]
+    [DataRow("""{"result":"No messages found."}""")]
+    [DataRow("""{"result":{"messages":[]}}""")]
+    public void Evaluate_SdkResultWrapperAroundNothing_Skips(string structured)
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate,
+            [new SavedWispStepOutput("search", "[]", "wisp/w1/search/output",
+                System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
+
+        Assert.IsFalse(decision.RunLlm, $"{structured}: {decision.Reason}");
+    }
+
+    [TestMethod]
+    [DataRow("""{"result":[{"id":"m1"}]}""")]
+    [DataRow("""{"result":"Found 2 new emails."}""")]
+    public void Evaluate_SdkResultWrapperAroundResults_Passes(string structured)
+    {
+        var decision = ScheduledTaskGate.Evaluate(Gate,
+            [new SavedWispStepOutput("search", "x", "wisp/w1/search/output",
+                System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
+
+        Assert.IsTrue(decision.RunLlm, $"{structured}: {decision.Reason}");
     }
 
     [TestMethod]
@@ -100,7 +137,8 @@ public sealed class ScheduledTaskGateTests
         ]);
 
         Assert.IsTrue(decision.RunLlm, decision.Reason);
-        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"e1"}]"""), decision.LastResultHash);
+        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"e1"}]"""), decision.LastResultHash,
+            "an empty step does not enter the hash");
     }
 
     [TestMethod]

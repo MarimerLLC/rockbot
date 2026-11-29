@@ -78,17 +78,20 @@ public static partial class ScheduledTaskGate
     /// <see cref="Evaluate(TaskGate, IReadOnlyList{string})"/> over a saved wisp's step outputs. A
     /// step whose tool returned <c>structuredContent</c> (#877) is judged on that typed value, so a
     /// server that sends a summary line plus the data is judged on the data; one without it is
-    /// judged on its text as before. The hash is always taken from the text, so a gate's stored
-    /// hash keeps matching whether or not the server sends structured content.
+    /// judged on its text as before. The hash covers the text and, when present, the typed value's
+    /// JSON, so a summary that stays the same while the data changes still counts as changed. (A
+    /// gate's first run after this started hashing structured content may pass once on a hash change.)
     /// </summary>
     public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<SavedWispStepOutput> outputs) =>
         EvaluateCore(gate, outputs
-            .Select(o => (o.Content, o.StructuredContent is { } structured ? IsEmpty(structured) : IsEmpty(o.Content)))
+            .Select(o => o.StructuredContent is { } structured
+                ? ($"{o.Content}\n\u001e\n{structured.GetRawText()}", IsEmpty(structured))
+                : (o.Content, IsEmpty(o.Content)))
             .ToList());
 
-    private static ScheduledTaskGateDecision EvaluateCore(TaskGate gate, IReadOnlyList<(string Content, bool Empty)> outputs)
+    private static ScheduledTaskGateDecision EvaluateCore(TaskGate gate, IReadOnlyList<(string HashInput, bool Empty)> outputs)
     {
-        var found = outputs.Where(o => !o.Empty).Select(o => o.Content).ToList();
+        var found = outputs.Where(o => !o.Empty).Select(o => o.HashInput).ToList();
         var empty = found.Count == 0;
         var hash = empty ? gate.LastResultHash : OutputHash(string.Join("\n\u001f\n", found));
 
@@ -162,6 +165,11 @@ public static partial class ScheduledTaskGate
         var props = element.EnumerateObject().ToList();
         if (props.Count == 0)
             return true;
+
+        // The MCP SDKs' wrapper for a non-object return value (#877): {"result": [...]} or
+        // {"result": "[]"}. The value inside is what the tool returned.
+        if (props.Count == 1 && props[0].NameEquals("result"))
+            return IsEmpty(props[0].Value);
 
         // An MCP tool result: {"content":[{"type":"text","text":"..."}]}.
         if (props.FirstOrDefault(p => p.NameEquals("content")) is { Value.ValueKind: JsonValueKind.Array } content
