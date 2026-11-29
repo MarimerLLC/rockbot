@@ -28,6 +28,15 @@ public sealed record WispStepResult
     public string? Content { get; init; }
 
     /// <summary>
+    /// The tool's typed result (#877) for a successful direct step whose tool returned
+    /// <c>structuredContent</c>; null otherwise, and always null for a <c>for_each</c> step, whose
+    /// <see cref="Content"/> aggregates several calls. Lets a reader such as a scheduled task's gate
+    /// judge the data instead of parsing <see cref="Content"/>, which may hold only a summary and
+    /// an elided rendering.
+    /// </summary>
+    public System.Text.Json.JsonElement? StructuredContent { get; init; }
+
+    /// <summary>
     /// Error details if the step failed.
     /// </summary>
     public WispStepError? Error { get; init; }

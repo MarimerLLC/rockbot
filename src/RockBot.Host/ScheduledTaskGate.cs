@@ -64,16 +64,31 @@ public static partial class ScheduledTaskGate
     /// row runs anyway, so a wrong gate cannot silence a task for good.
     /// </summary>
     public static ScheduledTaskGateDecision Evaluate(TaskGate gate, string? output) =>
-        Evaluate(gate, output is null ? [] : [output]);
+        Evaluate(gate, output is null ? Array.Empty<string>() : [output]);
 
     /// <summary>
     /// <see cref="Evaluate(TaskGate, string?)"/> over every step's output: the wisp found nothing
     /// only when every step did, so a multi-step wisp whose last step comes back empty still passes
     /// when an earlier one found something. The hash covers every non-empty output.
     /// </summary>
-    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<string> outputs)
+    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<string> outputs) =>
+        EvaluateCore(gate, outputs.Select(o => (o, IsEmpty(o))).ToList());
+
+    /// <summary>
+    /// <see cref="Evaluate(TaskGate, IReadOnlyList{string})"/> over a saved wisp's step outputs. A
+    /// step whose tool returned <c>structuredContent</c> (#877) is judged on that typed value, so a
+    /// server that sends a summary line plus the data is judged on the data; one without it is
+    /// judged on its text as before. The hash is always taken from the text, so a gate's stored
+    /// hash keeps matching whether or not the server sends structured content.
+    /// </summary>
+    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<SavedWispStepOutput> outputs) =>
+        EvaluateCore(gate, outputs
+            .Select(o => (o.Content, o.StructuredContent is { } structured ? IsEmpty(structured) : IsEmpty(o.Content)))
+            .ToList());
+
+    private static ScheduledTaskGateDecision EvaluateCore(TaskGate gate, IReadOnlyList<(string Content, bool Empty)> outputs)
     {
-        var found = outputs.Where(o => !IsEmpty(o)).ToList();
+        var found = outputs.Where(o => !o.Empty).Select(o => o.Content).ToList();
         var empty = found.Count == 0;
         var hash = empty ? gate.LastResultHash : OutputHash(string.Join("\n\u001f\n", found));
 
@@ -123,7 +138,11 @@ public static partial class ScheduledTaskGate
         return trimmed.Length <= 200 && NoResultsSentence().IsMatch(trimmed);
     }
 
-    private static bool IsEmpty(JsonElement element)
+    /// <summary>
+    /// True when the typed value <paramref name="element"/> holds no results, by the same rules as
+    /// <see cref="IsEmpty(string?)"/> applies to parsed JSON text.
+    /// </summary>
+    public static bool IsEmpty(JsonElement element)
     {
         switch (element.ValueKind)
         {

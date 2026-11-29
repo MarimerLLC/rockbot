@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace RockBot.Tools;
 
 /// <summary>
@@ -28,6 +31,17 @@ public sealed record ToolInvokeResponse
     /// prefer this over <see cref="Content"/>.
     /// </summary>
     public IReadOnlyList<ToolContentBlock>? ContentBlocks { get; init; }
+
+    /// <summary>
+    /// The MCP result's <c>structuredContent</c> (#877), for code that wants the typed data rather
+    /// than the text the model reads. It is the value after binary capture (a captured field holds
+    /// the saved file's path, not base64) and is never elided, unlike the
+    /// <c>Structured result (JSON):</c> block in <see cref="ContentBlocks"/>. Null when the tool
+    /// returned none, or when it was too large to carry; omitted from the wire when null, so a
+    /// response without it serializes as it did before.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? StructuredContent { get; init; }
 
     /// <summary>
     /// Whether the tool execution resulted in an error.

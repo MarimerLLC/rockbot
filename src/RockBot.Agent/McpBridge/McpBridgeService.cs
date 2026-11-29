@@ -2739,12 +2739,22 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                     serverName, toolName, elapsedMs, content?.Length ?? 0);
         }
 
+        // #877: the typed value for code that reads the response, taken after capture so a
+        // captured field carries its file path. Carried whatever the server's structuredContent
+        // setting, which governs only what the model sees.
+        var structured = McpStructuredContent.ForTransport(result.StructuredContent, out var droppedBytes);
+        if (droppedBytes is { } size)
+            _logger.LogWarning(
+                "MCP {Server}/{Tool} structuredContent ({Bytes} bytes) is over the {Max}-byte transport cap; not carried on the response",
+                serverName, toolName, size, McpStructuredContent.MaxTransportBytes);
+
         return new ToolInvokeResponse
         {
             ToolCallId = toolCallId,
             ToolName = responseToolName,
             ContentBlocks = blocks,
             Content = content,
+            StructuredContent = structured,
             IsError = result.IsError == true
         };
     }

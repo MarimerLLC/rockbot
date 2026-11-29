@@ -30,6 +30,7 @@ internal sealed class McpToolExecutor(CallToolDelegate callTool) : IToolExecutor
             ToolName = request.ToolName,
             ContentBlocks = blocks,
             Content = blocks is not null ? TextFromBlocks(blocks) : null,
+            StructuredContent = McpStructuredContent.ForTransport(result.StructuredContent, out _),
             IsError = result.IsError == true
         };
     }

@@ -1,5 +1,7 @@
+using System.Text;
 using System.Text.Json;
 using ModelContextProtocol.Protocol;
+using RockBot.Messaging;
 using RockBot.Tools.Mcp;
 
 namespace RockBot.Tools.Tests;
@@ -386,6 +388,115 @@ public class McpToolExecutorTests
             new ToolInvokeRequest { ToolCallId = "call_1", ToolName = "search" }, CancellationToken.None);
 
         Assert.AreEqual(StructuredText, response.Content);
+    }
+
+    // ── structuredContent on the response (#877) ─────────────────────────────
+
+    private static Task<ToolInvokeResponse> ExecuteAsync(CallToolResult result) =>
+        new McpToolExecutor((_, _) => new ValueTask<CallToolResult>(result)).ExecuteAsync(
+            new ToolInvokeRequest { ToolCallId = "call_1", ToolName = "search" }, CancellationToken.None);
+
+    [TestMethod]
+    public async Task ExecuteAsync_StructuredContent_IsCarriedOnTheResponse()
+    {
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "3 results." }],
+            StructuredContent = Structured
+        });
+
+        Assert.IsNotNull(response.StructuredContent);
+        Assert.IsTrue(JsonElement.DeepEquals(Structured, response.StructuredContent.Value));
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_ErrorResult_CarriesItsStructuredContentToo()
+    {
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            IsError = true,
+            Content = [new TextContentBlock { Text = "Partial failure." }],
+            StructuredContent = Structured
+        });
+
+        Assert.IsTrue(response.IsError);
+        Assert.IsTrue(JsonElement.DeepEquals(Structured, response.StructuredContent!.Value));
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_NoStructuredContent_LeavesItNull()
+    {
+        var response = await ExecuteAsync(new CallToolResult { Content = [new TextContentBlock { Text = "ok" }] });
+
+        Assert.IsNull(response.StructuredContent);
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_JsonNullStructuredContent_LeavesItNull()
+    {
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "ok" }],
+            StructuredContent = JsonSerializer.SerializeToElement<object?>(null)
+        });
+
+        Assert.IsNull(response.StructuredContent);
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_StructuredContentOverTheCap_IsNotCarried_ButStillReachesTheModel()
+    {
+        var huge = JsonSerializer.SerializeToElement(new
+        {
+            notes = new string('x', McpStructuredContent.MaxTransportBytes)
+        });
+
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "One long note." }],
+            StructuredContent = huge
+        });
+
+        Assert.IsNull(response.StructuredContent);
+        StringAssert.Contains(response.Content, McpStructuredContent.Label);
+    }
+
+    [TestMethod]
+    public void Wire_ResponseWithoutStructuredContent_HasNoStructuredContentProperty()
+    {
+        var response = new ToolInvokeResponse { ToolCallId = "call_1", ToolName = "search", Content = "ok" };
+
+        var body = Encoding.UTF8.GetString(response.ToEnvelope("agent").Body.Span);
+
+        Assert.IsFalse(body.Contains("structuredContent", StringComparison.OrdinalIgnoreCase), body);
+    }
+
+    [TestMethod]
+    public async Task Wire_StructuredContent_SurvivesTheEnvelopeRoundTrip()
+    {
+        var response = await ExecuteAsync(new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = "3 results." }],
+            StructuredContent = Structured
+        });
+
+        var envelope = response.ToEnvelope("bridge");
+        var body = Encoding.UTF8.GetString(envelope.Body.Span);
+        var received = envelope.GetPayload<ToolInvokeResponse>()!;
+
+        StringAssert.Contains(body, "\"structuredContent\":{\"count\":3");
+        Assert.IsTrue(JsonElement.DeepEquals(Structured, received.StructuredContent!.Value));
+    }
+
+    [TestMethod]
+    public void Wire_OlderPayloadWithoutTheProperty_DeserializesWithNull()
+    {
+        var envelope = new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = "ok" }.ToEnvelope("bridge");
+
+        var received = envelope.GetPayload<ToolInvokeResponse>()!;
+
+        Assert.AreEqual("ok", received.Content);
+        Assert.IsNull(received.StructuredContent);
     }
 
     [TestMethod]

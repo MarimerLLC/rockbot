@@ -25,6 +25,13 @@ internal static class McpStructuredContent
     /// <summary>Strings at least this long are checked for base64 or mangled binary.</summary>
     private const int MinBinaryLength = 1024;
 
+    /// <summary>
+    /// Largest <c>structuredContent</c>, in UTF-8 bytes of its JSON, carried on
+    /// <see cref="ToolInvokeResponse.StructuredContent"/> (#877). A guard against a runaway
+    /// payload on the bus, not a limit any ordinary result comes near.
+    /// </summary>
+    public const int MaxTransportBytes = 1024 * 1024;
+
     /// <summary>How many places in a text block are tried as the start of its JSON.</summary>
     private const int MaxJsonCandidates = 4;
 
@@ -120,6 +127,27 @@ internal static class McpStructuredContent
         }
 
         return $"{Label}\n{json}";
+    }
+
+    /// <summary>
+    /// What a result's <c>structuredContent</c> carries on <see cref="ToolInvokeResponse.StructuredContent"/>
+    /// (#877): the value itself, detached from the result's document, or null when there is none or
+    /// it is larger than <see cref="MaxTransportBytes"/> (<paramref name="dropped"/> then says so,
+    /// with its size, for the caller to log).
+    /// </summary>
+    public static JsonElement? ForTransport(JsonElement? structured, out int? dropped)
+    {
+        dropped = null;
+        if (structured is not { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } value)
+            return null;
+
+        var size = Encoding.UTF8.GetByteCount(value.GetRawText());
+        if (size > MaxTransportBytes)
+        {
+            dropped = size;
+            return null;
+        }
+        return value.Clone();
     }
 
     /// <summary>

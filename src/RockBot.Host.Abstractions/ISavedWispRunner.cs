@@ -33,7 +33,12 @@ public sealed record SavedWispRun(bool Succeeded, string WispId, IReadOnlyList<S
 /// <param name="StepId">The step's id.</param>
 /// <param name="Content">What the step returned.</param>
 /// <param name="Key">The working-memory key holding it, <c>wisp/{id}/{step}/output</c>, for a worker's <c>input_keys</c>.</param>
-public sealed record SavedWispStepOutput(string StepId, string Content, string Key);
+/// <param name="StructuredContent">
+/// The tool's typed result (#877), when the step was a single direct call whose tool returned
+/// <c>structuredContent</c>; null otherwise.
+/// </param>
+public sealed record SavedWispStepOutput(
+    string StepId, string Content, string Key, System.Text.Json.JsonElement? StructuredContent = null);
 
 /// <summary>What <see cref="ISavedWispRunner.Inspect"/> found.</summary>
 /// <param name="Valid">True when the definition parses and has steps.</param>

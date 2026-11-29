@@ -98,6 +98,37 @@ public class WispForEachTests
         CollectionAssert.AreEqual(new[] { "https://a", "https://b" }, browse.Calls.Select(c => Arg(c, "url")).ToArray());
     }
 
+    // ── structuredContent (#877) ─────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task DirectStep_CarriesTheToolsStructuredContent_ForEachStepDoesNot()
+    {
+        var (executor, registry, _) = Create();
+        var structured = Json("""{"items":[{"id":"a"}]}""");
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new DelegateToolExecutor(_ => Task.FromResult(Ok("""{"items":[{"id":"a"}]}""") with { StructuredContent = structured })));
+        Register(registry, "web_browse", _ => Ok("page") with { StructuredContent = Json("""{"title":"page"}""") });
+
+        var result = await executor.ExecuteAsync(Wisp(ForEachStep()), "wisp-fe", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess);
+        Assert.IsTrue(JsonElement.DeepEquals(structured, result.StepResults[0].StructuredContent!.Value));
+        Assert.IsNull(result.StepResults[1].StructuredContent, "a for_each step aggregates several calls");
+    }
+
+    [TestMethod]
+    public async Task DirectStep_WithoutStructuredContent_LeavesItNull()
+    {
+        var (executor, registry, _) = Create();
+        RegisterSource(registry, ThreeItems);
+
+        var result = await executor.ExecuteAsync(
+            new WispDefinition { Description = "plain", Steps = [SearchStep()] }, "wisp-plain", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess);
+        Assert.IsNull(result.StepResults[0].StructuredContent);
+    }
+
     // ── Limits ───────────────────────────────────────────────────────────────
 
     [TestMethod]

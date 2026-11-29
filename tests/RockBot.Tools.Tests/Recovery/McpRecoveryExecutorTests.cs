@@ -370,6 +370,22 @@ public class McpRecoveryExecutorTests
     }
 
     [TestMethod]
+    public async Task AnnotatedError_KeepsTheStructuredContent()
+    {
+        // #877: rebuilding the error response must not drop the typed result.
+        McpInvokeDelegate invoke = (r, h, ct) => Task.FromResult(Ok(r, ""));
+        var exec = new McpRecoveryExecutor(invoke, [], NullLogger<McpRecoveryExecutor>.Instance);
+
+        var req = new ToolInvokeRequest { ToolCallId = "1", ToolName = "get", Arguments = "{}" };
+        var structured = JsonSerializer.SerializeToElement(new { missing = "novel_field" });
+        var failed = Err(req, "Required parameter 'novel_field'") with { StructuredContent = structured };
+
+        var result = await exec.RecoverAsync("srv", "get", req, failed, default);
+
+        Assert.IsTrue(JsonElement.DeepEquals(structured, result.StructuredContent!.Value));
+    }
+
+    [TestMethod]
     public async Task NoProvider_WithEnricher_ReturnsEnrichedError()
     {
         // Amendment 1: when no environmental provider can fill the missing
