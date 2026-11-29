@@ -579,6 +579,25 @@ public sealed class McpManagementExecutor : IToolExecutor, IMcpQuestionAnswerer,
 
     // ── mcp_get_service_details ──────────────────────────────────────────────
 
+    /// <summary>
+    /// One tool in a details result: name, description and parameter schema, plus its full
+    /// <c>outputSchema</c> (#876) only when it declares one, so every other tool reads as before.
+    /// Details are asked for on demand, so the whole schema is affordable here, unlike in the
+    /// typed description offered every turn.
+    /// </summary>
+    private static Dictionary<string, object?> ToolDetailsView(McpToolDefinition tool)
+    {
+        var view = new Dictionary<string, object?>
+        {
+            ["name"] = tool.Name,
+            ["description"] = tool.Description,
+            ["parametersSchema"] = tool.ParametersSchema
+        };
+        if (!string.IsNullOrWhiteSpace(tool.OutputSchema))
+            view["outputSchema"] = tool.OutputSchema;
+        return view;
+    }
+
     private async Task<ToolInvokeResponse> GetServiceDetailsAsync(ToolInvokeRequest request, CancellationToken ct)
     {
         var args = ParseArguments(request.Arguments);
@@ -624,7 +643,7 @@ public sealed class McpManagementExecutor : IToolExecutor, IMcpQuestionAnswerer,
                 instructions = McpInstructionsCap.Apply(details.Instructions, McpInstructionsCap.DetailsMaxChars,
                     GuideToolsFor(serverName, details.Tools))
             },
-            tools,
+            tools = tools.Select(ToolDetailsView),
             prompts = PromptViews(serverName, details.Prompts)
         };
 

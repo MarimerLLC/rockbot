@@ -94,8 +94,9 @@ public class McpLazyTypedToolsTests
                 ToolNames = [.. tools.Select(t => t.Name)],
                 PromptCount = prompts.Length,
                 PromptNames = [.. prompts.Select(p => p.Name)],
-                Fingerprint = McpSurfaceFingerprint.Server(tools.Select(t => (t.Name, (string?)t.Description, t.ParametersSchema)), prompts),
-                ToolFingerprints = tools.ToDictionary(t => t.Name, t => McpSurfaceFingerprint.Tool(t.Name, t.Description, t.ParametersSchema))
+                Fingerprint = McpSurfaceFingerprint.Server(tools.Select(t => (t.Name, (string?)t.Description, t.ParametersSchema)), prompts,
+                    outputSchemas: tools.Where(t => t.OutputSchema is not null).ToDictionary(t => t.Name, t => t.OutputSchema!)),
+                ToolFingerprints = tools.ToDictionary(t => t.Name, t => McpSurfaceFingerprint.Tool(t.Name, t.Description, t.ParametersSchema, t.OutputSchema))
             };
         }
 
@@ -232,6 +233,27 @@ public class McpLazyTypedToolsTests
         Assert.AreEqual("send_email", first.GetProperty("tool").GetString());
         Assert.IsTrue(first.GetProperty("activated").GetBoolean());
         Assert.AreEqual(2, first.GetProperty("inputSchema").GetProperty("required").GetArrayLength());
+        Assert.IsFalse(first.TryGetProperty("returns", out _), "A tool without an output schema has no returns.");
+    }
+
+    [TestMethod]
+    public async Task FindTools_ShowsWhatAToolReturns_WhenItDeclaresAnOutputSchema()
+    {
+        var gateway = await CreateAsync();
+        var (summary, tools) = gateway.Live["adjutant"];
+        gateway.Live["adjutant"] = (summary, [.. tools.Select(t => t.Name == "list_emails"
+            ? t with { OutputSchema = """{"type":"object","properties":{"count":{"type":"integer"},"messages":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"}}}}}}""" }
+            : t)]);
+        await gateway.PublishAsync("adjutant");
+
+        using var result = await gateway.FindAsync("list emails", "session/a");
+        var first = result.RootElement.GetProperty("tools")[0];
+
+        Assert.AreEqual("adjutant__list_emails", first.GetProperty("name").GetString());
+        Assert.AreEqual("{count: integer, messages: [{id: string}]}", first.GetProperty("returns").GetString());
+        StringAssert.EndsWith(
+            gateway.Catalog.CreateFunction(gateway.Catalog.WrappersFor("adjutant").Single(w => w.ToolName == "list_emails"), "session/a").Description,
+            "Returns JSON: {count: integer, messages: [{id: string}]}");
     }
 
     [TestMethod]

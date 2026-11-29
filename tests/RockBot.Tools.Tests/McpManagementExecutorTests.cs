@@ -180,6 +180,43 @@ public class McpManagementExecutorTests
     }
 
     [TestMethod]
+    public async Task GetServiceDetails_ShowsTheOutputSchema_OnlyForToolsThatDeclareOne()
+    {
+        var (executor, publisher, subscriber) = CreateExecutor();
+        const string output = """{"type":"object","properties":{"count":{"type":"integer"}}}""";
+
+        var executeTask = executor.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "call-1",
+            ToolName = "mcp_get_service_details",
+            Arguments = """{"server_name":"social"}"""
+        }, CancellationToken.None);
+        await Task.Delay(100);
+
+        var published = publisher.Published[0].Envelope;
+        var response = new McpGetServiceDetailsResponse
+        {
+            ServerName = "social",
+            Tools =
+            [
+                new McpToolDefinition { Name = "count_posts", Description = "Counts posts.", ParametersSchema = """{"type":"object"}""", OutputSchema = output },
+                new McpToolDefinition { Name = "post", Description = "Posts." }
+            ]
+        };
+        await subscriber.DeliverAsync(executor.ResponseTopic, response.ToEnvelope("bridge", correlationId: published.CorrelationId));
+
+        var result = await executeTask;
+        Assert.IsFalse(result.IsError);
+        var tools = JsonDocument.Parse(result.Content!).RootElement.GetProperty("tools");
+
+        Assert.AreEqual(output, tools[0].GetProperty("outputSchema").GetString());
+        CollectionAssert.AreEqual(
+            new[] { "name", "description", "parametersSchema" },
+            tools[1].EnumerateObject().Select(p => p.Name).ToArray(),
+            "A tool without an output schema reads as it did before #876.");
+    }
+
+    [TestMethod]
     public async Task GetServiceDetails_OversizedInstructions_AreCappedWithAMarker_NamingTheGuideTool()
     {
         var (executor, publisher, subscriber) = CreateExecutor();

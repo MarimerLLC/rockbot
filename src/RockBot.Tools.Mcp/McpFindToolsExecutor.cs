@@ -59,16 +59,7 @@ public sealed class McpFindToolsExecutor(McpTypedToolSurface surface, McpServerI
         var active = surface.Activate(request.SessionId, matches.Select(m => m.Tool)).ToHashSet(StringComparer.Ordinal);
         active.UnionWith(surface.Activate(request.SessionId, prompts.Select(m => m.Prompt)));
 
-        var toolViews = matches.Select(m => new
-        {
-            name = m.Tool.Name,
-            server = m.Tool.ServerName,
-            serverId = m.Tool.ServerId,
-            tool = m.Tool.ToolName,
-            description = m.Tool.Description,
-            inputSchema = ParseSchema(m.Tool.InputSchema),
-            activated = active.Contains(m.Tool.Name)
-        });
+        var toolViews = matches.Select(m => ToolView(m.Tool, active.Contains(m.Tool.Name)));
         var note = Note(matches.Count + prompts.Count, active.Count);
 
         // The prompts list is left out when nothing matched, so a tools-only result reads as before.
@@ -96,6 +87,27 @@ public sealed class McpFindToolsExecutor(McpTypedToolSurface surface, McpServerI
             ToolName = request.ToolName,
             Content = JsonSerializer.Serialize(payload, JsonOptions)
         });
+    }
+
+    /// <summary>
+    /// One matched tool. <c>returns</c>, the shape of its result (#876), is there only for a tool
+    /// that declares an <c>outputSchema</c>, so every other match reads as before.
+    /// </summary>
+    private static Dictionary<string, object?> ToolView(McpWrapperTool tool, bool activated)
+    {
+        var view = new Dictionary<string, object?>
+        {
+            ["name"] = tool.Name,
+            ["server"] = tool.ServerName,
+            ["serverId"] = tool.ServerId,
+            ["tool"] = tool.ToolName,
+            ["description"] = tool.Description,
+            ["inputSchema"] = ParseSchema(tool.InputSchema)
+        };
+        if (McpOutputShape.Describe(tool.OutputSchema) is { } shape)
+            view["returns"] = shape[McpOutputShape.Prefix.Length..];
+        view["activated"] = activated;
+        return view;
     }
 
     private static string Note(int matches, int activated) => (matches, activated) switch

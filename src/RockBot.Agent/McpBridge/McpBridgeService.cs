@@ -1137,6 +1137,24 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
     private static string? RawSchema(McpClientTool tool) =>
         tool.JsonSchema.ValueKind != JsonValueKind.Undefined ? tool.JsonSchema.GetRawText() : null;
 
+    /// <summary>The tool's declared <c>outputSchema</c> as JSON text (#876), or null when it has none.</summary>
+    internal static string? RawOutputSchema(McpClientTool tool) =>
+        tool.ProtocolTool.OutputSchema is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } schema
+            ? schema.GetRawText()
+            : null;
+
+    /// <summary>Output schemas by tool name, for the tools that declare one.</summary>
+    private static Dictionary<string, string> OutputSchemasOf(IReadOnlyList<McpClientTool> tools)
+    {
+        var schemas = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var tool in tools)
+        {
+            if (RawOutputSchema(tool) is { } schema)
+                schemas.TryAdd(tool.Name, schema);
+        }
+        return schemas;
+    }
+
     /// <summary>
     /// The server fingerprint (null when the prompt or resource lists couldn't be read) and
     /// per-tool fingerprints for a surface.
@@ -1147,13 +1165,14 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
     {
         var toolFingerprints = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var tool in tools)
-            toolFingerprints.TryAdd(tool.Name, McpSurfaceFingerprint.Tool(tool.Name, tool.Description, RawSchema(tool)));
+            toolFingerprints.TryAdd(tool.Name, McpSurfaceFingerprint.Tool(tool.Name, tool.Description, RawSchema(tool), RawOutputSchema(tool)));
 
         var server = surfaceKnown
             ? McpSurfaceFingerprint.Server(
                 tools.Select(t => (t.Name, t.Description, RawSchema(t))),
                 prompts.Select(ToPromptDefinition),
-                resources.Definitions())
+                resources.Definitions(),
+                OutputSchemasOf(tools))
             : null;
 
         return (server, toolFingerprints);
@@ -3017,7 +3036,8 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                     Description = t.Description ?? string.Empty,
                     ParametersSchema = t.JsonSchema.ValueKind != JsonValueKind.Undefined
                         ? t.JsonSchema.GetRawText()
-                        : null
+                        : null,
+                    OutputSchema = RawOutputSchema(t)
                 }).ToList(),
                 Prompts = serverPrompts.Select(ToPromptDefinition).ToList(),
                 ResourceCount = server is null ? 0 : ResourceLists.Of(server).Count,

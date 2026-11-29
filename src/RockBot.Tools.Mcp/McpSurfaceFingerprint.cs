@@ -22,11 +22,15 @@ public static class McpSurfaceFingerprint
     private const char RecordSeparator = '\u001E';
     private const char SectionSeparator = '\u001D';
 
-    /// <summary>Fingerprint of one tool: its name, description and canonical input schema.</summary>
-    public static string Tool(string name, string? description, string? inputSchema)
+    /// <summary>
+    /// Fingerprint of one tool: its name, description and canonical input schema, plus its
+    /// canonical output schema when it declares one (#876). A tool without an output schema keeps
+    /// the fingerprint it had before output schemas were bridged.
+    /// </summary>
+    public static string Tool(string name, string? description, string? inputSchema, string? outputSchema = null)
     {
         var sb = new StringBuilder();
-        AppendTool(sb, name, description, inputSchema);
+        AppendTool(sb, name, description, inputSchema, outputSchema);
         return Hash(sb);
     }
 
@@ -37,18 +41,21 @@ public static class McpSurfaceFingerprint
     /// <para>
     /// The resource section is appended only when the server lists any, so a server without
     /// resources keeps the fingerprint it had before resources were bridged: a moved fingerprint
-    /// marks every <c>mcp/{server}</c> skill stale and regenerates the summary.
+    /// marks every <c>mcp/{server}</c> skill stale and regenerates the summary. For the same
+    /// reason a tool's output schema (#876), from <paramref name="outputSchemas"/> by tool name,
+    /// counts only when the tool declares one.
     /// </para>
     /// </summary>
     public static string Server(
         IEnumerable<(string Name, string? Description, string? InputSchema)> tools,
         IEnumerable<McpPromptDefinition> prompts,
-        IEnumerable<McpResourceDefinition>? resources = null)
+        IEnumerable<McpResourceDefinition>? resources = null,
+        IReadOnlyDictionary<string, string>? outputSchemas = null)
     {
         var sb = new StringBuilder();
         foreach (var tool in tools.OrderBy(t => t.Name, StringComparer.Ordinal))
         {
-            AppendTool(sb, tool.Name, tool.Description, tool.InputSchema);
+            AppendTool(sb, tool.Name, tool.Description, tool.InputSchema, outputSchemas?.GetValueOrDefault(tool.Name));
             sb.Append(RecordSeparator);
         }
 
@@ -133,10 +140,16 @@ public static class McpSurfaceFingerprint
           .Append(resource.MimeType).Append(FieldSeparator)
           .Append(resource.Size?.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-    private static void AppendTool(StringBuilder sb, string name, string? description, string? inputSchema) =>
+    private static void AppendTool(StringBuilder sb, string name, string? description, string? inputSchema, string? outputSchema)
+    {
         sb.Append(name).Append(FieldSeparator)
           .Append(description).Append(FieldSeparator)
           .Append(Canonicalize(inputSchema));
+
+        // Appended only when declared, so every existing fingerprint stays put.
+        if (!string.IsNullOrWhiteSpace(outputSchema))
+            sb.Append(FieldSeparator).Append("output").Append(FieldSeparator).Append(Canonicalize(outputSchema));
+    }
 
     private static void WriteCanonical(Utf8JsonWriter writer, JsonElement element)
     {

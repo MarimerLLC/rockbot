@@ -345,6 +345,14 @@ internal sealed class BridgeHarness : IAsyncDisposable
         return reply.GetPayload<McpGetPromptResponse>()!;
     }
 
+    /// <summary>Sends an <c>mcp_get_service_details</c> management request.</summary>
+    public async Task<McpGetServiceDetailsResponse> GetServiceDetailsAsync(string server = ServerName)
+    {
+        var reply = await SendAsync(McpManagementExecutor.ManageTopic,
+            new McpGetServiceDetailsRequest { ServerName = server }, headers: null);
+        return reply.GetPayload<McpGetServiceDetailsResponse>()!;
+    }
+
     /// <summary>Sends an <c>mcp_list_resources</c> management request.</summary>
     public async Task<McpListResourcesResponse> ListResourcesAsync(string server = ServerName)
     {

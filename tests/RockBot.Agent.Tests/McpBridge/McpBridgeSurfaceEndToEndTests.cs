@@ -133,6 +133,43 @@ public class McpBridgeSurfaceEndToEndTests
         Assert.IsFalse(invoke.IsError, invoke.Content);
     }
 
+    public sealed record PostCount(int Count, string Provider);
+
+    private static McpServerTool CountPosts() => McpServerTool.Create(
+        () => new PostCount(3, "bluesky"),
+        new McpServerToolCreateOptions { Name = "count_posts", Description = "Counts posts.", UseStructuredContent = true });
+
+    [TestMethod]
+    public async Task ServiceDetails_CarryTheOutputSchema_OfToolsThatDeclareOne()
+    {
+        await using var harness = await BridgeHarness.StartAsync([ListAccounts(), CountPosts()]);
+
+        var details = await harness.GetServiceDetailsAsync();
+
+        var count = details.Tools.Single(t => t.Name == "count_posts");
+        Assert.IsNotNull(count.OutputSchema);
+        using var schema = JsonDocument.Parse(count.OutputSchema);
+        Assert.IsTrue(schema.RootElement.GetProperty("properties").TryGetProperty("count", out _), count.OutputSchema);
+        Assert.IsNull(details.Tools.Single(t => t.Name == "list_accounts").OutputSchema);
+    }
+
+    [TestMethod]
+    public async Task OutputSchema_IsPartOfTheToolFingerprint_OnlyWhenDeclared()
+    {
+        await using var harness = await BridgeHarness.StartAsync([ListAccounts(), CountPosts()]);
+        var summary = LastSummary(harness);
+        var details = await harness.GetServiceDetailsAsync();
+        var list = details.Tools.Single(t => t.Name == "list_accounts");
+        var count = details.Tools.Single(t => t.Name == "count_posts");
+
+        Assert.AreEqual(McpSurfaceFingerprint.Tool(list.Name, list.Description, list.ParametersSchema),
+            summary.ToolFingerprints["list_accounts"]);
+        Assert.AreEqual(McpSurfaceFingerprint.Tool(count.Name, count.Description, count.ParametersSchema, count.OutputSchema),
+            summary.ToolFingerprints["count_posts"]);
+        Assert.AreNotEqual(McpSurfaceFingerprint.Tool(count.Name, count.Description, count.ParametersSchema),
+            summary.ToolFingerprints["count_posts"]);
+    }
+
     [TestMethod]
     public async Task Reconnect_OfAnUnchangedServer_ReusesTheSummary()
     {
