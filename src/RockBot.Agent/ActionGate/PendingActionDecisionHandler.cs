@@ -298,9 +298,12 @@ internal sealed class PendingActionDecisionHandler(
     private async Task<string> ResultTurnAsync(PendingAction action, string relaySession, bool succeeded, string content)
     {
         var turn = new StringBuilder("[rockbot] The user approved the queued action ").Append(action.Id);
+        // Seen live: told only to "describe what ran, with the user's changes", a model wrote "I
+        // changed it". The edit is the user's own act, so the turn says whose it is and how to say it.
         if (action.EditSummary is { } changes)
             turn.Append(" after editing its arguments (").Append(changes).Append("), and RockBot ran the edited call exactly as approved (")
-                .Append(action.Summary).Append("). Describe what actually ran, with the user's changes. ");
+                .Append(action.Summary).Append("). The user made these changes themselves, on the approval card; you did not. ")
+                .Append("Describe what actually ran and credit the changes to the user (\"with your edit, …\"), never to yourself. ");
         else
             turn.Append(" (").Append(action.Summary).Append("), and RockBot ran it exactly as queued. ");
         turn.Append(succeeded ? "It succeeded. " : "It failed. ")

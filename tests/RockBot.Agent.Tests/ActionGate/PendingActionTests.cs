@@ -95,6 +95,47 @@ public class PendingActionTests
     }
 
     [TestMethod]
+    public async Task Enqueue_TheSameCallThroughTheProxyAndTheTypedWrapper_IsOneCard()
+    {
+        // Seen live: add_task through mcp_invoke_tool, then again through todo__add_task in the same turn.
+        var directory = new FakeDirectory(new Dictionary<(string?, string), McpToolEntry>
+        {
+            [(null, "calendar__create_event")] = Entry("calendar", "create_event", "calendar__create_event", EventSchema),
+        }, wrapperExecutor: _executor);
+        var service = new PendingActionService(_store, _audit, new PendingActionExecutors(new ServiceCollection()
+                .AddSingleton<IToolRegistry>(new Registry(_executor)).AddSingleton<IMcpToolDirectory>(directory).BuildServiceProvider()),
+            _publisher, new AgentIdentity(AgentName), Options.Create(new AgentHostOptions()), NullLogger<PendingActionService>.Instance);
+
+        var first = await service.EnqueueAsync(Request());
+        var viaWrapper = await service.EnqueueAsync(Request(tool: "calendar__create_event",
+            args: """{ "start": "2026-11-29T12:00", "title": "Lunch with Ana" }"""));
+
+        Assert.AreEqual(first!.Id, viaWrapper!.Id, "the same change, whichever way it was called");
+        Assert.IsTrue(viaWrapper.Reused);
+        Assert.AreEqual(1, Notices().Count);
+
+        var otherArgs = await service.EnqueueAsync(Request(tool: "calendar__create_event",
+            args: """{"title":"Lunch with Ana","start":"2026-11-29T12:30"}"""));
+        Assert.AreNotEqual(first.Id, otherArgs!.Id, "different arguments are a different change");
+    }
+
+    [TestMethod]
+    public void SameCall_NeedsTheSameServerAndTool()
+    {
+        PendingAction Action(string tool, string effective, string target, string args) => new()
+        {
+            ToolName = tool, EffectiveToolName = effective, Target = target, ArgumentsJson = args,
+        };
+        var proxy = Action("mcp_invoke_tool", "add_task", "todo",
+            """{"server_name":"todo","tool_name":"add_task","arguments":{"title":"x"}}""");
+
+        Assert.IsTrue(PendingActionStore.IsSameCall(proxy, Action("todo__add_task", "add_task", "todo", """{"title":"x"}""")));
+        Assert.IsFalse(PendingActionStore.IsSameCall(proxy, Action("work__add_task", "add_task", "work", """{"title":"x"}""")),
+            "another server's tool of the same name");
+        Assert.IsFalse(PendingActionStore.IsSameCall(proxy, Action("todo__delete_task", "delete_task", "todo", """{"title":"x"}""")));
+    }
+
+    [TestMethod]
     public async Task Validate_CatchesAMissingRequiredArgument_InEachSchemaKind()
     {
         const string eventSchema = """{"type":"object","properties":{"title":{"type":"string"},"start":{"type":"string"}},"required":["title","start"]}""";
@@ -435,6 +476,8 @@ public class PendingActionTests
         StringAssert.Contains(turns[0].Content, "start: 2026-11-29T12:00 → 2026-11-29T12:30");
         StringAssert.Contains(turns[1].Content, "after editing its arguments (start: 2026-11-29T12:00 → 2026-11-29T12:30)");
         StringAssert.Contains(turns[1].Content, "ran the edited call exactly as approved");
+        StringAssert.Contains(turns[1].Content, "The user made these changes themselves", "the reply must not claim the user's edit");
+        StringAssert.Contains(turns[1].Content, "credit the changes to the user");
 
         var approvedLine = AuditLines().Single(l => l.GetProperty("event").GetString() == "approved");
         Assert.AreEqual("blazor-user", approvedLine.GetProperty("editedBy").GetString());
@@ -724,12 +767,13 @@ public class PendingActionTests
     private static McpToolEntry Entry(string server, string tool, string typedName, string schema) =>
         new(server, tool, new ToolRegistration { Name = typedName, Description = "d", Source = "mcp", ParametersSchema = schema }, null);
 
-    private sealed class FakeDirectory(Dictionary<(string?, string), McpToolEntry> entries) : IMcpToolDirectory
+    private sealed class FakeDirectory(Dictionary<(string?, string), McpToolEntry> entries, IToolExecutor? wrapperExecutor = null)
+        : IMcpToolDirectory
     {
         public McpToolEntry? Resolve(string? serverName, string tool) => entries.GetValueOrDefault((serverName, tool));
         public IReadOnlyList<McpToolEntry> ForServer(string serverName) => [];
         public bool IsServerIndexed(string serverName) => true;
-        public IToolExecutor WrapperExecutor => throw new NotSupportedException();
+        public IToolExecutor WrapperExecutor => wrapperExecutor ?? throw new NotSupportedException();
     }
 
     private sealed class Registry(IToolExecutor executor, params ToolRegistration[] tools) : IToolRegistry

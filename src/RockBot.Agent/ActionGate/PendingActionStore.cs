@@ -230,8 +230,8 @@ internal sealed class PendingActionStore
     public TimeProvider Time => _ledger.Time;
 
     /// <summary>
-    /// Adds <paramref name="candidate"/>, unless an identical call (same session, tool and exact
-    /// arguments) is still pending: then returns that one and false.
+    /// Adds <paramref name="candidate"/>, unless the same call is still pending in the same session:
+    /// then returns that one and false.
     /// </summary>
     public async Task<(PendingAction Action, bool Added)> AddOrReuseAsync(PendingAction candidate, CancellationToken ct)
     {
@@ -240,10 +240,29 @@ internal sealed class PendingActionStore
         // tool calls, a wisp's for_each) get one card, not two that could both be approved.
         var existing = await _ledger.AddUnlessAsync(candidate, a =>
             a.State == PendingActionState.Pending && a.ExpiresAt > now
-            && string.Equals(a.ToolName, candidate.ToolName, StringComparison.OrdinalIgnoreCase)
             && string.Equals(a.SessionId ?? a.RunSessionId, candidate.SessionId ?? candidate.RunSessionId, StringComparison.Ordinal)
-            && string.Equals(a.ArgumentsJson, candidate.ArgumentsJson, StringComparison.Ordinal), ct);
+            && IsSameCall(a, candidate), ct);
         return existing is not null ? (existing, false) : (candidate.Clone(), true);
+    }
+
+    /// <summary>
+    /// Whether two calls do the same thing. The same tool with byte-identical arguments, or (#879)
+    /// the same downstream tool on the same server with equal arguments, whichever way it was
+    /// called: through <c>mcp_invoke_tool</c> or the typed <c>{server}__{tool}</c> wrapper, and
+    /// whatever the JSON formatting. Seen live: a model queued <c>add_task</c> through the proxy,
+    /// then retried it through the wrapper, and the user got two cards for one change.
+    /// </summary>
+    internal static bool IsSameCall(PendingAction a, PendingAction b)
+    {
+        if (string.Equals(a.ToolName, b.ToolName, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(a.ArgumentsJson, b.ArgumentsJson, StringComparison.Ordinal))
+            return true;
+        if (!string.Equals(a.EffectiveToolName, b.EffectiveToolName, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(a.Target, b.Target, StringComparison.OrdinalIgnoreCase))
+            return false;
+        return PendingActionEditing.TryGetEditable(a.ToolName, a.ArgumentsJson) is { } x
+               && PendingActionEditing.TryGetEditable(b.ToolName, b.ArgumentsJson) is { } y
+               && PendingActionEditing.SameArguments(x, y);
     }
 
     public Task<PendingAction?> GetAsync(string id, CancellationToken ct) => _ledger.GetAsync(id, ct);

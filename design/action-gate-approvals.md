@@ -86,7 +86,9 @@ approved todo add without its required `due_date` failed only after approval.)
 
 **What the model sees.** The tool result says the call is awaiting the user's approval, not that it
 was refused. It tells the model not to retry. An identical pending call in the same session returns
-the same id.
+the same id. Identical means the same downstream tool on the same server with equal arguments,
+whether it came through `mcp_invoke_tool` or the typed `{server}__{tool}` wrapper (#879: a model
+queued one change both ways in one turn and got two cards).
 
 **What the user sees.** A `PendingActionNotice` is broadcast on `user.response.{agent}` to every
 frontend:
