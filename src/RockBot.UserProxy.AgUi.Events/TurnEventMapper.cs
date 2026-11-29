@@ -37,6 +37,12 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
         public const string McpQuestion = "rockbot.mcp_question";
         public const string McpQuestionStatus = "rockbot.mcp_question_status";
 
+        /// <summary>An MCP server's link for the user to finish a step in its browser (#872): in an open run, or on the notify stream.</summary>
+        public const string McpUrl = "rockbot.mcp_url";
+
+        /// <summary>The server finished the step a <see cref="McpUrl"/> link was for. Only on the notify stream.</summary>
+        public const string McpUrlStatus = "rockbot.mcp_url_status";
+
         // Only on the proxy's notify stream.
         public const string RunFinished = "rockbot.run_finished";
         public const string McpSignInStatus = "rockbot.mcp_signin_status";

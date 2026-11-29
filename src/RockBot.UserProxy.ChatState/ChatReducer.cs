@@ -67,6 +67,11 @@ public static class ChatReducer
             State = McpQuestionState.Rejected,
             Reason = x.Reason,
         }),
+        McpUrlPromptReceived x => OnMcpUrlPromptReceived(state, x),
+        McpUrlPromptStatusChanged x => state.FindUrlPrompt(x.Status.ElicitationId, x.Status.Server) is { UrlPromptCompleted: false } prompt
+                                       && x.Status.State == McpUrlPromptState.Completed
+            ? Accept(state with { Messages = state.Messages.Replace(prompt, prompt with { UrlPromptCompleted = true }) })
+            : Reject(state),
         PendingActionNoticed x => OnPendingActionNoticed(state, x),
         ApprovalSubmitted x => OnApprovalSubmitted(state, x),
         ApprovalFailed x => state.FindApproval(x.ActionId) is { IsSubmitting: true } failed
@@ -108,7 +113,10 @@ public static class ChatReducer
         var openQuestions = state.Messages
             .Where(m => (m.Category == MessageCategory.McpQuestion && m.IsQuestionOpen(now))
                         // #871: approval cards live in the agent's pending-action store, not history.
-                        || (m.Category == MessageCategory.PendingAction && m.IsApprovalOpen(now)))
+                        || (m.Category == MessageCategory.PendingAction && m.IsApprovalOpen(now))
+                        // #872: nor are an MCP server's links, which never enter conversation memory.
+                        // A done or expired one goes: its link can't be used any more.
+                        || (m.Category == MessageCategory.McpUrlPrompt && m.IsUrlPromptOpen(now)))
             .ToList();
 
         var messages = ImmutableList.CreateBuilder<ChatMessage>();
@@ -792,6 +800,36 @@ public static class ChatReducer
                 ContentType = e.Reply.ContentType,
                 Category = MessageCategory.McpQuestion,
                 Question = e.Form,
+                IsExpanded = true,
+            }),
+        });
+    }
+
+    /// <summary>
+    /// Adds an MCP server's link as an Open card (#872). Like a question, it arrives mid-turn and
+    /// leaves the busy state alone. A link whose card is still open (same server and id) is
+    /// ignored; once that card is done or expired, a server reusing the id gets a new card.
+    /// </summary>
+    private static ChatReduction OnMcpUrlPromptReceived(ChatViewState state, McpUrlPromptReceived e)
+    {
+        if (e.Prompt is not null
+            && state.FindUrlPrompt(e.Prompt.ElicitationId, e.Prompt.Server) is { } shown
+            && shown.IsUrlPromptOpen(AsOffset(e.Timestamp)))
+            return Reject(state);
+
+        return Accept(state with
+        {
+            Messages = state.Messages.Add(new ChatMessage
+            {
+                MessageId = e.MessageId,
+                Content = e.Reply.Content,
+                IsFromUser = false,
+                Timestamp = e.Timestamp,
+                AgentName = e.Reply.AgentName,
+                SessionId = e.Reply.SessionId,
+                ContentType = e.Reply.ContentType,
+                Category = MessageCategory.McpUrlPrompt,
+                UrlPrompt = e.Prompt,
                 IsExpanded = true,
             }),
         });

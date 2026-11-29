@@ -65,6 +65,32 @@ else
                         {
                             <QuestionForm Message="message" />
                         }
+                        else if (message.Category == MessageCategory.McpUrlPrompt)
+                        {
+                            @* #872: a server's link for the user. Server text, shown as text; opened only on click. *@
+                            @if (message.UrlPrompt is { } link
+                                 && Uri.TryCreate(link.Url, UriKind.Absolute, out var linkUri)
+                                 && (linkUri.Scheme == Uri.UriSchemeHttps || linkUri.Scheme == Uri.UriSchemeHttp))
+                            {
+                                <p><strong>@link.Server</strong> needs you to finish a step: @link.Message</p>
+                                @if (message.UrlPromptCompleted)
+                                {
+                                    <p class="detail">Done.</p>
+                                }
+                                else if (!link.IsOpenAt(DateTimeOffset.UtcNow))
+                                {
+                                    <p class="detail">This link has expired.</p>
+                                }
+                                else
+                                {
+                                    <a href="@link.Url" target="_blank" rel="noopener noreferrer">Open @link.Host</a>
+                                }
+                            }
+                            else
+                            {
+                                <p>@message.Content</p>
+                            }
+                        }
                         else if (message.IsActivityLog)
                         {
                             var open = state.IsActivityLogOpen(message.MessageId);
@@ -290,6 +316,7 @@ else
         { IsError: true } => "error",
         { IsActivityLog: true } => "log",
         { Category: MessageCategory.McpQuestion } => "question",
+        { Category: MessageCategory.McpUrlPrompt } => "question",
         { Category: MessageCategory.PrimaryFinal } => "agent",
         _ => "agent other",
     };

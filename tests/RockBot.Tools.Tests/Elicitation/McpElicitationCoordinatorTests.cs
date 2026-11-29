@@ -107,6 +107,37 @@ public class McpElicitationCoordinatorTests
         Assert.AreEqual(0, responder.Calls, "an unrecognized mode must fail closed, not reach the responder");
     }
 
+    private const string SecretUrl = "https://login.example.test/takeover?token=s3cr3t";
+
+    private static ElicitRequestParams UrlRequest(string? id = "e1", string? url = SecretUrl) => new()
+    {
+        Message = $"Finish signing in at {url}",
+        Mode = "url",
+        Url = url,
+        ElicitationId = id,
+    };
+
+    private sealed class StubUrlSink(bool deliver = true, bool throws = false) : IMcpUrlElicitationSink
+    {
+        public List<McpUrlElicitation> Delivered { get; } = [];
+
+        public ValueTask<bool> DeliverAsync(McpUrlElicitation elicitation, CancellationToken ct)
+        {
+            if (throws) throw new InvalidOperationException("broker down");
+            Delivered.Add(elicitation);
+            return ValueTask.FromResult(deliver);
+        }
+    }
+
+    private static McpElicitationCoordinator CreateWithSink(
+        IMcpUrlElicitationSink? sink, bool url = true, int maxPerCall = 3, IMcpElicitationResponder? responder = null)
+    {
+        var coordinator = McpElicitationCoordinator.TryCreate("foragent",
+            new McpElicitationConfig { Url = url, MaxPerCall = maxPerCall }, responder, NullLogger.Instance, sink);
+        Assert.IsNotNull(coordinator);
+        return coordinator!;
+    }
+
     [TestMethod]
     public async Task HandleAsync_Declines_UrlModeBecauseThereIsNoBrowser()
     {
@@ -126,6 +157,168 @@ public class McpElicitationCoordinatorTests
 
         Assert.AreEqual(McpElicitationActions.Decline, result.Action);
         Assert.AreEqual(0, responder.Calls);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_Declines_UrlMode_WhenTheServerPolicyDoesNotAllowIt()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink, url: false);
+
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+        var result = await coordinator.HandleAsync(UrlRequest(), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        Assert.AreEqual(0, sink.Delivered.Count, "a server whose policy doesn't allow links never reaches the user");
+        Assert.IsFalse(coordinator.AcceptsUrlMode);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_DeliversTheLinkAndAccepts_WithoutRecordingTheUrl()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink);
+
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+        var result = await coordinator.HandleAsync(UrlRequest(), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Accept, result.Action);
+        Assert.IsNull(result.Content, "a url-mode answer carries no content");
+
+        var delivered = sink.Delivered.Single();
+        Assert.AreEqual("foragent", delivered.ServerName);
+        Assert.AreEqual("e1", delivered.ElicitationId);
+        Assert.AreEqual(SecretUrl, delivered.Url, "the sink gets the link itself");
+        Assert.AreEqual("login.example.test", delivered.Host);
+        Assert.AreEqual("session/abc", delivered.SessionId);
+        Assert.IsFalse(delivered.Message.Contains("s3cr3t"), "the server's message loses its copy of the link");
+
+        var record = scope.Records.Single();
+        Assert.AreEqual("url", record.RequestMode);
+        Assert.AreEqual("e1", record.ElicitationId);
+        Assert.AreEqual("login.example.test", record.UrlHost);
+        Assert.IsTrue(record.IsAccepted);
+
+        // What the model is told about the call never holds the link.
+        var note = McpElicitationNote.Build(scope.Records)!;
+        Assert.IsFalse(note.Contains("s3cr3t"), note);
+        Assert.IsFalse(record.Message.Contains("s3cr3t"));
+        Assert.IsFalse((record.Reason ?? "").Contains("s3cr3t"));
+        StringAssert.Contains(note, "login.example.test");
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_Declines_WhenTheSinkCannotDeliver()
+    {
+        var coordinator = CreateWithSink(new StubUrlSink(deliver: false));
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var result = await coordinator.HandleAsync(UrlRequest(), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        StringAssert.Contains(scope.Records.Single().Reason, "could not be delivered");
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_Declines_WhenTheSinkThrows()
+    {
+        var coordinator = CreateWithSink(new StubUrlSink(throws: true));
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var result = await coordinator.HandleAsync(UrlRequest(), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+    }
+
+    [TestMethod]
+    [DataRow("javascript:alert(1)")]
+    [DataRow("file:///etc/passwd")]
+    [DataRow("/relative/path")]
+    [DataRow(null)]
+    public async Task HandleAsync_UrlMode_Declines_ALinkThatIsNotAnAbsoluteWebUrl(string? url)
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink);
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var result = await coordinator.HandleAsync(UrlRequest(url: url), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        Assert.AreEqual(0, sink.Delivered.Count);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_Declines_WithoutAnElicitationId()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink);
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var result = await coordinator.HandleAsync(UrlRequest(id: null), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        Assert.AreEqual(0, sink.Delivered.Count);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_CountsTowardMaxPerCall()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink, maxPerCall: 2);
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var first = await coordinator.HandleAsync(UrlRequest("e1"), CancellationToken.None);
+        var second = await coordinator.HandleAsync(UrlRequest("e2"), CancellationToken.None);
+        var third = await coordinator.HandleAsync(UrlRequest("e3"), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Accept, first.Action);
+        Assert.AreEqual(McpElicitationActions.Accept, second.Action);
+        Assert.AreEqual(McpElicitationActions.Decline, third.Action, "a looping server can't flood the user with links");
+        Assert.AreEqual(2, sink.Delivered.Count);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_Declines_WhenCallsFromTwoSessionsAreOpen()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = CreateWithSink(sink);
+        using var a = coordinator.BeginCall("browser_task", "{}", "session/a");
+        using var b = coordinator.BeginCall("browser_task", "{}", "session/b");
+
+        // A legacy request on the session's message loop, outside either call's flow: attributed to
+        // both, so the coordinator can't pick whose user gets the link.
+        Task<ElicitResult> pending;
+        using (ExecutionContext.SuppressFlow())
+            pending = Task.Run(() => coordinator.HandleAsync(UrlRequest(), CancellationToken.None).AsTask());
+        var result = await pending;
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        Assert.AreEqual(0, sink.Delivered.Count);
+    }
+
+    [TestMethod]
+    public async Task HandleAsync_UrlMode_IsDeclined_WhenTheServerIsInDeclineMode()
+    {
+        var sink = new StubUrlSink();
+        var coordinator = McpElicitationCoordinator.TryCreate("foragent",
+            new McpElicitationConfig { Mode = McpElicitationConfig.ModeDecline, Url = true }, null, NullLogger.Instance, sink)!;
+        using var scope = coordinator.BeginCall("browser_task", "{}", "session/abc");
+
+        var result = await coordinator.HandleAsync(UrlRequest(), CancellationToken.None);
+
+        Assert.AreEqual(McpElicitationActions.Decline, result.Action);
+        Assert.AreEqual(0, sink.Delivered.Count);
+    }
+
+    [TestMethod]
+    public void WithoutHandback_ClearsUrl_SoTheBridgeWideDefaultCannotGrantIt()
+    {
+        var policy = new McpElicitationConfig { Url = true };
+
+        var stripped = policy.WithoutHandback();
+
+        Assert.IsFalse(stripped.Url);
+        Assert.AreEqual(McpElicitationConfig.ModeAuto, stripped.ResolveMode());
     }
 
     [TestMethod]

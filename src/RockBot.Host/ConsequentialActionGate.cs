@@ -204,6 +204,15 @@ public sealed class ConsequentialActionGateOptions
     /// </summary>
     public double PendingTtlHours { get; set; } = 24;
 
+    /// <summary>
+    /// Tools that are always consequential, whatever their name or annotations say (#872): globs
+    /// (<c>*</c> wildcard, case-insensitive) matched against the effective tool name
+    /// (<c>browser_task</c>) or <c>{server}/{tool}</c> (<c>foragent/browser_task</c>). For a tool
+    /// that changes the world under a name with no write verb, on a server that doesn't annotate
+    /// it. A matched call then follows the action rules (#871) like any other consequential call.
+    /// Env: <c>AgentHost__ConsequentialActionGate__ConsequentialTools__0=foragent/browser_task</c>.
+    /// </summary>
+    public List<string> ConsequentialTools { get; set; } = [];
 }
 
 /// <summary>
@@ -220,6 +229,9 @@ public sealed class ConsequentialActionGateOptions
 ///   run with <see cref="RunOrigin.Scheduled"/> and act without a request; or</item>
 ///   <item>it is listed in <see cref="ConsequentialActionGateOptions.ExternalTools"/>.</item>
 /// </list>
+/// The gate itself also consults the operator's <see cref="ConsequentialActionGateOptions.ConsequentialTools"/>
+/// and an MCP tool's explicit <c>readOnlyHint</c> / <c>destructiveHint</c> (<see cref="IToolEffectHints"/>,
+/// #872), which override the name heuristic in both directions.
 /// Everything else is agent-local and always allowed: <c>file_*</c> on the agent's volume
 /// (drafts/), working and long-term memory, the task list, skills, rules, progress reports,
 /// scripts in the sandbox, and delegation itself (<c>spawn_subagent</c>, <c>spawn_wisps</c>,
@@ -251,12 +263,77 @@ public static partial class ConsequentialActions
     /// </summary>
     public static bool IsConsequential(string toolName, string? arguments,
         IReadOnlyCollection<string>? externalTools = null)
+        => IsConsequential(toolName, arguments, externalTools, hints: null);
+
+    /// <summary>
+    /// As <see cref="IsConsequential(string, string?, IReadOnlyCollection{string}?)"/>, consulting
+    /// first the operator's <paramref name="consequentialTools"/> override, then the tool's own
+    /// declaration (<paramref name="hints"/>, #872), before the name heuristic:
+    /// <list type="number">
+    ///   <item>a call matching <paramref name="consequentialTools"/> is consequential;</item>
+    ///   <item>an MCP call whose tool declares its effect explicitly is consequential unless it
+    ///   declares itself read-only — whatever its name says, in either direction;</item>
+    ///   <item>everything else is judged as before.</item>
+    /// </list>
+    /// </summary>
+    public static bool IsConsequential(string toolName, string? arguments,
+        IReadOnlyCollection<string>? externalTools, IToolEffectHints? hints,
+        IReadOnlyCollection<string>? consequentialTools = null)
     {
         if (string.IsNullOrWhiteSpace(toolName)) return false;
+
+        if (consequentialTools is { Count: > 0 }
+            && MatchesConsequentialTools(toolName, arguments, consequentialTools,
+                IsMcpCall(toolName) ? hints?.Resolve(toolName, arguments) : null))
+            return true;
+
+        if (hints is not null && IsMcpCall(toolName) && hints.Lookup(toolName, arguments) is { } effect)
+            return effect != ToolEffect.ReadOnly;
+
         if (!ToolSideEffects.IsSideEffecting(toolName, arguments)) return false;
         if (IsMcpCall(toolName) || IsAutomationChange(toolName)) return true;
         return externalTools is { Count: > 0 }
                && externalTools.Contains(toolName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// True when the call matches one of the <see cref="ConsequentialActionGateOptions.ConsequentialTools"/>
+    /// globs: by effective tool name, or, for an MCP call, by <c>{server}/{tool}</c>. A typed
+    /// wrapper's name is sanitized (dots become dashes), so <paramref name="target"/> — the real
+    /// server and tool, when <see cref="IToolEffectHints.Resolve"/> knows them — is matched too.
+    /// </summary>
+    public static bool MatchesConsequentialTools(string toolName, string? arguments, IEnumerable<string> patterns,
+        (string Server, string Tool)? target = null)
+    {
+        var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);
+        if (string.IsNullOrEmpty(effective)) effective = toolName;
+
+        var names = new List<string>(4) { effective };
+        if (IsMcpCall(toolName) && ServerOf(toolName, arguments) is { } server)
+            names.Add($"{server}/{effective}");
+        if (target is { } real)
+        {
+            names.Add(real.Tool);
+            names.Add($"{real.Server}/{real.Tool}");
+        }
+
+        foreach (var pattern in patterns)
+        {
+            if (string.IsNullOrWhiteSpace(pattern)) continue;
+            if (names.Any(name => ActionRuleGlob.IsMatch(pattern, name))) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>The MCP server a call reaches, when it says: a typed wrapper's prefix or <c>mcp_invoke_tool</c>'s <c>server_name</c>.</summary>
+    private static string? ServerOf(string toolName, string? arguments)
+    {
+        var sep = toolName.IndexOf(TypedToolSeparator, StringComparison.Ordinal);
+        if (sep > 0) return toolName[..sep];
+        return string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase)
+            ? ToolSideEffects.McpInvokeServerName(arguments)
+            : null;
     }
 
     /// <summary>True when <paramref name="call"/> succeeded and changed something outside the agent.</summary>
@@ -286,16 +363,7 @@ public static partial class ConsequentialActions
         if (IsAutomationChange(toolName))
             return "the agent's scheduled tasks (automation that would later act without the user)";
 
-        var sep = toolName.IndexOf(TypedToolSeparator, StringComparison.Ordinal);
-        if (sep > 0)
-            return toolName[..sep];
-
-        if (string.Equals(toolName, ToolSideEffects.McpInvokeToolName, StringComparison.OrdinalIgnoreCase)
-            && arguments is not null
-            && ServerNameRegex().Match(arguments) is { Success: true } match)
-            return match.Groups["name"].Value;
-
-        return "an external system";
+        return ServerOf(toolName, arguments) ?? "an external system";
     }
 
     /// <summary>The name a consequential call is reported under: the generic proxy's target when it has one.</summary>
@@ -375,10 +443,6 @@ public static partial class ConsequentialActions
                "Tell the user the rule blocked it; only the user can change the rule. " +
                "Do not retry this call or route it through another tool.";
     }
-
-    // Matches server_name=foo (native args summary) and "server_name":"foo" / "serverName":"foo" (JSON).
-    [GeneratedRegex(@"server_?name""?\s*[:=]\s*""?(?<name>[A-Za-z0-9_.\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex ServerNameRegex();
 }
 
 /// <summary>
@@ -435,7 +499,8 @@ public sealed class ConsequentialActionGate(
     ILogger<ConsequentialActionGate>? logger = null,
     IDecisionService? decisions = null,
     IActionRuleSource? rules = null,
-    IPendingActionQueue? pendingActions = null) : IConsequentialActionGate
+    IPendingActionQueue? pendingActions = null,
+    IToolEffectHints? effectHints = null) : IConsequentialActionGate
 {
     private const double DefaultThreshold = 0.5;
 
@@ -455,7 +520,8 @@ public sealed class ConsequentialActionGate(
         var gateOptions = options.Value.ConsequentialActionGate;
         if (!gateOptions.Enabled || scope is null)
             return null;
-        if (!ConsequentialActions.IsConsequential(toolName, arguments, gateOptions.ExternalTools))
+        if (!ConsequentialActions.IsConsequential(toolName, arguments, gateOptions.ExternalTools, effectHints,
+                gateOptions.ConsequentialTools))
             return null;
 
         var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);

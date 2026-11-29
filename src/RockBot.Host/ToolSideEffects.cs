@@ -247,6 +247,27 @@ public static partial class ToolSideEffects
         return sep >= 0 ? toolName[(sep + TypedToolSeparator.Length)..] : toolName;
     }
 
+    /// <summary>
+    /// The <c>server_name</c> argument of an <c>mcp_invoke_tool</c> call, from a <c>key=value</c>
+    /// summary or JSON (<c>server_name</c> or <c>serverName</c>), or null when it isn't there.
+    /// </summary>
+    public static string? McpInvokeServerName(string? arguments) =>
+        arguments is not null && ServerNameRegex().Match(arguments) is { Success: true } match
+            ? match.Groups["name"].Value
+            : null;
+
+    /// <summary>
+    /// The server and tool an <c>mcp_invoke_tool</c> call names in <paramref name="arguments"/>
+    /// (a <c>key=value</c> summary or JSON), with the same tolerance the gate uses (#872). False
+    /// when either is missing.
+    /// </summary>
+    public static bool TryParseMcpInvokeTarget(string? arguments, out string serverName, out string toolName)
+    {
+        serverName = McpInvokeServerName(arguments) ?? string.Empty;
+        toolName = EffectiveToolName(McpInvokeToolName, arguments);
+        return serverName.Length > 0 && toolName.Length > 0;
+    }
+
     /// <summary>Splits <c>snake_case</c>, <c>kebab-case</c>, dotted and <c>camelCase</c> names into lower-case words.</summary>
     internal static List<string> SplitWords(string name)
     {
@@ -260,6 +281,10 @@ public static partial class ToolSideEffects
     // Matches tool_name=foo (native args summary) and "tool_name":"foo" (JSON).
     [GeneratedRegex(@"tool_name""?\s*[:=]\s*""?(?<name>[A-Za-z0-9_.\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex InnerToolNameRegex();
+
+    // Matches server_name=foo (native args summary) and "server_name":"foo" / "serverName":"foo" (JSON).
+    [GeneratedRegex(@"server_?name""?\s*[:=]\s*""?(?<name>[A-Za-z0-9_.\-]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ServerNameRegex();
 
     [GeneratedRegex(@"([a-z0-9])([A-Z])", RegexOptions.CultureInvariant)]
     private static partial Regex CamelBoundaryRegex();

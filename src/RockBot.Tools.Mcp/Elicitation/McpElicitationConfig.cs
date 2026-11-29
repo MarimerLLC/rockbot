@@ -99,6 +99,15 @@ public sealed class McpElicitationConfig
     /// </summary>
     public int HandbackTtlMinutes { get; set; } = DefaultHandbackTtlMinutes;
 
+    /// <summary>
+    /// Accept URL-mode elicitations from this server (#872): the bridge advertises URL support to
+    /// it, and a link it sends (a sign-in, captcha or 2FA step in its own browser) is shown to the
+    /// user, who opens it themselves. Only in a server's own policy, never in
+    /// <c>McpBridge:DefaultElicitation</c>: a server has to be trusted to send the user links.
+    /// Default false: URL mode is declined.
+    /// </summary>
+    public bool Url { get; set; }
+
     /// <summary>Default for <see cref="HandbackTtlMinutes"/>.</summary>
     public const int DefaultHandbackTtlMinutes = 30;
 
@@ -130,17 +139,19 @@ public sealed class McpElicitationConfig
     /// <summary>
     /// The policy as the bridge-wide default may carry it: <see cref="ModeHandback"/> becomes
     /// <see cref="ModeAuto"/>, because handing a server's question to the agent (and the agent's
-    /// answer to the server) is something a server's own policy has to grant. Every other setting
-    /// is kept. Returns this instance when there is nothing to change.
+    /// answer to the server) is something a server's own policy has to grant, and <see cref="Url"/>
+    /// is cleared for the same reason (#872). Every other setting is kept. Returns this instance
+    /// when there is nothing to change.
     /// </summary>
     public McpElicitationConfig WithoutHandback()
     {
-        if (ResolveMode() != ModeHandback)
+        if (ResolveMode() != ModeHandback && !Url)
             return this;
 
+        // URL mode, like hand-back, has to be granted by the server's own policy (#872).
         return new McpElicitationConfig
         {
-            Mode = ModeAuto,
+            Mode = ResolveMode() == ModeHandback ? ModeAuto : Mode,
             MaxPerCall = MaxPerCall,
             Defaults = Defaults is null ? [] : new Dictionary<string, JsonElement>(Defaults),
             DeniedFields = [.. DeniedFields ?? []],

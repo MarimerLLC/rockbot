@@ -72,6 +72,39 @@ internal static class NotifyEvents
     public static BaseEvent McpQuestionStatus(TurnEventMapper mapper, McpQuestionStatus status) =>
         mapper.Custom(TurnEventMapper.CustomNames.McpQuestionStatus, status);
 
+    /// <summary>
+    /// <c>CUSTOM rockbot.mcp_url</c> (#872): an MCP server's link for the user to finish a step in
+    /// its browser, as the agent sent it, with the same request as a line of text for a client that
+    /// doesn't render the card. A client opens the link only when the user asks it to.
+    /// </summary>
+    public static BaseEvent McpUrl(TurnEventMapper mapper, AgentReply reply) =>
+        mapper.Custom(TurnEventMapper.CustomNames.McpUrl, new
+        {
+            reply.SessionId,
+            reply.AgentName,
+            prompt = ParseJson(reply.StructuredData),
+            text = reply.Content,
+        });
+
+    /// <summary><c>CUSTOM rockbot.mcp_url_status</c> (#872): the server finished the step a link was for.</summary>
+    public static BaseEvent McpUrlStatus(TurnEventMapper mapper, McpUrlPromptStatus status) =>
+        mapper.Custom(TurnEventMapper.CustomNames.McpUrlStatus, status);
+
+    private static System.Text.Json.JsonElement? ParseJson(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+            return null;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            return document.RootElement.Clone();
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
     public static BaseEvent McpSignInStatus(TurnEventMapper mapper, McpSignInStatus status) =>
         mapper.Custom(TurnEventMapper.CustomNames.McpSignInStatus, status);
 

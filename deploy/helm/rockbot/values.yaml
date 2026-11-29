@@ -527,6 +527,9 @@ scripts:
 storage:
   storageClass: longhorn
   # Holds soul.md, directives.md, mcp.json, memory/, skills/, and other agent data
+  # mcp.json is edited on the volume, not templated here. For authenticated browsing through
+  # Foragent (its entry, the X-Api-Key secret, "elicitation": {"url": true}), see
+  # docs/foragent-browser.md.
   agentDataSize: 10Gi
 
 # ── Telemetry (OpenTelemetry) ─────────────────────────────────────────────────

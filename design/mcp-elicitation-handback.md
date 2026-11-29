@@ -113,8 +113,10 @@ extended by default to servers the model registered itself.
 
 Everything the coordinator already does still runs first, in-band:
 
-- **Credential-shaped fields, denied fields, unreadable forms and url mode:** declined. The
-  agent is never asked for a secret.
+- **Credential-shaped fields, denied fields and unreadable forms:** declined. The agent is never
+  asked for a secret.
+- **url mode:** never handed back. With `"url": true` in the server's policy the link goes to the
+  user (see "url mode" below); otherwise it is declined.
 - **Configured `defaults` that settle the whole form:** answered, with no hand-back.
 - **`maxPerCall`:** bounds the rounds, as before.
 
@@ -430,6 +432,24 @@ the right choice when an immediate, in-band answer matters more than letting the
 decide. Research's disambiguation question, for example, is usually settled by the conversation.
 The two can't be combined per question in this design; that's worth revisiting once there's
 data on how often each path is used.
+
+## url mode (#872)
+
+A URL-mode elicitation (Foragent's takeover: sign-in, captcha, 2FA in its remote browser) is not a
+question for the agent. With `"url": true` in the server's own policy the link goes straight to
+the user's chat, the server is answered `accept`, and the server's own bounded hold covers the
+wait (see `design/mcp-elicitation.md`). Nothing is parked here.
+
+Until MRTR `InputRequiredResult` hand-backs can be resumed across that hold (#661), two cases
+can't be resumed in place:
+
+- **A takeover or confirmation the user doesn't finish within the server's hold** (Foragent's
+  `HoldTimeout`). The task comes back `status: suspended` with a `sessionRef`; the model calls
+  `browser_task` again with that `sessionRef` once the user is ready. The `browser-task` starter
+  guide tells it so.
+- **A confirmation (form mode) from a run with no user** (patrol, scheduled). The responder
+  declines it, the server returns `rejected`, and nothing was done. Delivering such a confirmation
+  to the user from the background is #661's job.
 
 ## Observability
 

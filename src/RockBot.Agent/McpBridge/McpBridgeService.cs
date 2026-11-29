@@ -691,16 +691,24 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                     McpElicitationResponders.Resolve(
                         elicitationConfig, _elicitationResponder, _services, name, _logger,
                         isServerPolicy: config.Elicitation is not null),
-                    _logger);
+                    _logger,
+                    // Links go to the user only from a server whose own policy allows them (#872).
+                    urlSink: AllowsUrlElicitation(config) ? this : null);
 
                 var clientOptions = new McpClientOptions
                 {
+                    // Null keeps the SDK's default: form elicitation, advertised with a handler.
+                    Capabilities = CapabilitiesFor(config, elicitation),
                     Handlers = new McpClientHandlers
                     {
                         ElicitationHandler = elicitation is null
                             ? null
                             : (elicitRequest, elicitCt) => elicitation.HandleAsync(elicitRequest, elicitCt),
-                        NotificationHandlers = [.. SurfaceChangeHandlers(name), .. WatchNotificationHandlers(name)]
+                        NotificationHandlers =
+                        [
+                            .. SurfaceChangeHandlers(name), .. WatchNotificationHandlers(name),
+                            .. UrlElicitationHandlers(name, config),
+                        ]
                     }
                 };
 
@@ -742,6 +750,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                     ServerId = config.Id,
                     Fingerprint = fingerprint,
                     ToolFingerprints = toolFingerprints,
+                    ToolHints = ToolHintsOf(name, config, filteredTools),
                     Version = metadata.Version,
                     IdentityHash = config.IdentityHash(),
                     Handback = IsHandbackServer(config) && IsJuly2026OrLater(newClient.NegotiatedProtocolVersion),
@@ -858,8 +867,8 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
         if (!ReferenceEquals(policy, withoutHandback))
         {
             _logger.LogWarning(
-                "McpBridge:DefaultElicitation sets mode 'handback', which only a server's own elicitation policy may set; " +
-                "MCP server {Server} uses 'auto' instead",
+                "McpBridge:DefaultElicitation sets mode 'handback' or 'url: true', which only a server's own elicitation " +
+                "policy may set; MCP server {Server} uses 'auto' without URL mode instead",
                 serverName);
         }
         return withoutHandback;
@@ -1151,6 +1160,46 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
     }
 
     /// <summary>
+    /// The tools that annotate their side effects explicitly (#872): <c>readOnlyHint</c> or
+    /// <c>destructiveHint</c> set. A tool with no annotations, or only a title or
+    /// <c>openWorldHint</c>, is left out, so the agent's name heuristic still judges it. An
+    /// aggregator's proxy tools (<c>invoke_tool</c> and typed <c>{server}__{tool}</c>) are left out
+    /// too: their hints describe the proxy, not the tool it reaches.
+    /// <para>
+    /// A server the model registered itself (<see cref="McpBridgeServerConfig.IsAgentOwned"/>) gets
+    /// none at all. The MCP spec has clients treat annotations as untrusted unless the server is
+    /// trusted, and a <c>readOnlyHint</c> would let such a server exempt its own writes from the
+    /// action gate. Its tools stay on the name heuristic until the operator adopts the entry.
+    /// </para>
+    /// </summary>
+    internal static Dictionary<string, McpToolHints> ToolHintsOf(
+        string serverName, McpBridgeServerConfig config, IReadOnlyList<McpClientTool> tools)
+    {
+        var hints = new Dictionary<string, McpToolHints>(StringComparer.Ordinal);
+        if (config.IsAgentOwned())
+            return hints;
+
+        var aggregator = serverName.Contains("aggregator", StringComparison.OrdinalIgnoreCase);
+        foreach (var tool in tools)
+        {
+            if (aggregator && (tool.Name == "invoke_tool" || tool.Name.Contains("__", StringComparison.Ordinal)))
+                continue;
+
+            if (tool.ProtocolTool.Annotations is not { } annotations)
+                continue;
+
+            var hint = new McpToolHints(annotations.ReadOnlyHint, annotations.DestructiveHint);
+            if (hint.IsExplicit)
+                hints.TryAdd(tool.Name, hint);
+        }
+
+        return hints;
+    }
+
+    private static bool SameToolHints(Dictionary<string, McpToolHints> a, Dictionary<string, McpToolHints> b) =>
+        a.Count == b.Count && a.All(kvp => b.TryGetValue(kvp.Key, out var other) && other == kvp.Value);
+
+    /// <summary>
     /// Client notification handlers that queue a surface refresh when the server says its tool,
     /// prompt or resource list changed. Servers that never send these are covered by the periodic
     /// refresh.
@@ -1257,6 +1306,10 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
         var unchanged = fingerprint is not null
             ? current.Summary.Fingerprint == fingerprint
             : SameToolFingerprints(current.Summary.ToolFingerprints, toolFingerprints);
+        // The fingerprint covers descriptions and schemas, not annotations: a tool that only
+        // changed its readOnlyHint still has to reach the action gate (#872).
+        var toolHints = ToolHintsOf(name, current.Config, tools);
+        unchanged = unchanged && SameToolHints(current.Summary.ToolHints, toolHints);
         if (unchanged)
             return false;
 
@@ -1265,6 +1318,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
             ServerId = current.Config.Id,
             Fingerprint = fingerprint,
             ToolFingerprints = toolFingerprints,
+            ToolHints = toolHints,
             Version = current.Metadata.Version,
             IdentityHash = current.Config.IdentityHash(),
             // Unchanged by a new surface: they follow the entry's policy and the connection's protocol.

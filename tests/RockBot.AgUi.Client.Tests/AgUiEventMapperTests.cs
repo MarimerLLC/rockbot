@@ -568,6 +568,29 @@ public sealed class AgUiEventMapperTests
     /// referenced from a browser app). This fails when the proxy gains or renames one.
     /// </summary>
     [TestMethod]
+    public async Task AnMcpLink_BecomesACard_AndItsStatusClosesIt()
+    {
+        const string sse = """
+            id: 7a1-1
+            data: {"type":"CUSTOM","name":"rockbot.mcp_url","value":{"sessionId":"agui-session","agentName":"mcp-bridge","prompt":{"elicitationId":"e1","server":"foragent","url":"https://login.example.test/t","message":"Sign in.","host":"login.example.test"},"text":"foragent needs you to finish a step in its browser: Sign in. Open: https://login.example.test/t"},"timestamp":1794689047000}
+
+            id: 7a1-2
+            data: {"type":"CUSTOM","name":"rockbot.mcp_url_status","value":{"sessionId":"agui-session","elicitationId":"e1","state":"completed"},"timestamp":1794689048000}
+
+
+            """;
+
+        var events = await MapAsync(AgUiEventMapper.ForNotify(Thread), sse);
+
+        CollectionAssert.AreEqual(new[] { typeof(McpUrlPromptReceived), typeof(McpUrlPromptStatusChanged) },
+            events.Select(e => e.GetType()).ToArray());
+        var state = ChatReducer.Replay(events);
+        var card = state.FindUrlPrompt("e1")!;
+        Assert.AreEqual("https://login.example.test/t", card.UrlPrompt!.Url);
+        Assert.IsTrue(card.UrlPromptCompleted);
+    }
+
+    [TestMethod]
     public void TheClientsEventNames_AreTheProxys()
     {
         static Dictionary<string, string> Constants(Type type) => type

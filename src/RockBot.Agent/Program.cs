@@ -443,6 +443,8 @@ builder.Services.AddSingleton<SkillRecallTracker>();
 builder.Services.AddSingleton<IToolSkillProvider, MemoryToolSkillProvider>();
 builder.Services.AddSingleton<IToolSkillProvider, SkillToolSkillProvider>();
 builder.Services.AddSingleton<IToolSkillProvider, PresentationsSkillProvider>();
+// #872: authenticated browsing through Foragent's MCP tools.
+builder.Services.AddSingleton<IToolSkillProvider, BrowserTaskSkillProvider>();
 
 builder.Services.AddRockBotHost(agent =>
 {

@@ -950,6 +950,15 @@ button.activity-icon:not(.active):focus-visible,
     font-style: italic;
 }
 
+/* #872: an MCP server's link card. The host can be long; let it wrap. */
+.mcp-url-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem;
+    overflow-wrap: anywhere;
+}
+
 /* ── MCP sign-in banner (under the header) ─────────────────────────────── */
 
 .mcp-signin-banner {

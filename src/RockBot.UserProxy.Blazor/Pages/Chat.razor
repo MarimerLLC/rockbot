@@ -236,6 +236,17 @@
                     </div>
                 </div>
             }
+            else if (message.Category == MessageCategory.McpUrlPrompt)
+            {
+                <!-- An MCP server's link for the user to finish a step in its browser (#872) -->
+                <div class="message-wrapper agent-message">
+                    @* An MCP server is asking, not RockBot: no RB mark. *@
+                    <CategoryAvatar />
+                    <div class="message-bubble mcp-question-bubble">
+                        <McpUrlPromptCard @key="message.MessageId" Message="message" />
+                    </div>
+                </div>
+            }
             else if (message.Category == MessageCategory.PendingAction)
             {
                 <!-- A tool call the action gate is holding for the user's approval (#871) -->

@@ -1,0 +1,48 @@
+@* An MCP server's link for the user to finish a step in its browser (#872): a sign-in, captcha or
+   2FA code in Foragent's remote browser, say. The message, host and link are the server's: they are
+   rendered as text (@value), never as markup. The link opens only when the user clicks it, in a new
+   tab with no opener; RockBot never opens it. *@
+
+@if (Message.UrlPrompt is not { } prompt || !IsWebLink(prompt.Url))
+{
+    <div class="message-content">@Message.Content</div>
+}
+else
+{
+    <div class="mcp-question-header">
+        <span class="category-badge mcp-question-badge">Your turn</span>
+        <span class="mcp-question-server">@prompt.Server</span>
+        <span class="mcp-question-tool">· @prompt.Host</span>
+    </div>
+    @if (!string.IsNullOrWhiteSpace(prompt.Message))
+    {
+        <p class="mcp-question-message">@prompt.Message</p>
+    }
+
+    @if (Message.UrlPromptCompleted)
+    {
+        <div class="mcp-question-closed" role="status">Done: @prompt.Server says this step is finished.</div>
+    }
+    else if (!prompt.IsOpenAt(DateTimeOffset.UtcNow))
+    {
+        <div class="mcp-question-closed" role="status">This link has expired. Ask again if the step still needs doing.</div>
+    }
+    else
+    {
+        <div class="mcp-url-actions">
+            <a class="btn btn-primary btn-sm" href="@prompt.Url" target="_blank" rel="noopener noreferrer">
+                Open @prompt.Host
+            </a>
+            <span class="form-text ms-2">Opens in a new tab. Never type a password into the chat.</span>
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public ChatMessage Message { get; set; } = null!;
+
+    /// <summary>Only an absolute http(s) link becomes a button; anything else shows as text.</summary>
+    private static bool IsWebLink(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp);
+}

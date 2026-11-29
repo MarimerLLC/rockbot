@@ -117,6 +117,10 @@ public static class McpServiceCollectionExtensions
         builder.Services.AddSingleton<IMcpToolDirectory>(sp => new McpToolDirectory(
             sp.GetRequiredService<McpWrapperCatalog>(), sp.GetRequiredService<McpServerIndex>()));
 
+        // The MCP servers' own readOnlyHint / destructiveHint, for the consequential-action gate (#872).
+        builder.Services.AddSingleton<IToolEffectHints>(sp => new McpToolEffectHints(
+            sp.GetRequiredService<McpServerIndex>(), sp.GetRequiredService<McpWrapperCatalog>()));
+
         builder.HandleMessage<McpServersIndexed, McpServersIndexedHandler>();
         builder.SubscribeTo($"tool.meta.mcp.{agentName}");
 

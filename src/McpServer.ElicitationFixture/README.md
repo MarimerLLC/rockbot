@@ -23,6 +23,8 @@ with its question and a round counter, holds nothing, and reads the answer from 
 | `choose_toppings` | One to three of five toppings, optional email | Multi-select with min/max, `email` format |
 | `two_step` | A name (3–40 chars), then a yes/no confirmation | A second question after the first answer, so a second form |
 | `ping` | Nothing | Control: checks the server is reachable |
+| `sign_in(site)` | A link to open (URL mode, #872) | The takeover path: with `"elicitation": { "url": true }` the user gets an Open card with a link to `login.fixture.invalid` (not a real page), the call finishes and the card closes. Without it the link is declined |
+| `client_elicitation` | Nothing | Reports which elicitation modes the client advertised (`form=…; url=…`) |
 
 Each result echoes what was answered, or says it was declined.
 
