@@ -60,19 +60,19 @@ else
   fail "secrets.extra key missing from the secret"; echo "$out"
 fi
 
-# ── 4. non-string values encode; empty and null values are skipped ───────────
+# ── 4. quoted numbers keep every digit; empty and null values are skipped ────
 cat >"$TMP/types.yaml" <<'EOF'
 secrets:
   extra:
-    NUMERIC_KEY: 123
+    NUMERIC_KEY: "12345678"
     EMPTY_KEY: ""
     NULL_KEY: null
 EOF
 out="$(render_secret -f "$TMP/types.yaml")"
-if grep -qx '  NUMERIC_KEY: "MTIz"' <<<"$out"; then
-  pass "numeric value encodes"
+if grep -qx '  NUMERIC_KEY: "MTIzNDU2Nzg="' <<<"$out"; then
+  pass "quoted numeric value encodes exactly"
 else
-  fail "numeric value"; echo "$out"
+  fail "quoted numeric value"; echo "$out"
 fi
 if ! grep -qE 'EMPTY_KEY|NULL_KEY' <<<"$out"; then
   pass "empty and null values skipped"
@@ -80,8 +80,18 @@ else
   fail "empty or null value rendered"; echo "$out"
 fi
 
-# ── 5. a key the chart renders itself is refused ─────────────────────────────
-for key in RabbitMq__Password LLM__Balanced__ApiKey AzureFoundry__ClientSecret GITHUB_TOKEN; do
+# An unquoted number would come back as float64 (12345678 → "1.2345678e+07"): refused.
+cat >"$TMP/unquoted.yaml" <<'EOF'
+secrets:
+  extra:
+    NUMERIC_KEY: 12345678
+EOF
+expect_render_error "unquoted numeric value refused" "must be a string" -f "$TMP/unquoted.yaml"
+
+# ── 5. a key the chart renders itself is refused, in any letter case ─────────
+# (.NET configuration keys are case-insensitive, so rabbitmq__password is the same setting)
+for key in RabbitMq__Password rabbitmq__password LLM__Balanced__ApiKey llm__balanced__apikey \
+           AzureFoundry__ClientSecret GITHUB_TOKEN github_token; do
   expect_render_error "reserved key $key refused" "is a key the chart renders itself" \
     --set "secrets.extra.$key=x"
 done

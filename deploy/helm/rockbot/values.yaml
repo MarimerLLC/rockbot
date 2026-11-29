@@ -831,7 +831,11 @@ secrets:
   #   extra:
   #     FORAGENT_API_KEY: "..."
   # Keys must be environment variable names and must not be a key the chart already
-  # renders (the render fails if one is). Empty values are skipped. Only used with
+  # renders into this Secret, in any letter case (the render fails if one is). Values
+  # must be strings: quote numbers ("12345678"), or use --set-string. Empty values are
+  # skipped. The Secret is loaded after the ConfigMap, so an extra key with the same
+  # name as a ConfigMap setting (agent.extraEnv included) overrides it; keys the
+  # deployment sets with env: (AttachmentUpload__*) win over both. Only used with
   # create: true; with create: false the render fails, so add the keys to your own
   # Secret instead. Changing only the Secret does not restart the agent:
   #   kubectl rollout restart deploy/rockbot-agent -n <namespace>
