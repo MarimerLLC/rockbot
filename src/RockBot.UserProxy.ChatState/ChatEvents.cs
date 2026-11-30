@@ -149,6 +149,9 @@ public sealed record TaskListSnapshotReceived(TaskListSnapshot Snapshot) : ChatE
 /// <summary>One item of a task list changed.</summary>
 public sealed record TaskListDeltaReceived(TaskListDelta Delta) : ChatEvent;
 
+/// <summary>The user closed the task list shown under <paramref name="Key"/>.</summary>
+public sealed record TaskListDismissed(string Key) : ChatEvent;
+
 // ── Agent output outside a turn ─────────────────────────────────────────────
 
 /// <summary>

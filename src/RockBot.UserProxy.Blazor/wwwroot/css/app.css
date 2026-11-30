@@ -1015,7 +1015,8 @@ button.activity-icon:not(.active):focus-visible,
 }
 
 .plan-list + .plan-list { margin-top: 0.5em; }
-.plan-title { font-weight: var(--rb-weight-semi); }
+.plan-title { font-weight: var(--rb-weight-semi); display: flex; align-items: center; }
+.plan-close { margin-left: auto; }
 .plan-progress { margin-left: 0.5em; color: var(--rb-fg-muted-on-tint); font-weight: normal; }
 .plan-item { display: flex; gap: 0.5em; align-items: baseline; margin-left: 0.5em; }
 .plan-item input { accent-color: var(--rb-primary); }

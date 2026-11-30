@@ -300,6 +300,74 @@ public class ChatReducerAgentEventTests
     }
 
     [TestMethod]
+    public void TaskList_FinishedPlan_GoesWithTheReply()
+    {
+        var state = ChatReducer.Replay(
+        [
+            new TurnStarted("turn-1") { Timestamp = At(0) },
+            new TaskListSnapshotReceived(new TaskListSnapshot
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Search", "pending")],
+            }) { Timestamp = At(1) },
+            new TaskListDeltaReceived(new TaskListDelta
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Search", "completed"),
+            }) { Timestamp = At(2) },
+        ]);
+        Assert.AreEqual(1, state.TaskLists[ReplySourceKind.Primary].CompletedCount, "done, but the answer isn't here yet");
+
+        var answered = ChatReducer.Replay(
+        [
+            new TurnEnded("turn-1", TurnOutcome.Completed) { Reply = Reply("Found it."), Timestamp = At(3), MessageId = "reply" },
+        ], state);
+
+        Assert.AreEqual(0, answered.TaskLists.Count);
+    }
+
+    [TestMethod]
+    public void TaskList_UnfinishedPlan_StaysAfterTheReply()
+    {
+        // A turn that handed its work to a subagent: its plan waits for the results (#893).
+        var state = ChatReducer.Replay(
+        [
+            new TurnStarted("turn-1") { Timestamp = At(0) },
+            new TaskListSnapshotReceived(new TaskListSnapshot
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Research", "pending")],
+            }) { Timestamp = At(1) },
+            new TurnEnded("turn-1", TurnOutcome.Completed) { Reply = Reply("On it."), Timestamp = At(2), MessageId = "ack" },
+        ]);
+
+        Assert.AreEqual(1, state.TaskLists[ReplySourceKind.Primary].Items.Count);
+
+        // The run relaying the results checks it off; with no turn running, it goes once done.
+        var checkedOff = ChatReducer.Replay(
+        [
+            new TaskListDeltaReceived(new TaskListDelta
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Research", "completed"),
+            }) { Timestamp = At(3) },
+        ], state);
+
+        Assert.AreEqual(0, checkedOff.TaskLists.Count);
+    }
+
+    [TestMethod]
+    public void TaskList_Dismissed_IsTakenAway()
+    {
+        var state = ChatReducer.Replay(
+        [
+            new TaskListSnapshotReceived(new TaskListSnapshot
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Research", "pending")],
+            }) { Timestamp = At(1) },
+            new TaskListDismissed(ReplySourceKind.Primary) { Timestamp = At(2) },
+        ]);
+
+        Assert.AreEqual(0, state.TaskLists.Count);
+    }
+
+    [TestMethod]
     [DataRow(ReplySourceKind.Scheduled)]
     [DataRow(ReplySourceKind.A2A)]
     [DataRow(ReplySourceKind.Primary)]
