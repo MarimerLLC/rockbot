@@ -555,8 +555,11 @@ builder.Services.AddRockBotHost(agent =>
         sp.GetRequiredService<ILogger<RockBot.Agent.ActionGate.PendingActionStore>>(),
         sp.GetService<TimeProvider>()));
     agent.Services.AddSingleton(sp => new RockBot.Agent.ActionGate.PendingActionAuditLog(
-        Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentProfileOptions>>().Value.BasePath, "action-gate", "audit.jsonl"),
-        sp.GetService<ILogger<RockBot.Agent.ActionGate.PendingActionAuditLog>>()));
+        Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AgentProfileOptions>>().Value.BasePath, ActionGateAudit.RelativePath),
+        sp.GetService<ILogger<RockBot.Agent.ActionGate.PendingActionAuditLog>>(),
+        sp.GetService<TimeProvider>()));
+    // #880: the dream's log-retention pass keeps the audit bounded; it read nothing before the suggestion pass.
+    agent.Services.AddSingleton<IPrunableLog>(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionAuditLog>());
     agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionExecutors>();
     agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionService>();
     agent.Services.AddSingleton<IPendingActionQueue>(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionService>());

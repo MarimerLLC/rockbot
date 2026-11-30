@@ -65,6 +65,41 @@ public class DreamOptionsRetentionBindingTests
     }
 
     [TestMethod]
+    public void Binds_ActionRuleSuggestionKnobs()
+    {
+        var opts = Bind(new Dictionary<string, string?>
+        {
+            ["Dream:ActionRuleSuggestionsEnabled"] = "false",
+            ["Dream:ActionRuleSuggestionWindow"] = "21.00:00:00",
+            ["Dream:ActionRuleSuggestionMinApprovals"] = "8",
+            ["Dream:ActionRuleSuggestionMinRejections"] = "2",
+            ["Dream:ActionRuleSuggestionMinExpirations"] = "4",
+            ["Dream:ActionRuleSuggestionRepeatAfter"] = "3.00:00:00",
+        });
+
+        Assert.IsFalse(opts.ActionRuleSuggestionsEnabled);
+        Assert.AreEqual(TimeSpan.FromDays(21), opts.ActionRuleSuggestionWindow);
+        Assert.AreEqual(8, opts.ActionRuleSuggestionMinApprovals);
+        Assert.AreEqual(2, opts.ActionRuleSuggestionMinRejections);
+        Assert.AreEqual(4, opts.ActionRuleSuggestionMinExpirations);
+        Assert.AreEqual(TimeSpan.FromDays(3), opts.ActionRuleSuggestionRepeatAfter);
+    }
+
+    [TestMethod]
+    public void ActionRuleSuggestions_Defaults()
+    {
+        var opts = Bind(new Dictionary<string, string?> { ["Other:Key"] = "x" });
+
+        Assert.IsTrue(opts.ActionRuleSuggestionsEnabled);
+        Assert.AreEqual(TimeSpan.FromDays(14), opts.ActionRuleSuggestionWindow);
+        Assert.AreEqual(5, opts.ActionRuleSuggestionMinApprovals);
+        Assert.AreEqual(3, opts.ActionRuleSuggestionMinRejections);
+        Assert.AreEqual(3, opts.ActionRuleSuggestionMinExpirations);
+        Assert.AreEqual(TimeSpan.FromDays(7), opts.ActionRuleSuggestionRepeatAfter);
+        Assert.IsTrue(opts.ActionRuleSuggestionWindow <= opts.LogRetentionMaxFileAge, "the audit keeps what the window needs");
+    }
+
+    [TestMethod]
     public void MissingSection_LeavesCodeDefaults()
     {
         var opts = Bind(new Dictionary<string, string?> { ["Other:Key"] = "x" });

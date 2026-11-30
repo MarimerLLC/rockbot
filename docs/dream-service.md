@@ -108,6 +108,7 @@ work to the shared `JsonlLogRetention` helper:
 |---|---|---|
 | skill-usage, tool-call, feedback | per-session directory of `{sessionId}.jsonl` | delete files older than `LogRetentionMaxFileAge` (by last-write time); cap the directory at `LogRetentionMaxFilesPerDirectory` (oldest dropped first); then line-trim each surviving file to `LogRetentionMaxLinesPerFile` under that session's write lock |
 | skill-resource-usage, wisp-executions | single append-only file | trim to the last `LogRetentionMaxLinesPerFile` lines (atomic temp-file rewrite, serialized against the writer) |
+| `action-gate/audit.jsonl` (#880) | single append-only file | drop lines whose `at` is older than `LogRetentionMaxFileAge` (undatable lines are kept), then trim to the last `LogRetentionMaxLinesPerFile` lines; both under the writer's lock |
 
 Retention is best-effort: a failure pruning one log is logged and does not abort the sweep or
 the rest of the dream cycle. A non-positive value disables the corresponding dimension.
@@ -614,6 +615,40 @@ The Usage tab shows the median before and since the change.
 
 The change gate fingerprints the picked tasks' run counts and last runs, so the pass re-asks only after they run again. **Directive file:** `scheduled-task-efficiency.md`. Built-in fallback if not present. Requires the scheduled-task store and run history; the wisp and gate parts also need `ISavedWispRunner`. Enabled/disabled by `DreamOptions.ScheduledTaskEfficiencyEnabled`.
 
+### Action-rule suggestions
+
+Issue #880. This pass runs right after scheduled-task efficiency. It reads the approval gate's audit (`action-gate/audit.jsonl`, see [action-gate-approvals.md](../design/action-gate-approvals.md)) and proposes autonomy rules from the user's repeated decisions. It is deterministic: no LLM call. It reads the rules (`IActionRuleSource`) only to skip what they already cover, and **never writes a rule**. The user adopts a suggestion by asking for it, so `set_action_rule`'s direct-turn guard still decides.
+
+**Counting** (`ActionRuleSuggestionAnalyzer`):
+- Each action's lines collapse to one final outcome. An approval counts as approved even if its run then failed; otherwise the outcome is rejected or expired. Undecided actions and `reused` lines are ignored, so each action counts once.
+- Only actions decided inside `ActionRuleSuggestionWindow` (14 days) count. The window applies to the deciding line, so an action approved before the window and executed inside it doesn't count.
+- Only decisions made after the rule now in force was set (`ActionRule.CreatedAt`) count. Adopting `ask` → `if-asked` doesn't lead straight to an `auto` suggestion from the same approvals.
+- An approval the user edited first, or tried to (`editedBy` on any of its lines), blocks loosening, and counts as an approval for the `never` rows.
+- Decisions are grouped by tool, target and origin and judged against the rule that applies now:
+
+| Pattern | Suggestion |
+|---|---|
+| ≥ `ActionRuleSuggestionMinApprovals` (5) approvals, none rejected, current level `if-asked` or `ask` | one step looser: `ask` → `if-asked` for chat turns and their subagents; `ask` → `auto` for other origins; `if-asked` → `auto` |
+| ≥ `ActionRuleSuggestionMinRejections` (3) rejections, none approved | `never` |
+| ≥ `ActionRuleSuggestionMinExpirations` (3) expiries from scheduled, A2A or background runs, none approved | `never` for that origin; names the scheduled task most of them came from and offers "or turn that task off" |
+| approvals and rejections mixed | nothing |
+
+The rule is scoped narrowly: `tool` = the tool, `server` = the target when it is an MCP server (a scheduled-task change gives a tool-only rule), `origins` = [the origin]. Its id is a hash of the pattern and the suggested level, so the same pattern always has the same id.
+
+**Delivery.** New suggestions go out together in one message on the `scheduled` session (channel `action-rule-suggestions`), recorded with `RecordBroadcastReplyAsync`. It goes to `scheduled`, where the user's own scheduled tasks report, and not to `scheduled-system`, because the default (Simple) chat view hides `scheduled-system` and a suggestion counts as offered once sent. The message says nothing was changed. Each suggestion gives the counts, the window, the last three calls, the exact rule, and its id. If publishing fails, nothing is recorded as offered and the next cycle tries again. `list_action_rules` lists open suggestions with their `set_action_rule` arguments, so "yes, do that" works in any conversation. `dismiss_rule_suggestion` records a "no".
+
+**Repeats.** `action-gate/rule-suggestions.json` keeps each suggestion's status:
+- `open`: offered, not yet answered. It is re-sent only once `ActionRuleSuggestionRepeatAfter` (7 days) has passed **and** at least the threshold of new decisions came after the offer.
+- `declined`: quiet for the suggestion window after the "no". After that, it needs the threshold of new decisions dated after the decline.
+- `adopted`: the rules now give the suggested level or go further. If the user later removes the rule, it needs the threshold of new decisions since then.
+- `lapsed`: an open suggestion whose pattern went away (aged out or turned mixed). It isn't listed, and is re-sent on the same terms as `open`.
+
+If the file can't be read in full (bad JSON, an entry missing a field, an I/O error), the readable entries still list, but the pass offers nothing and `dismiss_rule_suggestion` refuses until it is fixed. Writing back only what could be read would erase the user's recorded "no"s.
+
+**Window and retention.** The pass can only count what the audit keeps. When `ActionRuleSuggestionWindow` is longer than `LogRetentionMaxFileAge`, the dream logs a warning at startup and counts over the retention age instead. The defaults (14 and 30 days) fit.
+
+Requires `IActionRuleSource`, `ActionRuleSuggestionStore`, `IMessagePublisher` and `AgentIdentity`; skipped when any is missing. Enabled/disabled by `DreamOptions.ActionRuleSuggestionsEnabled`. In Kubernetes, set the knobs with `agent.extraEnv`, e.g. `Dream__ActionRuleSuggestionsEnabled=false` or `Dream__ActionRuleSuggestionMinApprovals=8`.
+
 ---
 
 ## Directive files
@@ -670,6 +705,14 @@ public sealed class DreamOptions
     public int EfficiencyMinToolCalls { get; set; } = 15;
     public int EfficiencyMinRuns { get; set; } = 3;
     public int EfficiencyMaxTasksPerCycle { get; set; } = 3;
+
+    // Action-rule suggestions (#880)
+    public bool ActionRuleSuggestionsEnabled { get; set; } = true;
+    public TimeSpan ActionRuleSuggestionWindow { get; set; } = TimeSpan.FromDays(14);   // capped at LogRetentionMaxFileAge
+    public int ActionRuleSuggestionMinApprovals { get; set; } = 5;
+    public int ActionRuleSuggestionMinRejections { get; set; } = 3;
+    public int ActionRuleSuggestionMinExpirations { get; set; } = 3;
+    public TimeSpan ActionRuleSuggestionRepeatAfter { get; set; } = TimeSpan.FromDays(7);
 
     // Change gate — skip a corpus-wide pass whose input has not moved
     public bool DreamPassChangeGateEnabled { get; set; } = true;

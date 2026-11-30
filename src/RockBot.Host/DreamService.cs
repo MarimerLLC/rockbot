@@ -139,8 +139,18 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         ScheduledTaskRunCosts? scheduledTaskRunCosts = null,
         IOptions<ScheduledTaskCostOptions>? scheduledTaskCostOptions = null,
         ISavedWispRunner? savedWispRunner = null,
-        ISavedResponseStore? savedResponseStore = null)
+        ISavedResponseStore? savedResponseStore = null,
+        IActionRuleSource? actionRuleSource = null,
+        ActionRuleSuggestionStore? actionRuleSuggestionStore = null,
+        IMessagePublisher? publisher = null,
+        AgentIdentity? agentIdentity = null,
+        IConversationMemory? conversationMemory = null)
     {
+        _actionRuleSource = actionRuleSource;
+        _actionRuleSuggestionStore = actionRuleSuggestionStore;
+        _publisher = publisher;
+        _agentIdentity = agentIdentity;
+        _conversationMemory = conversationMemory;
         _savedWispRunner = savedWispRunner;
         _savedResponseStore = savedResponseStore;
         _scheduledTaskStore = scheduledTaskStore;
@@ -220,6 +230,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         }
 
         LoadDirectives(initialLoad: true);
+        WarnIfRuleSuggestionWindowOutlivesTheAudit();
 
         try
         {
@@ -834,6 +845,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
 
             ct.ThrowIfCancellationRequested(); await RunScheduledTaskTierPassAsync(ct);
             ct.ThrowIfCancellationRequested(); await RunScheduledTaskEfficiencyPassAsync(ct);
+            ct.ThrowIfCancellationRequested(); await RunActionRuleSuggestionPassAsync(ct);
 
             ct.ThrowIfCancellationRequested(); await RunDlqReviewPassAsync(ct);
 
