@@ -140,15 +140,24 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
 
     public Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default)
     {
-        chatState.Apply(new TaskListSnapshotReceived(snapshot));
+        if (IsThisViewsList(snapshot.Source, snapshot.ThreadId))
+            chatState.Apply(new TaskListSnapshotReceived(snapshot));
         return Task.CompletedTask;
     }
 
     public Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default)
     {
-        chatState.Apply(new TaskListDeltaReceived(delta));
+        if (IsThisViewsList(delta.Source, delta.ThreadId))
+            chatState.Apply(new TaskListDeltaReceived(delta));
         return Task.CompletedTask;
     }
+
+    // A plan shown as the user's (#893: a delegating turn's plan, checked off as its results come
+    // back) must belong to the conversation on show; another conversation's would replace it.
+    // Subagents' lists are keyed by their own task id and stay as before.
+    internal static bool IsThisViewsList(ReplySource source, string threadId) =>
+        TaskListStatus.KeyFor(source) != ReplySourceKind.Primary
+        || string.Equals(threadId, ViewingSessionId, StringComparison.Ordinal);
 
     // Run events for a turn this view stopped waiting on (it timed out): the agent is still at it.
     public Task OnRunStartedAsync(RunStarted run, CancellationToken cancellationToken = default)

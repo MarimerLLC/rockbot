@@ -87,6 +87,12 @@ internal static class ContextNotes
             sb.AppendLine($"{TaskListMarker} (supersedes any earlier task list):");
             foreach (var item in taskList.Snapshot())
                 sb.AppendLine($"  {item.Id}. [{item.Status}] {item.Description}");
+            // #893: the plan of the turn that handed this work off; the user is watching it.
+            if (taskList.HandedOver)
+                sb.AppendLine(
+                    "This is the plan of the turn that handed this work to a subagent, and the user sees it. " +
+                    "Mark each step the results complete with task_update (in the same response as your next " +
+                    "tool call, or alongside your answer); steps left open are taken off when you answer.");
             text = sb.ToString().TrimEnd();
         }
 

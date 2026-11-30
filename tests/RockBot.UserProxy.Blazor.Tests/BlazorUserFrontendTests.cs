@@ -17,6 +17,25 @@ public class BlazorUserFrontendTests
         _frontend = new BlazorUserFrontend(_chatState);
     }
 
+    // ── background plans (#893) ──────────────────────────────────────────
+
+    [TestMethod]
+    public async Task BackgroundPlan_IsShownOnlyForThisConversation()
+    {
+        // A delegating turn's plan, checked off as its results come back, arrives as background work.
+        static TaskListSnapshot Plan(string thread) => new()
+        {
+            ThreadId = thread, RunId = "turn-1", Source = ReplySource.Primary,
+            Items = [new TaskListItem { Id = "1", Description = "Research", Status = "completed" }],
+        };
+
+        await _frontend.OnTaskListSnapshotAsync(Plan("cli-test"));
+        Assert.AreEqual(0, _chatState.State.TaskLists.Count, "another conversation's plan");
+
+        await _frontend.OnTaskListSnapshotAsync(Plan("blazor-session"));
+        Assert.AreEqual("completed", _chatState.State.TaskLists[ReplySourceKind.Primary].Items.Single().Status);
+    }
+
     // ── history reload (#809) ────────────────────────────────────────────
 
     [TestMethod]

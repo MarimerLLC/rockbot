@@ -20,12 +20,19 @@ internal sealed class AgentTaskListTools
     private readonly AgentTaskList _taskList;
     private readonly ILogger _logger;
     private readonly IAgentEventPublisher? _eventPublisher;
+    private readonly TaskListHandOffs? _handOffs;
 
-    public AgentTaskListTools(AgentTaskList taskList, ILogger logger, IAgentEventPublisher? eventPublisher = null)
+    // #893: the plan of an earlier turn this run took over, shown under that turn's id.
+    private HandedOffTaskList? _takenOver;
+
+    public AgentTaskListTools(
+        AgentTaskList taskList, ILogger logger, IAgentEventPublisher? eventPublisher = null,
+        TaskListHandOffs? handOffs = null)
     {
         _taskList = taskList;
         _logger = logger;
         _eventPublisher = eventPublisher;
+        _handOffs = handOffs;
 
         // Tool names are pinned to snake_case rather than inherited from the method
         // names: every prompt and directive in the repo refers to them that way, and
@@ -48,8 +55,8 @@ internal sealed class AgentTaskListTools
         "re-rendered fresh each iteration so it survives context trimming. " +
         "Calling task_create REPLACES the existing list — to add a step you discovered later, " +
         "call task_create again with the full updated set of items. Returns the assigned ids " +
-        "(1, 2, 3, …) you will use with task_update. Skip it when you are about to hand the " +
-        "whole request to a subagent: the subagent keeps its own plan, and yours would end unfinished.")]
+        "(1, 2, 3, …) you will use with task_update. If you hand the work to a subagent, the plan " +
+        "stays on show while it works and comes back with its results, for you to check off.")]
     public string TaskCreate(
         [Description("Ordered list of short imperative task descriptions, e.g. " +
                      "[\"Read the planning doc\", \"Search emails for context\", \"Draft response\"]. " +
@@ -60,16 +67,7 @@ internal sealed class AgentTaskListTools
         var created = _taskList.CreateOrReplace(items ?? []);
 
         // #795: create replaces the whole list, so it goes out as a snapshot.
-        if (PublishTarget() is { } ctx)
-        {
-            PublishEvent(ctx, new TaskListSnapshot
-            {
-                ThreadId = ctx.EffectiveThreadId,
-                RunId = ctx.CorrelationId,
-                Source = ctx.EffectiveSource,
-                Items = [.. created.Select(ToEventItem)],
-            });
-        }
+        PublishSnapshot(created);
 
         if (created.Count == 0)
             return "Task list cleared.";
@@ -117,18 +115,50 @@ internal sealed class AgentTaskListTools
             return $"Error: no task with id {id}. Known ids: {ids}.";
         }
 
-        if (PublishTarget() is { } ctx)
+        if (PublishTarget() is { } target)
         {
-            PublishEvent(ctx, new TaskListDelta
+            PublishEvent(target, new TaskListDelta
             {
-                ThreadId = ctx.EffectiveThreadId,
-                RunId = ctx.CorrelationId,
-                Source = ctx.EffectiveSource,
+                ThreadId = target.ThreadId,
+                RunId = target.RunId,
+                Source = target.Source,
                 Item = ToEventItem(updated),
             });
         }
 
         return $"Task {updated.Id} → [{updated.Status}] {updated.Description}";
+    }
+
+    /// <summary>
+    /// Takes over the plan an earlier turn in this conversation handed off with its work, if
+    /// there is one (#893). This run relays that work's results, so it shows the plan, under the
+    /// earlier turn's id, and is the one to check it off. Returns whether there was one.
+    /// </summary>
+    internal bool TryTakeOver(string threadId)
+    {
+        if (_handOffs?.Find(threadId) is not { } plan)
+            return false;
+
+        _takenOver = plan;
+        _taskList.TakeOver(plan.Items);
+        _logger.LogInformation(
+            "Took over the {Count}-step plan turn {RunId} handed off in {ThreadId}", plan.Items.Count, plan.RunId, threadId);
+        PublishSnapshot(_taskList.Snapshot());
+        return true;
+    }
+
+    private void PublishSnapshot(IReadOnlyList<AgentTaskList.TaskItem> items)
+    {
+        if (PublishTarget() is not { } target)
+            return;
+
+        PublishEvent(target, new TaskListSnapshot
+        {
+            ThreadId = target.ThreadId,
+            RunId = target.RunId,
+            Source = target.Source,
+            Items = [.. items.Select(ToEventItem)],
+        });
     }
 
     private static TaskListItem ToEventItem(AgentTaskList.TaskItem item) => new()
@@ -138,58 +168,91 @@ internal sealed class AgentTaskListTools
         Status = item.Status,
     };
 
+    /// <summary>Where, and as whose plan, the run's task-list events go.</summary>
+    private sealed record Target(ToolProgressContext Context, string ThreadId, string? RunId, ReplySource Source);
+
     /// <summary>
     /// The run whose task list proxies are told about, or null to keep it to the loop (#795): the
     /// user's own turn (correlated, so it reaches only that turn's proxy) and subagents (broadcast,
     /// keyed by task id). The lists of scheduled tasks, A2A handlers and other background runs stay
     /// private: a proxy would show them as the user's plan.
+    ///
+    /// The exception is a plan this run took over (#893): it goes out as background work, under the
+    /// id of the turn that made it, for as long as no newer turn of the user's has superseded it.
     /// </summary>
-    private ToolProgressContext? PublishTarget() =>
-        _eventPublisher is not null
-        && ToolProgressNotifier.Current is { } ctx
-        && (ctx.CorrelationId is not null || ctx.EffectiveSource.Kind == ReplySourceKind.Subagent)
-            ? ctx
+    private Target? PublishTarget()
+    {
+        if (_eventPublisher is null || ToolProgressNotifier.Current is not { } ctx)
+            return null;
+
+        if (_takenOver is { } plan)
+            return _handOffs!.IsCurrent(plan) ? new Target(ctx, plan.ThreadId, plan.RunId, ReplySource.Primary) : null;
+
+        return ctx.CorrelationId is not null || ctx.EffectiveSource.Kind == ReplySourceKind.Subagent
+            ? new Target(ctx, ctx.EffectiveThreadId, ctx.CorrelationId, ctx.EffectiveSource)
             : null;
+    }
 
     // The tools are synchronous, so each event is published in the background; chaining them keeps
     // a snapshot ahead of the deltas that follow it.
     private readonly Lock _publishLock = new();
     private Task _publishTail = Task.CompletedTask;
 
-    // The run the list was last shown for, or null while nothing has been published.
-    private ToolProgressContext? _shownFor;
+    // Where the list was last shown, or null while nothing has been published.
+    private Target? _shownAs;
 
-    private void PublishEvent<T>(ToolProgressContext ctx, T evt) where T : class
+    private void PublishEvent<T>(Target target, T evt) where T : class
     {
         lock (_publishLock)
         {
-            _shownFor = ctx;
-            _publishTail = PublishAfterAsync(_publishTail, ctx, evt);
+            _shownAs = target;
+            _publishTail = PublishAfterAsync(_publishTail, target.Context, evt);
         }
     }
 
     /// <summary>
-    /// When a run ends with steps still open, takes its list off the proxies: an empty snapshot.
-    /// Nothing else can check those steps off once the run is over. A turn that hands the work to
-    /// a subagent ends with its plan untouched, and the synthesis run that delivers the answer
-    /// later has a list of its own that is never shown; the plan would otherwise sit unchecked
-    /// under the answer until the next turn. A list with every step done stays on show.
+    /// What happens to the list as the run ends. A list with every step done stays on show.
+    /// <list type="bullet">
+    ///   <item>A user's turn that handed its work to a subagent (<paramref name="handedWorkToSubagent"/>)
+    ///   leaves its open plan on show and hands it off (<see cref="TaskListHandOffs"/>): the run
+    ///   relaying the results takes it over and checks it off.</item>
+    ///   <item>Otherwise a list with steps still open is taken off the proxies (an empty snapshot):
+    ///   nothing can check those steps off once the run is over.</item>
+    /// </list>
     /// </summary>
-    internal void ClearIfUnfinished()
+    internal void Finish(bool handedWorkToSubagent)
     {
+        if (_takenOver is { } plan)
+        {
+            var stillShown = _handOffs!.IsCurrent(plan);
+            _handOffs.Release(plan);
+            // A newer turn of the user's owns the plan on show now: leave it alone.
+            if (!stillShown)
+                return;
+        }
+
         if (!_taskList.HasUnfinishedItems)
             return;
 
-        ToolProgressContext? ctx;
-        lock (_publishLock) ctx = _shownFor;
-        if (ctx is null)
+        Target? shown;
+        lock (_publishLock) shown = _shownAs;
+        if (shown is null)
             return;
 
-        PublishEvent(ctx, new TaskListSnapshot
+        if (handedWorkToSubagent && _takenOver is null && _handOffs is not null
+            && shown.RunId is { } runId && shown.Source.Kind == ReplySourceKind.Primary)
         {
-            ThreadId = ctx.EffectiveThreadId,
-            RunId = ctx.CorrelationId,
-            Source = ctx.EffectiveSource,
+            _handOffs.HandOff(new HandedOffTaskList(shown.ThreadId, runId, _taskList.Snapshot()));
+            _logger.LogInformation(
+                "Handed off the open plan of turn {RunId} in {ThreadId} with its subagent work", runId, shown.ThreadId);
+            return;
+        }
+
+        PublishEvent(shown, new TaskListSnapshot
+        {
+            ThreadId = shown.ThreadId,
+            RunId = shown.RunId,
+            Source = shown.Source,
             Items = [],
         });
     }
@@ -217,19 +280,21 @@ internal sealed class AgentTaskListTools
     internal static readonly TimeSpan PublishFlushTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// On dispose, clears a list the run left unfinished (<see cref="ClearIfUnfinished"/>), then
-    /// waits (up to <paramref name="timeout"/>) for every task-list event published so far to go
-    /// out. <see cref="AgentLoopRunner.RunAsync"/> holds one for the whole run, so its caller's
-    /// final reply, published on the same queue, can't overtake the last snapshot or delta; a
-    /// proxy drops events for a turn that has already ended (#797).
+    /// On dispose, settles the list (<see cref="Finish"/>, asking <paramref name="handedWorkToSubagent"/>
+    /// whether the run handed its work to a subagent), then waits (up to <paramref name="timeout"/>)
+    /// for every task-list event published so far to go out. <see cref="AgentLoopRunner.RunAsync"/>
+    /// holds one for the whole run, so its caller's final reply, published on the same queue, can't
+    /// overtake the last snapshot or delta; a proxy drops events for a turn that has already ended (#797).
     /// </summary>
-    internal IAsyncDisposable FlushOnDispose(TimeSpan timeout) => new PublishFlush(this, timeout);
+    internal IAsyncDisposable FlushOnDispose(TimeSpan timeout, Func<bool>? handedWorkToSubagent = null) =>
+        new PublishFlush(this, timeout, handedWorkToSubagent);
 
-    private sealed class PublishFlush(AgentTaskListTools tools, TimeSpan timeout) : IAsyncDisposable
+    private sealed class PublishFlush(AgentTaskListTools tools, TimeSpan timeout, Func<bool>? handedWorkToSubagent)
+        : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
-            tools.ClearIfUnfinished();
+            tools.Finish(handedWorkToSubagent?.Invoke() == true);
             try
             {
                 await tools.WhenPublishedAsync().WaitAsync(timeout);
