@@ -110,6 +110,85 @@ public sealed class ActionRuleSuggestionAnalyzerTests
     }
 
     [TestMethod]
+    public void EditedApprovals_DoNotArgueForAskingLess()
+    {
+        // Five approvals, the user corrected the arguments of one of them first.
+        var records = Many(5, "approved").Select(r =>
+            r.ActionId == "a2" && r.Event is "approved" or "executed" ? r with { EditedBy = "rocky", OriginalArgumentsFingerprint = "abc" } : r);
+        Assert.AreEqual(0, Analyze(records).Count, "running uncorrected calls would be wrong");
+
+        // Six plain approvals plus one edited: still not.
+        Assert.AreEqual(0, Analyze([.. Many(6, "approved"), .. EditedApproval("e0", Now.AddDays(-8))]).Count);
+
+        // Corrected every time: not a "no" either.
+        Assert.AreEqual(0, Analyze([.. Many(3, "rejected"), .. EditedApproval("e0", Now.AddDays(-8))]).Count,
+            "an edited approval is still an approval, so the rejections are mixed");
+    }
+
+    [TestMethod]
+    public void ARefusedEdit_CountsAsAnEditedApproval()
+    {
+        var refused = new[]
+        {
+            Line("x0", "pending", Now.AddDays(-9)),
+            Line("x0", "edit-refused", Now.AddDays(-9).AddMinutes(1)) with { EditedBy = "rocky" },
+            Line("x0", "approved", Now.AddDays(-9).AddMinutes(2)),
+        };
+
+        Assert.AreEqual(0, Analyze([.. Many(5, "approved"), .. refused]).Count,
+            "the user wanted different arguments, whatever they approved in the end");
+    }
+
+    private static IEnumerable<ActionGateAuditRecord> EditedApproval(string id, DateTimeOffset at) =>
+        Action(id, "approved", at).Select(r => r.Event == "pending" ? r : r with { EditedBy = "rocky" });
+
+    [TestMethod]
+    public void OnlyDecisionsUnderTheRuleInForceNow_Count()
+    {
+        // The user adopted ask → if-asked six days ago; the approvals that led to it came before.
+        var adopted = new ActionRule
+        {
+            Id = "r1", Tool = "complete_task", Server = "todo", Origins = ["user-turn"],
+            Level = ActionAutonomyLevel.IfAsked, CreatedAt = Now.AddDays(-6),
+        };
+        Assert.AreEqual(0, Analyze(Many(5, "approved", startDay: 7), adopted).Count,
+            "the same approvals must not go on to suggest auto");
+
+        // Five new approvals under if-asked (days 0–4) do.
+        var c = Analyze([.. Many(5, "approved", "old", startDay: 7), .. Many(5, "approved", "new", startDay: 0)], adopted).Single();
+        Assert.AreEqual(ActionAutonomyLevel.Auto, c.Level);
+        Assert.AreEqual(5, c.Approvals);
+    }
+
+    [TestMethod]
+    public async Task AnActionDecidedBeforeTheWindow_DoesNotCount_EvenIfItRanInside()
+    {
+        // Four approvals well inside, and one approved just before the window that executed just inside it.
+        var straddling = new[]
+        {
+            Line("s0", "pending", Since.AddMinutes(-2)),
+            Line("s0", "approved", Since.AddMinutes(-1)),
+            Line("s0", "executed", Since.AddSeconds(30)),
+        };
+        var path = Path.Combine(Path.GetTempPath(), $"rb-audit-read-{Guid.NewGuid():N}.jsonl");
+        try
+        {
+            var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+            await File.WriteAllLinesAsync(path,
+                [.. Many(4, "approved").Concat(straddling).Select(r => System.Text.Json.JsonSerializer.Serialize(r, options)), "not json"]);
+
+            var read = await ActionGateAuditReader.ReadAllAsync(path, CancellationToken.None);
+
+            Assert.AreEqual(4 * 3 + 3, read.Count, "every line, however old; only the unparseable one is skipped");
+            Assert.AreEqual(0, Analyze(read).Count, "the action was decided before the window, so it is not the fifth approval");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [TestMethod]
     public void UndecidedActions_AreIgnored() =>
         Assert.AreEqual(0, Analyze(Enumerable.Range(0, 9).Select(i => Line($"p{i}", "pending", Now.AddDays(-1)))).Count);
 

@@ -17,6 +17,12 @@ internal sealed partial class DreamService
     /// <summary>The reply channel the suggestions go out on.</summary>
     internal const string ActionRuleSuggestionChannel = "action-rule-suggestions";
 
+    /// <summary>
+    /// The broadcast session the suggestions go to: the one the user's own scheduled tasks report
+    /// in, which every chat detail level shows.
+    /// </summary>
+    internal const string ActionRuleSuggestionSession = WellKnownSessions.Scheduled;
+
     private readonly IActionRuleSource? _actionRuleSource;
     private readonly ActionRuleSuggestionStore? _actionRuleSuggestionStore;
     private readonly IMessagePublisher? _publisher;
@@ -68,7 +74,7 @@ internal sealed partial class DreamService
                 _options.ActionRuleSuggestionMinExpirations);
 
             var auditPath = Path.Combine(_profileOptions.BasePath, ActionGateAudit.RelativePath);
-            var records = await ActionGateAuditReader.ReadSinceAsync(auditPath, since, ct, _logger);
+            var records = await ActionGateAuditReader.ReadAllAsync(auditPath, ct, _logger);
             var rules = await _actionRuleSource!.GetCurrentAsync(ct);
             var candidates = ActionRuleSuggestionAnalyzer.Analyze(records, rules, thresholds, since, window);
             var due = await store.PrepareAsync(candidates, rules, thresholds,
@@ -85,18 +91,21 @@ internal sealed partial class DreamService
             var content = BuildActionRuleSuggestionMessage(due, window);
             try
             {
+                // The scheduled session, not scheduled-system: a suggestion is a question for the
+                // person, and the default (Simple) chat view hides scheduled-system as background
+                // detail. Recorded as offered once sent, so it has to be somewhere they'll see it.
                 var reply = new AgentReply
                 {
                     Source = ReplySource.Scheduled,
                     Content = content,
-                    SessionId = WellKnownSessions.ScheduledSystem,
+                    SessionId = ActionRuleSuggestionSession,
                     AgentName = _agentIdentity!.Name,
                     IsFinal = true,
                     Origin = new ReplyOrigin(
                         Channel: ActionRuleSuggestionChannel,
                         PromptSummary: $"autonomy rule suggestions ({due.Count})",
                         StartedAt: now,
-                        SessionId: WellKnownSessions.ScheduledSystem),
+                        SessionId: ActionRuleSuggestionSession),
                 };
 
                 // #809: stored in its broadcast session so a client's reloaded history still has it.

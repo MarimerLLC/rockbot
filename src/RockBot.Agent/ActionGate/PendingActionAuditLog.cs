@@ -143,14 +143,15 @@ internal sealed class PendingActionAuditLog(string path, ILogger? logger = null,
     /// <summary>Rewrites the file without lines dated before <paramref name="cutoff"/>. Lines that can't be dated stay.</summary>
     private async Task<int> DropOlderThanAsync(DateTimeOffset cutoff, CancellationToken ct)
     {
-        var lines = await File.ReadAllLinesAsync(path, ct);
-        var keep = lines.Where(l => !string.IsNullOrWhiteSpace(l) && !(DateOf(l) < cutoff)).ToList();
-        if (keep.Count == lines.Length) return 0;
+        var lines = (await File.ReadAllLinesAsync(path, ct)).Where(l => !string.IsNullOrWhiteSpace(l)).ToList();
+        var keep = lines.Where(l => !(DateOf(l) < cutoff)).ToList();
+        var removed = lines.Count - keep.Count;
+        if (removed == 0) return 0;
 
+        // Blank lines go with the rewrite but aren't counted: they were never entries.
         var temp = path + ".tmp";
         await File.WriteAllLinesAsync(temp, keep, ct);
         File.Move(temp, path, overwrite: true);
-        var removed = lines.Length - keep.Count;
         _logger.LogInformation("Pending-action audit: dropped {Removed} line(s) older than {Cutoff:u} from {Path}", removed, cutoff, path);
         return removed;
     }

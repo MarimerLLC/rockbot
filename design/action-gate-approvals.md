@@ -204,8 +204,13 @@ A dream pass reads the audit and proposes rules. It **never sets one**. See
   - rejected `MinRejections` (3) times with none approved → `never`;
   - from a scheduled, A2A or background run, expired `MinExpirations` (3) times with none approved →
     `never` for that origin, naming the scheduled task and offering to turn it off instead.
-- **How it reaches the user.** One message on the `scheduled-system` session (channel
-  `action-rule-suggestions`), saying nothing was changed and giving the exact rule.
+- **What doesn't count.** An approval the user edited first (or tried to) blocks loosening: it says
+  "not as queued". Decisions made before the rule now in force was set don't count, so adopting
+  `ask` → `if-asked` doesn't lead straight to an `auto` suggestion from the same approvals.
+- **How it reaches the user.** One message on the `scheduled` session (channel
+  `action-rule-suggestions`), saying nothing was changed and giving the exact rule. It goes to
+  `scheduled`, not `scheduled-system`, because the default chat view hides `scheduled-system` as
+  background detail.
   `list_action_rules` also lists open suggestions as "Suggested, not set", with their ids and
   `set_action_rule` arguments.
 - **Adopting.** The user says yes in their own message, in any conversation. The agent finds the
@@ -217,6 +222,8 @@ A dream pass reads the audit and proposes rules. It **never sets one**. See
   ignores isn't repeated for `ActionRuleSuggestionRepeatAfter` (7 days), and then only on new decisions.
 - **State.** `{BasePath}/action-gate/rule-suggestions.json` (`version: 1`) keeps each suggestion's
   status: `open`, `declined`, `adopted` (the rules now cover it) or `lapsed` (the pattern went away).
+  If the file can't be read in full, nothing is offered or dismissed until it is fixed, so a
+  recorded "no" is never overwritten.
 - **What the audit gives it.** Each line carries `summary`, the call's shape with argument names and
   no values (`create_event on calendar (title, start)`), so the evidence can quote recent calls without
   the audit recording what the arguments were. Lines written before #880 have no summary; the

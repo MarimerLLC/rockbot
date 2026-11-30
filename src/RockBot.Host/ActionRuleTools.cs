@@ -90,7 +90,15 @@ public sealed class ActionRuleTools
         if (_suggestions is null || string.IsNullOrWhiteSpace(id))
             return $"No rule suggestion with id '{id}'. Use list_action_rules to see the open suggestions.";
 
-        var declined = await _suggestions.DeclineAsync(id, reason);
+        ActionRuleSuggestion? declined;
+        try
+        {
+            declined = await _suggestions.DeclineAsync(id, reason);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return $"Not changed: {ex.Message}";
+        }
         if (declined is null)
             return $"No rule suggestion with id '{id}'. Use list_action_rules to see the open suggestions.";
         _logger.LogInformation("Action rule suggestion {Id} declined", declined.Id);

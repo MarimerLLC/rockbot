@@ -38,7 +38,8 @@ internal static class ActionRuleSuggestionAnalyzer
     internal enum Outcome { Approved, Rejected, Expired }
 
     /// <summary>One decided action, for the evidence.</summary>
-    internal sealed record Decision(DateTimeOffset At, Outcome Outcome, string? Summary, string? SessionId);
+    /// <param name="Edited">The user corrected (or tried to correct) the arguments before deciding (#879).</param>
+    internal sealed record Decision(DateTimeOffset At, Outcome Outcome, string? Summary, string? SessionId, bool Edited = false);
 
     /// <summary>A rule the dream would suggest, with the evidence behind it.</summary>
     internal sealed record Candidate
@@ -128,32 +129,46 @@ internal static class ActionRuleSuggestionAnalyzer
 
         var summary = ordered.Select(l => l.Summary).LastOrDefault(s => !string.IsNullOrWhiteSpace(s));
         var session = ordered.Select(l => l.SessionId).LastOrDefault(s => !string.IsNullOrWhiteSpace(s));
-        return (tool, target, origin.Trim().ToLowerInvariant(), new Decision(line.At, decisive.Item2, summary, session));
+        // A refused edit counts too: the user wanted different arguments, whatever they approved in the end.
+        var edited = ordered.Any(l => l.WasEdited);
+        return (tool, target, origin.Trim().ToLowerInvariant(), new Decision(line.At, decisive.Item2, summary, session, edited));
     }
 
     private static Candidate? Judge(string tool, string target, string originName, RunOrigin origin,
         IReadOnlyList<Decision> decisions, ActionRuleSet rules, Thresholds thresholds, TimeSpan window)
     {
-        var approvals = decisions.Where(d => d.Outcome == Outcome.Approved).ToList();
+        var (current, rule) = rules.Resolve(tool, target, origin);
+
+        // Only decisions made under the level in force now count. Once the user sets (or adopts) a
+        // rule, the decisions that led to it argue for nothing further: after adopting ask → if-asked,
+        // the same approvals must not go on to suggest auto.
+        if (rule is { CreatedAt: var createdAt } && createdAt != default)
+            decisions = decisions.Where(d => d.At > createdAt).ToList();
+
+        var approvals = decisions.Where(d => d.Outcome == Outcome.Approved && !d.Edited).ToList();
+        // An approval the user had to correct first says "not as you'd have done it": it can't argue
+        // for asking less, and it isn't a no either.
+        var editedApprovals = decisions.Count(d => d.Outcome == Outcome.Approved && d.Edited);
         var rejections = decisions.Where(d => d.Outcome == Outcome.Rejected).ToList();
         var expirations = decisions.Where(d => d.Outcome == Outcome.Expired).ToList();
-        var (current, _) = rules.Resolve(tool, target, origin);
+        var anyApproval = approvals.Count + editedApprovals > 0;
 
         ActionRuleSuggestionKind kind;
         ActionAutonomyLevel level;
         List<Decision> evidence;
-        if (approvals.Count == 0 && rejections.Count >= thresholds.For(ActionRuleSuggestionKind.Tighten)
+        if (!anyApproval && rejections.Count >= thresholds.For(ActionRuleSuggestionKind.Tighten)
             && current != ActionAutonomyLevel.Never)
         {
             (kind, level, evidence) = (ActionRuleSuggestionKind.Tighten, ActionAutonomyLevel.Never, rejections);
         }
-        else if (approvals.Count == 0 && IsUnattended(origin)
+        else if (!anyApproval && IsUnattended(origin)
                  && expirations.Count >= thresholds.For(ActionRuleSuggestionKind.ExpiryNoise)
                  && current != ActionAutonomyLevel.Never)
         {
             (kind, level, evidence) = (ActionRuleSuggestionKind.ExpiryNoise, ActionAutonomyLevel.Never, expirations);
         }
-        else if (rejections.Count == 0 && approvals.Count >= thresholds.For(ActionRuleSuggestionKind.Loosen)
+        else if (rejections.Count == 0 && editedApprovals == 0
+                 && approvals.Count >= thresholds.For(ActionRuleSuggestionKind.Loosen)
                  && current is ActionAutonomyLevel.IfAsked or ActionAutonomyLevel.Ask)
         {
             // One step looser. On a run no user message started, if-asked still asks, so the step from ask is auto.

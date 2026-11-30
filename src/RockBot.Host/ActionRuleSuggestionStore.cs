@@ -103,13 +103,13 @@ public sealed class ActionRuleSuggestionStore
     /// <summary>The suggestions file.</summary>
     public string FilePath => _path;
 
-    /// <summary>Every suggestion on file.</summary>
+    /// <summary>Every suggestion that could be read from the file.</summary>
     public async Task<IReadOnlyList<ActionRuleSuggestion>> ListAsync(CancellationToken ct = default)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await LoadAsync(ct).ConfigureAwait(false);
+            return (await LoadAsync(ct).ConfigureAwait(false)).Entries;
         }
         finally
         {
@@ -249,12 +249,21 @@ public sealed class ActionRuleSuggestionStore
         };
     }
 
+    /// <summary>
+    /// Applies <paramref name="change"/> and writes the file when it reports a change. Refuses
+    /// (<see cref="InvalidOperationException"/>) when the file exists but couldn't be read in full:
+    /// writing back what could be read would erase the user's recorded "no"s.
+    /// </summary>
     private async Task MutateAsync(Func<List<ActionRuleSuggestion>, bool> change, CancellationToken ct)
     {
         await _lock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var list = (await LoadAsync(ct).ConfigureAwait(false)).ToList();
+            var (entries, error) = await LoadAsync(ct).ConfigureAwait(false);
+            if (error is not null)
+                throw new InvalidOperationException(
+                    $"The rule suggestions file {_path} can't be read ({error}); fix or remove it before suggestions can change.");
+            var list = entries.ToList();
             if (!change(list)) return;
             await AtomicFile.WriteAllTextAsync(_path,
                 JsonSerializer.Serialize(new SuggestionsFile { Version = CurrentVersion, Suggestions = list }, JsonOpts), ct)
@@ -266,22 +275,76 @@ public sealed class ActionRuleSuggestionStore
         }
     }
 
-    private async Task<IReadOnlyList<ActionRuleSuggestion>> LoadAsync(CancellationToken ct)
+    /// <summary>
+    /// The entries that could be read, and why the file couldn't be read in full (null when it
+    /// could). Entries are read one at a time, so one bad entry still leaves the rest listable; but
+    /// any failure, including a transient I/O error, blocks writes (<see cref="MutateAsync"/>).
+    /// </summary>
+    private async Task<(IReadOnlyList<ActionRuleSuggestion> Entries, string? Error)> LoadAsync(CancellationToken ct)
     {
-        if (!File.Exists(_path)) return [];
+        if (!File.Exists(_path)) return ([], null);
+
+        JsonDocument document;
         try
         {
             await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
                 bufferSize: 4096, useAsync: true);
-            var file = await JsonSerializer.DeserializeAsync<SuggestionsFile>(stream, JsonOpts, ct).ConfigureAwait(false);
-            return (file?.Suggestions ?? []).Where(s => !string.IsNullOrWhiteSpace(s.Id)).ToList();
+            document = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // Losing this file costs a repeated suggestion, never a rule: start over rather than fail the pass.
-            _logger.LogWarning(ex, "Could not read action-rule suggestions from {Path}; treating as empty", _path);
-            return [];
+            _logger.LogError(ex, "Could not read action-rule suggestions from {Path}; suggestions won't change until it is fixed", _path);
+            return ([], ex.Message);
         }
+
+        using (document)
+        {
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !TryGetProperty(document.RootElement, "suggestions", out var array)
+                || array.ValueKind != JsonValueKind.Array)
+            {
+                _logger.LogError("Action-rule suggestions file {Path} has no suggestions array; suggestions won't change until it is fixed", _path);
+                return ([], "no suggestions array");
+            }
+
+            var entries = new List<ActionRuleSuggestion>();
+            string? error = null;
+            var index = 0;
+            foreach (var element in array.EnumerateArray())
+            {
+                try
+                {
+                    if (element.Deserialize<ActionRuleSuggestion>(JsonOpts) is { } entry && !string.IsNullOrWhiteSpace(entry.Id))
+                        entries.Add(entry);
+                    else
+                        error ??= $"entry {index} has no id";
+                }
+                catch (JsonException ex)
+                {
+                    error ??= $"entry {index}: {ex.Message}";
+                }
+                index++;
+            }
+
+            if (error is not null)
+                _logger.LogError("Action-rule suggestions file {Path} has an unreadable entry ({Error}); suggestions won't change until it is fixed",
+                    _path, error);
+            return (entries, error);
+        }
+    }
+
+    private static bool TryGetProperty(JsonElement obj, string name, out JsonElement value)
+    {
+        foreach (var p in obj.EnumerateObject())
+        {
+            if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = p.Value;
+                return true;
+            }
+        }
+        value = default;
+        return false;
     }
 
     private sealed class SuggestionsFile

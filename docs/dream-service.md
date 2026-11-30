@@ -621,7 +621,9 @@ Issue #880. This pass runs right after scheduled-task efficiency. It reads the a
 
 **Counting** (`ActionRuleSuggestionAnalyzer`):
 - Each action's lines collapse to one final outcome. An approval counts as approved even if its run then failed; otherwise the outcome is rejected or expired. Undecided actions and `reused` lines are ignored, so each action counts once.
-- Only decisions inside `ActionRuleSuggestionWindow` (14 days) count.
+- Only actions decided inside `ActionRuleSuggestionWindow` (14 days) count. The window applies to the deciding line, so an action approved before the window and executed inside it doesn't count.
+- Only decisions made after the rule now in force was set (`ActionRule.CreatedAt`) count. Adopting `ask` → `if-asked` doesn't lead straight to an `auto` suggestion from the same approvals.
+- An approval the user edited first, or tried to (`editedBy` on any of its lines), blocks loosening, and counts as an approval for the `never` rows.
 - Decisions are grouped by tool, target and origin and judged against the rule that applies now:
 
 | Pattern | Suggestion |
@@ -633,13 +635,15 @@ Issue #880. This pass runs right after scheduled-task efficiency. It reads the a
 
 The rule is scoped narrowly: `tool` = the tool, `server` = the target when it is an MCP server (a scheduled-task change gives a tool-only rule), `origins` = [the origin]. Its id is a hash of the pattern and the suggested level, so the same pattern always has the same id.
 
-**Delivery.** New suggestions go out together in one message on the `scheduled-system` session (channel `action-rule-suggestions`), recorded with `RecordBroadcastReplyAsync`. The message says nothing was changed. Each suggestion gives the counts, the window, the last three calls, the exact rule, and its id. If publishing fails, nothing is recorded as offered and the next cycle tries again. `list_action_rules` lists open suggestions with their `set_action_rule` arguments, so "yes, do that" works in any conversation. `dismiss_rule_suggestion` records a "no".
+**Delivery.** New suggestions go out together in one message on the `scheduled` session (channel `action-rule-suggestions`), recorded with `RecordBroadcastReplyAsync`. It goes to `scheduled`, where the user's own scheduled tasks report, and not to `scheduled-system`, because the default (Simple) chat view hides `scheduled-system` and a suggestion counts as offered once sent. The message says nothing was changed. Each suggestion gives the counts, the window, the last three calls, the exact rule, and its id. If publishing fails, nothing is recorded as offered and the next cycle tries again. `list_action_rules` lists open suggestions with their `set_action_rule` arguments, so "yes, do that" works in any conversation. `dismiss_rule_suggestion` records a "no".
 
 **Repeats.** `action-gate/rule-suggestions.json` keeps each suggestion's status:
 - `open`: offered, not yet answered. It is re-sent only once `ActionRuleSuggestionRepeatAfter` (7 days) has passed **and** at least the threshold of new decisions came after the offer.
 - `declined`: quiet for the suggestion window after the "no". After that, it needs the threshold of new decisions dated after the decline.
 - `adopted`: the rules now give the suggested level or go further. If the user later removes the rule, it needs the threshold of new decisions since then.
 - `lapsed`: an open suggestion whose pattern went away (aged out or turned mixed). It isn't listed, and is re-sent on the same terms as `open`.
+
+If the file can't be read in full (bad JSON, an entry missing a field, an I/O error), the readable entries still list, but the pass offers nothing and `dismiss_rule_suggestion` refuses until it is fixed. Writing back only what could be read would erase the user's recorded "no"s.
 
 **Window and retention.** The pass can only count what the audit keeps. When `ActionRuleSuggestionWindow` is longer than `LogRetentionMaxFileAge`, the dream logs a warning at startup and counts over the retention age instead. The defaults (14 and 30 days) fit.
 

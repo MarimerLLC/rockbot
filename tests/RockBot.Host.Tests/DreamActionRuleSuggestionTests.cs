@@ -96,7 +96,9 @@ public sealed class DreamActionRuleSuggestionTests
 
         var (topic, reply) = publisher.Published.Single();
         Assert.AreEqual($"{UserProxyTopics.UserResponse}.{AgentName}", topic);
-        Assert.AreEqual(WellKnownSessions.ScheduledSystem, reply.SessionId);
+        Assert.AreEqual(WellKnownSessions.Scheduled, reply.SessionId,
+            "a question for the person: scheduled-system is background detail the default chat view hides");
+        Assert.AreEqual(WellKnownSessions.Scheduled, reply.Origin!.SessionId);
         Assert.AreEqual(DreamService.ActionRuleSuggestionChannel, reply.Origin!.Channel);
         StringAssert.Contains(reply.Content, "nothing has been changed");
         StringAssert.Contains(reply.Content, "You approved `complete_task` on todo 6 time(s) in the last 14 days (0 rejected), from your chat turns.");
@@ -242,6 +244,35 @@ public sealed class DreamActionRuleSuggestionTests
         var (service, publisher, _, _, _) = Arrange();
         await service.RunActionRuleSuggestionPassAsync(CancellationToken.None);
         Assert.AreEqual(1, publisher.Published.Count, "the next run tries again");
+    }
+
+    [TestMethod]
+    public async Task Pass_AnUnreadableSuggestionsFile_IsNotOverwritten()
+    {
+        Approvals(6);
+        Directory.CreateDirectory(Path.GetDirectoryName(SuggestionsPath)!);
+        // One good declined entry, one hand-edited entry that lost its required tool.
+        const string file = """
+            {"version":1,"suggestions":[
+              {"id":"sugg-kept","tool":"send_mail","target":"mail","server":"mail","origins":["user-turn"],"level":"never",
+               "kind":"tighten","status":"declined","declinedAt":"2026-11-28T00:00:00+00:00","offeredAt":"2026-11-27T00:00:00+00:00"},
+              {"id":"sugg-broken","target":"todo","level":"auto","kind":"loosen","status":"open"}
+            ]}
+            """;
+        await File.WriteAllTextAsync(SuggestionsPath, file);
+        var (service, publisher, _, suggestions, _) = Arrange();
+
+        await service.RunActionRuleSuggestionPassAsync(CancellationToken.None);
+
+        Assert.AreEqual(0, publisher.Published.Count, "can't tell what the user declined, so offer nothing");
+        Assert.AreEqual(file, await File.ReadAllTextAsync(SuggestionsPath), "the file is left for the user to fix");
+        Assert.AreEqual("sugg-kept", (await suggestions.ListAsync()).Single().Id, "the readable entries still list");
+
+        var tools = new ActionRuleTools(new ActionRuleStore(RulesPath), suggestions: suggestions);
+        using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction },
+                   new ConsequentialActionGate(Options.Create(new AgentHostOptions()))))
+            StringAssert.StartsWith(await tools.DismissRuleSuggestion("sugg-kept"), "Not changed: The rule suggestions file");
+        Assert.AreEqual(file, await File.ReadAllTextAsync(SuggestionsPath));
     }
 
     [TestMethod]

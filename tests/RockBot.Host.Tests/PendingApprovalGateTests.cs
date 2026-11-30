@@ -418,6 +418,14 @@ public class PendingApprovalGateTests
         }
     }
 
+    [TestMethod]
+    public void DismissRuleSuggestion_IsAWrite_ForTheCompletionEvaluator()
+    {
+        Assert.IsTrue(ToolSideEffects.IsSideEffecting("dismiss_rule_suggestion"),
+            "a turn that claims it dismissed a suggestion is checked like any other change");
+        Assert.IsFalse(ToolSideEffects.IsSideEffecting("list_action_rules"));
+    }
+
     public static IEnumerable<object?[]> NonDirectScopes() =>
     [
         [null],

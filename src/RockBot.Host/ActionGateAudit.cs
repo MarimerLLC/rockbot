@@ -34,6 +34,15 @@ internal sealed record ActionGateAuditRecord
 
     /// <summary>The call's shape (tool, target and argument names, no values). Absent on lines written before #880.</summary>
     public string? Summary { get; init; }
+
+    /// <summary>Who edited the arguments before approving (#879); null when the call ran as queued.</summary>
+    public string? EditedBy { get; init; }
+
+    /// <summary>Fingerprint of the arguments as queued, written only when the user edited them (#879).</summary>
+    public string? OriginalArgumentsFingerprint { get; init; }
+
+    /// <summary>True when this line records an approval the user had to correct first.</summary>
+    public bool WasEdited => EditedBy is not null || OriginalArgumentsFingerprint is not null;
 }
 
 /// <summary>Reads <see cref="ActionGateAudit.RelativePath"/> line by line.</summary>
@@ -42,11 +51,14 @@ internal static class ActionGateAuditReader
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     /// <summary>
-    /// The lines dated at or after <paramref name="since"/>, in file order. A missing file reads as
-    /// empty; a line that doesn't parse is skipped. The writer may append while this reads.
+    /// Every line, in file order. A missing file reads as empty; a line that doesn't parse is
+    /// skipped. The writer may append while this reads. There is no date filter here: one action's
+    /// lines can straddle any cutoff (approved before it, executed after), so the window applies to
+    /// each action's deciding line (<see cref="ActionRuleSuggestionAnalyzer.Analyze"/>). Log
+    /// retention keeps the file bounded.
     /// </summary>
-    public static async Task<IReadOnlyList<ActionGateAuditRecord>> ReadSinceAsync(
-        string path, DateTimeOffset since, CancellationToken ct, ILogger? logger = null)
+    public static async Task<IReadOnlyList<ActionGateAuditRecord>> ReadAllAsync(
+        string path, CancellationToken ct, ILogger? logger = null)
     {
         var records = new List<ActionGateAuditRecord>();
         if (!File.Exists(path)) return records;
@@ -68,7 +80,7 @@ internal static class ActionGateAuditReader
                 skipped++;
                 continue;
             }
-            if (record is null || string.IsNullOrEmpty(record.ActionId) || record.At < since) continue;
+            if (record is null || string.IsNullOrEmpty(record.ActionId)) continue;
             records.Add(record);
         }
 

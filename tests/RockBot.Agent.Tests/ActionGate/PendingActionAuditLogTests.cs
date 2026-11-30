@@ -78,6 +78,22 @@ public sealed class PendingActionAuditLogTests
     }
 
     [TestMethod]
+    public async Task Prune_DoesNotCountOrRewriteForBlankLinesAlone()
+    {
+        await AppendAsync("new", Now);
+        await File.AppendAllTextAsync(_log.FilePath, "\n\n   \n");
+        var before = await File.ReadAllBytesAsync(_log.FilePath);
+
+        Assert.AreEqual(0, await _log.PruneAsync(new LogRetentionPolicy(TimeSpan.FromDays(30), 0, 0)));
+        CollectionAssert.AreEqual(before, await File.ReadAllBytesAsync(_log.FilePath), "nothing old, so no rewrite");
+
+        await AppendAsync("old", Now.AddDays(-40));
+        Assert.AreEqual(1, await _log.PruneAsync(new LogRetentionPolicy(TimeSpan.FromDays(30), 0, 0)),
+            "only the dated line counts; the blank ones go with the rewrite");
+        CollectionAssert.AreEqual(new[] { "new" }, Ids());
+    }
+
+    [TestMethod]
     public async Task Prune_WithNonPositivePolicy_IsANoOp()
     {
         await AppendAsync("old", Now.AddDays(-400));

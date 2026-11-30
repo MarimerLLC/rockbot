@@ -81,7 +81,7 @@ public static partial class ToolSideEffects
         "invite", "promote", "draft", "rewrite", "revise", "execute", "run", "clear", "approve",
         "reject", "transfer", "pay", "purchase", "order", "enable", "disable", "start", "stop",
         "restart", "kill", "purge", "revoke", "grant", "subscribe", "unsubscribe", "tag", "untag",
-        "close", "install", "uninstall", "store", "change",
+        "close", "install", "uninstall", "store", "change", "dismiss",
     };
 
     /// <summary>
