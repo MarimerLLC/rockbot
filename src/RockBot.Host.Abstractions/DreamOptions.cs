@@ -651,6 +651,38 @@ public sealed class DreamOptions
     public int EfficiencyMaxTasksPerCycle { get; set; } = 3;
 
     /// <summary>
+    /// Whether the action-rule suggestion pass is enabled (#880). It counts the user's approval
+    /// decisions in <c>action-gate/audit.jsonl</c> and, when the same change keeps getting approved,
+    /// rejected, or left to expire, tells the user the exact autonomy rule it would set. It never
+    /// sets a rule: the user adopts a suggestion by asking for it in their own message.
+    /// </summary>
+    public bool ActionRuleSuggestionsEnabled { get; set; } = true;
+
+    /// <summary>
+    /// How far back the suggestion pass counts decisions, and how long a declined suggestion stays
+    /// quiet. Capped at <see cref="LogRetentionMaxFileAge"/>, which bounds what the audit keeps.
+    /// </summary>
+    public TimeSpan ActionRuleSuggestionWindow { get; set; } = TimeSpan.FromDays(14);
+
+    /// <summary>Approvals of the same change, with none rejected, before the pass suggests asking less.</summary>
+    public int ActionRuleSuggestionMinApprovals { get; set; } = 5;
+
+    /// <summary>Rejections of the same change, with none approved, before the pass suggests <c>never</c>.</summary>
+    public int ActionRuleSuggestionMinRejections { get; set; } = 3;
+
+    /// <summary>
+    /// Expired approvals of the same change from scheduled, A2A or background runs, with none approved,
+    /// before the pass suggests <c>never</c> for that origin.
+    /// </summary>
+    public int ActionRuleSuggestionMinExpirations { get; set; } = 3;
+
+    /// <summary>
+    /// How long an offered suggestion the user neither adopted nor declined waits before it may be
+    /// offered again, and then only on new evidence.
+    /// </summary>
+    public TimeSpan ActionRuleSuggestionRepeatAfter { get; set; } = TimeSpan.FromDays(7);
+
+    /// <summary>
     /// Whether the provisional skill-resource validation/demotion pass is enabled.
     /// Reads recent wisp records and resource checkouts, then flips provisional
     /// resources to non-provisional after repeated success or removes them after

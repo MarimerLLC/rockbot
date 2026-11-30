@@ -95,6 +95,18 @@ public class PendingActionTests
     }
 
     [TestMethod]
+    public async Task AuditLines_CarryTheCallsShape_ButNoArgumentValues()
+    {
+        await _service.EnqueueAsync(Request());
+
+        var line = AuditLines().Single();
+        Assert.AreEqual("create_event on calendar (title, start)", line.GetProperty("summary").GetString(),
+            "#880: the dream quotes it as evidence");
+        var raw = File.ReadAllText(_audit.FilePath);
+        Assert.IsFalse(raw.Contains("Lunch with Ana", StringComparison.Ordinal), "the audit never records argument values");
+    }
+
+    [TestMethod]
     public async Task Enqueue_TheSameCallThroughTheProxyAndTheTypedWrapper_IsOneCard()
     {
         // Seen live: add_task through mcp_invoke_tool, then again through todo__add_task in the same turn.

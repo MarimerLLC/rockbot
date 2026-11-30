@@ -66,7 +66,8 @@ any of these:
   `auto` rule lets more through);
 - removing any rule stricter than `auto`.
 
-`list_action_rules` is open to any run.
+`list_action_rules` is open to any run. It also lists the dream's open rule suggestions (#880,
+below); `dismiss_rule_suggestion` needs a direct user turn like the other changes.
 
 ## Pending actions
 
@@ -179,15 +180,49 @@ them, so the gate keeps #685's refusal for them.
 executed, failed, rejected, expired, unavailable or edit-refused. Each line records who decided and
 when. Arguments are not written. Instead, each line carries `argumentsFingerprint`, the first 16 hex
 characters of the SHA-256 of the arguments that run. An edited action also carries
-`originalArgumentsFingerprint` and `editedBy`.
+`originalArgumentsFingerprint` and `editedBy`. Since #880, each line also carries `summary`: the
+call's shape, with the argument names and no values.
 
 **Metrics** are tagged `rockbot.tool.name` and `rockbot.action_gate.origin`:
 - `rockbot.action_gate.pending`, `.approved`, `.rejected`, `.expired`, `.never`;
 - `rockbot.action_gate.edited` (approved with edits, also counted as approved) and `.edit_refused`;
 - `rockbot.agent.consequential_action.gated`, which still counts every call held back.
 
+**Retention.** The dream's log-retention pass prunes the audit (#880): lines older than
+`Dream:LogRetentionMaxFileAge` (30 days) are dropped, then the file is capped at
+`Dream:LogRetentionMaxLinesPerFile`. Lines that can't be dated are kept. Pruning holds the
+writer's lock, so an append during a prune isn't lost.
+
+## Rule suggestions from repeated decisions (#880)
+
+A dream pass reads the audit and proposes rules. It **never sets one**. See
+[dream-service.md](../docs/dream-service.md#action-rule-suggestions) for the counting.
+
+- **What it proposes.** One rule per (tool, target, origin), with the evidence:
+  - the same change approved `ActionRuleSuggestionMinApprovals` (5) times with none rejected →
+    one step looser (`ask` → `if-asked` for chat turns, `ask` → `auto` otherwise, `if-asked` → `auto`);
+  - rejected `MinRejections` (3) times with none approved → `never`;
+  - from a scheduled, A2A or background run, expired `MinExpirations` (3) times with none approved →
+    `never` for that origin, naming the scheduled task and offering to turn it off instead.
+- **How it reaches the user.** One message on the `scheduled-system` session (channel
+  `action-rule-suggestions`), saying nothing was changed and giving the exact rule.
+  `list_action_rules` also lists open suggestions as "Suggested, not set", with their ids and
+  `set_action_rule` arguments.
+- **Adopting.** The user says yes in their own message, in any conversation. The agent finds the
+  suggestion in `list_action_rules` and calls `set_action_rule`. The usual guards apply: a direct
+  user turn, and for loosening, a message that reads as a request.
+- **Declining.** `dismiss_rule_suggestion(id, reason?)`, also only in a direct user turn, marks it
+  declined and touches no rule. A declined suggestion stays quiet for the suggestion window. After
+  that it needs as many new decisions after the "no" as the threshold. An offered suggestion the user
+  ignores isn't repeated for `ActionRuleSuggestionRepeatAfter` (7 days), and then only on new decisions.
+- **State.** `{BasePath}/action-gate/rule-suggestions.json` (`version: 1`) keeps each suggestion's
+  status: `open`, `declined`, `adopted` (the rules now cover it) or `lapsed` (the pattern went away).
+- **What the audit gives it.** Each line carries `summary`, the call's shape with argument names and
+  no values (`create_event on calendar (title, start)`), so the evidence can quote recent calls without
+  the audit recording what the arguments were. Lines written before #880 have no summary; the
+  evidence then shows dates only.
+
 ## Not done here
 
-- Dream-pass rule suggestions from repeated approvals.
 - Push notifications.
 - Agentic-browser submit confirmations.

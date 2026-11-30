@@ -124,6 +124,20 @@ internal static class PendingActionSummary
         return Truncate(builder.ToString(), SummaryMaxChars);
     }
 
+    /// <summary>
+    /// The call's shape with no values (#880): "<c>create_event on calendar (title, start)</c>". For
+    /// the audit, which never records what the arguments were, only which ones the call set.
+    /// </summary>
+    public static string BuildShape(string effectiveToolName, string target, string argumentsJson)
+    {
+        var where = target == ConsequentialActions.AutomationTarget ? "scheduled tasks" : target;
+        var builder = new StringBuilder(effectiveToolName).Append(" on ").Append(where);
+        var names = FlattenArguments(argumentsJson).Select(p => p.Key).ToList();
+        if (names.Count > 0)
+            builder.Append(" (").Append(string.Join(", ", names)).Append(')');
+        return Truncate(builder.ToString(), SummaryMaxChars);
+    }
+
     private static List<KeyValuePair<string, string>> FlattenArguments(string argumentsJson)
     {
         var pairs = new List<KeyValuePair<string, string>>();

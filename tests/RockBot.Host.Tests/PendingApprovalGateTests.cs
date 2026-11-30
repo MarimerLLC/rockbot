@@ -351,6 +351,114 @@ public class PendingApprovalGateTests
         }
     }
 
+    // ── Rule suggestions (#880) ─────────────────────────────────────────────
+
+    private static readonly DateTimeOffset SuggestionNow = DateTimeOffset.UtcNow;
+
+    private static async Task<(ActionRuleTools Tools, ActionRuleStore Store, ActionRuleSuggestionStore Suggestions, string Id, string Dir)>
+        RuleToolsWithASuggestionAsync()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "rockbot-rule-suggest-" + Guid.NewGuid().ToString("N"));
+        var store = new ActionRuleStore(Path.Combine(dir, "rules.json"));
+        var suggestions = new ActionRuleSuggestionStore(Path.Combine(dir, "rule-suggestions.json"));
+        var records = Enumerable.Range(0, 5).SelectMany(i =>
+            ActionRuleSuggestionAnalyzerTests.Action($"a{i}", "approved", SuggestionNow.AddDays(-(i + 1))));
+        var candidates = ActionRuleSuggestionAnalyzer.Analyze(records, ActionRuleSet.Empty,
+            new ActionRuleSuggestionAnalyzer.Thresholds(), SuggestionNow.AddDays(-14), TimeSpan.FromDays(14));
+        await suggestions.MarkOfferedAsync(candidates, SuggestionNow);
+        return (new ActionRuleTools(store, suggestions: suggestions), store, suggestions, candidates.Single().Id, dir);
+    }
+
+    [TestMethod]
+    public async Task ListActionRules_ShowsOpenSuggestions_WithTheExactArguments()
+    {
+        var (tools, store, _, id, dir) = await RuleToolsWithASuggestionAsync();
+        try
+        {
+            var listed = await tools.ListActionRules();
+            StringAssert.Contains(listed, "No autonomy rules are set.");
+            StringAssert.Contains(listed, "Suggested, not set (1)");
+            StringAssert.Contains(listed, $"[{id}] You approved `complete_task` on todo 5 time(s)");
+            StringAssert.Contains(listed, "→ set_action_rule level=auto tool=complete_task server=todo origins=user-turn");
+            Assert.AreEqual(0, (await store.GetCurrentAsync()).Rules.Count, "listing a suggestion sets nothing");
+
+            // The user says "yes, let those run" in their own message: the agent sets it like any rule.
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+                StringAssert.StartsWith(await tools.SetActionRule("auto", tool: "complete_task", server: "todo", origins: "user-turn"),
+                    "Rule added");
+            Assert.IsFalse((await tools.ListActionRules()).Contains(id, StringComparison.Ordinal), "an adopted suggestion isn't listed");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    [TestMethod]
+    public async Task DismissRuleSuggestion_InTheUsersOwnTurn_HidesIt_AndChangesNoRule()
+    {
+        var (tools, store, suggestions, id, dir) = await RuleToolsWithASuggestionAsync();
+        try
+        {
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.InformationOnly }, Gate()))
+            {
+                StringAssert.StartsWith(await tools.DismissRuleSuggestion("sugg-nope"), "No rule suggestion");
+                StringAssert.StartsWith(await tools.DismissRuleSuggestion(id, "I want to see these"), $"Suggestion {id} dismissed",
+                    "saying no needs no request to loosen anything");
+            }
+
+            Assert.IsFalse((await tools.ListActionRules()).Contains(id, StringComparison.Ordinal));
+            Assert.AreEqual(ActionRuleSuggestionStatus.Declined, (await suggestions.ListAsync()).Single().Status);
+            Assert.AreEqual(0, (await store.GetCurrentAsync()).Rules.Count);
+            Assert.IsFalse(File.Exists(store.FilePath), "the rules file is never written");
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
+    public static IEnumerable<object?[]> NonDirectScopes() =>
+    [
+        [null],
+        [ActionGateScope.ForUserTurn with { UserAskedFor = UserRequestKind.Instruction }],
+        [(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }).ForSubagent()],
+        [ActionGateScope.ForScheduledTask],
+        [ActionGateScope.ForA2AInbound],
+        [new ActionGateScope(RunOrigin.Background)],
+    ];
+
+    [TestMethod]
+    [DynamicData(nameof(NonDirectScopes))]
+    public async Task RuleAndSuggestionChanges_AreRefused_OutsideTheUsersOwnTurn(ActionGateScope? scope)
+    {
+        var (tools, store, suggestions, id, dir) = await RuleToolsWithASuggestionAsync();
+        try
+        {
+            using (ActionGateContext.Set(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
+                await tools.SetActionRule("ask", server: "mail");
+            var rulesBefore = await File.ReadAllBytesAsync(store.FilePath);
+            var ruleId = (await store.GetCurrentAsync()).Rules.Single().Id;
+
+            using (scope is null ? null : ActionGateContext.Set(scope, Gate()))
+            {
+                StringAssert.StartsWith(await tools.SetActionRule("auto", tool: "complete_task", server: "todo", origins: "user-turn"),
+                    "Not changed");
+                StringAssert.StartsWith(await tools.SetActionRule("never", server: "calendar"), "Not changed");
+                StringAssert.StartsWith(await tools.RemoveActionRule(ruleId), "Not changed");
+                StringAssert.StartsWith(await tools.DismissRuleSuggestion(id), "Not changed");
+                StringAssert.Contains(await tools.ListActionRules(), id, "listing stays open to any run");
+            }
+
+            CollectionAssert.AreEqual(rulesBefore, await File.ReadAllBytesAsync(store.FilePath));
+            Assert.AreEqual(ActionRuleSuggestionStatus.Open, (await suggestions.ListAsync()).Single().Status);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* temp */ }
+        }
+    }
+
     [TestMethod]
     public async Task RuleStore_RefusesToOverwriteAFileItCannotRead()
     {

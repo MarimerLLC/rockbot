@@ -361,10 +361,22 @@ public static partial class ConsequentialActions
     public static string DescribeTarget(string toolName, string? arguments)
     {
         if (IsAutomationChange(toolName))
-            return "the agent's scheduled tasks (automation that would later act without the user)";
+            return AutomationTarget;
 
-        return ServerOf(toolName, arguments) ?? "an external system";
+        return ServerOf(toolName, arguments) ?? UnknownTarget;
     }
+
+    /// <summary>What <see cref="DescribeTarget"/> returns for a change to the agent's own scheduled automation.</summary>
+    public const string AutomationTarget = "the agent's scheduled tasks (automation that would later act without the user)";
+
+    /// <summary>What <see cref="DescribeTarget"/> returns when the call names no MCP server.</summary>
+    public const string UnknownTarget = "an external system";
+
+    /// <summary>True when <paramref name="target"/>, from <see cref="DescribeTarget"/>, is an MCP server's name rather than a fixed phrase.</summary>
+    public static bool IsServerTarget(string? target) =>
+        !string.IsNullOrWhiteSpace(target)
+        && !string.Equals(target, AutomationTarget, StringComparison.Ordinal)
+        && !string.Equals(target, UnknownTarget, StringComparison.Ordinal);
 
     /// <summary>The name a consequential call is reported under: the generic proxy's target when it has one.</summary>
     public static string DisplayName(string toolName, string? arguments)

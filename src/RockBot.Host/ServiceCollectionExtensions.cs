@@ -62,6 +62,11 @@ public static class ServiceCollectionExtensions
             sp.GetService<ILogger<ActionRuleStore>>(),
             sp.GetService<TimeProvider>()));
         services.TryAddSingleton<IActionRuleSource>(sp => sp.GetRequiredService<ActionRuleStore>());
+        // #880: what the dream suggested from repeated approval decisions; never holds rules.
+        services.TryAddSingleton(sp => new ActionRuleSuggestionStore(
+            Path.Combine(sp.GetRequiredService<IOptions<AgentProfileOptions>>().Value.BasePath, ActionRuleSuggestionStore.RelativePath),
+            sp.GetService<ILogger<ActionRuleSuggestionStore>>(),
+            sp.GetService<TimeProvider>()));
         services.TryAddSingleton<ActionRuleTools>();
         // The shared decision model (Microsoft-Decision-1): second opinion for the gate and the other
         // deterministic checks. Does nothing until DecisionModel:Endpoint/ApiKey/Deployment are set.
