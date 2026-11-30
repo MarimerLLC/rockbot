@@ -739,6 +739,11 @@ public static class ChatReducer
         if (TaskListKey(state, s.Source, s.RunId) is not { } key)
             return Reject(state);
 
+        // An empty list takes the plan away: the agent cleared it, or its run ended with steps
+        // still open that nothing will check off now.
+        if (s.Items.Count == 0)
+            return Accept(state with { TaskLists = state.TaskLists.Remove(key) });
+
         return Accept(state with
         {
             TaskLists = state.TaskLists.SetItem(key,

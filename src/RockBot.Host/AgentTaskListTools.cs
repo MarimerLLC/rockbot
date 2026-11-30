@@ -48,7 +48,8 @@ internal sealed class AgentTaskListTools
         "re-rendered fresh each iteration so it survives context trimming. " +
         "Calling task_create REPLACES the existing list — to add a step you discovered later, " +
         "call task_create again with the full updated set of items. Returns the assigned ids " +
-        "(1, 2, 3, …) you will use with task_update.")]
+        "(1, 2, 3, …) you will use with task_update. Skip it when you are about to hand the " +
+        "whole request to a subagent: the subagent keeps its own plan, and yours would end unfinished.")]
     public string TaskCreate(
         [Description("Ordered list of short imperative task descriptions, e.g. " +
                      "[\"Read the planning doc\", \"Search emails for context\", \"Draft response\"]. " +
@@ -155,10 +156,42 @@ internal sealed class AgentTaskListTools
     private readonly Lock _publishLock = new();
     private Task _publishTail = Task.CompletedTask;
 
+    // The run the list was last shown for, or null while nothing has been published.
+    private ToolProgressContext? _shownFor;
+
     private void PublishEvent<T>(ToolProgressContext ctx, T evt) where T : class
     {
         lock (_publishLock)
+        {
+            _shownFor = ctx;
             _publishTail = PublishAfterAsync(_publishTail, ctx, evt);
+        }
+    }
+
+    /// <summary>
+    /// When a run ends with steps still open, takes its list off the proxies: an empty snapshot.
+    /// Nothing else can check those steps off once the run is over. A turn that hands the work to
+    /// a subagent ends with its plan untouched, and the synthesis run that delivers the answer
+    /// later has a list of its own that is never shown; the plan would otherwise sit unchecked
+    /// under the answer until the next turn. A list with every step done stays on show.
+    /// </summary>
+    internal void ClearIfUnfinished()
+    {
+        if (!_taskList.HasUnfinishedItems)
+            return;
+
+        ToolProgressContext? ctx;
+        lock (_publishLock) ctx = _shownFor;
+        if (ctx is null)
+            return;
+
+        PublishEvent(ctx, new TaskListSnapshot
+        {
+            ThreadId = ctx.EffectiveThreadId,
+            RunId = ctx.CorrelationId,
+            Source = ctx.EffectiveSource,
+            Items = [],
+        });
     }
 
     private async Task PublishAfterAsync<T>(Task previous, ToolProgressContext ctx, T evt) where T : class
@@ -184,10 +217,11 @@ internal sealed class AgentTaskListTools
     internal static readonly TimeSpan PublishFlushTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// On dispose, waits (up to <paramref name="timeout"/>) for every task-list event published so
-    /// far to go out. <see cref="AgentLoopRunner.RunAsync"/> holds one for the whole run, so its
-    /// caller's final reply, published on the same queue, can't overtake the last snapshot or
-    /// delta; a proxy drops events for a turn that has already ended (#797).
+    /// On dispose, clears a list the run left unfinished (<see cref="ClearIfUnfinished"/>), then
+    /// waits (up to <paramref name="timeout"/>) for every task-list event published so far to go
+    /// out. <see cref="AgentLoopRunner.RunAsync"/> holds one for the whole run, so its caller's
+    /// final reply, published on the same queue, can't overtake the last snapshot or delta; a
+    /// proxy drops events for a turn that has already ended (#797).
     /// </summary>
     internal IAsyncDisposable FlushOnDispose(TimeSpan timeout) => new PublishFlush(this, timeout);
 
@@ -195,6 +229,7 @@ internal sealed class AgentTaskListTools
     {
         public async ValueTask DisposeAsync()
         {
+            tools.ClearIfUnfinished();
             try
             {
                 await tools.WhenPublishedAsync().WaitAsync(timeout);

@@ -267,6 +267,49 @@ public sealed class AgentEventsTests
     }
 
     [TestMethod]
+    public async Task AgentTaskListTools_FlushOnDispose_ClearsAnUnfinishedList()
+    {
+        // A turn that hands its work to a subagent ends with its plan unchecked; nothing can
+        // check it off later, so the run's end takes it off the proxies.
+        var events = new RecordingEventPublisher();
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events);
+        using var _ = ToolProgressNotifier.SetContext(Context());
+
+        tools.TaskCreate(["Research", "Recommend"]);
+        tools.TaskUpdate(1, "completed");
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+
+        var last = (TaskListSnapshot)events.Events[^1];
+        Assert.AreEqual(0, last.Items.Count);
+        Assert.AreEqual("corr-1", last.RunId);
+        Assert.AreEqual(2, events.Events.OfType<TaskListSnapshot>().Count());
+    }
+
+    [TestMethod]
+    public async Task AgentTaskListTools_FlushOnDispose_LeavesAFinishedOrUnshownListAlone()
+    {
+        var events = new RecordingEventPublisher();
+        var finished = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events);
+        using (ToolProgressNotifier.SetContext(Context()))
+        {
+            finished.TaskCreate(["Research"]);
+            finished.TaskUpdate(1, "completed");
+            await finished.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+        }
+        Assert.AreEqual(1, events.Events.OfType<TaskListSnapshot>().Single().Items.Count, "a done list stays on show");
+
+        // A background run's list was never shown, so there is nothing to take away.
+        var background = new RecordingEventPublisher();
+        var hidden = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, background);
+        using (ToolProgressNotifier.SetContext(Context(correlationId: null)))
+        {
+            hidden.TaskCreate(["Research"]);
+            await hidden.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+        }
+        Assert.AreEqual(0, background.Events.Count);
+    }
+
+    [TestMethod]
     public void AgentTaskListTools_FailedUpdate_PublishesNothing()
     {
         var events = new RecordingEventPublisher();

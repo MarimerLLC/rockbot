@@ -277,6 +277,29 @@ public class ChatReducerAgentEventTests
     }
 
     [TestMethod]
+    public void TaskList_EmptySnapshot_TakesThePlanAway()
+    {
+        // The agent clears a plan its run left unfinished (a turn that handed the work to a
+        // subagent): it must not sit unchecked under the answer.
+        var state = ChatReducer.Replay(
+        [
+            new TurnStarted("turn-1") { Timestamp = At(0) },
+            new TaskListSnapshotReceived(new TaskListSnapshot
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary,
+                Items = [Item("1", "Research", "pending"), Item("2", "Recommend", "pending")],
+            }) { Timestamp = At(1) },
+            new TaskListSnapshotReceived(new TaskListSnapshot
+            {
+                ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [],
+            }) { Timestamp = At(2) },
+        ]);
+
+        Assert.AreEqual(0, state.TaskLists.Count);
+        Assert.AreEqual(0, ChatVisibility.VisibleTaskLists(state, ChatDetailLevel.Detailed).Count);
+    }
+
+    [TestMethod]
     [DataRow(ReplySourceKind.Scheduled)]
     [DataRow(ReplySourceKind.A2A)]
     [DataRow(ReplySourceKind.Primary)]
