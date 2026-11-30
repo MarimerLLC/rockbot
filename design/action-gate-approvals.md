@@ -229,7 +229,31 @@ A dream pass reads the audit and proposes rules. It **never sets one**. See
   the audit recording what the arguments were. Lines written before #880 have no summary; the
   evidence then shows dates only.
 
+## Push notifications (#881)
+
+A pending action from a run no user started reached nobody unless a frontend happened to be open,
+so it expired unseen. `ApprovalPushService` (in the agent, beside `PendingActionService`) handles
+this:
+
+- **What it pushes.** Newly added pending actions (not `reused` ones) whose origin is in
+  `Push:Origins` (default: `scheduled`, `a2a`, `background`, `unknown`). `EnqueueAsync` offers
+  each one after publishing its notice.
+- **Batching.** The first action opens a window of `BatchWindowSeconds` (60). When the window
+  closes, each action is re-read from the store and kept only while it is still `pending` and
+  unexpired. One ntfy message lists them all, up to five, then "…and N more".
+- **What the message carries.** `PendingAction.Summary`, or the values-free
+  `PendingActionSummary.BuildShape` with `Detail=shape`, plus the source and the earliest expiry in
+  the user's zone (`AgentClock.Zone`). It also links to `{LinkUrl}/?approvals=1`, which opens the
+  Blazor activity panel's approvals list. It never carries the arguments or a credential.
+- **Deciding.** There is no Approve button in the notification. Deciding stays with the frontends
+  that authenticate the user.
+- **Quiet hours** hold a due batch until they end, and it is then re-checked.
+- **Reminders.** `ReminderBeforeExpiryMinutes` sends at most one reminder per action, from a
+  once-a-minute scan of the store.
+- **Transport.** ntfy JSON publishing (`POST {Server}/` with a `topic` field). The token is a bearer
+  token from the Secret / user-secrets (`AgentHost__ConsequentialActionGate__Push__Token`).
+- **State.** All of it is in memory; see [docs/approval-push.md](../docs/approval-push.md#limits).
+
 ## Not done here
 
-- Push notifications.
 - Agentic-browser submit confirmations.

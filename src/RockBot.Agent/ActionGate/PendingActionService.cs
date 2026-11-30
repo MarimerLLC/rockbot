@@ -174,7 +174,8 @@ internal sealed class PendingActionService(
     IMessagePublisher publisher,
     AgentIdentity agent,
     IOptions<AgentHostOptions> options,
-    ILogger<PendingActionService> logger) : BackgroundService, IPendingActionQueue
+    ILogger<PendingActionService> logger,
+    ApprovalPushService? push = null) : BackgroundService, IPendingActionQueue
 {
     internal static readonly TimeSpan SweepInterval = TimeSpan.FromMinutes(1);
 
@@ -231,6 +232,8 @@ internal sealed class PendingActionService(
             logger.LogInformation("Queued {Tool} for the user's approval as {ActionId} (origin={Origin}, reason={Reason})",
                 action.DisplayName, action.Id, action.Origin, action.Reason);
             await PublishAsync(executors.NoticeFor(action), cancellationToken);
+            // #881: reach the user's phone when the call came from a run no user is watching.
+            push?.Offer(action);
         }
 
         return new PendingActionTicket(action.Id, action.ExpiresAt, Reused: !added);

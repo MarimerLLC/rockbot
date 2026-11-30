@@ -147,6 +147,31 @@ data:
   {{- end }}
   {{- end }}
 
+  # ── Approval push notifications (#881; token in the Secret) ────────────────
+  # Enabled is always emitted so an upgrade that turns it off actually does.
+  {{- $push := .Values.agent.approvalPush | default dict }}
+  AgentHost__ConsequentialActionGate__Push__Enabled: {{ dig "enabled" false $push | quote }}
+  {{- if dig "enabled" false $push }}
+  AgentHost__ConsequentialActionGate__Push__Server: {{ dig "server" "https://ntfy.sh" $push | quote }}
+  AgentHost__ConsequentialActionGate__Push__Topic: {{ required "agent.approvalPush.topic is required when agent.approvalPush.enabled=true" (dig "topic" "" $push) | quote }}
+  {{- with (dig "linkUrl" "" $push | default .Values.blazor.auth.publicBaseUrl) }}
+  AgentHost__ConsequentialActionGate__Push__LinkUrl: {{ . | quote }}
+  {{- end }}
+  {{- range $i, $origin := (dig "origins" (list) $push) }}
+  AgentHost__ConsequentialActionGate__Push__Origins__{{ $i }}: {{ $origin | quote }}
+  {{- end }}
+  AgentHost__ConsequentialActionGate__Push__BatchWindowSeconds: {{ dig "batchWindowSeconds" 60 $push | quote }}
+  {{- with (dig "quietHoursStart" "" $push) }}
+  AgentHost__ConsequentialActionGate__Push__QuietHoursStart: {{ . | quote }}
+  {{- end }}
+  {{- with (dig "quietHoursEnd" "" $push) }}
+  AgentHost__ConsequentialActionGate__Push__QuietHoursEnd: {{ . | quote }}
+  {{- end }}
+  AgentHost__ConsequentialActionGate__Push__ReminderBeforeExpiryMinutes: {{ dig "reminderBeforeExpiryMinutes" 0 $push | quote }}
+  AgentHost__ConsequentialActionGate__Push__Detail: {{ dig "detail" "summary" $push | quote }}
+  AgentHost__ConsequentialActionGate__Push__Priority: {{ dig "priority" 0 $push | quote }}
+  {{- end }}
+
   {{- if .Values.telemetry.enabled }}
   # ── OpenTelemetry ──────────────────────────────────────────────────────────
   Telemetry__Enabled: "true"

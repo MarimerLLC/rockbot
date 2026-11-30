@@ -525,6 +525,13 @@
     private const string SessionId = "blazor-session";
     private const string UserId = "blazor-user";
 
+    /// <summary>
+    /// <c>/?approvals=1</c>, the link an approval push notification opens (#881): the activity
+    /// panel opens on the tab that lists the actions waiting for approval.
+    /// </summary>
+    [SupplyParameterFromQuery(Name = "approvals")]
+    public string? ApprovalsQuery { get; set; }
+
     private static readonly string UiVersion = AssemblyVersion.Current;
 
     private string currentMessage = string.Empty;
@@ -728,6 +735,13 @@
                         ChatState.Apply(new PendingActionNoticed(notice));
                 }
                 catch { /* non-fatal — new approvals still arrive as notices */ }
+
+                // #881: opened from an approval push notification — show the approvals list.
+                if (!string.IsNullOrEmpty(ApprovalsQuery))
+                {
+                    _openActivity = ActivityKind.Agent;
+                    StateHasChanged();
+                }
             }
             finally
             {

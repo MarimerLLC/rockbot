@@ -109,6 +109,7 @@ secrets:
   agui: { ticketKey: x }
   openRouter: { apiKey: x }
   azureFoundry: { tenantId: x, clientId: x, clientSecret: x }
+  approvalPush: { token: x }
   embedding: { endpoint: https://e.example, model: m, apiKey: x }
   llm:
     provider: OpenAI
@@ -158,6 +159,35 @@ if grep -A1 -- '- secretRef:' <<<"$out" | grep -q 'name: rockbot-secrets'; then
   pass "agent envFrom secretRef rockbot-secrets"
 else
   fail "agent no longer loads rockbot-secrets with envFrom"
+fi
+
+# ── 9. approval push (#881): off by default, a topic required, the link falls back ──
+render_configmap() { helm template rockbot "$CHART" "${BASE[@]}" -s templates/configmap.yaml "$@"; }
+out="$(render_configmap)"
+if grep -qx '  AgentHost__ConsequentialActionGate__Push__Enabled: "false"' <<<"$out" \
+   && ! grep -q 'Push__Topic' <<<"$out"; then
+  pass "approval push off by default"
+else
+  fail "approval push default render"; echo "$out"
+fi
+expect_render_error "approval push without a topic refused" "agent.approvalPush.topic is required" \
+  --set agent.approvalPush.enabled=true
+out="$(render_configmap --set agent.approvalPush.enabled=true --set agent.approvalPush.topic=approvals \
+  --set blazor.auth.publicBaseUrl=https://rb.example --set 'agent.approvalPush.origins={scheduled,user-turn}' \
+  --set agent.approvalPush.quietHoursStart=22:00 --set agent.approvalPush.quietHoursEnd=07:00)"
+if grep -qx '  AgentHost__ConsequentialActionGate__Push__Topic: "approvals"' <<<"$out" \
+   && grep -qx '  AgentHost__ConsequentialActionGate__Push__LinkUrl: "https://rb.example"' <<<"$out" \
+   && grep -qx '  AgentHost__ConsequentialActionGate__Push__Origins__1: "user-turn"' <<<"$out" \
+   && grep -qx '  AgentHost__ConsequentialActionGate__Push__QuietHoursEnd: "07:00"' <<<"$out"; then
+  pass "approval push renders its settings"
+else
+  fail "approval push settings"; echo "$out"
+fi
+out="$(render_secret --set secrets.approvalPush.token=tk)"
+if grep -qx '  AgentHost__ConsequentialActionGate__Push__Token: "dGs="' <<<"$out"; then
+  pass "approval push token in the secret"
+else
+  fail "approval push token missing from the secret"; echo "$out"
 fi
 
 echo
