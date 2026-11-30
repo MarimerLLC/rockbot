@@ -56,6 +56,10 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.
         services.TryAddSingleton<IConsequentialActionGate, ConsequentialActionGate>();
+        // #884: one "does this call change something?" answer for the gate and everything else,
+        // following MCP tool annotations (#872) where the MCP layer registers them.
+        services.TryAddSingleton(sp => new ToolEffectClassifier(
+            sp.GetService<IToolEffectHints>(), sp.GetService<IOptions<AgentHostOptions>>()));
         // #871: the user's autonomy rules for consequential calls: agent state on the data volume.
         services.TryAddSingleton(sp => new ActionRuleStore(
             Path.Combine(sp.GetRequiredService<IOptions<AgentProfileOptions>>().Value.BasePath, ActionRuleStore.RelativePath),
@@ -97,7 +101,8 @@ public static class ServiceCollectionExtensions
         // #665: per-conversation record of subagent results and artifacts.
         services.Configure<SessionWorkRegistryOptions>(_ => { });
         services.AddSingleton<ISessionWorkRegistry>(sp => new SessionWorkRegistry(
-            sp.GetService<IOptions<SessionWorkRegistryOptions>>()?.Value));
+            sp.GetService<IOptions<SessionWorkRegistryOptions>>()?.Value,
+            toolEffects: sp.GetService<ToolEffectClassifier>()));
         services.AddSingleton<IUserActivityMonitor, UserActivityMonitor>();
         services.AddSingleton<ISessionTracker, SessionBackgroundTaskTracker>();
         services.AddSingleton<IAgentWorkSerializer, AgentWorkSerializer>();

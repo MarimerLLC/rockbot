@@ -43,14 +43,22 @@ public sealed class RunFetchRegistry
     private readonly Dictionary<string, (string Server, Entry Entry)> _entries = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
     private readonly TimeProvider _time;
+    private readonly ToolEffectClassifier _effects;
 
     /// <summary>A registry using the system clock.</summary>
     public RunFetchRegistry() : this(TimeProvider.System) { }
 
+    /// <summary>
+    /// A registry using the system clock that tells reads from writes with <paramref name="effects"/>
+    /// (#884): a call an MCP tool annotates as writing forgets its server's reads whatever its name.
+    /// </summary>
+    public RunFetchRegistry(ToolEffectClassifier? effects) : this(TimeProvider.System, effects) { }
+
     /// <summary>A registry using <paramref name="time"/> to age working-memory keys.</summary>
-    public RunFetchRegistry(TimeProvider time)
+    public RunFetchRegistry(TimeProvider time, ToolEffectClassifier? effects = null)
     {
         _time = time;
+        _effects = effects ?? ToolEffectClassifier.Heuristic;
     }
 
     private int _repeats;
@@ -176,7 +184,7 @@ public sealed class RunFetchRegistry
     /// calls that are not fetches worth tracking: the agent's own bookkeeping and context reads,
     /// delegation and batch tools, and an <c>mcp_invoke_tool</c> call missing its target.
     /// </summary>
-    private static CallIdentity? Describe(string toolName, IEnumerable<KeyValuePair<string, object?>>? arguments)
+    private CallIdentity? Describe(string toolName, IEnumerable<KeyValuePair<string, object?>>? arguments)
     {
         string server, tool;
         JsonNode? args;
@@ -215,10 +223,12 @@ public sealed class RunFetchRegistry
             args = ToNode(arguments?.ToDictionary(a => a.Key, a => a.Value));
         }
 
-        // A tool named like the agent's own bookkeeping (task_update, save_memory, …) is a write when
-        // it runs on an MCP server: it changes that server's data, so its reads must be forgotten.
-        var sideEffecting = ToolSideEffects.IsSideEffectingName(tool)
-                            || (server.Length > 0 && ToolSideEffects.IsBookkeeping(tool));
+        // An explicit annotation or ConsequentialTools match decides first (#884). Otherwise a tool
+        // named like the agent's own bookkeeping (task_update, save_memory, …) is a write when it
+        // runs on an MCP server: it changes that server's data, so its reads must be forgotten.
+        var sideEffecting = _effects.Explicit(toolName, arguments)
+                            ?? (ToolSideEffects.IsSideEffectingName(tool)
+                                || (server.Length > 0 && ToolSideEffects.IsBookkeeping(tool)));
         if (!sideEffecting && !IsTrackedRead(toolName, tool)) return null;
 
         var display = McpServerScopedGatewayTools.Contains(toolName)

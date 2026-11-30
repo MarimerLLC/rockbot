@@ -38,8 +38,12 @@ public sealed partial class AgentLoopRunner(
     FollowUpGate? followUpGate = null,
     UserLocationState? userLocation = null,
     IToolProgressNotifier? toolProgressNotifier = null,
-    IAgentEventPublisher? eventPublisher = null)
+    IAgentEventPublisher? eventPublisher = null,
+    ToolEffectClassifier? toolEffects = null)
 {
+    // #884: what counts as a change, following MCP tool annotations where the host has them.
+    private readonly ToolEffectClassifier _toolEffects = toolEffects ?? ToolEffectClassifier.Heuristic;
+
     /// <summary>
     /// Reports a text-loop tool call (#795). The native path reports its own from
     /// <see cref="RockBotFunctionInvokingChatClient"/>. Never throws.
@@ -580,12 +584,12 @@ public sealed partial class AgentLoopRunner(
         RunFetchRegistry? fetchRegistry = null)
     {
         using var _ = ToolCallSessionContext.Set(sessionId);
-        using var fetchScope = RunFetchRegistryContext.Set(fetchRegistry ?? new RunFetchRegistry());
+        using var fetchScope = RunFetchRegistryContext.Set(fetchRegistry ?? new RunFetchRegistry(_toolEffects));
         // Always bind (possibly null) so a nested run — a subagent started from a tool call —
         // never inherits the parent run's escalation state.
         using var escalationScope = TierEscalationContext.Set(
             allowTierEscalation && tier == ModelTier.Low
-                ? new TierEscalationContext.State(tier, logger, diagnostics)
+                ? new TierEscalationContext.State(tier, logger, diagnostics, _toolEffects)
                 : null);
         // Set the per-async-flow override so RockBotFunctionInvokingChatClient
         // (singleton, native path) picks it up for this request.
@@ -903,7 +907,8 @@ public sealed partial class AgentLoopRunner(
                 loopToolCalls,
                 subagentSynthesis,
                 modelStopped: result.ExitReason == LoopExitReason.ModelStopped,
-                enabled: completionEvalTriggers);
+                enabled: completionEvalTriggers,
+                effects: _toolEffects);
 
             // The regexes found nothing: on a user turn (no explicit trigger set, not a relay), ask
             // the decision model whether the reply promises work, claims an unbacked change or
@@ -979,7 +984,8 @@ public sealed partial class AgentLoopRunner(
                     userAskedFor,
                     externalChangesNeedRequest,
                     laterRequests,
-                    agentContext),
+                    agentContext,
+                    _toolEffects),
                 cancellationToken);
 
             if (complete)
@@ -1045,17 +1051,17 @@ public sealed partial class AgentLoopRunner(
             // message is hoisted or rejected by some provider paths.
             // #685: external changes an information-only user message led to anyway.
             var unrequestedChanges = externalChangesNeedRequest && userAskedFor == UserRequestKind.InformationOnly
-                ? CompletionEvalTriggers.ExternalChanges(loopToolCalls, relayedForEval)
+                ? CompletionEvalTriggers.ExternalChanges(loopToolCalls, relayedForEval, _toolEffects)
                 : [];
             var instructions = CapabilityDenialRegex.IsMatch(result.Response) || modelSawDenial
                 ? "You DO have access to external services. " + HowToReachServices() + " Do not give up without trying."
                 : userAskedFor == UserRequestKind.InformationOnly
                     ? "Fix what it flagged. Use your tools if you need to check a fact, but do not start work " +
                       "the user did not ask for." +
-                      CompletionEvalTriggers.RepromptGuidance(trigger, loopToolCalls, userAskedFor, unrequestedChanges)
+                      CompletionEvalTriggers.RepromptGuidance(trigger, loopToolCalls, userAskedFor, unrequestedChanges, _toolEffects)
                     : "Continue working on the original request. Use your available tools — do not claim you " +
                       "lack access without trying them first." +
-                      CompletionEvalTriggers.RepromptGuidance(trigger, loopToolCalls, userAskedFor);
+                      CompletionEvalTriggers.RepromptGuidance(trigger, loopToolCalls, userAskedFor, effects: _toolEffects);
             // #715: after a correction, the reply answers the user's latest message.
             var nudge = CompletionEvalTriggers.BuildRepromptMessage(
                 reason, instructions, laterRequests is not null ? laterRequests[^1] : judgedUserRequest);

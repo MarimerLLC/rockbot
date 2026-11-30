@@ -24,9 +24,13 @@ internal sealed class WispExecutor(
     ISessionA2ACanceller? a2aCanceller = null,
     IMcpPreflightRecovery? preflightRecovery = null,
     IMcpToolDirectory? mcpToolDirectory = null,
-    ISessionWorkRegistry? sessionWorkRegistry = null)
+    ISessionWorkRegistry? sessionWorkRegistry = null,
+    ToolEffectClassifier? toolEffects = null)
 {
     private const int DefaultLlmStepMaxIterations = 10;
+
+    /// <summary>What counts as a change (#884), following MCP tool annotations where the host has them.</summary>
+    internal ToolEffectClassifier ToolEffects { get; } = toolEffects ?? ToolEffectClassifier.Heuristic;
     private const int MaxNestedArgumentChars = 300;
     private const int InputChunkingThreshold = 8_000;
     private const int ChunkMaxLength = 20_000;
@@ -1165,7 +1169,7 @@ internal sealed class WispExecutor(
         // #686: a loop that ended normally has still failed when every state-changing call it made
         // failed. Its output would describe work that did not happen.
         var stepCalls = LlmStepCalls(diagnostics, wispId, step);
-        if (AllStateChangesFailed(stepCalls) is { } writeFailure)
+        if (AllStateChangesFailed(stepCalls, ToolEffects) is { } writeFailure)
         {
             logger.LogWarning("Wisp {WispId} LLM step {StepId}: {Error}", wispId, step.Id, writeFailure.Message);
             return new WispStepResult
@@ -1209,9 +1213,10 @@ internal sealed class WispExecutor(
     /// none or at least one succeeded. Such a loop still ends normally, and its output then
     /// describes writes that never happened.
     /// </summary>
-    internal static WispStepError? AllStateChangesFailed(IReadOnlyList<LoopToolCall>? calls)
+    internal static WispStepError? AllStateChangesFailed(IReadOnlyList<LoopToolCall>? calls,
+        ToolEffectClassifier? effects = null)
     {
-        var changing = calls?.Where(ToolSideEffects.IsSideEffecting).ToList() ?? [];
+        var changing = calls?.Where((effects ?? ToolEffectClassifier.Heuristic).IsSideEffecting).ToList() ?? [];
         if (changing.Count == 0 || changing.Any(c => c.Succeeded))
             return null;
         return new WispStepError

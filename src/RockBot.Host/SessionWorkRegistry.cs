@@ -141,7 +141,8 @@ public sealed class SessionWorkRegistryOptions
 /// </summary>
 public sealed partial class SessionWorkRegistry(
     SessionWorkRegistryOptions? options = null,
-    TimeProvider? timeProvider = null) : ISessionWorkRegistry
+    TimeProvider? timeProvider = null,
+    ToolEffectClassifier? toolEffects = null) : ISessionWorkRegistry
 {
     public const int MaxDescriptionChars = 300;
     public const int MaxSummaryChars = 600;
@@ -150,6 +151,7 @@ public sealed partial class SessionWorkRegistry(
 
     private readonly SessionWorkRegistryOptions _options = options ?? new SessionWorkRegistryOptions();
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
+    private readonly ToolEffectClassifier _toolEffects = toolEffects ?? ToolEffectClassifier.Heuristic;
     private readonly Lock _lock = new();
     private readonly Dictionary<string, SessionWork> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Parent, DateTimeOffset At)> _links = new(StringComparer.Ordinal);
@@ -218,7 +220,7 @@ public sealed partial class SessionWorkRegistry(
         IEnumerable<KeyValuePair<string, object?>>? arguments, bool succeeded)
     {
         if (!succeeded || string.IsNullOrWhiteSpace(toolName)) return;
-        var changes = ClassifyToolCall(toolName, arguments);
+        var changes = ClassifyToolCall(toolName, arguments, _toolEffects);
         if (changes.Count == 0) return;
 
         lock (_lock)
@@ -375,10 +377,12 @@ public sealed partial class SessionWorkRegistry(
     /// <summary>
     /// The artifact changes a call made: shared-volume <c>file_*</c> writes, edits, moves and
     /// deletes, and uploads (any effective tool name containing <c>upload</c>, unwrapped from
-    /// <c>mcp_invoke_tool</c> or a typed <c>{server}__{tool}</c> name). Reads yield nothing.
+    /// <c>mcp_invoke_tool</c> or a typed <c>{server}__{tool}</c> name). Reads yield nothing, and so
+    /// does an MCP tool that declares itself read-only (#884), whatever its name says.
     /// </summary>
     internal static IReadOnlyList<ArtifactChange> ClassifyToolCall(
-        string toolName, IEnumerable<KeyValuePair<string, object?>>? arguments)
+        string toolName, IEnumerable<KeyValuePair<string, object?>>? arguments,
+        ToolEffectClassifier? effects = null)
     {
         // Fast path: most calls can't be an artifact write; skip flattening their arguments.
         if (!toolName.StartsWith("file_", StringComparison.OrdinalIgnoreCase)
@@ -412,6 +416,10 @@ public sealed partial class SessionWorkRegistry(
         }
 
         if (effective.Length == 0) return [];
+
+        // #884: an MCP tool annotated readOnlyHint: true uploaded nothing, whatever its name says.
+        if (server is not null && (effects ?? ToolEffectClassifier.Heuristic).Explicit(toolName, arguments) == false)
+            return [];
 
         if (effective.Contains("upload", StringComparison.OrdinalIgnoreCase))
         {

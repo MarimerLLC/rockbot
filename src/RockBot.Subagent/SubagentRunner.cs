@@ -46,7 +46,8 @@ internal sealed class SubagentRunner(
     TrailingOfferStripper? offerStripper = null,
     TierRoutingRefiner? tierRefiner = null,
     IScheduledTaskStore? scheduledTaskStore = null,
-    ScheduledTaskRunCosts? runCosts = null)
+    ScheduledTaskRunCosts? runCosts = null,
+    ToolEffectClassifier? toolEffects = null)
 {
     /// <summary>
     /// The completion-evaluator triggers a subagent's own loop runs on (#686): claims of work it
@@ -459,7 +460,7 @@ internal sealed class SubagentRunner(
             OriginatingUserRequest = originatingUserRequest,
             SpawnedAt = spawnedAt ?? startedAt,
             Description = description,
-            ToolCalls = ledgerCalls is null ? null : CompletionEvalTriggers.SummarizeForRelay(ledgerCalls),
+            ToolCalls = ledgerCalls is null ? null : CompletionEvalTriggers.SummarizeForRelay(ledgerCalls, effects: toolEffects),
             ToolCallCount = ledgerCalls?.Count,
             // #685: the synthesis turn relaying this result runs under the same gate.
             RunOrigin = actionGate is null ? null : ActionGateScope.LogName(actionGate.Origin),

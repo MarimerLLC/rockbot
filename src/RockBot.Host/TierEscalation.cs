@@ -72,9 +72,11 @@ public static class TierEscalationContext
     /// reference across the run's async flow so a tool call observed deep inside the
     /// function-invoking loop is visible to the next LLM request.
     /// </summary>
-    public sealed class State(ModelTier runTier, ILogger? logger = null, LoopDiagnostics? diagnostics = null)
+    public sealed class State(ModelTier runTier, ILogger? logger = null, LoopDiagnostics? diagnostics = null,
+        ToolEffectClassifier? effects = null)
     {
         private readonly Lock _lock = new();
+        private readonly ToolEffectClassifier _effects = effects ?? ToolEffectClassifier.Heuristic;
         private int _toolErrors;
 
         /// <summary>The tier the run was routed to.</summary>
@@ -94,7 +96,7 @@ public static class TierEscalationContext
         {
             if (EscalatedTo is not null)
                 return;
-            if (ToolSideEffects.IsSideEffecting(toolName, arguments, out var effectiveName))
+            if (_effects.IsSideEffecting(toolName, arguments, out var effectiveName))
                 Escalate($"side-effecting tool call {effectiveName}");
         }
 

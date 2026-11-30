@@ -512,9 +512,13 @@ public sealed class ConsequentialActionGate(
     IDecisionService? decisions = null,
     IActionRuleSource? rules = null,
     IPendingActionQueue? pendingActions = null,
-    IToolEffectHints? effectHints = null) : IConsequentialActionGate
+    IToolEffectHints? effectHints = null,
+    ToolEffectClassifier? toolEffects = null) : IConsequentialActionGate
 {
     private const double DefaultThreshold = 0.5;
+
+    // #884: the same classification the evaluator, tier escalation and the registries use.
+    private readonly ToolEffectClassifier _toolEffects = toolEffects ?? new ToolEffectClassifier(effectHints, options);
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly IDecisionService _decisions = decisions ?? NullDecisionService.Instance;
@@ -532,8 +536,7 @@ public sealed class ConsequentialActionGate(
         var gateOptions = options.Value.ConsequentialActionGate;
         if (!gateOptions.Enabled || scope is null)
             return null;
-        if (!ConsequentialActions.IsConsequential(toolName, arguments, gateOptions.ExternalTools, effectHints,
-                gateOptions.ConsequentialTools))
+        if (!_toolEffects.IsConsequential(toolName, arguments))
             return null;
 
         var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);

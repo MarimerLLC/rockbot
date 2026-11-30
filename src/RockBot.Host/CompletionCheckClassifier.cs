@@ -15,7 +15,8 @@ namespace RockBot.Host;
 /// </summary>
 public sealed class CompletionCheckClassifier(
     IDecisionService? decisions = null,
-    ILogger<CompletionCheckClassifier>? logger = null)
+    ILogger<CompletionCheckClassifier>? logger = null,
+    ToolEffectClassifier? toolEffects = null)
 {
     private const double DefaultThreshold = 0.5;
     private const int MaxReplyChars = 4000;
@@ -31,6 +32,7 @@ public sealed class CompletionCheckClassifier(
 
     private readonly IDecisionService _decisions = decisions ?? NullDecisionService.Instance;
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
+    private readonly ToolEffectClassifier _toolEffects = toolEffects ?? ToolEffectClassifier.Heuristic;
 
     // A no-tool first reply that the fast path flags is re-run in the background loop, whose
     // completion check would ask about the same reply again. Answers are kept briefly by content.
@@ -57,7 +59,7 @@ public sealed class CompletionCheckClassifier(
         if (_recent.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.At < CacheLifetime)
             return cached.Trigger;
 
-        var result = await _decisions.DecideAsync(BuildRequest(response, userMessage, toolCalls), cancellationToken)
+        var result = await _decisions.DecideAsync(BuildRequest(response, userMessage, toolCalls, _toolEffects), cancellationToken)
             .ConfigureAwait(false);
         if (result is null)
             return CompletionEvalTrigger.None;
@@ -90,12 +92,14 @@ public sealed class CompletionCheckClassifier(
     private static string CacheKey(string response, string? userMessage, IReadOnlyList<LoopToolCall> toolCalls) =>
         $"{userMessage}\u0000{response}\u0000{CompletionEvalTriggers.SubstantiveCalls(toolCalls).Count}";
 
-    internal static DecisionRequest BuildRequest(string response, string? userMessage, IReadOnlyList<LoopToolCall> toolCalls)
+    internal static DecisionRequest BuildRequest(string response, string? userMessage, IReadOnlyList<LoopToolCall> toolCalls,
+        ToolEffectClassifier? effects = null)
     {
+        effects ??= ToolEffectClassifier.Heuristic;
         var calls = toolCalls.Take(MaxCallsListed)
             .Select(c => $"{ToolSideEffects.EffectiveToolName(c.Name, c.Arguments)}: " +
                          $"{(c.Succeeded ? "succeeded" : "failed")}" +
-                         $"{(c.Succeeded && ToolSideEffects.IsSideEffecting(c) ? ", changed state" : "")}")
+                         $"{(c.Succeeded && effects.IsSideEffecting(c) ? ", changed state" : "")}")
             .ToList();
         if (toolCalls.Count > MaxCallsListed)
             calls.Add($"…and {toolCalls.Count - MaxCallsListed} more");

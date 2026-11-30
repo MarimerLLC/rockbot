@@ -294,14 +294,17 @@ public static class CompletionEvalTriggers
     /// <param name="modelStopped">False when the loop ended on its iteration cap rather than on its own.</param>
     /// <param name="enabled">When set, only these triggers count (#686): the first match among them
     /// wins, so a trigger that is off cannot hide a later one that is on.</param>
+    /// <param name="effects">What counts as a change (#884); null for the name heuristic alone.</param>
     public static CompletionEvalTrigger Decide(
         string response,
         string latestUserMessage,
         IReadOnlyList<LoopToolCall> toolCalls,
         bool subagentSynthesis,
         bool modelStopped = true,
-        IReadOnlySet<CompletionEvalTrigger>? enabled = null)
+        IReadOnlySet<CompletionEvalTrigger>? enabled = null,
+        ToolEffectClassifier? effects = null)
     {
+        effects ??= ToolEffectClassifier.Heuristic;
         bool On(CompletionEvalTrigger trigger) => enabled is null || enabled.Contains(trigger);
 
         if (subagentSynthesis && On(CompletionEvalTrigger.SubagentSynthesis))
@@ -318,7 +321,7 @@ public static class CompletionEvalTriggers
         if (noTools && On(CompletionEvalTrigger.ImperativeNoTools) && IsImperativeInstruction(latestUserMessage))
             return CompletionEvalTrigger.ImperativeNoTools;
 
-        if (On(CompletionEvalTrigger.SideEffect) && toolCalls.Any(ToolSideEffects.IsSideEffecting))
+        if (On(CompletionEvalTrigger.SideEffect) && toolCalls.Any(effects.IsSideEffecting))
             return CompletionEvalTrigger.SideEffect;
 
         // #686: a claimed change with no state-changing call behind it. A subagent once reported
@@ -397,6 +400,8 @@ public static class CompletionEvalTriggers
     /// <param name="UserAskedFor">Whether the request being judged gave an instruction (#683).</param>
     /// <param name="ExternalChangesNeedRequest">Whether external changes need a user instruction (#685).</param>
     /// <param name="LaterUserMessages">For a subagent synthesis, the user's messages sent after the spawn, oldest first (#715).</param>
+    /// <param name="AgentContext">Host-provided facts the agent was given without a tool call.</param>
+    /// <param name="Effects">What counts as a change (#884); null for the name heuristic alone.</param>
     public sealed record EvaluatorInput(
         IReadOnlyList<string> RecentUserMessages,
         string? PreviousAgentMessage,
@@ -408,7 +413,8 @@ public static class CompletionEvalTriggers
         UserRequestKind UserAskedFor = UserRequestKind.Instruction,
         bool ExternalChangesNeedRequest = false,
         IReadOnlyList<string>? LaterUserMessages = null,
-        string? AgentContext = null);
+        string? AgentContext = null,
+        ToolEffectClassifier? Effects = null);
 
     /// <summary>
     /// The longest request <see cref="WithLaterUserMessages"/> composes (#715). It fits both the
@@ -480,12 +486,15 @@ public static class CompletionEvalTriggers
     /// request must not have caused; the consequential-action gate normally refuses them first.
     /// </summary>
     public static IReadOnlyList<string> ExternalChanges(
-        IReadOnlyList<LoopToolCall> calls, IReadOnlyList<RelayedSubagentWork>? relayed = null)
+        IReadOnlyList<LoopToolCall> calls, IReadOnlyList<RelayedSubagentWork>? relayed = null,
+        ToolEffectClassifier? effects = null)
     {
+        effects ??= ToolEffectClassifier.Heuristic;
+
         // #686: a batch tool's own name never reads as a change; the calls it made do.
         var changes = calls
             .SelectMany(c => c.Nested is { Count: > 0 } nested ? nested.Prepend(c) : Enumerable.Repeat(c, 1))
-            .Where(ConsequentialActions.IsSucceededConsequential)
+            .Where(effects.IsSucceededConsequential)
             .Select(DisplayName)
             .ToList();
         if (relayed is not null)
@@ -505,6 +514,7 @@ public static class CompletionEvalTriggers
     /// <summary>Renders <paramref name="input"/> as the evaluator's user message.</summary>
     public static string BuildEvaluatorUserMessage(EvaluatorInput input)
     {
+        var effects = input.Effects ?? ToolEffectClassifier.Heuristic;
         var sb = new StringBuilder();
 
         if (!string.IsNullOrWhiteSpace(input.OriginatingUserRequest))
@@ -563,7 +573,7 @@ public static class CompletionEvalTriggers
         sb.AppendLine(relayed is null
             ? "## Tool calls the agent made this turn"
             : "## Tool calls the agent made this turn (its own calls — judged separately from the relayed work)");
-        sb.AppendLine(FormatToolCalls(input.ToolCalls));
+        sb.AppendLine(FormatToolCalls(input.ToolCalls, effects));
         sb.AppendLine();
 
         if (relayed is not null)
@@ -580,7 +590,7 @@ public static class CompletionEvalTriggers
         // user message — a scheduled task's own prompt may read as information-only and still
         // legitimately change things.
         if (input.ExternalChangesNeedRequest && input.UserAskedFor == UserRequestKind.InformationOnly
-            && ExternalChanges(input.ToolCalls, relayed) is { Count: > 0 } changes)
+            && ExternalChanges(input.ToolCalls, relayed, effects) is { Count: > 0 } changes)
         {
             sb.AppendLine("## External changes the user did not ask for");
             foreach (var change in changes.Take(MaxRelayedArtifactsListed))
@@ -592,7 +602,7 @@ public static class CompletionEvalTriggers
         }
 
         sb.AppendLine("## Why this reply is being checked");
-        sb.AppendLine(DescribeTrigger(input.Trigger, input.ToolCalls, relayed is not null));
+        sb.AppendLine(DescribeTrigger(input.Trigger, input.ToolCalls, effects, relayed is not null));
         sb.AppendLine();
 
         sb.AppendLine("## Agent response");
@@ -605,22 +615,24 @@ public static class CompletionEvalTriggers
     /// A compact list of <paramref name="calls"/>: one line each with name, outcome, and whether
     /// it changed anything. Generic proxies show their target, e.g. <c>mcp_invoke_tool → send_mail</c>.
     /// </summary>
-    public static string FormatToolCalls(IReadOnlyList<LoopToolCall> calls)
+    public static string FormatToolCalls(IReadOnlyList<LoopToolCall> calls, ToolEffectClassifier? effects = null)
     {
         if (calls.Count == 0)
             return "(none — the agent made no tool calls this turn)";
+
+        effects ??= ToolEffectClassifier.Heuristic;
 
         var sb = new StringBuilder();
         foreach (var call in calls.Take(MaxToolCallsListed))
         {
             var outcome = call.Succeeded ? "ok" : "FAILED";
-            var effect = ToolSideEffects.IsSideEffecting(call) ? ", changes state"
+            var effect = effects.IsSideEffecting(call) ? ", changes state"
                 : ToolSideEffects.IsAgentOwnState(call) ? OwnStateTag
                 : string.Empty;
             var detail = call.Detail is null ? string.Empty : $" — {call.Detail}";
             sb.AppendLine($"- {DisplayName(call)} ({outcome}{effect}){detail}");
             if (call.Nested is { Count: > 0 } nested)
-                AppendNested(sb, PickNested(nested).Select(n => ToSummary(n, includeNested: false)).ToList(), nested.Count);
+                AppendNested(sb, PickNested(nested, effects).Select(n => ToSummary(n, includeNested: false, effects)).ToList(), nested.Count);
         }
         if (calls.Count > MaxToolCallsListed)
             sb.AppendLine($"- … and {calls.Count - MaxToolCallsListed} more");
@@ -717,11 +729,12 @@ public static class CompletionEvalTriggers
     /// first, then other calls, then the subagent's own bookkeeping — newest first within each.
     /// </summary>
     public static IReadOnlyList<SubagentToolCallSummary> SummarizeForRelay(
-        IReadOnlyList<LoopToolCall> calls, int max = MaxRelayedToolCalls)
+        IReadOnlyList<LoopToolCall> calls, int max = MaxRelayedToolCalls, ToolEffectClassifier? effects = null)
     {
         if (max <= 0 || calls.Count == 0) return [];
 
-        var ranked = calls.Select((call, index) => (Index: index, Call: call, Rank: EvidenceRank(call))).ToList();
+        effects ??= ToolEffectClassifier.Heuristic;
+        var ranked = calls.Select((call, index) => (Index: index, Call: call, Rank: EvidenceRank(call, effects))).ToList();
         if (ranked.Count > max)
         {
             ranked = ranked
@@ -731,7 +744,7 @@ public static class CompletionEvalTriggers
                 .ToList();
         }
 
-        return ranked.Select(r => ToSummary(r.Call, includeNested: true)).ToList();
+        return ranked.Select(r => ToSummary(r.Call, includeNested: true, effects)).ToList();
     }
 
     /// <summary>
@@ -739,25 +752,25 @@ public static class CompletionEvalTriggers
     /// at most <see cref="MaxRelayedNestedCalls"/> of them. When there are more, the failed and
     /// state-changing ones are kept first.
     /// </summary>
-    private static SubagentToolCallSummary ToSummary(LoopToolCall call, bool includeNested) =>
+    private static SubagentToolCallSummary ToSummary(LoopToolCall call, bool includeNested, ToolEffectClassifier effects) =>
         new(DisplayName(call),
             call.Succeeded,
-            ToolSideEffects.IsSideEffecting(call),
+            effects.IsSideEffecting(call),
             CompactArguments(call.Arguments, MaxRelayedArgumentChars))
         {
             Detail = call.Detail,
             Nested = includeNested && call.Nested is { Count: > 0 } nested
-                ? PickNested(nested).Select(n => ToSummary(n, includeNested: false)).ToList()
+                ? PickNested(nested, effects).Select(n => ToSummary(n, includeNested: false, effects)).ToList()
                 : null,
         };
 
     // The nested calls to show, oldest first. When there are more than MaxRelayedNestedCalls,
     // failed and state-changing calls are kept first.
-    private static IReadOnlyList<LoopToolCall> PickNested(IReadOnlyList<LoopToolCall> nested) =>
+    private static IReadOnlyList<LoopToolCall> PickNested(IReadOnlyList<LoopToolCall> nested, ToolEffectClassifier effects) =>
         nested.Count <= MaxRelayedNestedCalls
             ? nested
             : nested
-                .Select((call, index) => (Call: call, Index: index, Rank: EvidenceRank(call)))
+                .Select((call, index) => (Call: call, Index: index, Rank: EvidenceRank(call, effects)))
                 .OrderBy(n => n.Rank).ThenBy(n => n.Index)
                 .Take(MaxRelayedNestedCalls)
                 .OrderBy(n => n.Index)
@@ -860,8 +873,8 @@ public static class CompletionEvalTriggers
 
     // 0: failed or state-changing (the evidence a relayed claim stands on), 1: other calls,
     // 2: the agent's own bookkeeping.
-    private static int EvidenceRank(LoopToolCall call) =>
-        !call.Succeeded || ToolSideEffects.IsSideEffecting(call) ? 0
+    private static int EvidenceRank(LoopToolCall call, ToolEffectClassifier effects) =>
+        !call.Succeeded || effects.IsSideEffecting(call) ? 0
         : ToolSideEffects.IsBookkeeping(ToolSideEffects.EffectiveToolName(call.Name, call.Arguments)) ? 2
         : 1;
 
@@ -885,7 +898,8 @@ public static class CompletionEvalTriggers
         return flat.Length == 0 ? null : Truncate(flat, max);
     }
 
-    private static string DescribeTrigger(CompletionEvalTrigger trigger, IReadOnlyList<LoopToolCall> calls, bool hasRelayedWork = false) => trigger switch
+    private static string DescribeTrigger(CompletionEvalTrigger trigger, IReadOnlyList<LoopToolCall> calls,
+        ToolEffectClassifier effects, bool hasRelayedWork = false) => trigger switch
     {
         CompletionEvalTrigger.SubagentSynthesis when hasRelayedWork =>
             "The agent is relaying a subagent's result. Judge it against the user's original request, " +
@@ -898,7 +912,7 @@ public static class CompletionEvalTriggers
             "not against the subagent's own task description or self-report.",
         CompletionEvalTrigger.PromiseNoAction =>
             "The reply promises or describes work, and the agent made no tool calls this turn.",
-        CompletionEvalTrigger.BareClaim when !calls.Any(ToolSideEffects.IsSideEffecting) =>
+        CompletionEvalTrigger.BareClaim when !calls.Any(effects.IsSideEffecting) =>
             "The reply opens with a completion claim, but no tool call this turn changed anything.",
         CompletionEvalTrigger.BareClaim =>
             "The reply opens with a completion claim. Check that what changed is what the user asked for.",
@@ -923,13 +937,15 @@ public static class CompletionEvalTriggers
     /// <param name="unrequestedExternalChanges">For an information-only request in a run that traces
     /// back to a user message, the external changes made anyway (#685, <see cref="ExternalChanges"/>).
     /// When there are any, the guidance is to tell the user plainly what changed.</param>
+    /// <param name="effects">What counts as a change (#884); null for the name heuristic alone.</param>
     public static string RepromptGuidance(
         CompletionEvalTrigger trigger, IReadOnlyList<LoopToolCall> calls,
         UserRequestKind userAskedFor = UserRequestKind.Instruction,
-        IReadOnlyList<string>? unrequestedExternalChanges = null) =>
+        IReadOnlyList<string>? unrequestedExternalChanges = null,
+        ToolEffectClassifier? effects = null) =>
         userAskedFor == UserRequestKind.InformationOnly && unrequestedExternalChanges is { Count: > 0 }
             ? UnrequestedExternalChangeGuidance(unrequestedExternalChanges)
-            : TriggerGuidance(trigger, calls, userAskedFor);
+            : TriggerGuidance(trigger, calls, userAskedFor, effects ?? ToolEffectClassifier.Heuristic);
 
     /// <summary>
     /// The re-prompt guidance after an unrequested external change (#685): no further changes, and
@@ -944,20 +960,20 @@ public static class CompletionEvalTriggers
 
     private static string TriggerGuidance(
         CompletionEvalTrigger trigger, IReadOnlyList<LoopToolCall> calls,
-        UserRequestKind userAskedFor) => trigger switch
+        UserRequestKind userAskedFor, ToolEffectClassifier effects) => trigger switch
     {
         CompletionEvalTrigger.PromiseNoAction when userAskedFor == UserRequestKind.InformationOnly =>
             " Your reply promised or described work instead of doing it. If answering the user's message " +
             "needs that work, do it now with your tools; otherwise answer without promising work the user " +
             "did not ask for.",
         CompletionEvalTrigger.BareClaim when userAskedFor == UserRequestKind.InformationOnly
-                                             && !calls.Any(ToolSideEffects.IsSideEffecting) =>
+                                             && !calls.Any(effects.IsSideEffecting) =>
             " You said something was done, but no tool call this turn changed anything. Do not claim " +
             "changes that were not made.",
         CompletionEvalTrigger.PromiseNoAction =>
             " Your reply promised or described work instead of doing it. Do that work now with your tools — " +
             "do not describe what you will do and do not apologise for not having done it.",
-        CompletionEvalTrigger.BareClaim when !calls.Any(ToolSideEffects.IsSideEffecting) =>
+        CompletionEvalTrigger.BareClaim when !calls.Any(effects.IsSideEffecting) =>
             " You said it was done, but no tool call this turn changed anything. Make the change now with " +
             "your tools, then report what actually changed.",
         CompletionEvalTrigger.ImperativeNoTools =>

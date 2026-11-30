@@ -38,7 +38,8 @@ internal sealed class ScheduledTaskHandler(
     IConversationMemory? conversationMemory = null,
     ScheduledTaskRunCosts? runCosts = null,
     ISavedWispRunner? savedWispRunner = null,
-    TimeProvider? timeProvider = null) : IMessageHandler<ScheduledTaskMessage>
+    TimeProvider? timeProvider = null,
+    ToolEffectClassifier? toolEffects = null) : IMessageHandler<ScheduledTaskMessage>
 {
     /// <summary>How much of a gate wisp's output is put in the patrol turn's context.</summary>
     internal const int MaxGateOutputChars = 12_000;
@@ -61,7 +62,7 @@ internal sealed class ScheduledTaskHandler(
 
         // #848: the run's read-only fetches, shared by the gate wisp and the patrol turn, so the
         // turn is told when it re-fetches what the wisp already has; its repeat count is recorded.
-        var fetchRegistry = new RunFetchRegistry();
+        var fetchRegistry = new RunFetchRegistry(toolEffects);
 
         // #848: a gate wisp runs before any LLM work. When it finds nothing new the run ends here.
         GateRun? gateRun = null;

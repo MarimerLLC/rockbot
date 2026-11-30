@@ -5,10 +5,11 @@ namespace RockBot.Host;
 
 /// <summary>
 /// Conservative name-based classification of whether a tool call changes something outside the
-/// agent's own scratch state — a file, a calendar, a mailbox, an MCP server's data. Neither the
-/// tool registry nor the MCP catalog keeps a read-only/destructive annotation, so this reads the
-/// verb in the tool's name. Shared by the completion evaluator's "did this turn change an
-/// artifact?" trigger (#666) and mid-turn tier escalation (#663).
+/// agent's own scratch state — a file, a calendar, a mailbox, an MCP server's data — by the verb in
+/// the tool's name. This is the name heuristic alone: callers go through
+/// <see cref="ToolEffectClassifier"/> (#884), which prefers an MCP tool's explicit
+/// <c>readOnlyHint</c> / <c>destructiveHint</c> (#872) and the operator's
+/// <see cref="ConsequentialActionGateOptions.ConsequentialTools"/>, and falls back to this.
 /// </summary>
 /// <remarks>
 /// Rules, in order:
