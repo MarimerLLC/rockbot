@@ -29,6 +29,25 @@ internal sealed class AgentTaskList
     /// </summary>
     public string? LastRendered { get; set; }
 
+    /// <summary>
+    /// True when the list is the plan of an earlier turn that handed its work to a subagent, taken
+    /// over by the run relaying the results (<see cref="TaskListHandOffs"/>).
+    /// </summary>
+    public bool HandedOver { get; private set; }
+
+    /// <summary>Replaces the list with an earlier run's items, ids and statuses kept.</summary>
+    public void TakeOver(IEnumerable<TaskItem> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+
+        lock (_gate)
+        {
+            _items.Clear();
+            _items.AddRange(items);
+            HandedOver = true;
+        }
+    }
+
     public bool IsEmpty
     {
         get { lock (_gate) return _items.Count == 0; }

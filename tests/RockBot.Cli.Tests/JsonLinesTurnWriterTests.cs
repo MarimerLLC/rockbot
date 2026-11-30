@@ -201,6 +201,18 @@ public sealed class JsonLinesTurnWriterTests
     }
 
     [TestMethod]
+    public void TaskList_EmptySnapshot_EmptiesTheListInTheState()
+    {
+        // The agent sends an empty list when a run ends with steps it never checked off.
+        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [Item("1", "pending")] });
+        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [] });
+
+        var last = Lines().Last();
+        Assert.AreEqual("STATE_SNAPSHOT", Type(last));
+        Assert.AreEqual(0, last.GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary").GetArrayLength());
+    }
+
+    [TestMethod]
     public void TaskList_DeltaForAListNeverShown_IsASnapshot()
     {
         // With no prior state event, the consumer has no /taskLists to patch: RFC 6902 'add'

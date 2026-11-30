@@ -370,6 +370,10 @@
                     <div class="plan-title">
                         @(list.Key == ReplySourceKind.Primary ? "Plan" : $"Subagent {list.Key} plan")
                         <span class="plan-progress">@list.CompletedCount/@list.Items.Count</span>
+                        <button type="button" class="btn-feedback plan-close" title="Hide this plan"
+                                aria-label="Hide this plan" @onclick="() => ChatState.Apply(new TaskListDismissed(list.Key))">
+                            <RbIcon Name="x" Size="14" />
+                        </button>
                     </div>
                     @foreach (var item in list.Items)
                     {

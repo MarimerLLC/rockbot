@@ -267,6 +267,140 @@ public sealed class AgentEventsTests
     }
 
     [TestMethod]
+    public async Task AgentTaskListTools_FlushOnDispose_ClearsAnUnfinishedList()
+    {
+        // A turn that hands its work to a subagent ends with its plan unchecked; nothing can
+        // check it off later, so the run's end takes it off the proxies.
+        var events = new RecordingEventPublisher();
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events);
+        using var _ = ToolProgressNotifier.SetContext(Context());
+
+        tools.TaskCreate(["Research", "Recommend"]);
+        tools.TaskUpdate(1, "completed");
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+
+        var last = (TaskListSnapshot)events.Events[^1];
+        Assert.AreEqual(0, last.Items.Count);
+        Assert.AreEqual("corr-1", last.RunId);
+        Assert.AreEqual(2, events.Events.OfType<TaskListSnapshot>().Count());
+    }
+
+    [TestMethod]
+    public async Task AgentTaskListTools_FlushOnDispose_LeavesAFinishedOrUnshownListAlone()
+    {
+        var events = new RecordingEventPublisher();
+        var finished = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events);
+        using (ToolProgressNotifier.SetContext(Context()))
+        {
+            finished.TaskCreate(["Research"]);
+            finished.TaskUpdate(1, "completed");
+            await finished.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+        }
+        Assert.AreEqual(1, events.Events.OfType<TaskListSnapshot>().Single().Items.Count, "a done list stays on show");
+
+        // A background run's list was never shown, so there is nothing to take away.
+        var background = new RecordingEventPublisher();
+        var hidden = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, background);
+        using (ToolProgressNotifier.SetContext(Context(correlationId: null)))
+        {
+            hidden.TaskCreate(["Research"]);
+            await hidden.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+        }
+        Assert.AreEqual(0, background.Events.Count);
+    }
+
+    // ── Plans handed off with subagent work (#893) ─────────────────────────────
+
+    [TestMethod]
+    public async Task AgentTaskListTools_TurnThatHandsWorkToASubagent_LeavesItsPlanOnShow()
+    {
+        var events = new RecordingEventPublisher();
+        var handOffs = new TaskListHandOffs();
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events, handOffs);
+        using var _ = ToolProgressNotifier.SetContext(Context());
+
+        tools.TaskCreate(["Research", "Recommend"]);
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5), () => true).DisposeAsync();
+
+        Assert.AreEqual(2, events.Events.OfType<TaskListSnapshot>().Single().Items.Count, "no clearing snapshot");
+        var plan = handOffs.Find("s1");
+        Assert.IsNotNull(plan);
+        Assert.AreEqual("corr-1", plan.RunId);
+        Assert.AreEqual(2, plan.Items.Count);
+    }
+
+    [TestMethod]
+    public async Task AgentTaskListTools_RelayingRun_TakesOverThePlanAndChecksItOff()
+    {
+        var handOffs = new TaskListHandOffs();
+        handOffs.HandOff(new HandedOffTaskList("s1", "corr-1",
+            [new(1, "Research", "pending"), new(2, "Recommend", "pending")]));
+
+        // The synthesis run is uncorrelated: its own list would stay private.
+        var events = new RecordingEventPublisher();
+        var taskList = new AgentTaskList();
+        var tools = new AgentTaskListTools(taskList, NullLogger.Instance, events, handOffs);
+        using var _ = ToolProgressNotifier.SetContext(Context(correlationId: null));
+
+        Assert.IsTrue(tools.TryTakeOver("s1"));
+        Assert.IsTrue(taskList.HandedOver);
+        tools.TaskUpdate(1, "completed");
+        tools.TaskUpdate(2, "completed");
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+
+        var snapshot = events.Events.OfType<TaskListSnapshot>().Single();
+        Assert.AreEqual("corr-1", snapshot.RunId, "shown under the turn that made it");
+        Assert.AreEqual(ReplySourceKind.Primary, snapshot.Source.Kind);
+        Assert.AreEqual("s1", snapshot.ThreadId);
+        CollectionAssert.AreEqual(new[] { "1", "2" },
+            events.Events.OfType<TaskListDelta>().Select(d => d.Item.Id).ToArray());
+        Assert.IsTrue(events.Events.OfType<TaskListDelta>().All(d => d.RunId == "corr-1"));
+        Assert.IsNull(handOffs.Find("s1"), "released once the results are relayed");
+    }
+
+    [TestMethod]
+    public async Task AgentTaskListTools_RelayingRun_ClearsStepsItLeftOpen()
+    {
+        var handOffs = new TaskListHandOffs();
+        handOffs.HandOff(new HandedOffTaskList("s1", "corr-1", [new(1, "Research", "pending")]));
+        var events = new RecordingEventPublisher();
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events, handOffs);
+        using var _ = ToolProgressNotifier.SetContext(Context(correlationId: null));
+
+        tools.TryTakeOver("s1");
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+
+        var last = (TaskListSnapshot)events.Events[^1];
+        Assert.AreEqual(0, last.Items.Count);
+        Assert.AreEqual("corr-1", last.RunId);
+    }
+
+    [TestMethod]
+    public async Task AgentTaskListTools_PlanSupersededByANewerTurn_StaysPrivate()
+    {
+        var handOffs = new TaskListHandOffs();
+        handOffs.HandOff(new HandedOffTaskList("s1", "corr-1", [new(1, "Research", "pending")]));
+        var events = new RecordingEventPublisher();
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, events, handOffs);
+        using var _ = ToolProgressNotifier.SetContext(Context(correlationId: null));
+
+        tools.TryTakeOver("s1");
+        events.Events.Clear();
+        handOffs.Supersede("s1"); // the user sent another message
+        tools.TaskUpdate(1, "completed");
+        await tools.FlushOnDispose(TimeSpan.FromSeconds(5)).DisposeAsync();
+
+        Assert.AreEqual(0, events.Events.Count, "the newer turn's plan is left alone");
+    }
+
+    [TestMethod]
+    public void AgentTaskListTools_NothingHandedOff_NothingToTakeOver()
+    {
+        var tools = new AgentTaskListTools(new AgentTaskList(), NullLogger.Instance, new RecordingEventPublisher(), new TaskListHandOffs());
+        Assert.IsFalse(tools.TryTakeOver("s1"));
+    }
+
+    [TestMethod]
     public void AgentTaskListTools_FailedUpdate_PublishesNothing()
     {
         var events = new RecordingEventPublisher();

@@ -57,6 +57,7 @@ public static class ChatReducer
         SubagentRunFinished x => Accept(OnSubagentRunFinished(state, x)),
         TaskListSnapshotReceived x => OnTaskListSnapshot(state, x),
         TaskListDeltaReceived x => OnTaskListDelta(state, x),
+        TaskListDismissed x => Accept(state with { TaskLists = state.TaskLists.Remove(x.Key) }),
         McpQuestionReceived x => OnMcpQuestionReceived(state, x),
         McpQuestionStatusChanged x => OnMcpQuestionStatusChanged(state, x.Status),
         McpAnswerSubmitted x => OnMcpAnswerSubmitted(state, x),
@@ -339,6 +340,7 @@ public static class ChatReducer
         var formWaits = state.FormWaits;
         var logs = state.OpenActivityLogs;
         var turn = state.CurrentTurn;
+        var taskLists = state.TaskLists;
 
         // The follow-up to a form answer ends that answer's wait (and only that one).
         if (reply.FollowsQuestionId is { } answered)
@@ -356,6 +358,10 @@ public static class ChatReducer
             // never comes, and the busy state would stick: a spinner under the reply and a
             // disabled input box.
             turn = null;
+
+            // A plan with every step done has served its purpose once the answer is here (#893).
+            if (taskLists.TryGetValue(ReplySourceKind.Primary, out var plan) && IsDone(plan))
+                taskLists = taskLists.Remove(ReplySourceKind.Primary);
         }
         else if (closesSource)
             logs = logs.Remove(ActivityLogKey(category, LogAgentName(reply.Source, reply.AgentName)));
@@ -372,6 +378,7 @@ public static class ChatReducer
             FormWaits = formWaits,
             OpenActivityLogs = logs,
             CurrentTurn = turn,
+            TaskLists = taskLists,
             Messages = alreadyShown ? state.Messages : state.Messages.Add(new ChatMessage
             {
                 MessageId = messageId,
@@ -739,12 +746,29 @@ public static class ChatReducer
         if (TaskListKey(state, s.Source, s.RunId) is not { } key)
             return Reject(state);
 
-        return Accept(state with
-        {
-            TaskLists = state.TaskLists.SetItem(key,
-                new TaskListView(key, s.Source, s.RunId, [.. s.Items], e.Timestamp)),
-        });
+        // An empty list takes the plan away: the agent cleared it, or its run ended with steps
+        // still open that nothing will check off now.
+        if (s.Items.Count == 0)
+            return Accept(state with { TaskLists = state.TaskLists.Remove(key) });
+
+        return Accept(Show(state, new TaskListView(key, s.Source, s.RunId, [.. s.Items], e.Timestamp)));
     }
+
+    /// <summary>
+    /// Puts <paramref name="list"/> on show, unless it is the user's plan, every step is done and
+    /// no turn is running: then its work is over, and it goes (#893). That is a plan the agent
+    /// checks off while relaying a subagent's results. A turn's own plan goes with its reply.
+    /// </summary>
+    private static ChatViewState Show(ChatViewState state, TaskListView list) =>
+        state with
+        {
+            TaskLists = list.Key == ReplySourceKind.Primary && IsDone(list) && state.CurrentTurn is null
+                ? state.TaskLists.Remove(list.Key)
+                : state.TaskLists.SetItem(list.Key, list),
+        };
+
+    private static bool IsDone(TaskListView list) =>
+        list.Items.Count > 0 && list.CompletedCount == list.Items.Count;
 
     private static ChatReduction OnTaskListDelta(ChatViewState state, TaskListDeltaReceived e)
     {
@@ -759,10 +783,7 @@ public static class ChatReducer
 
         var index = list.Items.FindIndex(i => i.Id == d.Item.Id);
         var items = index >= 0 ? list.Items.SetItem(index, d.Item) : list.Items.Add(d.Item);
-        return Accept(state with
-        {
-            TaskLists = state.TaskLists.SetItem(key, list with { Items = items, UpdatedAt = e.Timestamp }),
-        });
+        return Accept(Show(state, list with { Items = items, UpdatedAt = e.Timestamp }));
     }
 
     /// <summary>Stops the primary progress log's spinner and clears the thinking text, unless a newer turn owns them.</summary>

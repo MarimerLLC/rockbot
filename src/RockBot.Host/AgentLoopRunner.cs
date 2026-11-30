@@ -39,7 +39,8 @@ public sealed partial class AgentLoopRunner(
     UserLocationState? userLocation = null,
     IToolProgressNotifier? toolProgressNotifier = null,
     IAgentEventPublisher? eventPublisher = null,
-    ToolEffectClassifier? toolEffects = null)
+    ToolEffectClassifier? toolEffects = null,
+    TaskListHandOffs? taskListHandOffs = null)
 {
     // #884: what counts as a change, following MCP tool annotations where the host has them.
     private readonly ToolEffectClassifier _toolEffects = toolEffects ?? ToolEffectClassifier.Heuristic;
@@ -664,13 +665,20 @@ public sealed partial class AgentLoopRunner(
         AgentTaskListTools? taskListTools = null;
         if (useScaffolding)
         {
-            taskListTools = new AgentTaskListTools(taskList, logger, eventPublisher);
+            taskListTools = new AgentTaskListTools(taskList, logger, eventPublisher, taskListHandOffs);
             AppendTaskListTools(chatOptions, taskListTools);
         }
 
-        // #797: the tools publish task-list events in the background. On every way out, wait for
-        // them, so the caller's final reply (same queue) can't overtake the last one.
-        await using var taskListFlush = taskListTools?.FlushOnDispose(AgentTaskListTools.PublishFlushTimeout);
+        // #893: a user's turn supersedes the plan an earlier turn handed off with its subagent
+        // work; the run relaying those results takes that plan over, to show and check off.
+        if (ToolProgressNotifier.Current is { } progressContext)
+        {
+            if (subagentSynthesis)
+                taskListTools?.TryTakeOver(progressContext.EffectiveThreadId);
+            else if (progressContext.CorrelationId is not null
+                     && progressContext.EffectiveSource.Kind == UserProxy.ReplySourceKind.Primary)
+                taskListHandOffs?.Supersede(progressContext.EffectiveThreadId);
+        }
 
         var originalUserRequest = ExtractOriginalUserRequest(chatMessages);
 
@@ -681,6 +689,13 @@ public sealed partial class AgentLoopRunner(
             ? null
             : (name, rawArgs, ok) => sessionWorkRegistry.RecordToolCall(sessionId!, name, rawArgs, ok));
         using var ________ = LoopToolCallLedgerContext.Set(toolCallLedger);
+
+        // #797: the tools publish task-list events in the background. On every way out, wait for
+        // them, so the caller's final reply (same queue) can't overtake the last one.
+        // #893: a run that handed its work to a subagent leaves its open plan for the results.
+        await using var taskListFlush = taskListTools?.FlushOnDispose(
+            AgentTaskListTools.PublishFlushTimeout,
+            () => toolCallLedger.Snapshot().Any(c => c.Succeeded && c.Name.Equals("spawn_subagent", StringComparison.OrdinalIgnoreCase)));
         // #683: the caller's handle on the run's calls — SubagentRunner carries them on its result.
         if (diagnostics is not null)
             diagnostics.ToolCallLedger = toolCallLedger;

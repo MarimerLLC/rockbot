@@ -235,6 +235,8 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     /// <summary>A task list was created or replaced: the whole state, every list included.</summary>
     public BaseEvent TaskListSnapshot(TaskListSnapshot snapshot)
     {
+        // An empty list stays in the state as []: the agent cleared it, or its run ended with
+        // steps unchecked. A consumer that maps each list it is given (AgUiEventMapper) sees it.
         _taskLists[TaskListKey(snapshot.Source)] = [.. snapshot.Items];
         return Stamp(new StateSnapshotEvent { Snapshot = StateDocument() });
     }

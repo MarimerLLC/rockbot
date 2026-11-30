@@ -84,6 +84,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<FollowUpGate>();
         services.TryAddSingleton<SkillRecallPicker>();
         services.AddTransient<AgentLoopRunner>();
+        // #893: plans handed off with subagent work; outlives the transient runner.
+        services.TryAddSingleton<TaskListHandOffs>();
         // #670: which rarely used tool families each session has loaded; outlives the transient runner.
         services.TryAddSingleton(_ => new DeferredToolActivations());
         services.AddScoped<AgentContextBuilder>();
