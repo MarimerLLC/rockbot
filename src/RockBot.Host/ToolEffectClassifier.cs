@@ -103,22 +103,42 @@ public sealed class ToolEffectClassifier
         call.Succeeded && IsConsequential(call.Name, call.Arguments);
 
     /// <summary>
+    /// True when a relayed subagent call (<see cref="SubagentToolCallSummary"/>) succeeded and was a
+    /// consequential action: what <see cref="ConsequentialActions.IsSucceededConsequential(SubagentToolCallSummary)"/>
+    /// counts (MCP and automation changes), plus a state-changing call to a tool the operator lists
+    /// in <see cref="ConsequentialActionGateOptions.ExternalTools"/> or
+    /// <see cref="ConsequentialActionGateOptions.ConsequentialTools"/>, as for the agent's own calls.
+    /// </summary>
+    public bool IsSucceededConsequential(SubagentToolCallSummary call)
+    {
+        if (ConsequentialActions.IsSucceededConsequential(call)) return true;
+        if (!call.Succeeded || !call.ChangesState || string.IsNullOrWhiteSpace(call.Name)) return false;
+
+        var called = ConsequentialActions.RelayedCalledName(call);
+        return (GateOptions?.ExternalTools is { Count: > 0 } external
+                && external.Contains(called, StringComparer.OrdinalIgnoreCase))
+               || MatchesConsequentialTools(called, call.Arguments);
+    }
+
+    /// <summary>
     /// True only when a call to MCP tool <paramref name="tool"/> (on <paramref name="server"/>, when
-    /// known) is known to only read, for checks nobody reviews (#848): a
-    /// <see cref="ConsequentialActionGateOptions.ConsequentialTools"/> match never is; an explicit
-    /// annotation decides; otherwise <see cref="ToolSideEffects.IsKnownReadOnlyName"/>.
+    /// known) is known to only read, for checks nobody reviews (#848). The name must read as a read
+    /// (<see cref="ToolSideEffects.IsKnownReadOnlyName"/>); annotations and the operator's list can
+    /// only take that away. A <see cref="ConsequentialActionGateOptions.ConsequentialTools"/> match or
+    /// a tool that declares it writes is never a known read, but a <c>readOnlyHint: true</c> on a tool
+    /// named as a write does not make it one: MCP annotations are hints from the server, and nobody
+    /// reviews what runs here.
     /// </summary>
     public bool IsKnownReadOnly(string? server, string tool)
     {
-        if (string.IsNullOrWhiteSpace(tool)) return false;
+        if (string.IsNullOrWhiteSpace(tool) || !ToolSideEffects.IsKnownReadOnlyName(tool)) return false;
 
         var (name, arguments) = string.IsNullOrWhiteSpace(server)
             ? (tool, (string?)null)
             : (ToolSideEffects.McpInvokeToolName, $"server_name={server}, tool_name={tool}");
 
         if (MatchesConsequentialTools(name, arguments)) return false;
-        if (Declared(name, arguments) is { } effect) return effect == ToolEffect.ReadOnly;
-        return ToolSideEffects.IsKnownReadOnlyName(tool);
+        return Declared(name, arguments) is not ({ } effect and not ToolEffect.ReadOnly);
     }
 
     /// <summary>The effect an MCP call's tool declares explicitly, or null.</summary>

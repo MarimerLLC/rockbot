@@ -50,12 +50,13 @@ public sealed class WispToolEffectsTests
         new() { Id = id, Mode = StepMode.Direct, Gateway = GatewayType.Mcp, Server = "mail", Tool = tool };
 
     [TestMethod]
-    public void SavedWisp_AReadOnlyAnnotatedStep_IsAKnownRead()
+    public void SavedWisp_AReadOnlyAnnotation_DoesNotAdmitAToolNamedAsAWrite()
     {
+        // The gate runs unreviewed (#848): annotations are the server's hints, so they only tighten.
         var def = Def(Mcp("query", "execute_query"));
 
         Assert.IsFalse(SavedWispRunner.InspectDefinition(def).ReadOnly, "'execute' is not named as a read");
-        Assert.IsTrue(SavedWispRunner.InspectDefinition(def, Classifier()).ReadOnly);
+        Assert.IsFalse(SavedWispRunner.InspectDefinition(def, Classifier()).ReadOnly);
     }
 
     [TestMethod]
@@ -70,11 +71,12 @@ public sealed class WispToolEffectsTests
     }
 
     [TestMethod]
-    public void SavedWisp_AConsequentialToolsMatch_IsRefused_OverAReadOnlyAnnotation()
+    public void SavedWisp_AConsequentialToolsMatch_IsRefused_ThoughNamedAsARead()
     {
-        var def = Def(Mcp("query", "execute_query"));
+        var def = Def(Mcp("search", "search_messages"));
 
-        Assert.IsFalse(SavedWispRunner.InspectDefinition(def, Classifier("mail/execute_query")).ReadOnly);
+        Assert.IsTrue(SavedWispRunner.InspectDefinition(def, Classifier()).ReadOnly);
+        Assert.IsFalse(SavedWispRunner.InspectDefinition(def, Classifier("mail/search_messages")).ReadOnly);
     }
 
     [TestMethod]

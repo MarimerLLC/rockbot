@@ -122,16 +122,18 @@ public class ToolEffectClassifierTests
     }
 
     [TestMethod]
-    public void IsKnownReadOnly_FollowsTheAnnotation_InBothDirections()
+    public void IsKnownReadOnly_AnnotationsOnlyTighten()
     {
+        // #848's check runs unreviewed: a server's readOnlyHint can't admit a tool named as a write.
         var effects = Classifier();
 
-        Assert.IsFalse(ToolEffectClassifier.Heuristic.IsKnownReadOnly("db", "execute_query"));
-        Assert.IsTrue(effects.IsKnownReadOnly("db", "execute_query"));
-        Assert.IsTrue(effects.IsKnownReadOnly(null, Query), "a typed name resolves without a server");
+        Assert.IsFalse(effects.IsKnownReadOnly("db", "execute_query"), "annotated read-only, named as a write");
+        Assert.IsFalse(effects.IsKnownReadOnly(null, Query));
 
         Assert.IsTrue(ToolEffectClassifier.Heuristic.IsKnownReadOnly("foragent", "get_session_page"));
         Assert.IsFalse(effects.IsKnownReadOnly("foragent", "get_session_page"), "annotated as writing");
+        Assert.IsFalse(effects.IsKnownReadOnly(null, "foragent__get_session_page"), "a typed name resolves without a server");
+        Assert.IsFalse(Classifier("mail/search_messages").IsKnownReadOnly("mail", "search_messages"), "listed by the operator");
 
         Assert.IsTrue(effects.IsKnownReadOnly("mail", "search_messages"), "no annotation: the name decides");
     }
@@ -201,6 +203,25 @@ public class ToolEffectClassifierTests
         Assert.IsFalse(summary[1].ChangesState, Query);
         Assert.IsTrue(ConsequentialActions.IsSucceededConsequential(summary[0]), "the relayed scope sees it as a change");
         Assert.IsFalse(ConsequentialActions.IsSucceededConsequential(summary[1]));
+    }
+
+    [TestMethod]
+    public void ExternalChanges_ByASubagent_IncludeOperatorListedTools()
+    {
+        var host = new AgentHostOptions();
+        host.ConsequentialActionGate.ExternalTools = ["post_webhook"];
+        host.ConsequentialActionGate.ConsequentialTools = ["send_sms"];
+        var effects = new ToolEffectClassifier(Hints, Options.Create(host));
+        IReadOnlyList<LoopToolCall> own = [Call("post_webhook", "url=x"), Call("send_sms", "to=x"), Call("file_write", "path=x")];
+        var relayed = new RelayedSubagentWork("t1",
+            CompletionEvalTriggers.SummarizeForRelay(own, effects: effects), null);
+
+        var changes = CompletionEvalTriggers.ExternalChanges([], [relayed], effects);
+
+        CollectionAssert.AreEqual(new[] { "subagent t1: post_webhook", "subagent t1: send_sms" }, changes.ToArray());
+        Assert.AreEqual(changes.Count, CompletionEvalTriggers.ExternalChanges(own, effects: effects).Count,
+            "the same calls made by the agent itself");
+        Assert.AreEqual(0, CompletionEvalTriggers.ExternalChanges([], [relayed]).Count, "the heuristic counts MCP calls only");
     }
 
     [TestMethod]
@@ -278,7 +299,7 @@ public class ToolEffectClassifierTests
     {
         foreach (var (effects, forgets) in new[] { (ToolEffectClassifier.Heuristic, false), (Classifier(), true) })
         {
-            var registry = new RunFetchRegistry(effects);
+            var registry = new RunFetchRegistry(TimeProvider.System, effects);
             registry.Observe("foragent__get_page", Args("orders"), true, "by A");
             registry.Observe(Browser, Args("submit the form"), true, "by A");
 
@@ -292,7 +313,7 @@ public class ToolEffectClassifierTests
     {
         foreach (var (effects, read) in new[] { (ToolEffectClassifier.Heuristic, false), (Classifier(), true) })
         {
-            var registry = new RunFetchRegistry(effects);
+            var registry = new RunFetchRegistry(TimeProvider.System, effects);
             registry.Observe("db__list_tables", Args("x"), true, "by A");
             registry.Observe(Query, Args("select 1"), true, "by A");
 

@@ -348,10 +348,19 @@ public static partial class ConsequentialActions
     public static bool IsSucceededConsequential(SubagentToolCallSummary call)
     {
         if (!call.Succeeded || !call.ChangesState || string.IsNullOrWhiteSpace(call.Name)) return false;
+        var called = RelayedCalledName(call);
+        return IsMcpCall(called) || IsAutomationChange(called);
+    }
+
+    /// <summary>
+    /// The tool a relayed call called: its display name before the arrow, so
+    /// <c>mcp_invoke_tool → create_event</c> gives <c>mcp_invoke_tool</c>.
+    /// </summary>
+    public static string RelayedCalledName(SubagentToolCallSummary call)
+    {
         var name = call.Name.Trim();
         var arrow = name.IndexOf('→');
-        var called = (arrow >= 0 ? name[..arrow] : name).Trim();
-        return IsMcpCall(called) || IsAutomationChange(called);
+        return (arrow >= 0 ? name[..arrow] : name).Trim();
     }
 
     /// <summary>

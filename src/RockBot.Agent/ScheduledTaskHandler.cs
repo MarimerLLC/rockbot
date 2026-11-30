@@ -62,7 +62,7 @@ internal sealed class ScheduledTaskHandler(
 
         // #848: the run's read-only fetches, shared by the gate wisp and the patrol turn, so the
         // turn is told when it re-fetches what the wisp already has; its repeat count is recorded.
-        var fetchRegistry = new RunFetchRegistry(toolEffects);
+        var fetchRegistry = new RunFetchRegistry(TimeProvider.System, toolEffects);
 
         // #848: a gate wisp runs before any LLM work. When it finds nothing new the run ends here.
         GateRun? gateRun = null;

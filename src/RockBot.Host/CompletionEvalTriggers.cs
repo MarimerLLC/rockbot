@@ -504,7 +504,7 @@ public static class CompletionEvalTriggers
                 if (work.ToolCalls is null) continue;
                 changes.AddRange(work.ToolCalls
                     .SelectMany(c => c.Nested is { Count: > 0 } nested ? nested.Prepend(c) : Enumerable.Repeat(c, 1))
-                    .Where(ConsequentialActions.IsSucceededConsequential)
+                    .Where(effects.IsSucceededConsequential)
                     .Select(c => $"subagent {work.TaskId}: {c.Name}"));
             }
         }

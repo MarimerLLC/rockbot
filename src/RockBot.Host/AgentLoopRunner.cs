@@ -584,7 +584,7 @@ public sealed partial class AgentLoopRunner(
         RunFetchRegistry? fetchRegistry = null)
     {
         using var _ = ToolCallSessionContext.Set(sessionId);
-        using var fetchScope = RunFetchRegistryContext.Set(fetchRegistry ?? new RunFetchRegistry(_toolEffects));
+        using var fetchScope = RunFetchRegistryContext.Set(fetchRegistry ?? new RunFetchRegistry(TimeProvider.System, _toolEffects));
         // Always bind (possibly null) so a nested run — a subagent started from a tool call —
         // never inherits the parent run's escalation state.
         using var escalationScope = TierEscalationContext.Set(

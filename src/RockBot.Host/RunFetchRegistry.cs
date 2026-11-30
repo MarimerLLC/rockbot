@@ -49,12 +49,10 @@ public sealed class RunFetchRegistry
     public RunFetchRegistry() : this(TimeProvider.System) { }
 
     /// <summary>
-    /// A registry using the system clock that tells reads from writes with <paramref name="effects"/>
-    /// (#884): a call an MCP tool annotates as writing forgets its server's reads whatever its name.
+    /// A registry using <paramref name="time"/> to age working-memory keys, telling reads from writes
+    /// with <paramref name="effects"/> (#884; null for the name heuristic): a call an MCP tool
+    /// annotates as writing forgets its server's reads whatever its name.
     /// </summary>
-    public RunFetchRegistry(ToolEffectClassifier? effects) : this(TimeProvider.System, effects) { }
-
-    /// <summary>A registry using <paramref name="time"/> to age working-memory keys.</summary>
     public RunFetchRegistry(TimeProvider time, ToolEffectClassifier? effects = null)
     {
         _time = time;

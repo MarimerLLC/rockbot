@@ -93,9 +93,10 @@ internal sealed class SavedWispRunner : ISavedWispRunner
     /// Whether every step of <paramref name="definition"/> is a direct call known to only read. This
     /// decides whether the dream may switch a gate on with nobody reviewing it, so it is an allow-list:
     /// an MCP tool must be named with a read verb first (<c>get_</c>, <c>list_</c>, <c>search_</c>, …)
-    /// and no write verb, unless its server annotates it explicitly (#884: <c>readOnlyHint: true</c>
-    /// passes, a write annotation or a <c>ConsequentialTools</c> match is refused); a web step
-    /// fetches; a script step is refused, since nothing here can tell whether its code calls out.
+    /// and no write verb, and neither annotated as writing nor in <c>ConsequentialTools</c> (#884;
+    /// annotations only tighten this: a <c>readOnlyHint: true</c> does not admit a tool named as a
+    /// write); a web step fetches; a script step is refused, since nothing here can tell whether its
+    /// code calls out.
     /// </summary>
     internal static SavedWispCheck InspectDefinition(WispDefinition definition, ToolEffectClassifier? effects = null)
     {
