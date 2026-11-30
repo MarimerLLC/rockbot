@@ -6,6 +6,7 @@ using ModelContextProtocol.Protocol;
 using RockBot.Agent.McpBridge.Handback;
 using RockBot.Host;
 using RockBot.Messaging;
+using RockBot.Tools;
 using RockBot.Tools.Mcp.Elicitation;
 
 namespace RockBot.Agent.McpBridge;
@@ -227,6 +228,186 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         if (_urlPrompts.TryRemove(new KeyValuePair<(string, string), UrlPromptShown>(key, shown)))
             await PublishUrlPromptCompletedAsync(server, elicitationId, shown.SessionId);
     }
+
+    /// <summary>
+    /// The third route a link takes to the user (#883): a plain tool call that fails with JSON-RPC
+    /// error <c>-32042</c> (<c>UrlElicitationRequired</c>), its <c>error.data.elicitations</c>
+    /// listing the links. The server answered, so nothing is reconnected or retried. Each link goes
+    /// through the same policy, checks and cap as one asked mid-call, and on to the user's chat;
+    /// the model hears that the tool has not run yet and should be called again once the user is
+    /// done. With no link sent, the call stays a tool error that says why. Neither the URL nor the
+    /// server's unscrubbed message reaches the model or the log.
+    /// </summary>
+    private async Task HandleUrlElicitationRequiredAsync(
+        InvocationState state, McpProtocolException ex, HandbackReplyTarget target, CancellationToken ct)
+    {
+        var request = state.Request;
+        var server = state.Server;
+        var sw = state.Stopwatch;
+        sw.Stop();
+
+        var listed = (ex as UrlElicitationRequiredException)?.Elicitations ?? [];
+
+        // A server that lists dozens of links gets the first few looked at; the rest are counted,
+        // not each given a log line and a clause in what the model reads.
+        var links = listed.Take(MaxLinksPerError).ToList();
+        var ignored = listed.Count - links.Count;
+
+        // Before the coordinator records or logs a link's message, take out every other link and
+        // anything URL-shaped; the coordinator itself replaces only the link's own URL.
+        foreach (var link in links)
+            link.Message = ScrubOtherLinks(link.Message, link.Url, listed);
+
+        var coordinator = server.Elicitation;
+        var scope = state.ElicitationScope;
+
+        // Questions the call asked before the error: any the bridge declined still belong in what
+        // the model hears, as every other ending of a call says.
+        var earlier = scope?.Records ?? [];
+
+        // This error's links, matched by id: the scope is still open, so a legacy question from
+        // another call on the server may be recorded on it meanwhile.
+        var records = new List<McpElicitationRecord>();
+        if (coordinator is not null && scope is not null)
+        {
+            foreach (var link in links)
+            {
+                var before = scope.Records.Count;
+                await coordinator.HandleForCallAsync(link, scope, ct);
+                records.AddRange(scope.Records.Skip(before)
+                    .Where(r => string.Equals(r.RequestMode, "url", StringComparison.OrdinalIgnoreCase)
+                                && string.Equals(r.ElicitationId, link.ElicitationId, StringComparison.Ordinal)));
+            }
+        }
+
+        var trailingNotes = McpElicitationNote.DescribeDeclined(earlier, GetToolParameterNames(server, request.ToolName))
+                              + (ignored > 0 ? $" The error listed {ignored} more link(s), which were ignored (at most {MaxLinksPerError} are looked at)." : "");
+        var hosts = records.Select(r => r.UrlHost).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var sent = records.Count(IsSentLink);
+        _logger.Log(sent > 0 ? LogLevel.Information : LogLevel.Warning,
+            "← MCP {Server}/{Tool} needs the user at {Hosts} ({Sent} of {Links} link(s) sent) in {ElapsedMs}ms",
+            server.Name, request.ToolName, hosts.Count > 0 ? string.Join(", ", hosts) : "(no usable link)",
+            sent, listed.Count, sw.ElapsedMilliseconds);
+
+        if (sent > 0)
+        {
+            await PublishToTargetAsync(new ToolInvokeResponse
+            {
+                ToolCallId = target.ToolCallId,
+                ToolName = target.ToolName,
+                Content = UrlRequiredText(server.Name, request.ToolName, records) + trailingNotes,
+                IsError = false
+            }, target, ct);
+            return;
+        }
+
+        var reason = records.Count > 0
+            ? DescribeUnsentLinks(records)
+            : links.Count == 0
+                ? "the error listed no usable link (each needs mode url, an elicitationId and an http(s) url)."
+                : "this client is not configured to pass links from this server to the user.";
+
+        // Settled for good when the server's policy doesn't let it send links, or no link it listed
+        // is usable. A link that could not be delivered (a broker hiccup), or one over the cap after
+        // earlier questions in this call, may well go through on a fresh call.
+        var policy = server.Config.Elicitation;
+        var final = coordinator is null || scope is null || links.Count == 0
+                    || !AllowsUrlElicitation(server.Config)
+                    || policy?.ResolveMode() == McpElicitationConfig.ModeDecline
+                    || records.All(r => r.UrlHost is null);
+
+        await PublishToTargetAsync(new ToolError
+        {
+            ToolCallId = target.ToolCallId,
+            ToolName = target.ToolName,
+            Code = ToolError.Codes.ExecutionFailed,
+            Message = ScrubLinks(ex.Message, listed)
+                      + $"\n\n[rockbot] {McpElicitationSchemaDescriber.Flatten(server.Name)}/{McpElicitationSchemaDescriber.Flatten(request.ToolName)} " +
+                      "asked for the user to finish a step in their own browser, and no link was sent: " + reason +
+                      (final
+                          ? " Calling the tool again will fail the same way; tell the user what it needs instead."
+                          : " Calling the tool again once may get the link to the user; if it fails the same way, tell the user what it needs.")
+                      + trailingNotes,
+            IsRetryable = !final
+        }, target, ct);
+    }
+
+    /// <summary>A link that reached the user's chat.</summary>
+    private static bool IsSentLink(McpElicitationRecord record) => record.IsAccepted && record.UrlHost is not null;
+
+    /// <summary>
+    /// What the model hears when a <c>-32042</c> error's links reached the user: the tool has not
+    /// run, where the user was sent (host and the server's scrubbed message, never the URL), any
+    /// link that was not sent and why, and to call the tool again once the user is done.
+    /// </summary>
+    internal static string UrlRequiredText(string server, string tool, IReadOnlyList<McpElicitationRecord> records)
+    {
+        var name = McpElicitationSchemaDescriber.Flatten(tool);
+        var sent = records.Where(IsSentLink).ToList();
+        var unsent = records.Where(r => !IsSentLink(r)).ToList();
+
+        var builder = new System.Text.StringBuilder()
+            .Append("[rockbot] ").Append(McpElicitationSchemaDescriber.Flatten(server)).Append('/').Append(name)
+            .Append(" has not run yet: it needs the user to finish a step in their own browser first. ");
+
+        builder.Append(sent.Count == 1 ? "The user was sent a link to " : $"The user was sent {sent.Count} links, to ")
+            .Append(string.Join("; ", sent.Select(r =>
+                $"{r.UrlHost} (\"{McpElicitationSchemaDescriber.Flatten(r.Message)}\")")))
+            .Append(" in their chat; RockBot did not open ")
+            .Append(sent.Count == 1 ? "it." : "them.");
+
+        if (unsent.Count > 0)
+        {
+            builder.Append(' ').Append(unsent.Count == 1 ? "1 other link was" : $"{unsent.Count} other links were")
+                .Append(" not sent: ").Append(DescribeUnsentLinks(unsent));
+        }
+
+        builder.Append(" Tell the user, and call ").Append(name)
+            .Append(" again once they say they have finished.");
+        return builder.ToString();
+    }
+
+    /// <summary>Each unsent link's host and the reason it was not sent, from its record.</summary>
+    private static string DescribeUnsentLinks(IEnumerable<McpElicitationRecord> records) =>
+        string.Join("; ", records.Select(r =>
+            $"{McpElicitationSchemaDescriber.Flatten(r.UrlHost ?? "a link")} — " +
+            McpElicitationSchemaDescriber.Flatten(r.Reason ?? $"answered '{r.Action}'"))) + ".";
+
+    /// <summary>
+    /// The server's error message with every link taken out: each listed URL, then anything else
+    /// that looks like an http(s) URL, since a message the SDK couldn't read links from may still
+    /// hold one.
+    /// </summary>
+    internal static string ScrubLinks(string message, IEnumerable<ElicitRequestParams> links)
+    {
+        var text = message;
+        foreach (var url in links.Select(l => l.Url).OfType<string>().Where(u => u.Length > 0).OrderByDescending(u => u.Length))
+            text = text.Replace(url, "[link withheld]", StringComparison.Ordinal);
+
+        return HttpUrl().Replace(text, "[link withheld]");
+    }
+
+    /// <summary>The most links of one <c>-32042</c> error that are looked at; the rest are only counted.</summary>
+    internal const int MaxLinksPerError = 5;
+
+    /// <summary>
+    /// A link's message with every other listed URL and anything else URL-shaped taken out, but
+    /// its own URL left for the coordinator, which replaces it with a note that it was sent.
+    /// </summary>
+    internal static string ScrubOtherLinks(string? message, string? ownUrl, IEnumerable<ElicitRequestParams> links)
+    {
+        var text = message ?? "";
+        foreach (var url in links.Select(l => l.Url).OfType<string>()
+                     .Where(u => u.Length > 0 && !string.Equals(u, ownUrl, StringComparison.Ordinal))
+                     .OrderByDescending(u => u.Length))
+            text = text.Replace(url, "[link withheld]", StringComparison.Ordinal);
+
+        return HttpUrl().Replace(text, m => string.Equals(m.Value, ownUrl, StringComparison.Ordinal) ? m.Value : "[link withheld]");
+    }
+
+    /// <summary>An http(s) URL, leaving off trailing punctuation so "(https://x/a)." keeps its ")."</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"https?://[^\s""'<>]*[^\s""'<>.,;:!?)\]}]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex HttpUrl();
 
     private async Task PublishUrlPromptCompletedAsync(string server, string elicitationId, string sessionId)
     {

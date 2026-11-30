@@ -121,8 +121,24 @@ a person may be reachable. A server whose **own** policy sets `"url": true` gets
   replaced. A link reply has no message id, is not stored in conversation memory, and is never
   attached to a later user message (`RelatedReplyTracker`).
 
-Not yet: the `-32042 UrlElicitationRequired` error a server returns from a plain (non-task,
-non-MRTR) call. Foragent runs in task mode, where the elicitation arrives as an input request.
+- **Three routes, one policy.** A link arrives as an MRTR input request, as a background task's
+  `input_required`, or (#883) as JSON-RPC error `-32042 UrlElicitationRequired` from a plain
+  call, with the links in `error.data.elicitations`. The error means the server answered, so the
+  call is never reconnected and retried. The first five listed links (the rest are only counted)
+  each go through the coordinator for that call (`HandleForCallAsync`): the same checks,
+  `maxPerCall` and sink as above. When at least one link reached the user, the call returns a
+  non-error result saying the tool has not run yet, naming the host(s) and any link that wasn't
+  sent, and telling the model to call the tool again once the user says they're done. It is not
+  an error on purpose: an error result sets off tier escalation, the completion evaluator and the
+  stuck-loop detector, which all push for a retry before the user has acted. When no link was
+  sent, it stays a tool error with the reason. That error is final when the policy doesn't allow
+  links or no listed link is usable, and retryable when delivery failed or the cap was reached.
+  Questions declined earlier in the call are still reported. The URL never reaches the model or
+  the log. Before the coordinator records a link, every listed URL and any other `http(s)://` text
+  is taken out of its message and of the error message. A link written without a scheme
+  (`login.example.com/a?t=…`) is not recognised and is left in. The SDK rebuilds the typed
+  `UrlElicitationRequiredException` only when **every** listed link has `mode: "url"`, a `url`
+  and an `elicitationId`; otherwise no link can be read and the call is refused with that reason.
 
 ### Every answer is validated against the server's own schema
 
@@ -411,8 +427,11 @@ Omit the block entirely to inherit `McpBridge:DefaultElicitation`.
   capability is not advertised and compliant servers will not ask. It needs its own policy
   (which tier, whose budget, what the server is allowed to see) and is deliberately out of
   scope here.
-- **url-mode `-32042 UrlElicitationRequired`.** URL mode itself is supported for servers that opt
-  in (see above); the error form a server returns from a plain call is not handled yet.
+- **`-32042` outside a call's first attempt.** A plain call's `-32042` is handled (#883), but
+  two rarer places still treat it as an ordinary failure, so the links never reach the user: the
+  transparent retry after a reconnect (the first attempt hit a dead connection, the retry gets
+  `-32042`), and a background task's `tasks/result` failing with it (task-mode links normally
+  arrive as `input_required`).
 - **Credential vocabulary gaps.** `McpSensitiveFieldDetector` misses `pwd`, `passcode`, `TOTP`,
   `PAT`, `accessKey`, "verification code" and acronym-led names like `OTPCode`, and never scans
   the question text itself. Worth closing; the schema validator and "answer only from the call"
