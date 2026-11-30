@@ -306,6 +306,68 @@ public class UrlElicitationEndToEndTests
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task ADeclinedLinksMessage_NeverCarriesAnotherUrl_IntoTheLog()
+    {
+        // Link two is over the cap, so the coordinator logs its declined message.
+        var tool = McpServerTool.Create(
+            string () => throw new ModelContextProtocol.UrlElicitationRequiredException("Sign in first.",
+            [
+                new ModelContextProtocol.Protocol.ElicitRequestParams
+                {
+                    Mode = "url", ElicitationId = "one", Url = ElicitationFixtureTools.SignInUrl, Message = "Sign in.",
+                },
+                new ModelContextProtocol.Protocol.ElicitRequestParams
+                {
+                    Mode = "url", ElicitationId = "two", Url = "https://login.fixture.invalid/second?token=second-secret",
+                    Message = "Or use https://other.example/backup?token=other-secret, or " + ElicitationFixtureTools.SignInUrl,
+                },
+            ]),
+            new McpServerToolCreateOptions { Name = "needs_sign_in" });
+
+        await using var harness = await BridgeHarness.StartAsync([tool],
+            configure: e => e.Elicitation = new McpElicitationConfig
+            {
+                Mode = McpElicitationConfig.ModeAuto, Url = true, MaxPerCall = 1,
+            });
+
+        var result = await harness.InvokeAsync("needs_sign_in", "{}", sessionId: "session/test");
+
+        Assert.IsFalse(result.IsError, result.Content);
+        StringAssert.Contains(result.Content, "1 other link was not sent");
+        Assert.IsTrue(harness.BridgeLog.Any(l => l.Message.Contains("question: Or use")), "the decline was logged");
+        foreach (var secret in new[] { "other-secret", "second-secret", Token })
+        {
+            Assert.IsFalse(harness.BridgeLog.Any(l => l.Message.Contains(secret)), $"{secret} is never logged");
+            Assert.IsFalse(result.Content!.Contains(secret), $"{secret} never reaches the model: {result.Content}");
+        }
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task AnErrorListingManyLinks_HasOnlyTheFirstFewLookedAt()
+    {
+        var tool = McpServerTool.Create(
+            string () => throw new ModelContextProtocol.UrlElicitationRequiredException("Sign in first.",
+                Enumerable.Range(1, 7).Select(i => new ModelContextProtocol.Protocol.ElicitRequestParams
+                {
+                    Mode = "url", ElicitationId = $"many-{i}", Url = ElicitationFixtureTools.SignInUrl, Message = $"Step {i}.",
+                })),
+            new McpServerToolCreateOptions { Name = "needs_sign_in" });
+
+        await using var harness = await BridgeHarness.StartAsync([tool],
+            configure: e => e.Elicitation = new McpElicitationConfig
+            {
+                Mode = McpElicitationConfig.ModeAuto, Url = true, MaxPerCall = 20,
+            });
+
+        var result = await harness.InvokeAsync("needs_sign_in", "{}", sessionId: "session/test");
+
+        Assert.AreEqual(RockBot.Agent.McpBridge.McpBridgeService.MaxLinksPerError, Prompts(harness).Count);
+        StringAssert.Contains(result.Content, "listed 2 more link(s), which were ignored");
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task AQuestionDeclinedEarlierInTheCall_IsStillReported_WithTheLink()
     {
         // Round one asks a yes/no question (declined: not a model's to make); round two needs a sign-in.

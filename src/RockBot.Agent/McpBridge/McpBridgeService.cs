@@ -2967,6 +2967,14 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                         return;
                     }
                 }
+                catch (McpProtocolException retryEx) when (retryEx.ErrorCode == McpErrorCode.UrlElicitationRequired)
+                {
+                    // Not handled from a retry (design/mcp-elicitation.md, "Not done"). Its message
+                    // can hold the link, so it is not logged.
+                    _logger.LogError(
+                        "Reconnect/retry for MCP {Server}/{Tool} was answered with a URL elicitation (-32042), which a retry doesn't send to the user — returning the first error to agent",
+                        serverName, request.ToolName);
+                }
                 catch (Exception retryEx)
                 {
                     _logger.LogError(retryEx,

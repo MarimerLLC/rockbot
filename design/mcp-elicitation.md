@@ -124,13 +124,19 @@ a person may be reachable. A server whose **own** policy sets `"url": true` gets
 - **Three routes, one policy.** A link arrives as an MRTR input request, as a background task's
   `input_required`, or (#883) as JSON-RPC error `-32042 UrlElicitationRequired` from a plain
   call, with the links in `error.data.elicitations`. The error means the server answered, so the
-  call is never reconnected and retried. Each listed link goes through the coordinator for that
-  call (`HandleForCallAsync`): the same checks, `maxPerCall` and sink as above. When at least one
-  link reached the user, the call returns a non-error result saying the tool has not run yet,
-  naming the host(s) and any link that wasn't sent, and telling the model to call the tool again
-  once the user says they're done. When none did, it stays a non-retryable tool error with the
-  reason. Either way the URL and the server's unscrubbed message never reach the model or the
-  log; any http(s) URL in the error message is replaced. The SDK rebuilds the typed
+  call is never reconnected and retried. The first five listed links (the rest are only counted)
+  each go through the coordinator for that call (`HandleForCallAsync`): the same checks,
+  `maxPerCall` and sink as above. When at least one link reached the user, the call returns a
+  non-error result saying the tool has not run yet, naming the host(s) and any link that wasn't
+  sent, and telling the model to call the tool again once the user says they're done. It is not
+  an error on purpose: an error result sets off tier escalation, the completion evaluator and the
+  stuck-loop detector, which all push for a retry before the user has acted. When no link was
+  sent, it stays a tool error with the reason. That error is final when the policy doesn't allow
+  links or no listed link is usable, and retryable when delivery failed or the cap was reached.
+  Questions declined earlier in the call are still reported. The URL never reaches the model or
+  the log. Before the coordinator records a link, every listed URL and any other `http(s)://` text
+  is taken out of its message and of the error message. A link written without a scheme
+  (`login.example.com/a?t=…`) is not recognised and is left in. The SDK rebuilds the typed
   `UrlElicitationRequiredException` only when **every** listed link has `mode: "url"`, a `url`
   and an `elicitationId`; otherwise no link can be read and the call is refused with that reason.
 

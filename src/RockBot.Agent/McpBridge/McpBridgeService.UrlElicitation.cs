@@ -246,7 +246,18 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         var sw = state.Stopwatch;
         sw.Stop();
 
-        var links = (ex as UrlElicitationRequiredException)?.Elicitations ?? [];
+        var listed = (ex as UrlElicitationRequiredException)?.Elicitations ?? [];
+
+        // A server that lists dozens of links gets the first few looked at; the rest are counted,
+        // not each given a log line and a clause in what the model reads.
+        var links = listed.Take(MaxLinksPerError).ToList();
+        var ignored = listed.Count - links.Count;
+
+        // Before the coordinator records or logs a link's message, take out every other link and
+        // anything URL-shaped; the coordinator itself replaces only the link's own URL.
+        foreach (var link in links)
+            link.Message = ScrubOtherLinks(link.Message, link.Url, listed);
+
         var coordinator = server.Elicitation;
         var scope = state.ElicitationScope;
 
@@ -255,8 +266,7 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
         var earlier = scope?.Records ?? [];
 
         // This error's links, matched by id: the scope is still open, so a legacy question from
-        // another call on the server may be recorded on it meanwhile. Each record's message is
-        // scrubbed of every listed link, not just its own, and of anything else URL-shaped.
+        // another call on the server may be recorded on it meanwhile.
         var records = new List<McpElicitationRecord>();
         if (coordinator is not null && scope is not null)
         {
@@ -266,18 +276,18 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
                 await coordinator.HandleForCallAsync(link, scope, ct);
                 records.AddRange(scope.Records.Skip(before)
                     .Where(r => string.Equals(r.RequestMode, "url", StringComparison.OrdinalIgnoreCase)
-                                && string.Equals(r.ElicitationId, link.ElicitationId, StringComparison.Ordinal))
-                    .Select(r => r with { Message = ScrubLinks(r.Message, links) }));
+                                && string.Equals(r.ElicitationId, link.ElicitationId, StringComparison.Ordinal)));
             }
         }
 
-        var declinedEarlier = McpElicitationNote.DescribeDeclined(earlier, GetToolParameterNames(server, request.ToolName));
+        var trailingNotes = McpElicitationNote.DescribeDeclined(earlier, GetToolParameterNames(server, request.ToolName))
+                              + (ignored > 0 ? $" The error listed {ignored} more link(s), which were ignored (at most {MaxLinksPerError} are looked at)." : "");
         var hosts = records.Select(r => r.UrlHost).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var sent = records.Count(IsSentLink);
         _logger.Log(sent > 0 ? LogLevel.Information : LogLevel.Warning,
             "← MCP {Server}/{Tool} needs the user at {Hosts} ({Sent} of {Links} link(s) sent) in {ElapsedMs}ms",
             server.Name, request.ToolName, hosts.Count > 0 ? string.Join(", ", hosts) : "(no usable link)",
-            sent, links.Count, sw.ElapsedMilliseconds);
+            sent, listed.Count, sw.ElapsedMilliseconds);
 
         if (sent > 0)
         {
@@ -285,7 +295,7 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             {
                 ToolCallId = target.ToolCallId,
                 ToolName = target.ToolName,
-                Content = UrlRequiredText(server.Name, request.ToolName, records) + declinedEarlier,
+                Content = UrlRequiredText(server.Name, request.ToolName, records) + trailingNotes,
                 IsError = false
             }, target, ct);
             return;
@@ -311,13 +321,13 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             ToolCallId = target.ToolCallId,
             ToolName = target.ToolName,
             Code = ToolError.Codes.ExecutionFailed,
-            Message = ScrubLinks(ex.Message, links)
+            Message = ScrubLinks(ex.Message, listed)
                       + $"\n\n[rockbot] {McpElicitationSchemaDescriber.Flatten(server.Name)}/{McpElicitationSchemaDescriber.Flatten(request.ToolName)} " +
                       "asked for the user to finish a step in their own browser, and no link was sent: " + reason +
                       (final
                           ? " Calling the tool again will fail the same way; tell the user what it needs instead."
                           : " Calling the tool again once may get the link to the user; if it fails the same way, tell the user what it needs.")
-                      + declinedEarlier,
+                      + trailingNotes,
             IsRetryable = !final
         }, target, ct);
     }
@@ -375,6 +385,24 @@ public sealed partial class McpBridgeService : IMcpUrlElicitationSink
             text = text.Replace(url, "[link withheld]", StringComparison.Ordinal);
 
         return HttpUrl().Replace(text, "[link withheld]");
+    }
+
+    /// <summary>The most links of one <c>-32042</c> error that are looked at; the rest are only counted.</summary>
+    internal const int MaxLinksPerError = 5;
+
+    /// <summary>
+    /// A link's message with every other listed URL and anything else URL-shaped taken out, but
+    /// its own URL left for the coordinator, which replaces it with a note that it was sent.
+    /// </summary>
+    internal static string ScrubOtherLinks(string? message, string? ownUrl, IEnumerable<ElicitRequestParams> links)
+    {
+        var text = message ?? "";
+        foreach (var url in links.Select(l => l.Url).OfType<string>()
+                     .Where(u => u.Length > 0 && !string.Equals(u, ownUrl, StringComparison.Ordinal))
+                     .OrderByDescending(u => u.Length))
+            text = text.Replace(url, "[link withheld]", StringComparison.Ordinal);
+
+        return HttpUrl().Replace(text, m => string.Equals(m.Value, ownUrl, StringComparison.Ordinal) ? m.Value : "[link withheld]");
     }
 
     /// <summary>An http(s) URL, leaving off trailing punctuation so "(https://x/a)." keeps its ")."</summary>
