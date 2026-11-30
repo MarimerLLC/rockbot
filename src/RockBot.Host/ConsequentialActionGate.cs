@@ -348,10 +348,19 @@ public static partial class ConsequentialActions
     public static bool IsSucceededConsequential(SubagentToolCallSummary call)
     {
         if (!call.Succeeded || !call.ChangesState || string.IsNullOrWhiteSpace(call.Name)) return false;
+        var called = RelayedCalledName(call);
+        return IsMcpCall(called) || IsAutomationChange(called);
+    }
+
+    /// <summary>
+    /// The tool a relayed call called: its display name before the arrow, so
+    /// <c>mcp_invoke_tool → create_event</c> gives <c>mcp_invoke_tool</c>.
+    /// </summary>
+    public static string RelayedCalledName(SubagentToolCallSummary call)
+    {
         var name = call.Name.Trim();
         var arrow = name.IndexOf('→');
-        var called = (arrow >= 0 ? name[..arrow] : name).Trim();
-        return IsMcpCall(called) || IsAutomationChange(called);
+        return (arrow >= 0 ? name[..arrow] : name).Trim();
     }
 
     /// <summary>
@@ -512,9 +521,13 @@ public sealed class ConsequentialActionGate(
     IDecisionService? decisions = null,
     IActionRuleSource? rules = null,
     IPendingActionQueue? pendingActions = null,
-    IToolEffectHints? effectHints = null) : IConsequentialActionGate
+    IToolEffectHints? effectHints = null,
+    ToolEffectClassifier? toolEffects = null) : IConsequentialActionGate
 {
     private const double DefaultThreshold = 0.5;
+
+    // #884: the same classification the evaluator, tier escalation and the registries use.
+    private readonly ToolEffectClassifier _toolEffects = toolEffects ?? new ToolEffectClassifier(effectHints, options);
 
     private readonly ILogger _logger = (ILogger?)logger ?? NullLogger.Instance;
     private readonly IDecisionService _decisions = decisions ?? NullDecisionService.Instance;
@@ -532,8 +545,7 @@ public sealed class ConsequentialActionGate(
         var gateOptions = options.Value.ConsequentialActionGate;
         if (!gateOptions.Enabled || scope is null)
             return null;
-        if (!ConsequentialActions.IsConsequential(toolName, arguments, gateOptions.ExternalTools, effectHints,
-                gateOptions.ConsequentialTools))
+        if (!_toolEffects.IsConsequential(toolName, arguments))
             return null;
 
         var effective = ToolSideEffects.EffectiveToolName(toolName, arguments);

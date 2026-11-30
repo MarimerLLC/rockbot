@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using RockBot.Host;
 
 namespace RockBot.Tools.Mcp;
@@ -12,6 +13,13 @@ namespace RockBot.Tools.Mcp;
 /// </summary>
 public sealed class McpToolEffectHints(McpServerIndex index, McpWrapperCatalog? catalog = null) : IToolEffectHints
 {
+    // Typed names the catalog didn't hold, resolved by scanning every indexed tool (#884: every
+    // "did this change something?" question now asks, several times per call). Misses are kept
+    // too. Each entry carries the index version read before its scan, so an entry from before an
+    // index update (or one scanned while it landed) is recomputed.
+    private readonly ConcurrentDictionary<string, (int Version, (string Server, string Tool)? Target)> _typedNames =
+        new(StringComparer.Ordinal);
+
     /// <inheritdoc />
     public ToolEffect? Lookup(string toolName, string? arguments) =>
         Resolve(toolName, arguments) is { } target ? HintFor(index.TryGet(target.Server), target.Tool) : null;
@@ -42,6 +50,17 @@ public sealed class McpToolEffectHints(McpServerIndex index, McpWrapperCatalog? 
 
         // Not in the catalog (wrappers not indexed in this host): match the typed name the
         // catalog would have given each indexed tool.
+        var version = index.Version;
+        if (_typedNames.TryGetValue(toolName, out var cached) && cached.Version == version)
+            return cached.Target;
+
+        var target = ScanIndex(toolName);
+        _typedNames[toolName] = (version, target);
+        return target;
+    }
+
+    private (string Server, string Tool)? ScanIndex(string toolName)
+    {
         foreach (var summary in index.Snapshot())
         {
             foreach (var name in summary.ToolNames)

@@ -62,7 +62,8 @@ public sealed class McpServersIndexedHandler(
 
     /// <summary>
     /// Logs each tool whose explicit annotation (#872) disagrees with what its name would suggest,
-    /// since the annotation now decides whether the action gate treats it as a change. Only tools
+    /// since the annotation now decides whether RockBot treats it as a change: the action gate, the
+    /// completion evaluator, tier escalation and the session registries (#884). Only tools
     /// whose hints are new or changed since the previous summary, so a reconnect doesn't repeat it.
     /// </summary>
     private void LogHintDisagreements(McpServerSummary? previous, McpServerSummary incoming)
@@ -81,7 +82,7 @@ public sealed class McpServersIndexedHandler(
 
             logger.LogInformation(
                 "MCP tool {Server}/{Tool} is annotated {Effect} but its name reads as {NameReading}; " +
-                "the action gate follows the annotation",
+                "RockBot follows the annotation",
                 incoming.ServerName, tool, effect, nameWrites ? "a write" : "read-only");
         }
     }

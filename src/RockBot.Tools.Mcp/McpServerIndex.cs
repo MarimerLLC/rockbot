@@ -9,6 +9,13 @@ public sealed class McpServerIndex
 {
     private readonly object _lock = new();
     private List<McpServerSummary> _servers = [];
+    private int _version;
+
+    /// <summary>
+    /// Bumped by every <see cref="Apply"/>, so a cache derived from the summaries (the typed-name
+    /// lookups in <see cref="McpToolEffectHints"/>) knows when to start over.
+    /// </summary>
+    public int Version => Volatile.Read(ref _version);
 
     /// <summary>
     /// Whether the management tools have been registered in <see cref="IToolRegistry"/>.
@@ -61,6 +68,8 @@ public sealed class McpServerIndex
                 else
                     _servers.Add(incoming);
             }
+
+            Interlocked.Increment(ref _version);
         }
     }
 }

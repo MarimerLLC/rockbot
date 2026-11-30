@@ -35,6 +35,9 @@ internal sealed class SpawnWispsExecutor(
     /// <summary>How many of the wisps' calls are reported on the <c>spawn_wisps</c> call (#686).</summary>
     internal const int MaxReportedNestedCalls = 50;
 
+    /// <summary>What counts as a change (#884): the wisp executor's classifier.</summary>
+    internal ToolEffectClassifier ToolEffects => wispExecutor.ToolEffects;
+
     public async Task<ToolInvokeResponse> ExecuteAsync(ToolInvokeRequest request, CancellationToken ct)
     {
         // Captured before any wisp runs: an LLM step's own loop binds holders for its calls.
@@ -84,10 +87,10 @@ internal sealed class SpawnWispsExecutor(
         // #686: the result stays a non-error, so the model does not re-run wisps that worked, but
         // the call itself is recorded as failed when any wisp failed, together with the calls the
         // wisps made, for the ledger, the tool-call log and the completion evaluator.
-        ReportOutcome(outcome, batchResult);
+        ReportOutcome(outcome, batchResult, ToolEffects);
 
         // Format response
-        var content = FormatBatchResult(batchResult);
+        var content = FormatBatchResult(batchResult, ToolEffects);
 
         return new ToolInvokeResponse
         {
@@ -660,12 +663,14 @@ internal sealed class SpawnWispsExecutor(
     /// creates and writes actually happened. When there are more than
     /// <see cref="MaxReportedNestedCalls"/>, the failed and state-changing ones are kept first.
     /// </summary>
-    internal static void ReportOutcome(ToolCallOutcome? outcome, WispBatchResult batch)
+    internal static void ReportOutcome(ToolCallOutcome? outcome, WispBatchResult batch,
+        ToolEffectClassifier? effects = null)
     {
         if (outcome is null) return;
 
+        effects ??= ToolEffectClassifier.Heuristic;
         var calls = batch.Results.SelectMany(r => r.ToolCalls).ToList();
-        var (handledFailedWrites, writes) = CountHandledFailedWrites(batch);
+        var (handledFailedWrites, writes) = CountHandledFailedWrites(batch, effects);
         if (calls.Count > MaxReportedNestedCalls)
         {
             // #763: the evaluator checks claimed counts against per-tool totals, so report them
@@ -673,7 +678,7 @@ internal sealed class SpawnWispsExecutor(
             outcome.ReportNestedTotals(CompletionEvalTriggers.TallyByTool(calls));
             calls = calls
                 .Select((call, index) => (Call: call, Index: index,
-                    Rank: !call.Succeeded || ToolSideEffects.IsSideEffecting(call) ? 0 : 1))
+                    Rank: !call.Succeeded || effects.IsSideEffecting(call) ? 0 : 1))
                 .OrderBy(c => c.Rank).ThenBy(c => c.Index)
                 .Take(MaxReportedNestedCalls)
                 .OrderBy(c => c.Index)
@@ -698,14 +703,15 @@ internal sealed class SpawnWispsExecutor(
     // state-changing calls in all. Those steps are ones whose failure on_failure handled, and
     // for_each steps that succeeded with failed items (on_item_failure: continue, #779). A failure
     // that aborted its wisp already counts as a failed wisp.
-    private static (int HandledFailed, int Total) CountHandledFailedWrites(WispBatchResult batch)
+    private static (int HandledFailed, int Total) CountHandledFailedWrites(WispBatchResult batch,
+        ToolEffectClassifier effects)
     {
         var handled = batch.Results
             .SelectMany(r => r.StepResults.Where(s =>
                 s.FailureHandled || (s.IsSuccess && s.ItemOutcome is { Failed: > 0 })))
             .SelectMany(s => s.ToolCalls ?? [])
-            .Count(c => !c.Succeeded && ToolSideEffects.IsSideEffecting(c));
-        var total = batch.Results.SelectMany(r => r.ToolCalls).Count(ToolSideEffects.IsSideEffecting);
+            .Count(c => !c.Succeeded && effects.IsSideEffecting(c));
+        var total = batch.Results.SelectMany(r => r.ToolCalls).Count(effects.IsSideEffecting);
         return (handled, total);
     }
 
@@ -713,8 +719,9 @@ internal sealed class SpawnWispsExecutor(
     private static WispStepResult? AbortStep(WispExecutionResult result) =>
         result.StepResults.LastOrDefault(s => !s.IsSuccess && !s.FailureHandled) ?? result.FailedStep;
 
-    internal static string FormatBatchResult(WispBatchResult batch)
+    internal static string FormatBatchResult(WispBatchResult batch, ToolEffectClassifier? effects = null)
     {
+        effects ??= ToolEffectClassifier.Heuristic;
         var sb = new StringBuilder();
 
         // #686: say plainly when wisps failed, before the per-wisp lines. A subagent once read a
@@ -725,7 +732,7 @@ internal sealed class SpawnWispsExecutor(
                 ? $"ALL {batch.TotalCount} WISPS FAILED. None of their work completed past the failed step; do not report it as done."
                 : $"PARTIAL FAILURE: {batch.FailedCount} of {batch.TotalCount} wisps failed. Their steps after the failure did NOT run; do not report them as done. Report only the work of the wisps marked [ok], and do not re-run those.");
         }
-        else if (CountHandledFailedWrites(batch) is { HandledFailed: > 0 } writes)
+        else if (CountHandledFailedWrites(batch, effects) is { HandledFailed: > 0 } writes)
         {
             // A wisp that skips past a failed write (on_failure) still counts as succeeded.
             sb.AppendLine($"WRITES FAILED: {writes.HandledFailed} of {writes.Total} state-changing calls failed inside wisps that continued past them (on_failure or on_item_failure). Those changes did NOT happen; do not report them as done.");

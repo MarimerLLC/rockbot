@@ -14,6 +14,7 @@ internal sealed class SavedWispRunner : ISavedWispRunner
     private readonly SpawnWispsExecutor _executor;
     private readonly IMcpToolDirectory? _mcpToolDirectory;
     private readonly ILogger<SavedWispRunner> _logger;
+    private readonly ToolEffectClassifier _toolEffects;
 
     public SavedWispRunner(
         WispExecutor wispExecutor,
@@ -32,6 +33,7 @@ internal sealed class SavedWispRunner : ISavedWispRunner
             mcpToolDirectory);
         _mcpToolDirectory = mcpToolDirectory;
         _logger = loggerFactory.CreateLogger<SavedWispRunner>();
+        _toolEffects = wispExecutor.ToolEffects;
     }
 
     internal SavedWispRunner(SpawnWispsExecutor executor, ILogger<SavedWispRunner> logger,
@@ -40,6 +42,7 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         _executor = executor;
         _mcpToolDirectory = mcpToolDirectory;
         _logger = logger;
+        _toolEffects = executor?.ToolEffects ?? ToolEffectClassifier.Heuristic;
     }
 
     public async Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct)
@@ -83,18 +86,21 @@ internal sealed class SavedWispRunner : ISavedWispRunner
 
         // The same canonical form the executor logs runs under, so the shape hash matches them.
         definition = McpStepResolver.CanonicalizeShorthand(definition, _mcpToolDirectory);
-        return InspectDefinition(definition) with { ShapeHash = SpawnWispsExecutor.ComputeShapeHash(definition) };
+        return InspectDefinition(definition, _toolEffects) with { ShapeHash = SpawnWispsExecutor.ComputeShapeHash(definition) };
     }
 
     /// <summary>
     /// Whether every step of <paramref name="definition"/> is a direct call known to only read. This
     /// decides whether the dream may switch a gate on with nobody reviewing it, so it is an allow-list:
     /// an MCP tool must be named with a read verb first (<c>get_</c>, <c>list_</c>, <c>search_</c>, …)
-    /// and no write verb; a web step fetches; a script step is refused, since nothing here can tell
-    /// whether its code calls out.
+    /// and no write verb, and neither annotated as writing nor in <c>ConsequentialTools</c> (#884;
+    /// annotations only tighten this: a <c>readOnlyHint: true</c> does not admit a tool named as a
+    /// write); a web step fetches; a script step is refused, since nothing here can tell whether its
+    /// code calls out.
     /// </summary>
-    internal static SavedWispCheck InspectDefinition(WispDefinition definition)
+    internal static SavedWispCheck InspectDefinition(WispDefinition definition, ToolEffectClassifier? effects = null)
     {
+        effects ??= ToolEffectClassifier.Heuristic;
         foreach (var step in definition.Steps)
         {
             if (step.Mode != StepMode.Direct)
@@ -105,7 +111,7 @@ internal sealed class SavedWispRunner : ISavedWispRunner
                 case GatewayType.Mcp:
                     if (string.IsNullOrWhiteSpace(step.Tool))
                         return new SavedWispCheck(true, false, $"step '{step.Id}' names no tool");
-                    if (!ToolSideEffects.IsKnownReadOnlyName(step.Tool))
+                    if (!effects.IsKnownReadOnly(step.Server, step.Tool))
                         return new SavedWispCheck(true, false,
                             $"step '{step.Id}' calls '{step.Tool}', which is not named as a read");
                     break;

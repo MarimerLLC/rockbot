@@ -67,6 +67,22 @@ public class McpToolEffectHintsTests
     }
 
     [TestMethod]
+    public void TypedName_IsResolvedAgain_AfterTheIndexChanges()
+    {
+        // #884: typed-name scans are cached, so the cache must follow index updates both ways.
+        var index = Index();
+        var hints = new McpToolEffectHints(index);
+        var typed = McpWrapperNaming.For("foragent", "browser_task");
+
+        Assert.IsNull(hints.Lookup(typed, null), "not indexed yet");
+        index.Apply(new McpServersIndexed { Servers = [Foragent()] });
+        Assert.AreEqual(ToolEffect.Destructive, hints.Lookup(typed, null), "a cached miss is dropped on update");
+
+        index.Apply(new McpServersIndexed { Servers = [], RemovedServers = ["foragent"] });
+        Assert.IsNull(hints.Resolve(typed, null), "a cached hit is dropped when the server goes");
+    }
+
+    [TestMethod]
     public void TypedName_ResolvesByTheNameTheCatalogWouldGive_WhenTheCatalogDoesNotHoldIt()
     {
         var hints = new McpToolEffectHints(Index(Foragent()));
