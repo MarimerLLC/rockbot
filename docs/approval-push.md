@@ -9,6 +9,16 @@ expires undecided after `PendingTtlHours` (24 hours by default).
 Approval push sends those approvals to your phone through [ntfy](https://ntfy.sh). It is off by
 default.
 
+Approval push is one kind of [user notification](notifications.md). Its messages go through the same
+routing, dedupe and receipts as the agent's `notify_user` alerts, and are delivered by the ntfy
+sink. Nothing changes for an existing setup: the settings below still configure it, and they are
+the fallback for the ntfy sink's server, token and approval topic. Two things moved:
+
+- **Quiet hours.** The global `AgentHost:Notifications:QuietHours*` apply to approvals too. The
+  `QuietHours*` keys here are used only when those are unset.
+- **Separate topics.** To keep approvals and alerts on separate topics, set
+  `AgentHost:Notifications:Ntfy:Topic` for alerts and leave `Topic` here for approvals.
+
 ## What you get
 
 - **One message per burst.** The first new pending action opens a window (`BatchWindowSeconds`, 60 s
@@ -92,4 +102,7 @@ them as `AgentHost__ConsequentialActionGate__Push__<Key>`.
 - The batch and reminder state is kept in memory. If the agent restarts while a batch is waiting,
   that batch's message is lost. The actions are still listed in every frontend, and the reminder,
   if on, still reaches you. A restart after a reminder can send that reminder a second time.
-- A failed send is logged and not retried.
+- A failed send is logged and not retried. The ntfy sink's receipt reports the failure, and the
+  agent's notification log line records it.
+- An approval message identical to one sent in the last `AgentHost:Notifications:DedupeWindowMinutes`
+  (60 by default) is not sent again.

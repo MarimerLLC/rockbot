@@ -1,10 +1,9 @@
 using System.Globalization;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RockBot.Agent.Notifications;
 using RockBot.Host;
 using RockBot.UserProxy;
 
@@ -13,75 +12,10 @@ namespace RockBot.Agent.ActionGate;
 // Push notifications for calls waiting for approval (#881). A pending action from a run no user
 // started (scheduled, patrol, A2A) reaches no one unless a frontend is open, and expires unseen.
 // ApprovalPushService collects new pending actions, waits a short window so a burst becomes one
-// message, and sends it through IApprovalPushSender (ntfy). The message carries the deterministic
-// summary, where the call came from, when it expires and a link to the approvals list: never the
-// arguments, never a credential. Approving still happens in a frontend that authenticates the user.
-
-/// <summary>One push notification.</summary>
-internal sealed record ApprovalPushMessage(string Title, string Body, string? ClickUrl, IReadOnlyList<string> Tags);
-
-/// <summary>Sends an <see cref="ApprovalPushMessage"/> to the user's phone.</summary>
-internal interface IApprovalPushSender
-{
-    /// <summary>True when the message was accepted. Never throws for a delivery failure.</summary>
-    Task<bool> SendAsync(ApprovalPushMessage message, CancellationToken ct);
-}
-
-/// <summary>
-/// Publishes to an ntfy topic with ntfy's JSON publishing (<c>POST {server}/</c> with a
-/// <c>topic</c> field), so titles and summaries need no header encoding.
-/// </summary>
-internal sealed class NtfyApprovalPushSender(
-    IHttpClientFactory httpClientFactory,
-    IOptions<AgentHostOptions> options,
-    ILogger<NtfyApprovalPushSender> logger) : IApprovalPushSender
-{
-    public const string HttpClientName = "RockBot.ApprovalPush";
-
-    public async Task<bool> SendAsync(ApprovalPushMessage message, CancellationToken ct)
-    {
-        var push = options.Value.ConsequentialActionGate.Push;
-        var payload = new Dictionary<string, object?>
-        {
-            ["topic"] = push.Topic,
-            ["title"] = message.Title,
-            ["message"] = message.Body,
-            ["tags"] = message.Tags,
-        };
-        if (push.Priority is >= 1 and <= 5)
-            payload["priority"] = push.Priority;
-        if (message.ClickUrl is { } url)
-        {
-            payload["click"] = url;
-            payload["actions"] = new[]
-            {
-                new Dictionary<string, object?> { ["action"] = "view", ["label"] = "Open approvals", ["url"] = url, ["clear"] = true },
-            };
-        }
-
-        using var request = new HttpRequestMessage(HttpMethod.Post, push.Server.TrimEnd('/') + "/")
-        {
-            Content = JsonContent.Create(payload),
-        };
-        if (!string.IsNullOrWhiteSpace(push.Token))
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", push.Token);
-
-        try
-        {
-            var client = httpClientFactory.CreateClient(HttpClientName);
-            using var response = await client.SendAsync(request, ct);
-            if (response.IsSuccessStatusCode)
-                return true;
-            logger.LogWarning("The approval push to {Server} was refused: HTTP {Status}", push.Server, (int)response.StatusCode);
-            return false;
-        }
-        catch (Exception ex) when (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
-        {
-            logger.LogWarning("The approval push to {Server} failed: {Error}", push.Server, ex.Message);
-            return false;
-        }
-    }
-}
+// message, and sends it as an approval notification through the user notification path (#896),
+// which routes it to a channel (ntfy). The message carries the deterministic summary, where the
+// call came from, when it expires and a link to the approvals list: never the arguments, never a
+// credential. Approving still happens in a frontend that authenticates the user.
 
 /// <summary>
 /// Sends push notifications for pending actions (#881): one message per burst of new actions from
@@ -91,7 +25,7 @@ internal sealed class NtfyApprovalPushSender(
 /// </summary>
 internal sealed class ApprovalPushService(
     PendingActionStore store,
-    IApprovalPushSender sender,
+    IUserNotificationPublisher notifications,
     AgentClock clock,
     IOptions<AgentHostOptions> options,
     ILogger<ApprovalPushService> logger) : BackgroundService
@@ -109,8 +43,11 @@ internal sealed class ApprovalPushService(
 
     private ApprovalPushOptions Push => options.Value.ConsequentialActionGate.Push;
 
-    /// <summary>True when pushing is on and has somewhere to go.</summary>
-    public bool IsActive => Push.Enabled && !string.IsNullOrWhiteSpace(Push.Topic);
+    /// <summary>
+    /// True when pushing is on and has somewhere to go: an approval topic, <c>Push:Topic</c> or
+    /// <c>Notifications:Ntfy:ApprovalTopic</c>.
+    /// </summary>
+    public bool IsActive => Push.Enabled && NotificationSettings.NtfyTopic(options.Value, UserNotificationKinds.Approval) is not null;
 
     /// <summary>
     /// Called for each newly queued action. Joins the open batch when its origin pushes; the
@@ -165,14 +102,8 @@ internal sealed class ApprovalPushService(
             logger.LogWarning("Approval push notifications are enabled but no topic is set (AgentHost:ConsequentialActionGate:Push:Topic); not sending any");
             return;
         }
-        if (Push.QuietHoursStart is not null || Push.QuietHoursEnd is not null)
-        {
-            if (QuietHours() is null)
-                logger.LogWarning("Approval push quiet hours '{Start}'–'{End}' aren't two HH:mm times; ignoring them",
-                    Push.QuietHoursStart, Push.QuietHoursEnd);
-        }
-        logger.LogInformation("Approval push notifications on: {Server} (origins: {Origins})",
-            Push.Server, string.Join(", ", Push.EffectiveOrigins));
+        logger.LogInformation("Approval push notifications on (origins: {Origins})",
+            string.Join(", ", Push.EffectiveOrigins));
 
         using var timer = new PeriodicTimer(TickInterval, store.Time);
         while (await timer.WaitForNextTickAsync(stoppingToken))
@@ -240,11 +171,24 @@ internal sealed class ApprovalPushService(
         await SendAsync(title, due, now, "alarm_clock", reminder: true, ct);
     }
 
-    private Task<bool> SendAsync(string title, List<PendingAction> actions, DateTimeOffset now, string tag, bool reminder, CancellationToken ct)
+    private async Task<bool> SendAsync(string title, List<PendingAction> actions, DateTimeOffset now, string tag, bool reminder, CancellationToken ct)
     {
         var body = BuildBody(actions, now, reminder);
         logger.LogInformation("Sending an approval push for {Count} action(s): {Ids}", actions.Count, string.Join(", ", actions.Select(a => a.Id)));
-        return sender.SendAsync(new ApprovalPushMessage(title, body, LinkUrl(), [tag]), ct);
+        var link = LinkUrl();
+        var result = await notifications.PublishAsync(new NotificationRequest
+        {
+            Title = title,
+            Body = body,
+            Kind = UserNotificationKinds.Approval,
+            Urgency = UserNotificationUrgency.Normal,
+            Link = link,
+            LinkLabel = link is null ? null : "Open approvals",
+            Tags = [tag],
+            RunOrigin = actions.Select(a => a.Origin).Distinct(StringComparer.Ordinal).Count() == 1 ? actions[0].Origin : "mixed",
+            Source = actions.Count == 1 ? Source(actions[0]) : "approvals",
+        }, ct);
+        return result.Outcome == NotificationOutcome.Sent;
     }
 
     internal string BuildBody(IReadOnlyList<PendingAction> actions, DateTimeOffset now, bool reminder)
@@ -280,17 +224,8 @@ internal sealed class ApprovalPushService(
     }
 
     /// <summary>Where the call came from, in words.</summary>
-    internal static string Source(PendingAction action) => action.Origin switch
-    {
-        "scheduled" when action.RunSessionId is { } run
-                         && run.StartsWith(WellKnownSessions.ScheduledTaskPrefix, StringComparison.Ordinal)
-                         && run.Length > WellKnownSessions.ScheduledTaskPrefix.Length
-            => $"scheduled task {run[WellKnownSessions.ScheduledTaskPrefix.Length..]}",
-        "scheduled" => "a scheduled task",
-        "a2a" => "another agent's request",
-        "user-turn" or "subagent-of-user-turn" => "a conversation",
-        _ => "a background run",
-    };
+    internal static string Source(PendingAction action) =>
+        RunSourceLabel.Describe(action.Origin, action.Origin == "scheduled" ? action.RunSessionId : null);
 
     /// <summary>"14:30" today, "Tue 09:00" otherwise, in the user's time zone.</summary>
     private string When(DateTimeOffset at, DateTimeOffset now)
@@ -312,23 +247,10 @@ internal sealed class ApprovalPushService(
     private string? LinkUrl() =>
         string.IsNullOrWhiteSpace(Push.LinkUrl) ? null : Push.LinkUrl.TrimEnd('/') + "/?approvals=1";
 
-    private (TimeOnly Start, TimeOnly End)? QuietHours()
-    {
-        if (TimeOnly.TryParseExact(Push.QuietHoursStart?.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
-            && TimeOnly.TryParseExact(Push.QuietHoursEnd?.Trim(), "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var end)
-            && start != end)
-            return (start, end);
-        return null;
-    }
-
-    /// <summary>True when <paramref name="now"/> falls in quiet hours in the user's time zone.</summary>
-    internal bool InQuietHours(DateTimeOffset now)
-    {
-        if (QuietHours() is not { } quiet)
-            return false;
-        var local = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, clock.Zone).DateTime);
-        return quiet.Start < quiet.End
-            ? local >= quiet.Start && local < quiet.End
-            : local >= quiet.Start || local < quiet.End;
-    }
+    /// <summary>
+    /// True when <paramref name="now"/> falls in quiet hours in the user's time zone: the global
+    /// notification quiet hours, else the legacy approval-push ones (#896). A message due inside
+    /// them waits until they end rather than landing in a session.
+    /// </summary>
+    internal bool InQuietHours(DateTimeOffset now) => NotificationSettings.InQuietHours(options.Value, clock.Zone, now);
 }

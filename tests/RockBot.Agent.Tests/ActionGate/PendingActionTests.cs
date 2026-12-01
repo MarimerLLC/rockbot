@@ -98,7 +98,7 @@ public class PendingActionTests
     public async Task Enqueue_OffersNewBackgroundActionsToThePush_Once()
     {
         // #881: a new action from a run no user is watching reaches the phone; a reused one doesn't again.
-        var sender = new ApprovalPushTests.FakePushSender();
+        var sender = new ApprovalPushTests.FakeNotificationPublisher();
         var push = ApprovalPushTests.NewService(_store, sender,
             new ApprovalPushOptions { Enabled = true, Topic = "approvals" }, _dir);
         var service = new PendingActionService(_store, _audit, Executors(), _publisher, new AgentIdentity(AgentName),

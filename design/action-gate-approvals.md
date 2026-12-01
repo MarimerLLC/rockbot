@@ -250,8 +250,11 @@ this:
 - **Quiet hours** hold a due batch until they end, and it is then re-checked.
 - **Reminders.** `ReminderBeforeExpiryMinutes` sends at most one reminder per action, from a
   once-a-minute scan of the store.
-- **Transport.** ntfy JSON publishing (`POST {Server}/` with a `topic` field). The token is a bearer
-  token from the Secret / user-secrets (`AgentHost__ConsequentialActionGate__Push__Token`).
+- **Transport.** Since #896 the batch is published as an approval `UserNotification` and delivered by
+  the ntfy sink, with ntfy JSON publishing (`POST {Server}/` with a `topic` field). See
+  [docs/notifications.md](../docs/notifications.md). The token is a bearer token from the Secret or
+  user-secrets: `AgentHost__ConsequentialActionGate__Push__Token`, or
+  `AgentHost__Notifications__Ntfy__Token`.
 - **State.** All of it is in memory; see [docs/approval-push.md](../docs/approval-push.md#limits).
 
 ## Not done here

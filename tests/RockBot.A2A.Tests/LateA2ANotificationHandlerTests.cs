@@ -1,3 +1,5 @@
+using RockBot.Host;
+
 namespace RockBot.A2A.Tests;
 
 [TestClass]
@@ -72,5 +74,25 @@ public class LateA2ANotificationHandlerTests
         Assert.AreEqual(
             LateA2ANotificationHandler.SyntheticTurn(Message()),
             LateA2ANotificationHandler.SyntheticTurn(Message("  ")));
+    }
+
+    [TestMethod]
+    public void GateScope_ForAFoldedWatchChange_IsLabelledByItsServer()
+    {
+        var scope = LateA2ANotificationHandler.GateScopeFor(
+            Message() with { RunOrigin = "user-turn", ExcludeFromLearning = true });
+
+        Assert.AreEqual(RunOrigin.UserTurn, scope!.Origin);
+        Assert.AreEqual("watch scheduler", scope.RunLabel);
+    }
+
+    [TestMethod]
+    public void GateScope_ForOtherLateWork_HasNoLabel()
+    {
+        Assert.IsNull(LateA2ANotificationHandler.GateScopeFor(Message()), "no origin carried: no scope, as before");
+        Assert.IsNull(LateA2ANotificationHandler.GateScopeFor(
+            Message() with { RunOrigin = "scheduled" })!.RunLabel);
+        Assert.IsNull(LateA2ANotificationHandler.GateScopeFor(
+            Message() with { PeerAgent = "research-agent", ExcludeFromLearning = true }));
     }
 }

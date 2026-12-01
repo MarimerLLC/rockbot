@@ -82,6 +82,13 @@ public sealed record ActionGateScope(RunOrigin Origin, UserRequestKind? UserAske
     /// </summary>
     public string? SessionId { get; init; }
 
+    /// <summary>
+    /// What the run is, in words, when its origin and session don't say (#896): <c>watch calendar/…</c>
+    /// for a turn relaying a resource watch's update. Shown as a notification's source. Subagents
+    /// keep their parent's through <see cref="ForSubagent"/>.
+    /// </summary>
+    public string? RunLabel { get; init; }
+
     /// <summary>True when an external change needs the originating user message to have asked for it.</summary>
     public bool RequiresUserInstruction => Origin is RunOrigin.UserTurn or RunOrigin.SubagentOfUserTurn;
 

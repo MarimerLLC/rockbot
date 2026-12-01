@@ -1,9 +1,8 @@
-using System.Net;
-using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using RockBot.Agent.ActionGate;
+using RockBot.Agent.Notifications;
 using RockBot.Host;
 using RockBot.UserProxy;
 
@@ -23,7 +22,7 @@ public class ApprovalPushTests
     private string _dir = null!;
     private PushClock _clock = null!;
     private PendingActionStore _store = null!;
-    private FakePushSender _sender = null!;
+    private FakeNotificationPublisher _sender = null!;
     private ApprovalPushOptions _push = null!;
     private ApprovalPushService _service = null!;
 
@@ -34,7 +33,7 @@ public class ApprovalPushTests
         Directory.CreateDirectory(_dir);
         _clock = new PushClock(new DateTimeOffset(2026, 11, 28, 9, 0, 0, TimeSpan.Zero));
         _store = new PendingActionStore(Path.Combine(_dir, "pending.json"), NullLogger.Instance, _clock);
-        _sender = new FakePushSender();
+        _sender = new FakeNotificationPublisher();
         _push = new ApprovalPushOptions
         {
             Enabled = true,
@@ -50,10 +49,10 @@ public class ApprovalPushTests
         try { Directory.Delete(_dir, recursive: true); } catch { /* temp */ }
     }
 
-    internal static ApprovalPushService NewService(PendingActionStore store, IApprovalPushSender sender,
-        ApprovalPushOptions push, string profileDir, string timezone = "UTC")
+    internal static ApprovalPushService NewService(PendingActionStore store, IUserNotificationPublisher sender,
+        ApprovalPushOptions push, string profileDir, string timezone = "UTC", AgentHostOptions? hostOptions = null)
     {
-        var options = new AgentHostOptions();
+        var options = hostOptions ?? new AgentHostOptions();
         options.ConsequentialActionGate.Push = push;
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Agent:Timezone"] = timezone })
@@ -81,11 +80,39 @@ public class ApprovalPushTests
         StringAssert.Contains(message.Body, action.Summary);
         StringAssert.Contains(message.Body, "From scheduled task morning-check.");
         StringAssert.Contains(message.Body, "Expires Sun at 09:00 if nobody decides.");
-        Assert.AreEqual("https://rockbot.example.com/?approvals=1", message.ClickUrl);
+        Assert.AreEqual("https://rockbot.example.com/?approvals=1", message.Link);
 
         _clock.Advance(TimeSpan.FromMinutes(5));
         await _service.TickAsync(default);
         Assert.AreEqual(1, _sender.Sent.Count, "sent once");
+    }
+
+    [TestMethod]
+    public async Task TheMessage_IsAnApprovalNotification_OnTheNotificationPath()
+    {
+        await QueueAsync(origin: "scheduled", run: "patrol/morning-check");
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await _service.TickAsync(default);
+
+        var request = _sender.Sent.Single();
+        Assert.AreEqual(UserNotificationKinds.Approval, request.Kind);
+        Assert.AreEqual(UserNotificationUrgency.Normal, request.Urgency);
+        Assert.AreEqual("Open approvals", request.LinkLabel);
+        CollectionAssert.AreEqual(new[] { "hourglass_flowing_sand" }, request.Tags.ToArray());
+        Assert.AreEqual("scheduled", request.RunOrigin);
+        Assert.AreEqual("scheduled task morning-check", request.Source);
+    }
+
+    [TestMethod]
+    public void ApprovalTopic_FromTheNotificationsSection_TurnsPushingOn()
+    {
+        _push.Topic = null;
+        Assert.IsFalse(_service.IsActive);
+
+        var host = new AgentHostOptions();
+        host.Notifications.Ntfy.ApprovalTopic = "rockbot-approvals";
+        var service = NewService(_store, _sender, _push, _dir, hostOptions: host);
+        Assert.IsTrue(service.IsActive);
     }
 
     [TestMethod]
@@ -169,7 +196,7 @@ public class ApprovalPushTests
         _clock.Advance(TimeSpan.FromMinutes(1));
         await _service.TickAsync(default);
 
-        Assert.IsNull(_sender.Sent.Single().ClickUrl);
+        Assert.IsNull(_sender.Sent.Single().Link);
     }
 
     // ── What pushes ─────────────────────────────────────────────────────────
@@ -259,6 +286,28 @@ public class ApprovalPushTests
     }
 
     [TestMethod]
+    public async Task GlobalQuietHours_HoldTheMessage_AndOverrideTheLegacyOnes()
+    {
+        _push.QuietHoursStart = "12:00";
+        _push.QuietHoursEnd = "13:00";
+        var host = new AgentHostOptions();
+        host.Notifications.QuietHoursStart = "22:00";
+        host.Notifications.QuietHoursEnd = "07:00";
+        _service = NewService(_store, _sender, _push, _dir, hostOptions: host);
+
+        Assert.IsFalse(_service.InQuietHours(new DateTimeOffset(2026, 11, 28, 12, 30, 0, TimeSpan.Zero)), "the legacy hours no longer apply");
+        _clock.Set(new DateTimeOffset(2026, 11, 28, 23, 0, 0, TimeSpan.Zero));
+        await QueueAsync();
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        await _service.TickAsync(default);
+        Assert.AreEqual(0, _sender.Sent.Count, "global quiet hours");
+
+        _clock.Set(new DateTimeOffset(2026, 11, 29, 7, 0, 0, TimeSpan.Zero));
+        await _service.TickAsync(default);
+        Assert.AreEqual(1, _sender.Sent.Count);
+    }
+
+    [TestMethod]
     public void QuietHours_FollowTheUsersTimeZone()
     {
         _push.QuietHoursStart = "22:00";
@@ -345,64 +394,6 @@ public class ApprovalPushTests
         Assert.AreEqual(1, _sender.Sent.Count);
     }
 
-    // ── ntfy ────────────────────────────────────────────────────────────────
-
-    [TestMethod]
-    public async Task Ntfy_PostsJsonToTheServer_WithTheToken()
-    {
-        var handler = new CapturingHandler(HttpStatusCode.OK);
-        var options = new AgentHostOptions();
-        options.ConsequentialActionGate.Push = new ApprovalPushOptions
-        {
-            Enabled = true,
-            Server = "https://ntfy.example.com/",
-            Topic = "rockbot-approvals",
-            Token = "tk_secret",
-            Priority = 4,
-        };
-        var sender = new NtfyApprovalPushSender(new SingleClientFactory(handler), Options.Create(options),
-            NullLogger<NtfyApprovalPushSender>.Instance);
-
-        var ok = await sender.SendAsync(new ApprovalPushMessage("RockBot needs your approval", "create_event on calendar → x",
-            "https://rockbot.example.com/?approvals=1", ["hourglass_flowing_sand"]), default);
-
-        Assert.IsTrue(ok);
-        Assert.AreEqual(HttpMethod.Post, handler.Method);
-        Assert.AreEqual("https://ntfy.example.com/", handler.Uri!.ToString());
-        Assert.AreEqual("Bearer tk_secret", handler.Authorization);
-        using var json = JsonDocument.Parse(handler.Body!);
-        var root = json.RootElement;
-        Assert.AreEqual("rockbot-approvals", root.GetProperty("topic").GetString());
-        Assert.AreEqual("RockBot needs your approval", root.GetProperty("title").GetString());
-        Assert.AreEqual("create_event on calendar → x", root.GetProperty("message").GetString());
-        Assert.AreEqual(4, root.GetProperty("priority").GetInt32());
-        Assert.AreEqual("https://rockbot.example.com/?approvals=1", root.GetProperty("click").GetString());
-        var action = root.GetProperty("actions")[0];
-        Assert.AreEqual("view", action.GetProperty("action").GetString());
-        Assert.AreEqual("https://rockbot.example.com/?approvals=1", action.GetProperty("url").GetString());
-        Assert.AreEqual("hourglass_flowing_sand", root.GetProperty("tags")[0].GetString());
-    }
-
-    [TestMethod]
-    public async Task Ntfy_WithoutATokenOrLink_SendsNeither_AndAFailureIsFalse()
-    {
-        var handler = new CapturingHandler(HttpStatusCode.Forbidden);
-        var options = new AgentHostOptions();
-        options.ConsequentialActionGate.Push = new ApprovalPushOptions { Enabled = true, Topic = "t" };
-        var sender = new NtfyApprovalPushSender(new SingleClientFactory(handler), Options.Create(options),
-            NullLogger<NtfyApprovalPushSender>.Instance);
-
-        var ok = await sender.SendAsync(new ApprovalPushMessage("T", "B", null, ["x"]), default);
-
-        Assert.IsFalse(ok);
-        Assert.AreEqual("https://ntfy.sh/", handler.Uri!.ToString());
-        Assert.IsNull(handler.Authorization);
-        using var json = JsonDocument.Parse(handler.Body!);
-        Assert.IsFalse(json.RootElement.TryGetProperty("click", out _));
-        Assert.IsFalse(json.RootElement.TryGetProperty("actions", out _));
-        Assert.IsFalse(json.RootElement.TryGetProperty("priority", out _));
-    }
-
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private async Task<PendingAction> QueueAsync(string origin = "scheduled", string run = "patrol/morning-check",
@@ -431,14 +422,14 @@ public class ApprovalPushTests
         return action;
     }
 
-    internal sealed class FakePushSender : IApprovalPushSender
+    internal sealed class FakeNotificationPublisher : IUserNotificationPublisher
     {
-        public List<ApprovalPushMessage> Sent { get; } = [];
+        public List<NotificationRequest> Sent { get; } = [];
 
-        public Task<bool> SendAsync(ApprovalPushMessage message, CancellationToken ct)
+        public Task<NotificationResult> PublishAsync(NotificationRequest request, CancellationToken ct)
         {
-            Sent.Add(message);
-            return Task.FromResult(true);
+            Sent.Add(request);
+            return Task.FromResult(new NotificationResult(NotificationOutcome.Sent, ["ntfy"]));
         }
     }
 
@@ -448,27 +439,5 @@ public class ApprovalPushTests
         public override DateTimeOffset GetUtcNow() => _now;
         public void Advance(TimeSpan by) => _now += by;
         public void Set(DateTimeOffset at) => _now = at;
-    }
-
-    private sealed class CapturingHandler(HttpStatusCode status) : HttpMessageHandler
-    {
-        public HttpMethod? Method { get; private set; }
-        public Uri? Uri { get; private set; }
-        public string? Authorization { get; private set; }
-        public string? Body { get; private set; }
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            Method = request.Method;
-            Uri = request.RequestUri;
-            Authorization = request.Headers.Authorization?.ToString();
-            Body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
-            return new HttpResponseMessage(status);
-        }
-    }
-
-    private sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpClientFactory
-    {
-        public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
     }
 }

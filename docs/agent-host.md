@@ -642,6 +642,15 @@ should rarely fire.
 default empty). `AgentHost:ConsequentialActionGate:Push` sends approvals that scheduled, patrol and A2A
 runs queue to your phone through ntfy. It is off by default; see [Approval push](approval-push.md).
 
+**Notifications.** `AgentHost:Notifications` configures the `notify_user` tool, which lets the agent
+interrupt you, and covers approval push too:
+
+- `Enabled` (default `false`) registers the tool;
+- `Route` and `RouteMode` pick the channels;
+- the section also sets quiet hours, the rate limit, dedupe and the ntfy sink.
+
+`notify_user` is not a consequential action. See [User notifications](notifications.md).
+
 The decision model itself (endpoint, key, deployment, per-use switches and thresholds) is the
 shared `DecisionModel` section described in [Decision model](decision-model.md). The gate's
 threshold is `DecisionModel:Uses:ActionGate:Threshold` (default 0.5);
@@ -876,7 +885,8 @@ Key configuration sections (from `appsettings.json` or environment variables):
     "MaxToolIterations": 50,
     "MaxCompletionReprompts": 2,
     "MaxFollowUpPasses": 1,
-    "ConsequentialActionGate": { "Enabled": true, "ExternalTools": [] }
+    "ConsequentialActionGate": { "Enabled": true, "ExternalTools": [] },
+    "Notifications": { "Enabled": false, "Route": ["ntfy"], "Ntfy": { "Enabled": false, "Topic": "" } }
   },
   "RabbitMq": {
     "HostName": "rabbitmq.cluster.local",

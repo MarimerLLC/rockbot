@@ -110,6 +110,7 @@ secrets:
   openRouter: { apiKey: x }
   azureFoundry: { tenantId: x, clientId: x, clientSecret: x }
   approvalPush: { token: x }
+  notifications: { ntfyToken: x }
   embedding: { endpoint: https://e.example, model: m, apiKey: x }
   llm:
     provider: OpenAI
@@ -188,6 +189,48 @@ if grep -qx '  AgentHost__ConsequentialActionGate__Push__Token: "dGs="' <<<"$out
   pass "approval push token in the secret"
 else
   fail "approval push token missing from the secret"; echo "$out"
+fi
+
+# ── 10. user notifications (#896): off by default, an alerts topic required ──
+out="$(render_configmap)"
+if grep -qx '  AgentHost__Notifications__Enabled: "false"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__Ntfy__Enabled: "false"' <<<"$out" \
+   && ! grep -q 'Notifications__Ntfy__Topic' <<<"$out" \
+   && ! grep -q 'Notifications__Route__' <<<"$out"; then
+  pass "notifications off by default"
+else
+  fail "notifications default render"; echo "$out"
+fi
+expect_render_error "ntfy sink without a topic refused" "agent.notifications.ntfy.topic is required" \
+  --set agent.notifications.ntfy.enabled=true
+out="$(render_configmap --set agent.notifications.enabled=true --set agent.notifications.ntfy.enabled=true \
+  --set agent.notifications.ntfy.topic=alerts --set 'agent.notifications.route={discord,ntfy}' \
+  --set agent.notifications.routeMode=all --set agent.notifications.quietHoursStart=22:00 \
+  --set agent.notifications.quietHoursEnd=07:00 --set agent.notifications.maxPerHour=5)"
+if grep -qx '  AgentHost__Notifications__Enabled: "true"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__Ntfy__Topic: "alerts"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__Route__0: "discord"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__Route__1: "ntfy"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__RouteMode: "all"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__QuietHoursStart: "22:00"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__MaxPerHour: "5"' <<<"$out" \
+   && ! grep -q 'Notifications__Ntfy__Server' <<<"$out"; then
+  pass "notifications render their settings"
+else
+  fail "notifications settings"; echo "$out"
+fi
+out="$(render_configmap --set agent.approvalPush.enabled=true --set agent.approvalPush.topic=approvals)"
+if grep -qx '  AgentHost__ConsequentialActionGate__Push__Topic: "approvals"' <<<"$out" \
+   && grep -qx '  AgentHost__Notifications__Ntfy__Enabled: "false"' <<<"$out"; then
+  pass "approval push alone still renders unchanged"
+else
+  fail "approval push alone"; echo "$out"
+fi
+out="$(render_secret --set secrets.notifications.ntfyToken=tk)"
+if grep -qx '  AgentHost__Notifications__Ntfy__Token: "dGs="' <<<"$out"; then
+  pass "notifications ntfy token in the secret"
+else
+  fail "notifications ntfy token missing from the secret"; echo "$out"
 fi
 
 echo

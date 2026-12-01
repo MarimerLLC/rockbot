@@ -449,4 +449,10 @@ public sealed class AgentHostOptions
     /// <c>AgentHost:ConsequentialActionGate</c> (env: <c>AgentHost__ConsequentialActionGate__Enabled</c>).
     /// </summary>
     public ConsequentialActionGateOptions ConsequentialActionGate { get; } = new();
+
+    /// <summary>
+    /// User notifications (#896): the <c>notify_user</c> tool, its channels and guardrails.
+    /// Configure under <c>AgentHost:Notifications</c>. See <see cref="NotificationOptions"/>.
+    /// </summary>
+    public NotificationOptions Notifications { get; } = new();
 }

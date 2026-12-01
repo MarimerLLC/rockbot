@@ -92,7 +92,7 @@ internal sealed class LateA2ANotificationHandler(
                 chatMessages, chatOptions, rawSessionId,
                 enableFollowUp: false, cancellationToken: ct,
                 // Under the scope of the work being folded back, when it carried one (#685).
-                actionGate: ActionGateScope.FromRelayed(message.RunOrigin, message.UserAskedFor));
+                actionGate: GateScopeFor(message));
 
             var reply = new AgentReply
             {
@@ -113,6 +113,24 @@ internal sealed class LateA2ANotificationHandler(
             logger.LogError(ex,
                 "Failed to fold late A2A notification for subagent {SubagentTaskId}", message.SubagentTaskId);
         }
+    }
+
+    /// <summary>
+    /// The scope of the work being folded back (#685). A watch's delivery for an exited subagent (an
+    /// MCP peer, kept out of learning) is labelled <c>watch {server}</c> (#896), so a notification
+    /// the turn sends says which watch it came from.
+    /// </summary>
+    internal static ActionGateScope? GateScopeFor(LateA2ANotificationMessage message)
+    {
+        var scope = ActionGateScope.FromRelayed(message.RunOrigin, message.UserAskedFor);
+        if (!message.ExcludeFromLearning
+            || !message.PeerAgent.StartsWith(LateA2ANotificationMessage.McpPeerPrefix, StringComparison.Ordinal))
+            return scope;
+        // A handler runs in no enclosing scope, so an unlabelled Unknown behaves as no scope at all.
+        return (scope ?? ActionGateScope.Unknown) with
+        {
+            RunLabel = $"watch {message.PeerAgent[LateA2ANotificationMessage.McpPeerPrefix.Length..]}",
+        };
     }
 
     /// <summary>

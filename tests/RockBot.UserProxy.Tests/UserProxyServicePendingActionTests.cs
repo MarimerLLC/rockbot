@@ -113,4 +113,39 @@ public sealed class UserProxyServicePendingActionTests
         Summary = "create_event on calendar: title=Lunch",
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(24),
     };
+
+    // ── Notifications (#896) ────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Notification_ReachesTheFrontend_NotTheChat()
+    {
+        var handler = _subscriber.GetHandlerForTopic($"{UserProxyTopics.Notification}.{_options.AgentName}");
+        Assert.IsNotNull(handler, "the proxy subscribes to the agent's notifications");
+
+        var result = await handler(new UserNotification
+        {
+            NotificationId = "ntf-1", Title = "Build failed", Body = "main is red", Targets = ["discord"],
+        }.ToEnvelope<UserNotification>(source: "agent"), CancellationToken.None);
+
+        Assert.AreEqual(MessageResult.Ack, result);
+        for (var i = 0; i < 200 && _frontend.Notifications.Count == 0; i++)
+            await Task.Delay(10);
+        var notification = _frontend.Notifications.Single();
+        Assert.AreEqual("ntf-1", notification.NotificationId);
+        Assert.IsTrue(notification.IsTargeted("Discord"));
+        Assert.AreEqual(0, _frontend.DisplayedReplies.Count);
+    }
+
+    [TestMethod]
+    public async Task NotificationReceipt_GoesToTheAgentsReceiptTopic()
+    {
+        await _service.SendNotificationReceiptAsync(new UserNotificationReceipt
+        {
+            NotificationId = "ntf-1", Sink = "discord", Delivered = true,
+        });
+
+        var (topic, envelope) = _publisher.Published.Single();
+        Assert.AreEqual($"{UserProxyTopics.NotificationReceipt}.{_options.AgentName}", topic);
+        Assert.AreEqual("discord", envelope.GetPayload<UserNotificationReceipt>()!.Sink);
+    }
 }

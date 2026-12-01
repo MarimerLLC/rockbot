@@ -125,6 +125,14 @@ internal sealed class StubUserFrontend : IUserFrontend
 
     public List<PendingActionNotice> PendingActions { get; } = [];
 
+    public List<UserNotification> Notifications { get; } = [];
+
+    public Task OnNotificationAsync(UserNotification notification, CancellationToken cancellationToken = default)
+    {
+        lock (Notifications) Notifications.Add(notification);
+        return Task.CompletedTask;
+    }
+
     public Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default)
     {
         PendingActions.Add(notice);
