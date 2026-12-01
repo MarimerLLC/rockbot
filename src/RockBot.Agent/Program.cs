@@ -561,6 +561,12 @@ builder.Services.AddRockBotHost(agent =>
     // #880: the dream's log-retention pass keeps the audit bounded; it read nothing before the suggestion pass.
     agent.Services.AddSingleton<IPrunableLog>(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionAuditLog>());
     agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionExecutors>();
+    // #881: push notifications (ntfy) for approvals from runs no user is watching; off by default.
+    agent.Services.AddHttpClient(RockBot.Agent.ActionGate.NtfyApprovalPushSender.HttpClientName,
+        client => client.Timeout = TimeSpan.FromSeconds(15));
+    agent.Services.AddSingleton<RockBot.Agent.ActionGate.IApprovalPushSender, RockBot.Agent.ActionGate.NtfyApprovalPushSender>();
+    agent.Services.AddSingleton<RockBot.Agent.ActionGate.ApprovalPushService>();
+    agent.Services.AddHostedService(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.ApprovalPushService>());
     agent.Services.AddSingleton<RockBot.Agent.ActionGate.PendingActionService>();
     agent.Services.AddSingleton<IPendingActionQueue>(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionService>());
     agent.Services.AddHostedService(sp => sp.GetRequiredService<RockBot.Agent.ActionGate.PendingActionService>());

@@ -95,6 +95,27 @@ public class PendingActionTests
     }
 
     [TestMethod]
+    public async Task Enqueue_OffersNewBackgroundActionsToThePush_Once()
+    {
+        // #881: a new action from a run no user is watching reaches the phone; a reused one doesn't again.
+        var sender = new ApprovalPushTests.FakePushSender();
+        var push = ApprovalPushTests.NewService(_store, sender,
+            new ApprovalPushOptions { Enabled = true, Topic = "approvals" }, _dir);
+        var service = new PendingActionService(_store, _audit, Executors(), _publisher, new AgentIdentity(AgentName),
+            Options.Create(new AgentHostOptions()), NullLogger<PendingActionService>.Instance, push);
+
+        await service.EnqueueAsync(Request(origin: RunOrigin.Scheduled, session: "patrol/inbox"));
+        await service.EnqueueAsync(Request(origin: RunOrigin.Scheduled, session: "patrol/inbox"));
+        await service.EnqueueAsync(Request(origin: RunOrigin.UserTurn, args: InvokeArgs.Replace("Lunch", "Dinner")));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        await push.TickAsync(default);
+
+        var message = sender.Sent.Single();
+        Assert.AreEqual("RockBot needs your approval", message.Title, "one action: the reused call and the chat one don't count");
+        StringAssert.Contains(message.Body, "From scheduled task inbox.");
+    }
+
+    [TestMethod]
     public async Task AuditLines_CarryTheCallsShape_ButNoArgumentValues()
     {
         await _service.EnqueueAsync(Request());

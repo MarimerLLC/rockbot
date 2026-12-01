@@ -639,7 +639,8 @@ should rarely fire.
 **Configuration.** `AgentHost:ConsequentialActionGate:Enabled` (default `true`; env
 `AgentHost__ConsequentialActionGate__Enabled=false` turns the gate off) and
 `AgentHost:ConsequentialActionGate:ExternalTools` (native tool names to gate like MCP writes;
-default empty).
+default empty). `AgentHost:ConsequentialActionGate:Push` sends approvals that scheduled, patrol and A2A
+runs queue to your phone through ntfy. It is off by default; see [Approval push](approval-push.md).
 
 The decision model itself (endpoint, key, deployment, per-use switches and thresholds) is the
 shared `DecisionModel` section described in [Decision model](decision-model.md). The gate's

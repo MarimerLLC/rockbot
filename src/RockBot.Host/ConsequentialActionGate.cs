@@ -213,6 +213,90 @@ public sealed class ConsequentialActionGateOptions
     /// Env: <c>AgentHost__ConsequentialActionGate__ConsequentialTools__0=foragent/browser_task</c>.
     /// </summary>
     public List<string> ConsequentialTools { get; set; } = [];
+
+    /// <summary>
+    /// Push notifications for calls waiting for approval (#881), under
+    /// <c>AgentHost:ConsequentialActionGate:Push</c>. Off by default.
+    /// </summary>
+    public ApprovalPushOptions Push { get; set; } = new();
+}
+
+/// <summary>
+/// Push notifications for calls waiting for the user's approval (#881): an ntfy topic gets one
+/// message per burst of new pending actions from runs no user started (scheduled, patrol, A2A,
+/// background), so an approval doesn't sit unseen until it expires. The message carries only the
+/// deterministic summary, where the call came from, when it expires and a link; never the
+/// arguments or a credential. Configured under <c>AgentHost:ConsequentialActionGate:Push</c>.
+/// </summary>
+public sealed class ApprovalPushOptions
+{
+    /// <summary>The origins that push when no <see cref="Origins"/> are configured.</summary>
+    public static readonly IReadOnlyList<string> DefaultOrigins = ["scheduled", "a2a", "background", "unknown"];
+
+    /// <summary>Off by default (env: <c>AgentHost__ConsequentialActionGate__Push__Enabled</c>).</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The ntfy server's base URL. Default <c>https://ntfy.sh</c>; a self-hosted server keeps summaries in the cluster.</summary>
+    public string Server { get; set; } = "https://ntfy.sh";
+
+    /// <summary>The ntfy topic. Required: with none, pushing stays off and a warning is logged.</summary>
+    public string? Topic { get; set; }
+
+    /// <summary>
+    /// The ntfy access token, sent as a bearer token. Set it only from a Kubernetes Secret, an
+    /// environment variable or user-secrets (<c>AgentHost__ConsequentialActionGate__Push__Token</c>),
+    /// never in a config file. Null publishes anonymously.
+    /// </summary>
+    public string? Token { get; set; }
+
+    /// <summary>
+    /// The run origins (<see cref="ActionGateScope.LogName"/>) whose pending actions push. Null or
+    /// empty uses <see cref="DefaultOrigins"/>: every run no user started. Add <c>user-turn</c> and
+    /// <c>subagent-of-user-turn</c> to push for chat approvals too.
+    /// </summary>
+    /// <remarks>Null rather than a filled list: the binder appends configured items to a list's initial ones.</remarks>
+    public List<string>? Origins { get; set; }
+
+    /// <summary>
+    /// The address the user opens RockBot at (the Blazor app), e.g. <c>https://rockbot.example.com</c>.
+    /// The notification links to <c>{LinkUrl}/?approvals=1</c>, which opens the approvals list.
+    /// Null sends no link.
+    /// </summary>
+    public string? LinkUrl { get; set; }
+
+    /// <summary>
+    /// How long to wait after a new pending action for more to join it, in seconds (default 60),
+    /// so a patrol run that queues several actions sends one notification.
+    /// </summary>
+    public double BatchWindowSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Start of quiet hours, <c>HH:mm</c> in the user's time zone. With <see cref="QuietHoursEnd"/>,
+    /// notifications due inside quiet hours wait until they end (and are dropped if the actions
+    /// were decided or expired meanwhile). Null: no quiet hours.
+    /// </summary>
+    public string? QuietHoursStart { get; set; }
+
+    /// <summary>End of quiet hours, <c>HH:mm</c> in the user's time zone.</summary>
+    public string? QuietHoursEnd { get; set; }
+
+    /// <summary>
+    /// Send one reminder this many minutes before an undecided action expires. 0 (default): no reminder.
+    /// </summary>
+    public double ReminderBeforeExpiryMinutes { get; set; }
+
+    /// <summary>
+    /// What each action's line says: <c>summary</c> (default), the deterministic summary with
+    /// argument values (<c>create_event on calendar: title=Lunch, start=…</c>); or <c>shape</c>,
+    /// the argument names only (<c>create_event on calendar (title, start)</c>), for a public server.
+    /// </summary>
+    public string Detail { get; set; } = "summary";
+
+    /// <summary>ntfy message priority, 1 (min) to 5 (urgent). 0 leaves the server's default (3).</summary>
+    public int Priority { get; set; }
+
+    /// <summary>The origins that push: <see cref="Origins"/>, or <see cref="DefaultOrigins"/> when none are set.</summary>
+    public IReadOnlyList<string> EffectiveOrigins => Origins is { Count: > 0 } origins ? origins : DefaultOrigins;
 }
 
 /// <summary>

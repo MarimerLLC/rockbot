@@ -112,6 +112,29 @@ agent:
   # get_routing_summary tool). Once the cap is reached the logger trims the oldest
   # entries on every append. ~500 bytes per entry, so 1500 ≈ 750 KB on disk.
   tierRoutingLogMaxEntries: 1500
+  # Push notifications for actions waiting for approval (#881). A call the action gate
+  # queues from a scheduled, patrol or A2A run otherwise waits unseen until it expires.
+  # With this on, each burst of new pending actions sends one ntfy message with the
+  # deterministic summary, where it came from, when it expires and a link to the
+  # approvals list. Never the arguments; approving still happens in Blazor/AG-UI/CLI.
+  # The ntfy token (if the topic needs one) is secrets.approvalPush.token.
+  # See docs/approval-push.md.
+  approvalPush:
+    enabled: false
+    server: "https://ntfy.sh"   # a self-hosted ntfy keeps summaries in your network
+    topic: ""                   # required when enabled
+    # The address the link opens (the Blazor UI). "" = blazor.auth.publicBaseUrl; both
+    # empty = no link.
+    linkUrl: ""
+    # Run origins that push. [] = scheduled, a2a, background, unknown (every run no user
+    # started). Add user-turn / subagent-of-user-turn to push for chat approvals too.
+    origins: []
+    batchWindowSeconds: 60      # wait this long for more actions, then send one message
+    quietHoursStart: ""         # "22:00" — HH:mm in agent.timezone (or the user's location)
+    quietHoursEnd: ""           # "07:00"
+    reminderBeforeExpiryMinutes: 0   # 0 = no reminder
+    detail: "summary"           # "shape" = argument names only, no values (for public ntfy.sh)
+    priority: 0                 # 1–5; 0 = the server's default
   # Append-only JSONL log retention, applied once per dream cycle (see
   # docs/dream-service.md → "Log retention"). Covers skill-usage, tool-call,
   # feedback (per-session directories) and skill-resource-usage,
@@ -817,6 +840,9 @@ secrets:
 
   decisionModel:
     apiKey: ""              # optional — key for agent.decisionModel.endpoint; "" reuses llm.balanced.apiKey
+
+  approvalPush:
+    token: ""               # optional — ntfy access token for agent.approvalPush (sent as a bearer token)
 
   azureFoundry:
     tenantId: ""            # required when azureFoundryMcp.enabled=true — Azure AD tenant ID
