@@ -54,6 +54,9 @@ public class ToolProfileSnapshotTests
         R("wisp_execute", "wisp"),
         // time (TimeToolRegistrar, #685) — pure computation, admitted everywhere
         R("convert_time", "time"),
+        // notifications (NotificationToolRegistrar, #896) — reaches the user from scheduled, patrol
+        // and watch runs and their subagents, so every profile built on All admits it
+        R("notify_user", "notifications"),
     ];
 
     private static ToolRegistration R(string name, string source) =>
@@ -82,6 +85,7 @@ public class ToolProfileSnapshotTests
             "mcp_list_resources",
             "mcp_list_services",
             "mcp_read_resource",
+            "notify_user",
             "read_file",
             "run_script",
             "service_search",
@@ -103,6 +107,7 @@ public class ToolProfileSnapshotTests
             .ToArray();
         CollectionAssert.AreEqual(expected, Allowed(ToolProfiles.Scheduled));
         Assert.IsTrue(Allowed(ToolProfiles.Scheduled).Contains("spawn_subagent"));
+        Assert.IsTrue(Allowed(ToolProfiles.Scheduled).Contains("notify_user"));
     }
 
     [TestMethod]

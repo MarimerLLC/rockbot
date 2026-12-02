@@ -198,6 +198,9 @@ internal sealed class McpToolSkillProvider : IToolSkillProvider
           - With no instructions, report what changed and ask before a consequential next step,
             such as finalizing a poll or sending a message. The usual checks before consequential
             actions apply either way.
+          - When the instructions ask to be alerted ("ping me when it's final"), call
+            `notify_user` with a short title and message; otherwise report in the session, and
+            don't notify for a change the instructions don't mention.
         - A change your own call in this conversation just made (withdrawing a slot, say) is
           recorded without a new turn: you already know about it.
         - `mcp_list_watches` shows this conversation's watches, their instructions and the

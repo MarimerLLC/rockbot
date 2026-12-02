@@ -49,6 +49,7 @@ public sealed class UserProxyService(
     private ISubscription? _subscription;
     private ISubscription? _p2pSubscription;
     private ISubscription? _eventSubscription;
+    private ISubscription? _notificationSubscription;
     private ISubscription? _historySubscription;
     private ISubscription? _agentInfoSubscription;
     private ISubscription? _activeStatusSubscription;
@@ -103,6 +104,9 @@ public sealed class UserProxyService(
     /// </summary>
     internal string UserEventTopic => $"{UserProxyTopics.UserEvent}.{options.AgentName}";
 
+    /// <summary>Broadcast topic carrying <see cref="UserNotification"/>s for the user (#896).</summary>
+    internal string NotificationTopic => $"{UserProxyTopics.Notification}.{options.AgentName}";
+
     public async Task StartAsync(CancellationToken cancellationToken)
     {
         _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -143,6 +147,7 @@ public sealed class UserProxyService(
         ISubscription? broadcast = null;
         ISubscription? p2p = null;
         ISubscription? events = null;
+        ISubscription? notifications = null;
         try
         {
             broadcast = await subscriber.SubscribeAsync(
@@ -166,15 +171,24 @@ public sealed class UserProxyService(
                 QueueOptions,
                 ct);
 
+            notifications = await subscriber.SubscribeAsync(
+                NotificationTopic,
+                $"user-proxy.{options.ProxyId}.notify",
+                HandleNotificationAsync,
+                QueueOptions,
+                ct);
+
             _subscription = broadcast;
             _p2pSubscription = p2p;
             _eventSubscription = events;
+            _notificationSubscription = notifications;
         }
         catch
         {
             if (broadcast is not null) await broadcast.DisposeAsync();
             if (p2p is not null) await p2p.DisposeAsync();
             if (events is not null) await events.DisposeAsync();
+            if (notifications is not null) await notifications.DisposeAsync();
             throw;
         }
     }
@@ -321,6 +335,9 @@ public sealed class UserProxyService(
 
         if (_eventSubscription is not null)
             await _eventSubscription.DisposeAsync();
+
+        if (_notificationSubscription is not null)
+            await _notificationSubscription.DisposeAsync();
 
         if (_historySubscription is not null)
             await _historySubscription.DisposeAsync();
@@ -1041,6 +1058,40 @@ public sealed class UserProxyService(
         }
 
         return Task.FromResult(MessageResult.Ack);
+    }
+
+    // ── Notifications (#896) ───────────────────────────────────────────────────
+
+    /// <summary>
+    /// Handles the broadcast <c>user.notification.{agent}</c> topic: every notification goes to the
+    /// frontend, which delivers the ones that target it.
+    /// </summary>
+    internal Task<MessageResult> HandleNotificationAsync(MessageEnvelope envelope, CancellationToken ct)
+    {
+        try
+        {
+            if (envelope.MessageType == typeof(UserNotification).FullName
+                && envelope.GetPayload<UserNotification>() is { } notification)
+                _ = SafeFrontendCallAsync(() => frontend.OnNotificationAsync(notification, ct), nameof(UserNotification));
+            else
+                logger.LogDebug("Ignoring notification of type {MessageType}", envelope.MessageType);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to handle notification {MessageType}", envelope.MessageType);
+        }
+
+        return Task.FromResult(MessageResult.Ack);
+    }
+
+    /// <summary>
+    /// Tells the agent whether a notification that targeted this frontend's channel was delivered
+    /// (#896). Without a receipt, the agent lands the notification in a session once it times out.
+    /// </summary>
+    public async Task SendNotificationReceiptAsync(UserNotificationReceipt receipt, CancellationToken cancellationToken = default)
+    {
+        var envelope = receipt.ToEnvelope<UserNotificationReceipt>(source: options.ProxyId);
+        await publisher.PublishAsync($"{UserProxyTopics.NotificationReceipt}.{options.AgentName}", envelope, cancellationToken);
     }
 
     // ── MCP sign-in (#738) ─────────────────────────────────────────────────────

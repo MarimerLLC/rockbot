@@ -172,6 +172,36 @@ data:
   AgentHost__ConsequentialActionGate__Push__Priority: {{ dig "priority" 0 $push | quote }}
   {{- end }}
 
+  # ── User notifications (#896; ntfy token in the Secret) ─────────────────────
+  # Enabled flags are always emitted so an upgrade that turns them off actually does.
+  {{- $notify := .Values.agent.notifications | default dict }}
+  {{- $ntfy := dig "ntfy" dict $notify }}
+  AgentHost__Notifications__Enabled: {{ dig "enabled" false $notify | quote }}
+  AgentHost__Notifications__Ntfy__Enabled: {{ dig "enabled" false $ntfy | quote }}
+  {{- range $i, $sink := (dig "route" (list) $notify) }}
+  AgentHost__Notifications__Route__{{ $i }}: {{ $sink | quote }}
+  {{- end }}
+  AgentHost__Notifications__RouteMode: {{ dig "routeMode" "first" $notify | quote }}
+  {{- with (dig "quietHoursStart" "" $notify) }}
+  AgentHost__Notifications__QuietHoursStart: {{ . | quote }}
+  {{- end }}
+  {{- with (dig "quietHoursEnd" "" $notify) }}
+  AgentHost__Notifications__QuietHoursEnd: {{ . | quote }}
+  {{- end }}
+  AgentHost__Notifications__MaxPerHour: {{ dig "maxPerHour" 10 $notify | quote }}
+  AgentHost__Notifications__Burst: {{ dig "burst" 3 $notify | quote }}
+  AgentHost__Notifications__DedupeWindowMinutes: {{ dig "dedupeWindowMinutes" 60 $notify | quote }}
+  AgentHost__Notifications__ReceiptTimeoutSeconds: {{ dig "receiptTimeoutSeconds" 60 $notify | quote }}
+  {{- if dig "enabled" false $ntfy }}
+  AgentHost__Notifications__Ntfy__Topic: {{ required "agent.notifications.ntfy.topic is required when agent.notifications.ntfy.enabled=true" (dig "topic" "" $ntfy) | quote }}
+  {{- end }}
+  {{- with (dig "server" "" $ntfy) }}
+  AgentHost__Notifications__Ntfy__Server: {{ . | quote }}
+  {{- end }}
+  {{- with (dig "approvalTopic" "" $ntfy) }}
+  AgentHost__Notifications__Ntfy__ApprovalTopic: {{ . | quote }}
+  {{- end }}
+
   {{- if .Values.telemetry.enabled }}
   # ── OpenTelemetry ──────────────────────────────────────────────────────────
   Telemetry__Enabled: "true"

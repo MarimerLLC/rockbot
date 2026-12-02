@@ -188,6 +188,23 @@ internal sealed class McpTaskResultHandler(
     internal static bool IsWatchKind(McpTaskResult message) =>
         message.Kind is McpTaskResult.KindResourceUpdated or McpTaskResult.KindWatchEnded or McpTaskResult.KindWatchExpiring;
 
+    /// <summary>
+    /// The gate scope the relaying turn runs under: the originating request's (#685), labelled
+    /// <c>watch {server}/{uri}</c> for a watch delivery (#896) so a notification it sends says
+    /// which watch it came from. A handler runs in no enclosing scope, so an unlabelled
+    /// <see cref="ActionGateScope.Unknown"/> behaves as no scope at all.
+    /// </summary>
+    internal static ActionGateScope? GateScopeFor(McpTaskResult message)
+    {
+        var scope = ActionGateScope.FromRelayed(message.RunOrigin, message.UserAskedFor);
+        if (!IsWatchKind(message))
+            return scope;
+        var label = string.IsNullOrWhiteSpace(message.ResourceUri)
+            ? $"watch {message.ServerName}"
+            : $"watch {message.ServerName}/{message.ResourceUri}";
+        return (scope ?? ActionGateScope.Unknown) with { RunLabel = label };
+    }
+
     /// <summary>The turn that tells the agent what arrived. The content is the tool's, not an instruction.</summary>
     internal static string SyntheticTurn(McpTaskResult message, string? key)
     {
@@ -273,7 +290,7 @@ internal sealed class McpTaskResultHandler(
                     // The turn answers the request that started the task, so it runs under that
                     // request's authorization (#685): a task started by an information-only
                     // question doesn't get to make external changes on the way back.
-                    actionGate: ActionGateScope.FromRelayed(message.RunOrigin, message.UserAskedFor));
+                    actionGate: GateScopeFor(message));
                 responded = true;
             }
         }

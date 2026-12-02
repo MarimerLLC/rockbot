@@ -135,6 +135,30 @@ agent:
     reminderBeforeExpiryMinutes: 0   # 0 = no reminder
     detail: "summary"           # "shape" = argument names only, no values (for public ntfy.sh)
     priority: 0                 # 1–5; 0 = the server's default
+  # User notifications (#896): the notify_user tool, which lets the agent interrupt you
+  # (a failed scheduled task, a watch condition, "alert me when…"), and where every
+  # notification goes. Approval push above travels the same path; its server, topic and
+  # token are the fallback for the ntfy sink here, so it keeps working unchanged.
+  # The ntfy token is secrets.notifications.ntfyToken (falls back to
+  # secrets.approvalPush.token). See docs/notifications.md.
+  notifications:
+    enabled: false              # registers the notify_user tool
+    route: []                   # sinks to try, in order; [] = [ntfy]
+    routeMode: "first"          # first = the first available sink; all = every available sink
+    # Quiet hours for every channel, HH:mm in agent.timezone (or the user's location).
+    # Low/normal notifications are saved to a session instead; high ones still go out;
+    # approval pushes wait. "" = agent.approvalPush.quietHours*.
+    quietHoursStart: ""
+    quietHoursEnd: ""
+    maxPerHour: 10              # notify_user rate; 0 = no limit
+    burst: 3                    # back-to-back notify_user notifications before the rate applies
+    dedupeWindowMinutes: 60     # the same title + text within this window is not sent again
+    receiptTimeoutSeconds: 60   # no receipt by then = saved to a session instead
+    ntfy:
+      enabled: false
+      server: ""                # "" = agent.approvalPush.server
+      topic: ""                 # the alerts topic; required when ntfy.enabled
+      approvalTopic: ""         # "" = agent.approvalPush.topic
   # Append-only JSONL log retention, applied once per dream cycle (see
   # docs/dream-service.md → "Log retention"). Covers skill-usage, tool-call,
   # feedback (per-session directories) and skill-resource-usage,
@@ -843,6 +867,9 @@ secrets:
 
   approvalPush:
     token: ""               # optional — ntfy access token for agent.approvalPush (sent as a bearer token)
+
+  notifications:
+    ntfyToken: ""           # optional — ntfy access token for agent.notifications.ntfy; "" = secrets.approvalPush.token
 
   azureFoundry:
     tenantId: ""            # required when azureFoundryMcp.enabled=true — Azure AD tenant ID

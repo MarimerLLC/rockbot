@@ -248,6 +248,17 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
         - "Do morning tasks" (which tasks?)
 
 
+        ## Alerting
+
+        A task's result is shown in the user's scheduled session, which they read when they open
+        RockBot. When the user wants to be interrupted, say so in the description ("…and alert me
+        if the build failed"): the run then calls `notify_user`, which reaches their phone or chat
+        app. A run notifies only when its description asks it to, and only for what it names; the
+        rest of the result stays in the session.
+
+        **Good:** "Check last night's build; if it failed, alert me with the failing step."
+
+
         ## Persistence
 
         Tasks survive agent restarts — stored on disk and reloaded automatically.

@@ -71,6 +71,16 @@ public interface IUserFrontend
     Task OnPendingActionAsync(PendingActionNotice notice, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    /// <summary>
+    /// Called for every notification the agent publishes for the user (#896). A frontend that is a
+    /// notification channel (a chat client such as Discord) delivers the ones whose
+    /// <see cref="UserNotification.Targets"/> name it and answers each with a
+    /// <see cref="UserNotificationReceipt"/> (<c>UserProxyService.SendNotificationReceiptAsync</c>);
+    /// others ignore them.
+    /// </summary>
+    Task OnNotificationAsync(UserNotification notification, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     // ── Structured agent events (#795) ──────────────────────────────────────────
     // A run event or task list for a turn whose SendTurnAsync is still waiting goes to that
     // turn's observer; these methods get the ones that arrive after it gave up, or for a turn

@@ -35,6 +35,18 @@ public static class UserProxyTopics
     /// and <see cref="PendingActionListRequest"/>, suffixed with the agent name.
     /// </summary>
     public const string ActionDecision = "user.action.decision";
+
+    /// <summary>
+    /// <see cref="UserNotification"/>s from the agent to the notification sinks (#896), suffixed
+    /// with the agent name. Each sink delivers only the ones whose targets name it.
+    /// </summary>
+    public const string Notification = "user.notification";
+
+    /// <summary>
+    /// <see cref="UserNotificationReceipt"/>s from the sinks back to the agent (#896), suffixed with
+    /// the agent name.
+    /// </summary>
+    public const string NotificationReceipt = "user.notification.receipt";
     public const string AgentInfoRequest = "agent.info.request";
     public const string AgentInfoResponse = "agent.info.response";
     public const string ActiveStatusRequest = "agent.status.request";
