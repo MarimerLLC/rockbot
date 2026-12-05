@@ -500,6 +500,8 @@ internal sealed class SpawnWispsExecutor(
                         durationMs = (int)r.Duration.TotalMilliseconds,
                         stepsCompleted = r.StepResults.Count(s => s.IsSuccess || s.WasSkipped),
                         stepCount = r.Definition.Steps.Count,
+                        // #899: counted under stepsCompleted, but their work did not run.
+                        skippedByWhen = GuardSkippedSteps(r),
                         output = lastOutput,
                         error = r.FailedStep is { Error: not null }
                             ? new { category = r.FailedStep.Error.Category.ToString(), message = r.FailedStep.Error.Message }
@@ -670,7 +672,7 @@ internal sealed class SpawnWispsExecutor(
                 MaxItems = s.MaxItems,
                 Concurrency = s.Concurrency,
                 OnItemFailure = s.OnItemFailure,
-                When = s.When?.GetRawText()
+                When = s.When is { } when ? JsonSerializer.Serialize(when) : null
             }).ToList()
         };
 
@@ -731,7 +733,8 @@ internal sealed class SpawnWispsExecutor(
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? OnItemFailure { get; init; }
 
-        // A guard (#899) is structural, like the for_each source: hashed as written.
+        // A guard (#899) is structural, like the for_each source. Hashed re-serialized, so the
+        // spacing a model happened to send it with doesn't change the shape.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? When { get; init; }
     }

@@ -397,13 +397,19 @@ they did.
 - At run time an operand that doesn't resolve fails the step (Data). It is never taken as
   false, since a write skipped by a typo would read as a wisp that succeeded. That covers a
   missing field, plain-text output where a path was asked for, and a step that was skipped or
-  failed. Only `exists` and `ran` ask whether something is there. `and` / `or` evaluate every
-  branch, so a broken operand is reported whatever the others are.
+  failed. Only `exists` and `ran` ask whether something is there. `and` / `or` go left to
+  right and stop once the answer is known, so `{ "and": [ { "ran": "close" }, { "eq":
+  ["{{steps.close.result.ok}}", true] } ] }` is false, not an error, when `close` didn't run.
+- Anything in double braces in an operand must be a template a condition can read. A near
+  miss (`{{steps.check.results.status}}`, `{{ item.id }}`, `{{steps.x.output_to}}`) is refused
+  up front; it is never compared as the text it was written as.
 - A skipped step's result is `WasSkipped` with `SkipReason` `when` (a step jumped over by
   `on_failure: skip_to` has `on_failure`). It counts as success for the wisp.
 - A step that runs and uses `{{steps.<id>...}}` of a step its guard skipped fails
   (Structural), with the guard to add: `"when": { "ran": "<id>" }`. The same goes for a
-  `for_each` whose source step was skipped. Nothing cascades silently.
+  `for_each` whose source step was skipped, and for an `input_from` that names the skipped
+  step's `output_to` file, which would otherwise be read as an earlier run left it. Nothing
+  cascades silently.
 - On a `for_each` step, a guard that reads the element is a filter, evaluated per element.
   A filtered element makes no call and is neither a success nor a failure:
   `{"index": 2, "ok": false, "skipped": true, "reason": "when"}`. A step whose guard kept
@@ -411,10 +417,11 @@ they did.
   the element is evaluated once, before the source is resolved.
 - `on_failure` applies to a guard that can't be evaluated, as to any failed Direct step.
 - Reporting: the batch result lists the steps skipped by `when` and the number of filtered
-  elements per `for_each` step. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
+  elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per
+  wisp. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
   ids, and `WispIteratedStepSummary.Filtered` the filtered count; both are left out when empty.
-- Hashes: `when` is in the definition hash and, as written, in the shape hash. Both leave it
-  out when absent.
+- Hashes: `when` is in the definition hash and, re-serialized so spacing doesn't matter, in
+  the shape hash. Both leave it out when absent.
 - Not decided yet: a wisp with guards can succeed having run one branch only. The validation
   pass doesn't yet require every step to have run before promoting it.
 

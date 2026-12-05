@@ -64,7 +64,7 @@ public class WispConditionTests
     [DataRow("""{"gt":["{{steps.check.result.status}}",2]}""", "can't order")]
     [DataRow("""{"in":["a","{{steps.check.result.status}}"]}""", "needs a list")]
     [DataRow("""{"contains":["{{steps.check.result.count}}",3]}""", "needs a list, or text")]
-    [DataRow("""{"or":[{"eq":[1,1]},{"eq":["{{steps.check.result.missing}}",1]}]}""", "was not found")]
+    [DataRow("""{"and":[{"eq":[1,1]},{"eq":["{{steps.check.result.missing}}",1]}]}""", "was not found")]
     [DataRow("""{"eq":["a {{steps.check.result.missing}} b","x"]}""", "did not resolve")]
     public void Evaluate_ThatCannotBeDecided_IsAnError_NotFalse(string condition, string expected)
     {
@@ -89,6 +89,26 @@ public class WispConditionTests
         Assert.AreEqual(false, WispCondition.Evaluate(Json("""{"ran":"skipped"}"""), prior, null, out _));
         Assert.AreEqual(false, WispCondition.Evaluate(Json("""{"ran":"failed"}"""), prior, null, out _));
         Assert.AreEqual(false, WispCondition.Evaluate(Json("""{"exists":"{{steps.skipped.result}}"}"""), prior, null, out _));
+    }
+
+    [TestMethod]
+    public void AndOr_StopAtTheFirstDecidingBranch()
+    {
+        var prior = Prior(("check", Ticket));
+        prior["close"] = new WispStepResult { StepId = "close", StepIndex = 1, IsSuccess = true, WasSkipped = true, SkipReason = "when", Duration = TimeSpan.Zero };
+
+        var ranThenRead = Json("""{"and":[{"ran":"close"},{"eq":["{{steps.close.result.ok}}",true]}]}""");
+        Assert.AreEqual(false, WispCondition.Evaluate(ranThenRead, prior, null, out var error));
+        Assert.IsNull(error);
+
+        var notRanOrRead = Json("""{"or":[{"not":{"ran":"close"}},{"eq":["{{steps.close.result.ok}}",false]}]}""");
+        Assert.AreEqual(true, WispCondition.Evaluate(notRanOrRead, prior, null, out error));
+        Assert.IsNull(error);
+
+        // The other order reaches the broken read first.
+        var readThenRan = Json("""{"and":[{"eq":["{{steps.close.result.ok}}",true]},{"ran":"close"}]}""");
+        Assert.IsNull(WispCondition.Evaluate(readThenRan, prior, null, out error));
+        StringAssert.Contains(error!, "was skipped");
     }
 
     [TestMethod]
@@ -119,6 +139,11 @@ public class WispConditionTests
     [DataRow("""{"eq":["{{steps.later.result.x}}",1]}""", "reads step 'later'")]
     [DataRow("""{"eq":["{{steps.nope.result}}",1]}""", "reads step 'nope'")]
     [DataRow("""{"eq":["{{item.id}}",1]}""", "has no 'for_each'")]
+    [DataRow("""{"eq":["{{steps.check.results.status}}","open"]}""", "is not a template a condition can read")]
+    [DataRow("""{"eq":["{{ steps.check.result.status }}","open"]}""", "is not a template a condition can read")]
+    [DataRow("""{"eq":["{{steps.check.result.items[0]}}","open"]}""", "is not a template a condition can read")]
+    [DataRow("""{"eq":["{{steps.check.output_to}}","x"]}""", "is not a template a condition can read")]
+    [DataRow("""{"eq":["state: {{status}}","state: open"]}""", "{{status}} is not a template")]
     public async Task MalformedWhen_FailsTheWispBeforeAnyStepRuns(string when, string expected)
     {
         var (executor, registry) = Create();
@@ -368,6 +393,74 @@ public class WispConditionTests
         StringAssert.Contains(result.FailedStep.Error.Message, """{ "ran": "list" }""");
     }
 
+    [TestMethod]
+    public async Task ForEach_MistypedElementTemplate_IsRefusedUpFront()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search", """{"items":[{"id":"a"}]}""");
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Step("search"),
+            Fetch() with { As = "msg", When = Json("""{"eq":["{{mgs.unread}}",true]}""") }), "wisp-w", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        StringAssert.Contains(result.FailedStep!.Error!.Message, "{{mgs.unread}} is not a template");
+    }
+
+    [TestMethod]
+    public async Task StepReadingASkippedStepsOutputFile_Fails_InsteadOfReadingAStaleFile()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", Ticket);
+        var browse = Register(registry, "web_browse", "page");
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Step("check"),
+            Browse("fetch", "https://fetch") with
+            {
+                OutputTo = "wisp-data/mail.json",
+                When = Json("""{"eq":["{{steps.check.result.status}}","resolved"]}""")
+            },
+            Browse("use", "https://use") with { InputFrom = "wisp-data/mail.json" }),
+            "wisp-w", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, browse.Calls.Count);
+        Assert.AreEqual("use", result.FailedStep!.StepId);
+        StringAssert.Contains(result.FailedStep.Error!.Message, "the output file of step 'fetch'");
+        StringAssert.Contains(result.FailedStep.Error.Message, """{ "ran": "fetch" }""");
+    }
+
+    [TestMethod]
+    public async Task BatchSummary_NamesTheStepsSkippedByWhen()
+    {
+        var registry = new FakeToolRegistry();
+        var memory = new ConcurrentWorkingMemory();
+        var options = new WispOptions();
+        Register(registry, "web_search", Ticket);
+        var spawn = new SpawnWispsExecutor(
+            new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance),
+            executionLog: null, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+
+        var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "tc", ToolName = "spawn_wisps", SessionId = "s1",
+            Arguments = """
+                {"definitions":[{"description":"guarded","steps":[
+                  {"id":"check","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}},
+                  {"id":"act","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"},
+                   "when":{"eq":["{{steps.check.result.status}}","resolved"]}}]}]}
+                """
+        }, CancellationToken.None);
+
+        Assert.IsFalse(response.IsError, response.Content);
+        StringAssert.Contains(response.Content!, "Skipped by 'when'");
+        var summary = JsonDocument.Parse(memory.Store.Single(e => e.Key.EndsWith("/summary", StringComparison.Ordinal)).Value).RootElement;
+        var wisp = summary.GetProperty("wisps")[0];
+        Assert.AreEqual("act", wisp.GetProperty("skippedByWhen")[0].GetString());
+    }
+
     // ── Hashes ───────────────────────────────────────────────────────────────
 
     [TestMethod]
@@ -382,7 +475,10 @@ public class WispConditionTests
         Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(plain), SpawnWispsExecutor.ComputeShapeHash(guarded));
         Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(guarded), SpawnWispsExecutor.ComputeShapeHash(otherGuard));
         Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(guarded),
-            SpawnWispsExecutor.ComputeShapeHash(Wisp(Step("check") with { When = Json("""{"eq":[1,1]}""") })));
+            SpawnWispsExecutor.ComputeShapeHash(Wisp(Step("check") with { When = Json("""
+                { "eq" : [ 1,
+                           1 ] }
+                """) })), "spacing is not part of the shape");
     }
 
     [TestMethod]

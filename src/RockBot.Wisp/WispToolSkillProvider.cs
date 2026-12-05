@@ -524,7 +524,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           each testing the same value. There are no nested blocks.
         - **A condition that can't be evaluated fails the step.** A field that isn't there or
           a step that didn't run is an error, never "false". Use `exists` to ask whether a
-          field is present and `ran` to ask whether a step ran.
+          field is present and `ran` to ask whether a step ran. `and` / `or` stop at the first
+          deciding branch, so put `ran` first:
+          `{ "and": [ { "ran": "close" }, { "eq": ["{{steps.close.result.ok}}", true] } ] }`.
         - **Guard the steps that depend on a guarded step.** A step that uses
           `{{steps.close.result}}` when `close` was skipped fails; give it
           `"when": { "ran": "close" }` (or the same condition).

@@ -224,7 +224,7 @@ internal sealed class WispExecutor(
             }
 
             // A step that runs must not read the result of one its guard skipped.
-            guardError ??= WispCondition.SkippedDependency(step, resultsByStepId);
+            guardError ??= WispCondition.SkippedDependency(step, definition, resultsByStepId);
 
             logger.LogInformation("Wisp {WispId} step {StepIndex}/{StepCount}: {StepId} (mode={Mode})",
                 wispId, i + 1, definition.Steps.Count, step.Id, step.Mode);

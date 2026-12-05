@@ -125,6 +125,20 @@ internal static partial class WispCondition
 
         if (!step.IsIterated && ElementPattern(step.As).IsMatch(text))
             return "it reads {{item}}, but the step has no 'for_each', so there is no current item.";
+
+        // Anything else in double braces is a template that will never resolve. Left alone it
+        // would be compared as the text it was written as, and the step skipped or run on that.
+        foreach (Match written in BracedPattern().Matches(text))
+        {
+            if (GatewayRouter.TryParseForEachSource(written.Value, out _, out _))
+                continue;
+            if (step.IsIterated && ElementPattern(step.As).Match(written.Value) is { Success: true } element
+                && element.Length == written.Length)
+                continue;
+            return $"{written.Value} is not a template a condition can read. Use {{{{steps.<id>.result}}}} or " +
+                   "{{steps.<id>.result.<field>}} of an earlier step" +
+                   (step.IsIterated ? ", or {{item.<field>}} of the current item" : "") + ": no spaces, no array indexes.";
+        }
         return null;
     }
 
@@ -191,18 +205,17 @@ internal static partial class WispCondition
                     error = $"'{op}' takes a list of conditions.";
                     return null;
                 }
-                // No short-circuit past an error: every branch must be decidable, so a broken
-                // operand is reported whatever the others happen to be this run.
-                var all = true;
-                var any = false;
+                // Left to right, stopping once the answer is known, so "that step ran, and its
+                // result is X" is false, not an error, when the step didn't run. A mistake in a
+                // branch that isn't reached is still caught up front by Validate where it can be.
                 foreach (var inner in argument.EnumerateArray())
                 {
                     if (Evaluate(inner, scope, depth + 1, out error) is not { } verdict)
                         return null;
-                    all &= verdict;
-                    any |= verdict;
+                    if (verdict != (op == "and"))
+                        return verdict;
                 }
-                return op == "and" ? all : any;
+                return op == "and";
 
             case "not":
                 return Evaluate(argument, scope, depth + 1, out error) is { } negated ? !negated : null;
@@ -313,13 +326,16 @@ internal static partial class WispCondition
         if (!text.Contains("{{", StringComparison.Ordinal))
             return true;
 
-        // Templates inside other text: filled as text. One left over didn't resolve.
+        // Templates inside other text: filled as text. Anything in double braces that is still
+        // there as written didn't resolve; text that came from a step's output is not looked at.
         var filled = GatewayRouter.ResolvePlainTextTemplates(text, scope.Prior, scope.Item);
-        if (AnyTemplatePattern(scope.Item?.Alias).Match(filled) is { Success: true } unresolved
-            && text.Contains(unresolved.Value, StringComparison.Ordinal))
+        foreach (Match left in BracedPattern().Matches(text))
         {
-            error = $"{unresolved.Value} did not resolve.";
-            return false;
+            if (filled.Contains(left.Value, StringComparison.Ordinal))
+            {
+                error = $"{left.Value} did not resolve.";
+                return false;
+            }
         }
         value = JsonSerializer.SerializeToElement(filled);
         return true;
@@ -430,8 +446,26 @@ internal static partial class WispCondition
     /// There is nothing to substitute, and running the step on an empty value could do the wrong
     /// thing quietly, so it fails and says how to guard it.
     /// </summary>
-    public static WispStepError? SkippedDependency(WispStep step, IReadOnlyDictionary<string, WispStepResult> priorResults)
+    public static WispStepError? SkippedDependency(
+        WispStep step, WispDefinition definition, IReadOnlyDictionary<string, WispStepResult> priorResults)
     {
+        // input_from can name a step's output_to file directly. With that step skipped, the file
+        // is whatever an earlier run left on the shared volume.
+        if (!string.IsNullOrWhiteSpace(step.InputFrom))
+        {
+            var producer = definition.Steps.FirstOrDefault(s =>
+                !string.IsNullOrEmpty(s.OutputTo)
+                && string.Equals(s.OutputTo, step.InputFrom, StringComparison.OrdinalIgnoreCase)
+                && priorResults.TryGetValue(s.Id, out var produced) && produced.SkipReason == SkippedByWhen);
+            if (producer is not null)
+                return new WispStepError
+                {
+                    Category = FailureCategory.Structural,
+                    Message = $"Step '{step.Id}' reads '{step.InputFrom}', the output file of step '{producer.Id}', but that step was skipped " +
+                              $"by its 'when', so the file is not from this run. Give this step a guard too, e.g. \"when\": {{ \"ran\": \"{producer.Id}\" }}."
+                };
+        }
+
         var texts = new[]
         {
             step.ResolvedParams?.GetRawText(), step.Metadata?.GetRawText(), step.Message, step.InputFrom, step.ForEach
@@ -469,19 +503,15 @@ internal static partial class WispCondition
         ? ItemPattern()
         : new Regex(@"\{\{(?:item|item_index|" + Regex.Escape(alias) + @")(?:\.[a-zA-Z0-9_\-.]+)?\}\}", RegexOptions.CultureInvariant);
 
-    private static Regex AnyTemplatePattern(string? alias) => string.IsNullOrEmpty(alias)
-        ? StepOrItemPattern()
-        : new Regex(@"\{\{(?:steps\.[a-zA-Z0-9_\-]+\.(?:result|output_to)|item|item_index|" + Regex.Escape(alias) +
-                    @")(?:\.[a-zA-Z0-9_\-.]+)?\}\}", RegexOptions.CultureInvariant);
-
     [GeneratedRegex(@"\{\{steps\.(?<step>[a-zA-Z0-9_\-]+)\.(?:result|output_to)")]
     private static partial Regex StepReferencePattern();
 
     [GeneratedRegex(@"\{\{(?:item|item_index)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
     private static partial Regex ItemPattern();
 
-    [GeneratedRegex(@"\{\{(?:steps\.[a-zA-Z0-9_\-]+\.(?:result|output_to)|item|item_index)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
-    private static partial Regex StepOrItemPattern();
+    // Anything written in double braces, valid template or not.
+    [GeneratedRegex(@"\{\{[^{}]*\}\}")]
+    private static partial Regex BracedPattern();
 
     [GeneratedRegex(@"^\s*\{\{(?<name>[a-zA-Z_][a-zA-Z0-9_]*)(?:\.(?<path>[a-zA-Z0-9_\-.]+))?\}\}\s*$")]
     private static partial Regex WholeNamePattern();
