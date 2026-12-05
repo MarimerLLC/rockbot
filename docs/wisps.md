@@ -415,6 +415,11 @@ they did.
   `{"index": 2, "ok": false, "skipped": true, "reason": "when"}`. A step whose guard kept
   nothing succeeds. `max_items` still counts the whole source list. A guard that doesn't read
   the element is evaluated once, before the source is resolved.
+- A guard that reads the element is also checked once up front with the element left open
+  (`WispCondition.IsFalseForEveryElement`). If it is already false, the step is skipped before
+  its source is resolved, so one guard can both require the source step and filter:
+  `{ "and": [ { "ran": "list" }, { "eq": ["{{item.unread}}", true] } ] }`.
+- `exists` and `empty` take one operand; a one-element list is read as that operand.
 - `on_failure` applies to a guard that can't be evaluated, as to any failed Direct step.
 - Reporting: the batch result lists the steps skipped by `when` and the number of filtered
   elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per

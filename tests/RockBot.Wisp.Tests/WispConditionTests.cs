@@ -41,6 +41,8 @@ public class WispConditionTests
     [DataRow("""{"empty":"{{steps.check.result.note}}"}""", true)]
     [DataRow("""{"empty":"{{steps.check.result.owner}}"}""", true)]
     [DataRow("""{"empty":"{{steps.check.result.tags}}"}""", false)]
+    [DataRow("""{"exists":["{{steps.check.result.missing}}"]}""", false)]
+    [DataRow("""{"empty":["{{steps.check.result.note}}"]}""", true)]
     [DataRow("""{"ran":"check"}""", true)]
     [DataRow("""{"not":{"eq":["{{steps.check.result.status}}","open"]}}""", false)]
     [DataRow("""{"and":[{"eq":["{{steps.check.result.status}}","open"]},{"gt":["{{steps.check.result.count}}",5]}]}""", false)]
@@ -136,6 +138,8 @@ public class WispConditionTests
     [DataRow("""{"not":{"eq":["a"]}}""", "exactly two operands")]
     [DataRow("""{"ran":"later"}""", "not an earlier step")]
     [DataRow("""{"ran":5}""", "takes the id of an earlier step")]
+    [DataRow("""{"exists":["{{steps.check.result.a}}","{{steps.check.result.b}}"]}""", "'exists' takes one operand")]
+    [DataRow("""{"empty":[]}""", "'empty' takes one operand")]
     [DataRow("""{"eq":["{{steps.later.result.x}}",1]}""", "reads step 'later'")]
     [DataRow("""{"eq":["{{steps.nope.result}}",1]}""", "reads step 'nope'")]
     [DataRow("""{"eq":["{{item.id}}",1]}""", "has no 'for_each'")]
@@ -374,6 +378,62 @@ public class WispConditionTests
         Assert.AreEqual(0, browse.Calls.Count);
         Assert.AreEqual("when", result.StepResults[2].SkipReason);
         Assert.IsNull(result.StepResults[2].ItemOutcome);
+    }
+
+    [TestMethod]
+    public async Task ForEach_OneGuardCanRequireTheSourceStepAndFilterTheElements()
+    {
+        var guard = """{"and":[{"ran":"list"},{"eq":["{{item.unread}}",true]}]}""";
+        foreach (var (status, expectedCalls) in new[] { ("open", 0), ("resolved", 1) })
+        {
+            var (executor, registry) = Create();
+            Register(registry, "web_search", $$"""{"status":"{{status}}","items":[{"id":"a","unread":true},{"id":"b","unread":false}]}""");
+            var browse = Register(registry, "web_browse", "page");
+
+            var result = await executor.ExecuteAsync(Wisp(
+                Step("check"),
+                Step("list") with { When = Json("""{"eq":["{{steps.check.result.status}}","resolved"]}""") },
+                Fetch("{{steps.list.result.items}}") with { When = Json(guard) }), "wisp-w", CancellationToken.None);
+
+            Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+            Assert.AreEqual(expectedCalls, browse.Calls.Count, status);
+            Assert.AreEqual(expectedCalls == 0 ? "when" : null, result.StepResults[2].SkipReason, status);
+        }
+    }
+
+    [TestMethod]
+    public void IsFalseForEveryElement_OnlyWhenNoElementCouldChangeIt()
+    {
+        var prior = Prior(("check", Ticket));
+        prior["list"] = new WispStepResult { StepId = "list", StepIndex = 1, IsSuccess = true, WasSkipped = true, SkipReason = "when", Duration = TimeSpan.Zero };
+
+        bool Decided(string condition) => WispCondition.IsFalseForEveryElement(Json(condition), prior, "msg");
+
+        Assert.IsTrue(Decided("""{"and":[{"ran":"list"},{"eq":["{{item.unread}}",true]}]}"""));
+        Assert.IsTrue(Decided("""{"and":[{"eq":["{{msg.unread}}",true]},{"ran":"list"}]}"""));
+        Assert.IsFalse(Decided("""{"or":[{"ran":"list"},{"eq":["{{item.unread}}",true]}]}"""));
+        Assert.IsFalse(Decided("""{"and":[{"ran":"check"},{"eq":["{{item.unread}}",true]}]}"""));
+        Assert.IsTrue(Decided("""{"not":{"or":[{"not":{"ran":"list"}},{"eq":["{{item_index}}",0]}]}}"""));
+        // A part that can't be decided is left for the per-element evaluation to report.
+        Assert.IsFalse(Decided("""{"and":[{"eq":["{{steps.list.result.x}}",1]},{"ran":"list"},{"eq":["{{item.unread}}",true]}]}"""));
+    }
+
+    [TestMethod]
+    public async Task LlmStep_WhoseGuardIsFalse_IsSkippedWithoutRunningTheModel()
+    {
+        var (executor, registry) = Create(); // no LLM runner: running the step would fail
+        Register(registry, "web_search", Ticket);
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Step("check"),
+            new WispStep
+            {
+                Id = "summarize", Mode = StepMode.Llm, Prompt = "Summarize the ticket.",
+                When = Json("""{"eq":["{{steps.check.result.status}}","resolved"]}""")
+            }), "wisp-w", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual("when", result.StepResults[1].SkipReason);
     }
 
     [TestMethod]

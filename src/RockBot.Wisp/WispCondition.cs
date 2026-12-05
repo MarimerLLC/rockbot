@@ -96,7 +96,9 @@ internal static partial class WispCondition
                     : $"'ran' names step '{argument.GetString()}', which is not an earlier step of this wisp.";
 
             case "exists" or "empty":
-                return ValidateOperand(argument, step, earlier);
+                return TryOneOperand(op, argument, out var single, out var arity)
+                    ? ValidateOperand(single, step, earlier)
+                    : arity;
 
             default:
                 if (argument.ValueKind != JsonValueKind.Array || argument.GetArrayLength() != 2)
@@ -187,6 +189,59 @@ internal static partial class WispCondition
 
     private sealed record Scope(IReadOnlyDictionary<string, WispStepResult> Prior, ForEachItem? Item);
 
+    /// <summary>
+    /// For a <c>for_each</c> step's guard that reads the element: whether it is already false
+    /// whatever the element is, so the whole step is skipped before its source list is resolved.
+    /// That is what lets one guard both require the source step to have run and filter the
+    /// elements: <c>{ "and": [ { "ran": "list" }, { "eq": ["{{item.unread}}", true] } ] }</c>.
+    /// </summary>
+    public static bool IsFalseForEveryElement(
+        JsonElement when, IReadOnlyDictionary<string, WispStepResult> priorResults, string? alias) =>
+        Partial(when, new Scope(priorResults, null), alias, 0) == Known.False;
+
+    private enum Known { True, False, DependsOnElement, Undecided }
+
+    // The condition with every part that reads the element left open. A part that can't be
+    // decided for another reason is Undecided, and stops there: the per-element evaluation
+    // reports it, in the order it would have been reached.
+    private static Known Partial(JsonElement condition, Scope scope, string? alias, int depth)
+    {
+        if (depth > MaxDepth || !TryReadOperator(condition, out var op, out var argument, out _))
+            return Known.Undecided;
+
+        switch (op)
+        {
+            case "and" or "or" when argument.ValueKind == JsonValueKind.Array:
+                var decides = op == "and" ? Known.False : Known.True;
+                var open = false;
+                foreach (var inner in argument.EnumerateArray())
+                {
+                    var part = Partial(inner, scope, alias, depth + 1);
+                    if (part == decides || part == Known.Undecided)
+                        return part;
+                    open |= part == Known.DependsOnElement;
+                }
+                return open ? Known.DependsOnElement : (op == "and" ? Known.True : Known.False);
+
+            case "not":
+                return Partial(argument, scope, alias, depth + 1) switch
+                {
+                    Known.True => Known.False,
+                    Known.False => Known.True,
+                    var other => other
+                };
+        }
+
+        if (ElementPattern(alias).IsMatch(argument.GetRawText()))
+            return Known.DependsOnElement;
+        return Evaluate(condition, scope, depth, out _) switch
+        {
+            true => Known.True,
+            false => Known.False,
+            null => Known.Undecided
+        };
+    }
+
     private static bool? Evaluate(JsonElement condition, Scope scope, int depth, out string? error)
     {
         if (depth > MaxDepth)
@@ -226,10 +281,12 @@ internal static partial class WispCondition
                        && step is { IsSuccess: true, WasSkipped: false };
 
             case "exists":
-                return Resolve(argument, scope, out var existing, out _) && existing.ValueKind != JsonValueKind.Null;
+                if (!TryOneOperand(op, argument, out var asked, out error))
+                    return null;
+                return Resolve(asked, scope, out var existing, out _) && existing.ValueKind != JsonValueKind.Null;
 
             case "empty":
-                if (!Resolve(argument, scope, out var value, out error))
+                if (!TryOneOperand(op, argument, out var tested, out error) || !Resolve(tested, scope, out var value, out error))
                     return null;
                 return value.ValueKind switch
                 {
@@ -290,6 +347,23 @@ internal static partial class WispCondition
                     _ => order <= 0
                 };
         }
+    }
+
+    // exists and empty take one operand. Every other operator takes a list, so a one-element
+    // list is read as that operand; taken as a literal it would make exists always true.
+    private static bool TryOneOperand(string op, JsonElement argument, out JsonElement operand, out string? error)
+    {
+        operand = argument;
+        error = null;
+        if (argument.ValueKind != JsonValueKind.Array)
+            return true;
+        if (argument.GetArrayLength() == 1)
+        {
+            operand = argument[0];
+            return true;
+        }
+        error = $"'{op}' takes one operand, e.g. {{ \"{op}\": \"{{{{steps.<id>.result.<field>}}}}\" }}; got a list of {argument.GetArrayLength()}.";
+        return false;
     }
 
     // An operand's value: a literal, or what a template names. A string that is exactly one
@@ -501,7 +575,12 @@ internal static partial class WispCondition
     // {{item...}}, {{item_index}} or {{<alias>...}}.
     private static Regex ElementPattern(string? alias) => string.IsNullOrEmpty(alias)
         ? ItemPattern()
-        : new Regex(@"\{\{(?:item|item_index|" + Regex.Escape(alias) + @")(?:\.[a-zA-Z0-9_\-.]+)?\}\}", RegexOptions.CultureInvariant);
+        : AliasPatterns.GetOrAdd(alias, static a => new Regex(
+            @"\{\{(?:item|item_index|" + Regex.Escape(a) + @")(?:\.[a-zA-Z0-9_\-.]+)?\}\}", RegexOptions.CultureInvariant));
+
+    // One pattern per alias, not one per element evaluated. Aliases are short identifiers the
+    // step validator has already checked, and there are few of them.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> AliasPatterns = new(StringComparer.Ordinal);
 
     [GeneratedRegex(@"\{\{steps\.(?<step>[a-zA-Z0-9_\-]+)\.(?:result|output_to)")]
     private static partial Regex StepReferencePattern();

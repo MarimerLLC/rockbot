@@ -196,9 +196,15 @@ internal sealed class WispExecutor(
             // element instead, inside the step. An operand that doesn't resolve fails the step:
             // it is never taken as false, which would skip the step's work unnoticed.
             WispStepError? guardError = null;
-            if (step.When is { } when && !(step.IsIterated && WispCondition.ReadsElement(when, step.As)))
+            if (step.When is { } when)
             {
-                var verdict = WispCondition.Evaluate(when, resultsByStepId, item: null, out var whenProblem);
+                // A guard that reads the element can still be false for every element (its source
+                // step didn't run, say): then the step is skipped like any other.
+                var readsElement = step.IsIterated && WispCondition.ReadsElement(when, step.As);
+                string? whenProblem = null;
+                bool? verdict = readsElement
+                    ? (WispCondition.IsFalseForEveryElement(when, resultsByStepId, step.As) ? false : true)
+                    : WispCondition.Evaluate(when, resultsByStepId, item: null, out whenProblem);
                 if (verdict == false)
                 {
                     logger.LogInformation("Wisp {WispId} step {StepId} skipped: its 'when' was false", wispId, step.Id);

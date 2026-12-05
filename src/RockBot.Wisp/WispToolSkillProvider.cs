@@ -16,8 +16,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         A wisp is a **deterministic pipeline** — a static step graph the harness executes
         top-down. It has exactly one loop: a Direct step can run once per element of a list
-        an earlier step returned (`for_each`, below). No other loops, no runtime branching
-        beyond `on_failure`, no cross-wisp state. Iteration that needs more than that —
+        an earlier step returned (`for_each`, below). A step can carry a condition that skips
+        it (`when`, below), which is how if/else and switch are written. No other loops, no
+        steps decided at run time, no cross-wisp state. Iteration that needs more than that —
         nested discovery, judgment between stages — happens in the *parent agent*, by
         calling `spawn_wisps` more than once.
 
