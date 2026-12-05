@@ -125,6 +125,7 @@ internal static partial class WispInputs
                     Arguments = context.Params(step.Arguments, "arguments"),
                     Metadata = context.Json(step.Metadata),
                     When = context.Json(step.When),
+                    Value = context.Json(step.Value),
                     Message = context.Text(step.Message),
                     Prompt = context.Text(step.Prompt),
                     InputFrom = context.JsonOrText(step.InputFrom),
@@ -194,7 +195,7 @@ internal static partial class WispInputs
         var isScript = step.Gateway == GatewayType.Script;
         return
         [
-            step.Metadata?.GetRawText(), step.When?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
+            step.Metadata?.GetRawText(), step.When?.GetRawText(), step.Value?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
             RawParams(step.Params, isScript), RawParams(step.Input, isScript), RawParams(step.Arguments, isScript)
         ];
     }

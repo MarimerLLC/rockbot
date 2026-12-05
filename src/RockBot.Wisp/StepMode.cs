@@ -16,5 +16,10 @@ public enum StepMode
     /// <summary>
     /// Wisp LLM interprets the step prompt and makes tool calls with minimal context.
     /// </summary>
-    Llm
+    Llm,
+
+    /// <summary>
+    /// Harness computes a value from earlier steps (#899). No tool call, zero LLM tokens.
+    /// </summary>
+    Set
 }

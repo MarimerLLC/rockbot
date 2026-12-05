@@ -1,0 +1,305 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace RockBot.Wisp;
+
+/// <summary>
+/// A <c>Set</c> step (#899): computes a value from earlier steps with no tool call and no LLM,
+/// and stores it as the step's result, addressed like any other (<c>{{steps.&lt;id&gt;.result}}</c>).
+/// Each step is assigned once, when it runs; nothing is ever reassigned.
+/// <para>
+/// The <c>value</c> is a literal whose strings may hold templates (a string that is exactly one
+/// template has that value's JSON type), or an object with one operator:
+/// <c>coalesce</c> (the first operand that resolves and isn't null), <c>count</c> (the size of a
+/// list, an object or text), <c>first</c> (the first element of a list, or null), or any
+/// <see cref="WispCondition"/> operator, giving true or false. Objects and arrays are built
+/// member by member, so a value can gather fields from several steps.
+/// </para>
+/// <para>
+/// A template that doesn't resolve fails the step, as it does in a condition. Only
+/// <c>coalesce</c> moves on to its next operand instead, which is what joins the two branches of
+/// an if/else back together.
+/// </para>
+/// </summary>
+internal static class WispValue
+{
+    private const int MaxDepth = 16;
+
+    // ── Checked before any step runs ─────────────────────────────────────────
+
+    /// <summary>
+    /// Checks every <c>Set</c> step, and that no other step carries a <c>value</c>.
+    /// </summary>
+    /// <returns>Null when all is well formed; otherwise a Structural error and its step.</returns>
+    public static WispStepError? Validate(WispDefinition definition, out int failedStepIndex)
+    {
+        failedStepIndex = 0;
+        for (var i = 0; i < definition.Steps.Count; i++)
+        {
+            var step = definition.Steps[i];
+            string? problem;
+            if (step.Mode != StepMode.Set)
+            {
+                problem = step.Value is null
+                    ? null
+                    : $"Step '{step.Id}' has a 'value', which only a Set step takes. Use \"mode\": \"Set\" to compute a value, or remove it.";
+            }
+            else if (step.Value is not { } value)
+            {
+                problem = $"Step '{step.Id}' is a Set step with no 'value'. Give it the value to compute, e.g. " +
+                          "\"value\": { \"count\": \"{{steps.<id>.result.<list>}}\" }.";
+            }
+            else if (Extras(step) is { Count: > 0 } extras)
+            {
+                problem = $"Step '{step.Id}' is a Set step, which makes no call: remove {string.Join(", ", extras.Select(e => $"'{e}'"))}. " +
+                          "A Set step takes 'value', and optionally 'when' and 'output_to'.";
+            }
+            else
+            {
+                var earlier = definition.Steps.Take(i).Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                problem = ValidateValue(value, step, earlier, depth: 0) is { } invalid
+                    ? $"Step '{step.Id}' has an invalid 'value': {invalid}"
+                    : null;
+            }
+
+            if (problem is not null)
+            {
+                failedStepIndex = i;
+                return new WispStepError { Category = FailureCategory.Structural, Message = problem };
+            }
+        }
+        return null;
+    }
+
+    // The fields that belong to a call, which a Set step doesn't make.
+    private static List<string> Extras(WispStep step)
+    {
+        var extras = new List<string>();
+        if (step.Gateway is not null) extras.Add("gateway");
+        if (step.Tool is not null) extras.Add("tool");
+        if (step.Server is not null) extras.Add("server");
+        if (step.ResolvedParams is not null) extras.Add("params");
+        if (step.Prompt is not null) extras.Add("prompt");
+        if (step.Agent is not null) extras.Add("agent");
+        if (step.Message is not null) extras.Add("message");
+        if (step.InputFrom is not null) extras.Add("input_from");
+        if (step.OnFailure is not null) extras.Add("on_failure");
+        return extras;
+    }
+
+    private static string? ValidateValue(JsonElement value, WispStep step, HashSet<string> earlier, int depth)
+    {
+        if (depth > MaxDepth)
+            return "it is nested too deeply.";
+
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.String:
+                return WispCondition.ValidateOperand(value, step, earlier);
+
+            case JsonValueKind.Array:
+                foreach (var element in value.EnumerateArray())
+                {
+                    if (ValidateValue(element, step, earlier, depth + 1) is { } problem)
+                        return problem;
+                }
+                return null;
+
+            case JsonValueKind.Object:
+                if (TryReadOperator(value, out var op, out var argument))
+                {
+                    if (WispCondition.IsOperator(op))
+                        return WispCondition.ValidateCondition(value, step, earlier, depth);
+
+                    if (op == "coalesce")
+                    {
+                        if (argument.ValueKind != JsonValueKind.Array || argument.GetArrayLength() == 0)
+                            return "'coalesce' takes a list of one or more values, tried in order.";
+                        return ValidateValue(argument, step, earlier, depth + 1);
+                    }
+
+                    return WispCondition.TryOneOperand(op, argument, out var operand, out var arity)
+                        ? ValidateValue(operand, step, earlier, depth + 1)
+                        : arity;
+                }
+
+                foreach (var property in value.EnumerateObject())
+                {
+                    if (ValidateValue(property.Value, step, earlier, depth + 1) is { } problem)
+                        return problem;
+                }
+                return null;
+
+            default:
+                return null;
+        }
+    }
+
+    // An object with exactly one member, named as an operator.
+    private static bool TryReadOperator(JsonElement value, out string op, out JsonElement argument)
+    {
+        op = "";
+        argument = default;
+        using var members = value.EnumerateObject();
+        if (!members.MoveNext())
+            return false;
+        var only = members.Current;
+        if (members.MoveNext())
+            return false;
+
+        op = only.Name;
+        argument = only.Value;
+        return op is "coalesce" or "count" or "first" || WispCondition.IsOperator(op);
+    }
+
+    // ── Computed when the step is reached ────────────────────────────────────
+
+    /// <summary>
+    /// Computes <paramref name="value"/>. Returns false, with <paramref name="error"/> set, when a
+    /// template doesn't resolve or an operator is given something it can't work on.
+    /// </summary>
+    public static bool TryEvaluate(
+        JsonElement value, IReadOnlyDictionary<string, WispStepResult> priorResults, out JsonElement result, out string? error)
+    {
+        result = default;
+        if (!TryCompute(value, priorResults, 0, out var node, out error))
+            return false;
+
+        result = JsonSerializer.SerializeToElement(node);
+        return true;
+    }
+
+    /// <summary>
+    /// A computed value as a step's result text: a string as itself, anything else as JSON, the
+    /// way a tool's output reads. Later templates and conditions take it from there.
+    /// </summary>
+    public static string ToContent(JsonElement value) =>
+        value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : value.GetRawText();
+
+    private static bool TryCompute(
+        JsonElement value, IReadOnlyDictionary<string, WispStepResult> prior, int depth, out JsonNode? node, out string? error)
+    {
+        node = null;
+        error = null;
+        if (depth > MaxDepth)
+        {
+            error = "the value is nested too deeply.";
+            return false;
+        }
+
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.String:
+                if (!WispCondition.TryResolveOperand(value, prior, out var resolved, out error))
+                    return false;
+                node = ToNode(resolved);
+                return true;
+
+            case JsonValueKind.Array:
+                var array = new JsonArray();
+                foreach (var element in value.EnumerateArray())
+                {
+                    if (!TryCompute(element, prior, depth + 1, out var item, out error))
+                        return false;
+                    array.Add(item);
+                }
+                node = array;
+                return true;
+
+            case JsonValueKind.Object:
+                if (TryReadOperator(value, out var op, out var argument))
+                    return TryApply(op, argument, value, prior, depth, out node, out error);
+
+                var obj = new JsonObject();
+                foreach (var property in value.EnumerateObject())
+                {
+                    if (!TryCompute(property.Value, prior, depth + 1, out var member, out error))
+                        return false;
+                    obj[property.Name] = member;
+                }
+                node = obj;
+                return true;
+
+            default:
+                node = ToNode(value);
+                return true;
+        }
+    }
+
+    private static bool TryApply(
+        string op, JsonElement argument, JsonElement whole, IReadOnlyDictionary<string, WispStepResult> prior, int depth,
+        out JsonNode? node, out string? error)
+    {
+        node = null;
+        error = null;
+
+        if (WispCondition.IsOperator(op))
+        {
+            if (WispCondition.Evaluate(whole, prior, item: null, out error) is not { } verdict)
+                return false;
+            node = JsonValue.Create(verdict);
+            return true;
+        }
+
+        if (op == "coalesce")
+        {
+            if (argument.ValueKind != JsonValueKind.Array)
+            {
+                error = "'coalesce' takes a list of values, tried in order.";
+                return false;
+            }
+            // The first that resolves and isn't null. One that doesn't resolve (a field that
+            // isn't there, a step that was skipped) is passed over: that is the point.
+            foreach (var candidate in argument.EnumerateArray())
+            {
+                if (TryCompute(candidate, prior, depth + 1, out var found, out _) && found is not null)
+                {
+                    node = found;
+                    return true;
+                }
+            }
+            return true; // none: null
+        }
+
+        if (!WispCondition.TryOneOperand(op, argument, out var operand, out error)
+            || !TryCompute(operand, prior, depth + 1, out var computed, out error))
+            return false;
+
+        switch (op)
+        {
+            case "count":
+                switch (computed)
+                {
+                    case null:
+                        node = JsonValue.Create(0);
+                        return true;
+                    case JsonArray list:
+                        node = JsonValue.Create(list.Count);
+                        return true;
+                    case JsonObject members:
+                        node = JsonValue.Create(members.Count);
+                        return true;
+                    case JsonValue text when text.TryGetValue<string>(out var s):
+                        node = JsonValue.Create(s.Length);
+                        return true;
+                    default:
+                        error = $"'count' needs a list, an object or text; got a JSON {WispCondition.Kind(JsonSerializer.SerializeToElement(computed))}.";
+                        return false;
+                }
+
+            default: // first
+                if (computed is not JsonArray items)
+                {
+                    error = "'first' needs a list" + (computed is null
+                        ? "; got null."
+                        : $"; got a JSON {WispCondition.Kind(JsonSerializer.SerializeToElement(computed))}.");
+                    return false;
+                }
+                node = items.Count > 0 ? items[0]?.DeepClone() : null;
+                return true;
+        }
+    }
+
+    private static JsonNode? ToNode(JsonElement element) =>
+        element.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(element.GetRawText());
+}

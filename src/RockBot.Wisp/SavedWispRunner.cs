@@ -106,6 +106,9 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         effects ??= ToolEffectClassifier.Heuristic;
         foreach (var step in definition.Steps)
         {
+            // A Set step (#899) computes from earlier steps and calls nothing.
+            if (step.Mode == StepMode.Set)
+                continue;
             if (step.Mode != StepMode.Direct)
                 return new SavedWispCheck(true, false, $"step '{step.Id}' is an LLM step");
 

@@ -66,7 +66,7 @@ internal static partial class WispCondition
         return null;
     }
 
-    private static string? ValidateCondition(JsonElement condition, WispStep step, HashSet<string> earlier, int depth)
+    internal static string? ValidateCondition(JsonElement condition, WispStep step, HashSet<string> earlier, int depth)
     {
         if (depth > MaxDepth)
             return "it is nested too deeply.";
@@ -112,8 +112,18 @@ internal static partial class WispCondition
         }
     }
 
-    private static string? ValidateOperand(JsonElement operand, WispStep step, HashSet<string> earlier)
+    internal static string? ValidateOperand(JsonElement operand, WispStep step, HashSet<string> earlier)
     {
+        // An operand is a value, not an expression. An object that looks like an operator would
+        // be compared as that literal object, and quietly never match.
+        if (operand.ValueKind == JsonValueKind.Object)
+        {
+            var members = operand.EnumerateObject().ToList();
+            if (members.Count == 1 && (IsOperator(members[0].Name) || members[0].Name is "coalesce" or "count" or "first"))
+                return $"'{members[0].Name}' can't be used inside an operand. Compute it in a Set step first " +
+                       $"(\"mode\": \"Set\", \"value\": {{ \"{members[0].Name}\": ... }}) and compare {{{{steps.<that id>.result}}}}.";
+            return null;
+        }
         if (operand.ValueKind != JsonValueKind.String)
             return null;
 
@@ -168,7 +178,7 @@ internal static partial class WispCondition
 
         op = properties[0].Name;
         argument = properties[0].Value;
-        if (op is "and" or "or" or "not" or "ran" or "exists" or "empty" or "in" or "contains" || Comparisons.Contains(op))
+        if (IsOperator(op))
             return true;
 
         error = $"'{op}' is not an operator. The operators are: {Operators}.";
@@ -191,6 +201,19 @@ internal static partial class WispCondition
         out string? error) => Evaluate(condition, new Scope(priorResults, item), 0, out error);
 
     private sealed record Scope(IReadOnlyDictionary<string, WispStepResult> Prior, ForEachItem? Item);
+
+    /// <summary>Whether <paramref name="name"/> is a condition operator.</summary>
+    internal static bool IsOperator(string name) =>
+        name is "and" or "or" or "not" or "ran" or "exists" or "empty" or "in" or "contains" || Comparisons.Contains(name);
+
+    /// <summary>
+    /// An operand's value outside a <c>for_each</c> element: a literal, or what a template names
+    /// (a string that is exactly one template has that value's JSON type). False, with
+    /// <paramref name="error"/> set, when a template doesn't resolve.
+    /// </summary>
+    internal static bool TryResolveOperand(
+        JsonElement operand, IReadOnlyDictionary<string, WispStepResult> priorResults, out JsonElement value, out string? error) =>
+        Resolve(operand, new Scope(priorResults, null), out value, out error);
 
     /// <summary>
     /// For a <c>for_each</c> step's guard that reads the element: whether it is already false
@@ -354,7 +377,7 @@ internal static partial class WispCondition
 
     // exists and empty take one operand. Every other operator takes a list, so a one-element
     // list is read as that operand; taken as a literal it would make exists always true.
-    private static bool TryOneOperand(string op, JsonElement argument, out JsonElement operand, out string? error)
+    internal static bool TryOneOperand(string op, JsonElement argument, out JsonElement operand, out string? error)
     {
         operand = argument;
         error = null;
@@ -571,7 +594,7 @@ internal static partial class WispCondition
         ? "an object with fields: " + (string.Join(", ", element.EnumerateObject().Select(p => p.Name).Take(20)) is { Length: > 0 } fields ? fields : "(none)")
         : $"a JSON {Kind(element)}";
 
-    private static string Kind(JsonElement element) => element.ValueKind switch
+    internal static string Kind(JsonElement element) => element.ValueKind switch
     {
         JsonValueKind.True or JsonValueKind.False => "boolean",
         _ => element.ValueKind.ToString().ToLowerInvariant()

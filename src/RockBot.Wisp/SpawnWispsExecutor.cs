@@ -672,7 +672,8 @@ internal sealed class SpawnWispsExecutor(
                 MaxItems = s.MaxItems,
                 Concurrency = s.Concurrency,
                 OnItemFailure = s.OnItemFailure,
-                When = s.When is { } when ? JsonSerializer.Serialize(when) : null
+                When = s.When is { } when ? JsonSerializer.Serialize(when) : null,
+                Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null
             }).ToList()
         };
 
@@ -737,6 +738,10 @@ internal sealed class SpawnWispsExecutor(
         // spacing a model happened to send it with doesn't change the shape.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? When { get; init; }
+
+        // What a Set step computes (#899): its expression is the step, as the tool is for a call.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Value { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)

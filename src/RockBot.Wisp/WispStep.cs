@@ -199,6 +199,15 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? When { get; init; }
 
+    /// <summary>
+    /// What a <c>Set</c> step computes (#899): a literal whose strings may hold templates, or an
+    /// operator (see <see cref="WispValue"/>). The result is addressed like any step's:
+    /// <c>{{steps.&lt;id&gt;.result}}</c>. Left out when null.
+    /// </summary>
+    [JsonPropertyName("value")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Value { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);

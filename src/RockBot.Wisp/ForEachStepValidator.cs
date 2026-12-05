@@ -25,8 +25,11 @@ internal static partial class ForEachStepValidator
             return ValidateNonIterated(step);
 
         if (step.Mode != StepMode.Direct)
-            return Error("'for_each' is only supported on Direct steps. An LLM step can't be fanned out; " +
-                         "make the per-item call a Direct step, or let one LLM step handle the whole list.");
+            return Error(step.Mode == StepMode.Set
+                ? "'for_each' is only supported on Direct steps. A Set step computes one value; to work on a list, " +
+                  "use 'count' or 'first', or a for_each Direct step."
+                : "'for_each' is only supported on Direct steps. An LLM step can't be fanned out; " +
+                  "make the per-item call a Direct step, or let one LLM step handle the whole list.");
 
         // invoke_agent refuses a dispatch while the session already has an agent task pending, and
         // a dispatch returns before the remote task finishes, so every item after the first would

@@ -136,8 +136,8 @@ internal sealed class WispExecutor(
             };
         }
 
-        // #899: a malformed 'when' is an authoring mistake, found before anything runs.
-        if (WispCondition.Validate(definition, out var whenStepIndex) is { } whenError)
+        // #899: a malformed 'when' or Set 'value' is an authoring mistake, found before anything runs.
+        if ((WispCondition.Validate(definition, out var whenStepIndex) ?? WispValue.Validate(definition, out whenStepIndex)) is { } whenError)
         {
             logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, whenError.Message);
             return new WispExecutionResult
@@ -259,6 +259,7 @@ internal sealed class WispExecutor(
                     {
                         StepMode.Direct => await ExecuteDirectStepAsync(step, i, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
                         StepMode.Llm => await ExecuteLlmStepAsync(step, i, definition, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
+                        StepMode.Set => await ExecuteSetStepAsync(step, i, wispId, wispNamespace, resultsByStepId, stepSw, ct),
                         _ => new WispStepResult
                         {
                             StepId = step.Id,
@@ -389,6 +390,54 @@ internal sealed class WispExecutor(
             StepResults = stepResults,
             Duration = overallSw.Elapsed,
             Definition = authored
+        };
+    }
+
+    /// <summary>
+    /// Runs a <c>Set</c> step (#899): computes its value from earlier steps. No tool is called and
+    /// no gate applies, since nothing outside the wisp changes. The value is stored as the
+    /// step's output, like a tool's response.
+    /// </summary>
+    private async Task<WispStepResult> ExecuteSetStepAsync(
+        WispStep step,
+        int index,
+        string wispId,
+        string wispNamespace,
+        IReadOnlyDictionary<string, WispStepResult> priorResults,
+        Stopwatch stepSw,
+        CancellationToken ct)
+    {
+        string? problem = "it has none.";
+        JsonElement computed = default;
+        if (step.Value is not { } value || !WispValue.TryEvaluate(value, priorResults, out computed, out problem))
+        {
+            return new WispStepResult
+            {
+                StepId = step.Id,
+                StepIndex = index,
+                IsSuccess = false,
+                Error = new WispStepError
+                {
+                    Category = FailureCategory.Data,
+                    Message = $"Step '{step.Id}' could not compute its 'value': {problem}"
+                },
+                Duration = stepSw.Elapsed
+            };
+        }
+
+        var content = WispValue.ToContent(computed);
+        await workingMemory.SetAsync($"{wispNamespace}/{step.Id}/output", content,
+            ttl: TimeSpan.FromMinutes(60), category: "wisp-output");
+
+        var writeError = await TryWriteOutputToAsync(step, wispId, content, ct);
+        return new WispStepResult
+        {
+            StepId = step.Id,
+            StepIndex = index,
+            IsSuccess = writeError is null,
+            Content = content,
+            Error = writeError,
+            Duration = stepSw.Elapsed
         };
     }
 

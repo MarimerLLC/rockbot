@@ -58,7 +58,8 @@ internal sealed class WispToolRegistrar(
                       "type": "object",
                       "properties": {
                         "id": { "type": "string", "description": "Unique step identifier." },
-                        "mode": { "type": "string", "enum": ["Direct", "Llm"], "description": "Direct = harness calls tool (zero LLM tokens). Llm = lightweight LLM interprets prompt." },
+                        "mode": { "type": "string", "enum": ["Direct", "Llm", "Set"], "description": "Direct = harness calls tool (zero LLM tokens). Llm = lightweight LLM interprets prompt. Set = harness computes 'value' from earlier steps (no tool, zero LLM tokens)." },
+                        "value": { "description": "mode=Set only: the value this step computes, read later as {{steps.<id>.result}}. A literal (strings may hold templates; a string that is exactly one template keeps that value's type; objects and arrays are built member by member), or one operator: {\"coalesce\": [a, b, ...]} first that resolves and isn't null; {\"count\": list}; {\"first\": list}; or any 'when' operator, giving true or false." },
                         "gateway": { "type": "string", "enum": ["Mcp", "A2A", "Script", "Web"], "description": "Tool backend for Direct steps." },
                         "server": { "type": "string", "description": "MCP server name (gateway=Mcp). Optional when 'tool' is a typed name." },
                         "tool": { "type": "string", "description": "gateway=Mcp: the typed tool name as it appears in your tool list (server__tool), or the server's own tool name together with 'server'. gateway=Web: the web tool name." },
@@ -145,6 +146,12 @@ internal sealed class WispToolRegistrar(
                 conditions; a switch is one step per case. A step that uses the result of a
                 skipped step must be guarded too (`{ "ran": "<id>" }`). A condition that can't be
                 evaluated fails the step; it is never treated as false. See get_tool_guide("wisp").
+
+                Derived values: a step with `"mode": "Set"` and a `"value"` computes something
+                once, with no tool call, for later steps to read as `{{steps.<id>.result}}`: a
+                count, the first of a list, a default (`coalesce`), a true/false test, or an object
+                gathered from several steps. Compute the value a switch tests once, then guard
+                each case on it.
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,

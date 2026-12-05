@@ -139,6 +139,8 @@ public class WispConditionTests
     [DataRow("""{"not":{"eq":["a"]}}""", "exactly two operands")]
     [DataRow("""{"ran":"later"}""", "not an earlier step")]
     [DataRow("""{"ran":5}""", "takes the id of an earlier step")]
+    [DataRow("""{"eq":[{"count":"{{steps.check.result.tags}}"},2]}""", "'count' can't be used inside an operand")]
+    [DataRow("""{"eq":[{"not":{"ran":"check"}},true]}""", "'not' can't be used inside an operand")]
     [DataRow("""{"exists":["{{steps.check.result.a}}","{{steps.check.result.b}}"]}""", "'exists' takes one operand")]
     [DataRow("""{"empty":[]}""", "'empty' takes one operand")]
     [DataRow("""{"eq":["{{steps.later.result.x}}",1]}""", "reads step 'later'")]

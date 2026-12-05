@@ -433,6 +433,49 @@ they did.
 - Not decided yet: a wisp with guards can succeed having run one branch only. The validation
   pass doesn't yet require every step to have run before promoting it.
 
+### Derived values (`Set` steps)
+
+A step with `"mode": "Set"` computes a value from earlier steps (#899). The harness does it:
+no tool call, no consequential-action gate, no LLM. The value is the step's result, stored and
+addressed like any other (`{{steps.<id>.result}}`, `wisp/{wispId}/{stepId}/output`).
+
+```json
+{ "id": "n", "mode": "Set", "value": { "count": "{{steps.search.result.messages}}" } }
+```
+
+Each step is assigned once, when it runs. There are no mutable variables: nothing is
+reassigned, so a `for_each` running elements concurrently has nothing to race on, and a failed
+step's inputs can still be traced to the steps that produced them.
+
+| `value` | Result |
+|---------|--------|
+| A literal | Itself. A string that is exactly one template has that value's JSON type; templates inside other text give text |
+| An object or array | Built member by member, each member a value in turn |
+| `{ "count": x }` | The size of a list, an object or text; 0 for `null` |
+| `{ "first": list }` | The first element, or `null` for an empty list |
+| `{ "coalesce": [a, b, ...] }` | The first that resolves and isn't `null`; `null` if none does |
+| Any `when` operator | `true` or `false` |
+
+- An object with exactly one member named as an operator is that operator; any other object
+  is a literal.
+- Operators don't nest inside a comparison's operands, in a `value` or a `when`:
+  `{ "gt": [{ "count": ... }, 0] }` is refused up front. Compute the count in one Set step and
+  compare `{{steps.<id>.result}}`.
+- A template that doesn't resolve fails the step (Data), as in a condition. `coalesce` is the
+  exception, by design: it passes over an operand that doesn't resolve, including a step a
+  guard skipped. That is how the two branches of an if/else rejoin:
+  `{ "coalesce": ["{{steps.then.result}}", "{{steps.else.result}}"] }`.
+- `WispValue.Validate` checks every Set step before any step runs: a missing `value`, call
+  fields a Set step doesn't take (`gateway`, `tool`, `params`, `prompt`, ...), a template that
+  isn't one, a reference to a step that isn't earlier. A `value` on a step that isn't a Set
+  step is refused too. All Structural.
+- The result text is the value as JSON, or the bare text of a string, the way a tool's output
+  reads.
+- `when` and `output_to` work on a Set step. `for_each` and `on_failure` don't.
+- `{{inputs...}}` references in `value` are filled like anywhere else.
+- A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate.
+- Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
+
 ### Running a saved wisp by reference
 
 A `spawn_wisps` definition can name a skill's `Wisp` resource instead of carrying steps (#899):
@@ -745,7 +788,7 @@ The `spawn_wisps` tool is available to both the primary agent and subagents (sou
 src/RockBot.Wisp/
 ├── WispDefinition.cs          # Top-level pipeline definition
 ├── WispStep.cs                # Single step (id, mode, gateway, params, etc.)
-├── StepMode.cs                # Direct / Llm enum
+├── StepMode.cs                # Direct / Llm / Set enum
 ├── GatewayType.cs             # Mcp / A2A / Script / Web enum
 ├── OnFailureAction.cs         # abort / skip_to
 ├── FailureCategory.cs         # Structural / External / Judgment / Data
@@ -757,6 +800,7 @@ src/RockBot.Wisp/
 ├── ForEachStepValidator.cs    # Structural checks for for_each steps
 ├── WispInputs.cs              # Fills {{inputs...}} references before the first step
 ├── WispCondition.cs           # 'when' guards: validation and evaluation
+├── WispValue.cs               # Set steps: validation and evaluation of 'value'
 ├── SavedWispReferences.cs     # Loads a saved wisp named by a spawn_wisps definition
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool

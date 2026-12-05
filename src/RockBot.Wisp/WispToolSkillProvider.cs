@@ -441,10 +441,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - Upstream content must parse as a **JSON object**. Plain text, arrays at the root,
           or invalid JSON all cause the template to fall back to the literal.
         - **No array indexing.** There is no `[0]` syntax. To call a tool once per element
-          of an array, use `for_each`. To pick one element, add an `Llm` step between that
-          flattens the element you want into a top-level object (e.g.
-          `{ "eventId": "...", "accountId": "..." }`), then field-path the next step's
-          params from that.
+          of an array, use `for_each`. To take the first element, use a `Set` step:
+          `"value": { "first": "{{steps.list.result.events}}" }`, then field-path the next
+          step's params from `{{steps.<set id>.result.<field>}}`. Picking an element by
+          judgment still takes an `Llm` step.
         - **Silent fallback** — if the upstream isn't JSON or the path doesn't resolve,
           the literal `{{steps.id.result.path}}` is passed to the tool unchanged. The
           downstream call will then fail visibly (soft-error detection catches these).
@@ -537,6 +537,35 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           doesn't read the element guards the whole step.
         - The batch result names every step and element a condition skipped. Don't report
           their work as done.
+
+        **Derived values (`Set` steps)** — a step with `"mode": "Set"` computes a value from
+        earlier steps. No tool is called and no LLM is involved; later steps read it as
+        `{{steps.<id>.result}}`:
+        ```json
+        { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" } },
+        { "id": "n",      "mode": "Set", "value": { "count": "{{steps.search.result.messages}}" } },
+        { "id": "notify", "mode": "Direct", "gateway": "Mcp", "tool": "chat__post",
+          "params": { "text": "{{steps.n.result}} unread messages" },
+          "when": { "gt": ["{{steps.n.result}}", 0] } }
+        ```
+
+        - **`value`** is a literal whose strings may hold templates, or one operator:
+          `{ "count": list }` (size of a list, object or text), `{ "first": list }` (first
+          element, or null), `{ "coalesce": [a, b, ...] }` (first that resolves and isn't
+          null), or any `when` operator, which gives true or false.
+        - A string that is exactly one template keeps that value's type. An object or array
+          is built member by member, so one Set step can gather fields from several steps:
+          `"value": { "id": "{{steps.pick.result.id}}", "account": "{{inputs.account}}" }`.
+          This replaces the Llm step that used to be needed just to reshape data.
+        - **Each step is set once.** There is no reassignment and no counter to increment.
+          To total a `for_each`, `count` its result afterwards.
+        - **Switch:** compute the value once, then guard one step per case on it.
+        - **Rejoining an if/else:** `{ "coalesce": ["{{steps.then.result}}",
+          "{{steps.else.result}}"] }` takes whichever branch ran. `coalesce` is the only
+          place a template that doesn't resolve is passed over; anywhere else it fails the
+          step.
+        - A Set step takes `id`, `value`, and optionally `when` and `output_to`. No gateway,
+          tool, params or `for_each`.
 
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume
