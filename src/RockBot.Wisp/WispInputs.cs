@@ -56,6 +56,24 @@ internal static partial class WispInputs
         expanded = definition;
         failedStepIndex = 0;
 
+        // The fields that are a wisp's shape are never filled. A reference there is refused now,
+        // not when its step is reached, so no earlier step has run.
+        for (var i = 0; i < definition.Steps.Count; i++)
+        {
+            var step = definition.Steps[i];
+            foreach (var (field, text) in ShapeFields(step))
+            {
+                if (text is not null && ReferencePattern().Match(text) is { Success: true } match)
+                {
+                    failedStepIndex = i;
+                    return Error($"Step '{step.Id}' uses {match.Value} in '{field}', which can't be filled from inputs. " +
+                                 (field == "for_each"
+                                     ? "for_each iterates an earlier step's result: {{steps.<id>.result.<path>}}."
+                                     : "Write the value out."));
+                }
+            }
+        }
+
         if (definition.Inputs is not { } inputs || inputs.ValueKind == JsonValueKind.Null)
             return CheckNoReferences(definition, out failedStepIndex);
 
@@ -81,18 +99,29 @@ internal static partial class WispInputs
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
-            var context = new Expansion(inputs, skipProperty: step.Gateway == GatewayType.Script ? ScriptSourceParam : null);
-            var filled = step with
+            var context = new Expansion(inputs, aliases,
+                skipProperty: step.Gateway == GatewayType.Script ? ScriptSourceParam : null);
+            WispStep filled;
+            try
             {
-                Params = context.Json(step.Params),
-                Input = context.Json(step.Input),
-                Arguments = context.Json(step.Arguments),
-                Metadata = context.Json(step.Metadata),
-                Message = context.Text(step.Message),
-                Prompt = context.Text(step.Prompt),
-                InputFrom = context.JsonOrText(step.InputFrom),
-                OutputTo = context.Text(step.OutputTo)
-            };
+                filled = step with
+                {
+                    Params = context.Params(step.Params, "params"),
+                    Input = context.Params(step.Input, "input"),
+                    Arguments = context.Params(step.Arguments, "arguments"),
+                    Metadata = context.Json(step.Metadata),
+                    Message = context.Text(step.Message),
+                    Prompt = context.Text(step.Prompt),
+                    InputFrom = context.JsonOrText(step.InputFrom),
+                    OutputTo = context.Text(step.OutputTo)
+                };
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+            {
+                // JSON the node model refuses: a duplicate property name, nesting too deep.
+                failedStepIndex = i;
+                return Error($"Step '{step.Id}' has JSON that could not be filled from inputs: {ex.Message}");
+            }
 
             if (context.Failure is { } failure)
             {
@@ -131,13 +160,12 @@ internal static partial class WispInputs
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
-            var texts = new List<string?> { step.Metadata?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo };
-            if (step.Gateway != GatewayType.Script)
+            var isScript = step.Gateway == GatewayType.Script;
+            var texts = new List<string?>
             {
-                texts.Add(step.Params?.GetRawText());
-                texts.Add(step.Input?.GetRawText());
-                texts.Add(step.Arguments?.GetRawText());
-            }
+                step.Metadata?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
+                RawParams(step.Params, isScript), RawParams(step.Input, isScript), RawParams(step.Arguments, isScript)
+            };
 
             foreach (var text in texts)
             {
@@ -152,8 +180,34 @@ internal static partial class WispInputs
         return null;
     }
 
+    // A step's params as text to search, without a Script step's source.
+    private static string? RawParams(JsonElement? element, bool isScript)
+    {
+        if (element is not { } value)
+            return null;
+        if (!isScript || value.ValueKind != JsonValueKind.Object)
+            return value.GetRawText();
+        return string.Concat(value.EnumerateObject()
+            .Where(p => p.Name != ScriptSourceParam)
+            .Select(p => p.Name + p.Value.GetRawText()));
+    }
+
+    // The fields that name what a step is and where it goes: never filled from inputs.
+    private static IEnumerable<(string Field, string? Text)> ShapeFields(WispStep step) =>
+    [
+        ("for_each", step.ForEach), ("tool", step.Tool), ("server", step.Server), ("agent", step.Agent),
+        ("skill", step.Skill), ("language", step.Language), ("as", step.As), ("on_failure.skip_to", step.OnFailure?.SkipTo)
+    ];
+
+    // Every template in text that the step resolver would act on in this wisp.
+    private static IEnumerable<string> Templates(string text, IReadOnlySet<string?> aliases) =>
+        TemplateInValuePattern().Matches(text).Select(m => m.Value)
+            .Concat(NamedTemplatePattern().Matches(text)
+                .Where(m => aliases.Contains(m.Groups["name"].Value))
+                .Select(m => m.Value));
+
     /// <summary>One step's expansion: what it filled, and the first thing it couldn't.</summary>
-    private sealed class Expansion(JsonElement inputs, string? skipProperty)
+    private sealed class Expansion(JsonElement inputs, IReadOnlySet<string?> aliases, string? skipProperty)
     {
         public bool Changed { get; private set; }
 
@@ -168,7 +222,38 @@ internal static partial class WispInputs
             var result = ReferencePattern().Replace(text, match =>
                 TryResolve(match, out var value) ? GatewayRouter.ElementText(value) : match.Value);
             Changed |= result != text;
+
+            // A value is literal on its own, but the text around it could close a template over it
+            // ("{{steps.{{inputs.id}}.result}}"). That would be read again by the step resolver.
+            if (result != text)
+            {
+                var written = Templates(text, aliases).ToList();
+                foreach (var template in Templates(result, aliases))
+                {
+                    if (!written.Remove(template))
+                    {
+                        Failure ??= $"builds the template {template} out of an input. Inputs fill values, not template names; " +
+                                    "write the template out in the step.";
+                        break;
+                    }
+                }
+            }
             return result;
+        }
+
+        /// <summary>
+        /// A step's params. Written as one reference (<c>"params": "{{inputs.args}}"</c>) they take
+        /// the input's type, which has to be an object for the tool call to have arguments.
+        /// </summary>
+        public JsonElement? Params(JsonElement? element, string field)
+        {
+            var filled = Json(element);
+            if (element is { ValueKind: JsonValueKind.String } && filled is { } value
+                && WholeReferencePattern().IsMatch(element.Value.GetString() ?? "")
+                && value.ValueKind != JsonValueKind.Object)
+                Failure ??= $"fills '{field}' from {element.Value.GetString()}, which is a JSON {Kind(value)}. " +
+                            $"'{field}' must be an object of tool arguments.";
+            return filled;
         }
 
         public JsonElement? Json(JsonElement? element)

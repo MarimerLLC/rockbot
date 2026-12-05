@@ -326,7 +326,12 @@ reusing it means changing `inputs`, not re-authoring step params.
   A reference to an input or path that isn't there fails the wisp before any step runs
   (Structural). The failure is reported on the step that holds the reference and lists the
   inputs, or the fields of the object the path stopped at.
-- Only values are filled. A reference in a property name is refused (Structural).
+- Only values are filled. A reference in a property name is refused (Structural), and so is
+  one in `tool`, `server`, `agent`, `skill`, `language`, `for_each`, `as` or
+  `on_failure.skip_to`, before any step runs.
+- `"params": "{{inputs.args}}"` takes the whole arguments object from an input. An input that
+  isn't an object there is refused.
+- An input can't be used to build a template: `{{steps.{{inputs.id}}.result}}` is refused.
 - An `input_from` that holds a JSON object (params an LLM put in the wrong field) is filled as
   JSON, so it stays valid JSON.
 - Input values are literal. A value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
@@ -334,11 +339,13 @@ reusing it means changing `inputs`, not re-authoring step params.
   substituted text is never re-read as a template.
 - `inputs` must be a JSON object, and a name may use letters, digits, `_` and `-`.
 - A Script step's `script` source is never filled, since a script may use `{{...}}` for its own
-  template engine and a value spliced into code would not be escaped. Its other params are.
-- A wisp with no `inputs` that references one fails the same way. With no `inputs` block all of
-  a Script step's `params` are left alone.
+  template engine and a value spliced into code would not be escaped. Its other params are:
+  give a script its inputs through `input_data` (`"input_data": "{{inputs}}"`), which the script
+  reads from the `ROCKBOT_INPUT` environment variable.
+- A wisp with no `inputs` that references one fails the same way, a Script step's `script`
+  source again excepted.
 - Params JSON that can't be read for filling (a duplicate property name) fails the wisp as
-  Structural; it does not fail the rest of the batch.
+  Structural, on the step that holds it; it does not fail the rest of the batch.
 - `inputs` can't be a `for_each` `as` alias.
 - Hashes: the definition hash covers the input values, so the same wisp with the same inputs is
   the same call for retry detection and the dispatch circuit breaker. The shape hash covers the

@@ -228,6 +228,105 @@ public class WispInputsTests
     }
 
     [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task ReferenceInAShapeField_FailsBeforeAnyStepRuns(bool withInputs)
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search");
+        Register(registry, "web_browse");
+
+        var result = await executor.ExecuteAsync(Wisp(withInputs ? """{"urls":["a","b"]}""" : null,
+            SearchStep("""{"query":"q"}"""),
+            new WispStep
+            {
+                Id = "fetch", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{inputs.urls}}", Params = Json("""{"url":"{{item}}"}""")
+            }), "wisp-in", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        var failed = result.StepResults.Single();
+        Assert.AreEqual("fetch", failed.StepId);
+        Assert.AreEqual(FailureCategory.Structural, failed.Error!.Category);
+        StringAssert.Contains(failed.Error.Message, "'for_each'");
+
+        var inTool = WispInputs.TryExpand(Wisp("""{"t":"web_search"}""",
+            SearchStep("""{"query":"q"}""") with { Tool = "{{inputs.t}}" }), out _, out _);
+        StringAssert.Contains(inTool!.Message, "'tool'");
+    }
+
+    [TestMethod]
+    public void WholeParamsReference_TakesAnObject_AndRefusesAnythingElse()
+    {
+        var step = SearchStep("{}") with { Params = Json("\"{{inputs.args}}\"") };
+
+        Assert.IsNull(WispInputs.TryExpand(Wisp("""{"args":{"query":"cats"}}""", step), out var expanded, out _));
+        Assert.AreEqual("cats", expanded.Steps[0].Params!.Value.GetProperty("query").GetString());
+
+        foreach (var args in new[] { "null", "[1,2]", "\"text\"", "5" })
+        {
+            var error = WispInputs.TryExpand(Wisp($$"""{"args":{{args}}}""", step), out _, out _);
+            Assert.AreEqual(FailureCategory.Structural, error!.Category, args);
+            StringAssert.Contains(error.Message, "must be an object");
+        }
+    }
+
+    [TestMethod]
+    [DataRow("""{"data":"{{steps.{{inputs.id}}.result}}"}""", "{{steps.fetch.result}}")]
+    [DataRow("""{"data":"{{inputs.open}}.id}}"}""", "{{item.id}}")]
+    public void TemplateBuiltFromAnInput_IsRefused(string paramsJson, string built)
+    {
+        var definition = Wisp("""{"id":"fetch","open":"{{item"}""", SearchStep(paramsJson));
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, built);
+    }
+
+    [TestMethod]
+    public void TemplatesAlreadyInTheStep_AreKeptBesideAnInput()
+    {
+        var definition = Wisp("""{"who":"Bob"}""",
+            SearchStep("""{"query":"{{steps.a.result}} and {{steps.a.result}} for {{inputs.who}}"}"""));
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+        Assert.AreEqual("{{steps.a.result}} and {{steps.a.result}} for Bob",
+            expanded.Steps[0].Params!.Value.GetProperty("query").GetString());
+    }
+
+    [TestMethod]
+    public void ScriptParamsOtherThanSource_AreChecked_WithoutAnInputsBlock()
+    {
+        var script = new WispStep
+        {
+            Id = "render", Mode = StepMode.Direct, Gateway = GatewayType.Script,
+            Params = Json("""{"script":"print('{{inputs.name}}')","input_data":"{{inputs.payload}}"}""")
+        };
+
+        var error = WispInputs.TryExpand(Wisp(null, script), out _, out _);
+
+        StringAssert.Contains(error!.Message, "{{inputs.payload}}");
+        StringAssert.Contains(error.Message, "has no 'inputs'");
+    }
+
+    [TestMethod]
+    public void UnreadableParams_AreReportedOnTheirOwnStep()
+    {
+        var definition = SpawnWispsExecutor.ParseDefinition("""
+            {"description":"d","inputs":{"q":"x"},
+             "steps":[{"id":"first","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.q}}"}},
+                      {"id":"second","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.q}}","query":"y"}}]}
+            """, out _);
+
+        var error = WispInputs.TryExpand(definition!, out _, out var failedStepIndex);
+
+        Assert.AreEqual(1, failedStepIndex);
+        StringAssert.Contains(error!.Message, "Step 'second'");
+    }
+
+    [TestMethod]
     public void ForEachAliasTemplate_InsideAnInputValue_IsRefused()
     {
         var definition = Wisp("""{"subject":"Re: {{msg.id}}"}""",
@@ -280,10 +379,15 @@ public class WispInputsTests
         StringAssert.Contains(response.Content!, "{{inputs.missing}}");
         StringAssert.Contains(response.Content!, "could not be filled");
 
-        await Task.Delay(150); // the execution log is written in the background
-        List<WispExecutionRecord> records;
-        lock (log.Records) { records = [.. log.Records]; }
+        // The execution log is written in the background: wait for it rather than for a fixed time.
+        List<WispExecutionRecord> records = [];
+        for (var waited = 0; waited < 10_000 && records.Count < 3; waited += 20)
+        {
+            await Task.Delay(20);
+            lock (log.Records) { records = [.. log.Records]; }
+        }
         Assert.AreEqual(3, records.Count);
+        StringAssert.Contains(response.Content!, "Step 'a' has JSON that could not be filled");
         var missing = records.Single(r => r.Description == "missing input");
         Assert.IsFalse(missing.Succeeded);
         Assert.AreEqual(2, missing.StepCount);

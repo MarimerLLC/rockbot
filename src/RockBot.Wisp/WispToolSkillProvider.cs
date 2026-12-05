@@ -476,7 +476,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - Input values are literal. A `{{steps...}}`, `{{inputs...}}`, `{{item...}}` or
           `for_each` alias template inside an input value is refused; put the template in the step.
         - Only values are filled, never property names, and never a Script step's `script`
-          source.
+          source. Give a script its inputs through `"input_data": "{{inputs}}"`, which it reads
+          from the `ROCKBOT_INPUT` environment variable.
+        - An input can't build a template (`{{steps.{{inputs.id}}.result}}` is refused).
         - `tool`, `server`, `agent`, `skill` and `for_each` are not filled from inputs.
         - When you save a wisp as a skill resource, move its run-specific values into
           `inputs`. Reusing it is then a matter of changing `inputs`, not editing steps.
