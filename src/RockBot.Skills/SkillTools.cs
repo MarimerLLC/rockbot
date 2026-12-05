@@ -141,6 +141,8 @@ public sealed class SkillTools
         sb.AppendLine($"**Resources** (fetch with `get_skill_resource(\"{skillName}\", \"<filename>\")`):");
         foreach (var entry in manifest)
             sb.AppendLine($"- `{entry.Filename}` ({entry.Type}): {entry.Description}");
+        if (manifest.Any(e => e.Type == SkillResourceType.Wisp))
+            sb.AppendLine($"Run a Wisp resource without fetching it: `spawn_wisps` with `{{ \"wisp\": \"{skillName}/<filename>\", \"inputs\": {{ ... }} }}`.");
         return sb.ToString().TrimEnd();
     }
 

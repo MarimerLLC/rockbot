@@ -90,6 +90,28 @@ internal sealed partial class FileSkillStore : ISkillStore
             _ = _embeddingCache.UpdateAsync(skill.Name, GetDocumentText(skill));
     }
 
+    public async Task TouchLastUsedAsync(string name, DateTimeOffset at)
+    {
+        ValidateName(name);
+
+        await _semaphore.WaitAsync();
+        try
+        {
+            var index = await EnsureIndexAsync();
+            if (!index.TryGetValue(name, out var existing))
+                return;
+
+            // Read and written under the store's lock, so an edit can't land in between.
+            var touched = existing with { LastUsedAt = at };
+            await AtomicFile.WriteAllTextAsync(GetFilePath(name), JsonSerializer.Serialize(touched, JsonOptions));
+            index[name] = touched;
+        }
+        finally
+        {
+            _semaphore.Release();
+        }
+    }
+
     public async Task SaveAsync(Skill skill, IReadOnlyList<SkillResourceInput>? resources)
     {
         if (resources is null || resources.Count == 0)

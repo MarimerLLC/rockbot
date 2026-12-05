@@ -77,6 +77,11 @@ The harness invokes a tool with the exact parameters provided in the step defini
 No LLM is involved — zero token cost. Use for all deterministic operations where you
 know the tool name, server, and parameters in advance.
 
+### Set mode
+
+The harness computes a value from earlier steps: no tool, no LLM (#899). See
+[Derived values](#derived-values-set-steps).
+
 ### Iterated direct steps (`for_each`)
 
 A direct step can run once per element of a JSON array that an earlier step returned
@@ -106,7 +111,10 @@ a subagent.
 | `max_items` | `ForEachDefaultMaxItems` (25) | Most elements allowed, clamped to `ForEachMaxItemsCeiling` (100). A longer list fails the step (Data) before any element runs |
 | `concurrency` | 1 | Elements in flight at once, clamped to `ForEachMaxConcurrency` (4) |
 | `on_item_failure` | `abort` | `abort` stops launching elements at the first failure and fails the step; `continue` runs the rest and succeeds if at least one element succeeded |
+| `carry` | — | Keeps each source element in its result entry as `"source"`: `true` for the whole element, or a list of its field names. See [Chained fan-out](#chained-fan-out) |
 
+- `ForEachStepValidator`'s checks run for every step before the wisp's first step (#899), so
+  a malformed `for_each` fails the wisp with nothing run.
 - Validation, MCP resolution, the schema check, pre-flight fills and auto-correction run
   once, on the step as written; the `{{item...}}` placeholders don't change the params'
   keys. The step is then routed, gated by the consequential-action gate, and invoked per
@@ -129,8 +137,9 @@ a subagent.
 - The elements run inside the one wisp, which already holds a batch slot, so a batch has at
   most `MaxConcurrentWisps × ForEachMaxConcurrency` element calls in flight.
   `WispDispatchCircuitBreaker` counts wisp dispatches; elements don't add to it.
-- Only one call per element. A multi-step loop body, or a loop inside a loop, is iterated by
-  the parent agent across `spawn_wisps` batches.
+- One call per element per step. For several calls per element, chain a second `for_each`
+  over this step's result: see [Chained fan-out](#chained-fan-out). A loop inside a loop is
+  iterated by the parent agent across `spawn_wisps` batches.
 
 ### LLM mode
 
@@ -277,7 +286,9 @@ auto-injected (see LLM mode above).
 
 ### Template substitution
 
-Step parameters and prompts support template references to prior step outputs:
+Step parameters, A2A messages and `input_from` support template references to prior step
+outputs. An LLM step's `prompt` is not resolved: it gets prior results through `input_from` or
+the auto-injected `## Prior Step Results` section.
 
 - `{{steps.<id>.result}}` — Replaced with the step's output content
 - `{{steps.<id>.result.a.b}}` — The value at that object path in the step's JSON output
@@ -289,9 +300,354 @@ In a `for_each` step, params also support:
 - `{{<as>}}` / `{{<as>.a.b}}` — The same, under the step's `as` alias
 - `{{item_index}}` — The element's zero-based position
 
+`{{inputs.<name>}}` references are a separate, earlier pass: see [Inputs](#inputs).
+
 Strings are inserted unwrapped; objects and arrays as their JSON text. A template that doesn't
 resolve is left literal, so the downstream call fails visibly. All templates are resolved in one
 pass, so text substituted from a step result or an element is never re-read as a template.
+
+### Inputs
+
+A wisp can carry named values in a top-level `inputs` object and reference them from its
+steps (#899). A saved wisp keeps the values that change between runs in that one block, so
+reusing it means changing `inputs`, not re-authoring step params.
+
+```json
+{
+  "description": "Unread mail for one account",
+  "inputs": { "account": "work", "max": 10, "labels": ["INBOX", "UNREAD"] },
+  "steps": [
+    { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search",
+      "params": { "accountId": "{{inputs.account}}", "limit": "{{inputs.max}}",
+                  "labels": "{{inputs.labels}}", "query": "to:{{inputs.account}}@example.com" } }
+  ]
+}
+```
+
+- `{{inputs}}`, `{{inputs.<name>}}` and `{{inputs.<name>.a.b}}` (object paths only) are filled
+  in `params` (and its `input` / `arguments` aliases), `metadata`, `message`, `prompt`,
+  `input_from` and `output_to`. `tool`, `server`, `agent`, `skill` and `for_each` are not
+  filled: they are the wisp's shape.
+- A JSON string that is exactly one reference takes the input's JSON type, so `limit` above is
+  the number `10` and `labels` is the array. Inside longer text a string is inserted as
+  written, `null` as nothing, and anything else as its JSON text.
+- `WispInputs.TryExpand` fills every reference once, at the top of `WispExecutor.ExecuteAsync`.
+  A reference to an input or path that isn't there fails the wisp before any step runs
+  (Structural). The failure is reported on the step that holds the reference and lists the
+  inputs, or the fields of the object the path stopped at.
+- Only values are filled. A reference in a property name is refused (Structural), and so is
+  one in `tool`, `server`, `agent`, `skill`, `language`, `for_each`, `as` or
+  `on_failure.skip_to`, before any step runs.
+- A near miss is refused, not passed through: `{{ inputs.account }}` (spaces) or
+  `{{inputs.list[0]}}` (an array index) is not a reference. So is a reference in the wisp's
+  `tools` list, and a Script step whose whole `script` is a reference.
+- An input can't be used to build a template: `{{steps.{{inputs.id}}.result}}` is refused.
+- An `input_from` that holds a JSON object (params an LLM put in the wrong field) is filled as
+  JSON, so it stays valid JSON.
+- Input values are literal. A referenced value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
+  template, or one named by a `for_each` step's `as` alias in the same wisp, is refused, so
+  substituted text is never re-read as a template.
+- `inputs` must be a JSON object. An input no step references is not checked; one whose name
+  has characters other than letters, digits, `_` and `-` can't be referenced.
+- A Script step's `script` source is never filled, since a script may use `{{...}}` for its own
+  template engine and a value spliced into code would not be escaped. Its other params are:
+  give a script its inputs through `input_data` (`"input_data": "{{inputs}}"`), which the script
+  reads from the `ROCKBOT_INPUT` environment variable.
+- A wisp with no `inputs` that references one fails the same way, a Script step's `script`
+  source again excepted.
+- Params JSON that can't be read for filling (a duplicate property name) fails the wisp as
+  Structural, on the step that holds it; it does not fail the rest of the batch.
+- `inputs` can't be a `for_each` `as` alias.
+- Hashes: the definition hash covers the input values, so the same wisp with the same inputs is
+  the same call for retry detection and the dispatch circuit breaker. The shape hash covers the
+  sorted input names only. Both leave `inputs` out when it is absent, so existing wisps keep
+  their hashes.
+- The execution log and `WispExecutionResult.Definition` keep the definition as authored, with
+  its `inputs` and references.
+
+A scheduled-task gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
+before the wisp is parsed, so they can also appear inside an input's value.
+
+### Conditions (`when`)
+
+Any step, Direct or Llm, can carry a `when` guard (#899): a JSON condition the harness
+evaluates before the step, with no LLM. False skips the step.
+
+```json
+{ "id": "close", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__close", "params": { "id": "42" },
+  "when": { "eq": ["{{steps.check.result.status}}", "resolved"] } }
+```
+
+There are no nested blocks: if/else is two steps with opposite guards, and a switch is one
+step per case. The step list stays flat, so the hashes, validators and skip handling work as
+they did.
+
+| Operator | Argument | True when |
+|----------|----------|-----------|
+| `eq`, `ne` | `[a, b]` | The values are (not) equal |
+| `gt`, `gte`, `lt`, `lte` | `[a, b]` | Two numbers, or two strings (ordinal), order that way |
+| `in` | `[value, list]` | The list holds the value |
+| `contains` | `[text or list, value]` | The text holds the text, or the list holds the value |
+| `exists` | operand | It resolves and isn't `null` |
+| `empty` | operand | It is `null`, blank text, `[]` or `{}` |
+| `ran` | step id | That earlier step ran and succeeded |
+| `and`, `or` | `[conditions]` | All / any are true |
+| `not` | condition | It is false |
+
+- An operand is a literal, or a string holding a template: `{{steps.<id>.result[.path]}}`, and
+  on a `for_each` step `{{item[.path]}}`, its `as` alias or `{{item_index}}`. `{{inputs...}}` is
+  filled beforehand like anywhere else. A string that is exactly one template has that value's
+  JSON type; one with templates inside other text is text.
+- Equality is JSON equality, except that a number and a numeric string compare by value, and a
+  boolean and `"true"` / `"false"` do too: tools return counts and flags as text often enough.
+  A step's output that isn't JSON is used as text, without the whitespace around it.
+- Every step is checked before any step runs, whatever its guard will turn out to be: a
+  malformed `for_each`, `when`, `value` or `save_as` on a step behind a false guard still fails
+  the wisp. A guard skips a step's work, not its validation.
+- `WispCondition.Validate` checks every guard before any step runs: an unknown operator, the
+  wrong number of operands, a reference to a step that isn't earlier, or `{{item}}` on a step
+  without `for_each` fails the wisp as Structural.
+- At run time an operand that doesn't resolve fails the step (Data). It is never taken as
+  false, since a write skipped by a typo would read as a wisp that succeeded. That covers a
+  missing field, plain-text output where a path was asked for, and a step that was skipped or
+  failed. Only `exists` and `ran` ask whether something is there. `and` / `or` go left to
+  right and stop once the answer is known, so `{ "and": [ { "ran": "close" }, { "eq":
+  ["{{steps.close.result.ok}}", true] } ] }` is false, not an error, when `close` didn't run.
+- Anything in double braces in an operand must be a template a condition can read. A near
+  miss (`{{steps.check.results.status}}`, `{{ item.id }}`, `{{steps.x.output_to}}`) is refused
+  up front; it is never compared as the text it was written as.
+- A skipped step's result is `WasSkipped` with `SkipReason` `when` (a step jumped over by
+  `on_failure: skip_to` has `on_failure`). It counts as success for the wisp.
+- A step that runs and uses `{{steps.<id>...}}` of a step its guard skipped fails
+  (Structural), with the guard to add: `"when": { "ran": "<id>" }`. The same goes for a
+  `for_each` whose source step was skipped, and for an `input_from` that names the skipped
+  step's `output_to` file, which would otherwise be read as an earlier run left it. Nothing
+  cascades silently.
+- On a `for_each` step, a guard that reads the element is a filter, evaluated per element.
+  A filtered element makes no call and is neither a success nor a failure:
+  `{"index": 2, "ok": false, "skipped": true, "reason": "when"}`. A step whose guard kept
+  nothing succeeds. `max_items` still counts the whole source list. A guard that doesn't read
+  the element is evaluated once, before the source is resolved.
+- A guard that reads the element is also checked once up front with the element left open
+  (`WispCondition.IsFalseForEveryElement`). If it is already false, the step is skipped before
+  its source is resolved, so one guard can both require the source step and filter:
+  `{ "and": [ { "ran": "list" }, { "eq": ["{{item.unread}}", true] } ] }`.
+- `exists` and `empty` (and `count` and `first` in a `value`) take one operand. A template
+  wrapped in a one-element list is read as that operand. A list with no template in it is a
+  literal list and is the operand itself, so `{ "count": "{{inputs.accounts}}" }` counts the
+  accounts once the input is filled in.
+- `on_failure` applies to a guard that can't be evaluated, as to any failed Direct step.
+- Reporting: the batch result lists the steps skipped by `when` and the number of filtered
+  elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per
+  wisp. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
+  ids, and `WispIteratedStepSummary.Filtered` the filtered count; both are left out when empty.
+- A scheduled-task gate ignores the output of a `for_each` step whose guard filtered out every
+  element: nothing was found.
+- Hashes: `when` is in the definition hash and, re-serialized so spacing doesn't matter, in
+  the shape hash. Both leave it out when absent.
+- Not decided yet: a wisp with guards can succeed having run one branch only. The validation
+  pass doesn't yet require every step to have run before promoting it.
+
+### Derived values (`Set` steps)
+
+A step with `"mode": "Set"` computes a value from earlier steps (#899). The harness does it:
+no tool call, no consequential-action gate, no LLM. The value is the step's result, stored and
+addressed like any other (`{{steps.<id>.result}}`, `wisp/{wispId}/{stepId}/output`).
+
+```json
+{ "id": "n", "mode": "Set", "value": { "count": "{{steps.search.result.messages}}" } }
+```
+
+Each step is assigned once, when it runs. There are no mutable variables: nothing is
+reassigned, so a `for_each` running elements concurrently has nothing to race on, and a failed
+step's inputs can still be traced to the steps that produced them.
+
+| `value` | Result |
+|---------|--------|
+| A literal | Itself. A string that is exactly one template has that value's JSON type; templates inside other text give text |
+| An object or array | Built member by member, each member a value in turn |
+| `{ "count": x }` | The size of a list, an object or text; 0 for `null`. Of a `for_each` result it is the number of elements, failed, skipped and filtered ones included |
+| `{ "first": list }` | The first element, or `null` for an empty list |
+| `{ "coalesce": [a, b, ...] }` | The first that resolves and isn't `null`; `null` if none does |
+| Any `when` operator | `true` or `false` |
+
+- An object with exactly one member named as an operator is that operator; any other object
+  is a literal.
+- Operators don't nest inside a comparison's operands, in a `value` or a `when`:
+  `{ "gt": [{ "count": ... }, 0] }` is refused up front. Compute the count in one Set step and
+  compare `{{steps.<id>.result}}`.
+- A template that doesn't resolve fails the step (Data), as in a condition. `coalesce` is the
+  exception, by design: it passes over an operand whose template doesn't resolve, including a
+  step a guard skipped. An operator given the wrong kind of value (`first` of text) still
+  fails, inside `coalesce` too. So does a condition operator whose template doesn't resolve:
+  put `ran` first in it (`{ "and": [ { "ran": "then" }, { "eq": [...] } ] }`).
+- A template in a property name of an object `value` is refused: only values are computed. That is how the two branches of an if/else rejoin:
+  `{ "coalesce": ["{{steps.then.result}}", "{{steps.else.result}}"] }`.
+- `WispValue.Validate` checks every Set step before any step runs: a missing `value`, call
+  fields a Set step doesn't take (`gateway`, `tool`, `params`, `prompt`, ...), a template that
+  isn't one, a reference to a step that isn't earlier. A `value` on a step that isn't a Set
+  step is refused too. All Structural.
+- The result text, which templates insert into params and messages, is the value as JSON, the
+  bare text of a string, or nothing for `null`. Conditions and other Set steps read the value
+  itself (`WispStepResult.ComputedValue`), so the string `"12345"` stays a string.
+- `when` and `output_to` work on a Set step. `for_each`, `on_failure` and the fields of a call
+  don't, and are refused before any step runs.
+- `{{inputs...}}` references in `value` are filled like anywhere else. An input is a literal
+  there too. One used whole in a `value` or a `when` is wrapped as `{ "$literal": ... }` when
+  it is filled, and the evaluators use what is inside as it is: an input object such as
+  `{ "count": 5 }` is data, not the `count` operator. `{ "$literal": ... }` can also be written
+  by hand, for a literal object that would otherwise read as an operator. A whole `when` can't
+  come from an input.
+- A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate,
+  and its value is not one of the outputs the gate judges: a count of 0 is not a finding.
+- Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
+
+### Working memory hand-off
+
+A step's output always goes to `wisp/{wispId}/{stepId}/output`, which expires with the wisp.
+Two things let a wisp hand data on by name, both done by the harness with no LLM (#899).
+
+**`save_as`** on a step writes its output to a key that outlives the wisp:
+
+```json
+{ "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" },
+  "save_as": "shared/mail/unread", "save_ttl_minutes": 240 }
+```
+
+- It works on Direct, Set and Llm steps; a `for_each` step saves its aggregate. An A2A step
+  can't use it, for the reason it can't use `output_to`: it returns before the agent answers.
+- The write happens when the step succeeds, with category `wisp-saved` and the writer recorded
+  as `<spawning session> via wisp/{wispId}`. A step that failed or was skipped saves nothing; one
+  that returned no content saves an empty entry.
+- A wisp with a `save_as` step is not read-only, so the dream won't switch it on as a
+  scheduled-task gate by itself.
+- If working memory refuses the entry, the step fails (External) with its output and calls
+  kept: the step's work did happen.
+- The entry lives `save_ttl_minutes` (default 60, at most `WispOptions.SaveAsMaxTtlMinutes`).
+  The 30-minute shortening of a successful wisp's outputs doesn't touch it.
+- The key may use `{{inputs.<name>}}`. No other template is allowed in it.
+- The batch result lists each saved key, and the batch summary has `saved` (step id → key).
+  If working memory evicted entries to make room, the batch result names them.
+- Two steps of one wisp can't save to the same key: the wisp is refused before any step runs.
+
+**`from_wm`** reads an entry in as an input, before the first step:
+
+```json
+{ "inputs": { "unread": { "from_wm": "shared/mail/unread" } }, "steps": [ ... ] }
+```
+
+- `WispMemory.ResolveInputsAsync` replaces an input that is exactly `{ "from_wm": "<key>" }`
+  with the entry: its JSON value when it parses as JSON, its text otherwise. From there it is
+  an ordinary input (`{{inputs.unread.messages}}`).
+- A key that isn't there or has expired fails the wisp before any step runs (Structural).
+- An entry can outlive the run that saved it: when the step that should rewrite it is skipped
+  or fails, the old one is still there. `{ "from_wm": "<key>", "max_age_minutes": 30 }` refuses
+  an entry stored longer ago than that, before any step runs. Use it whenever the reader needs
+  this run's result.
+- A single member that all but says `from_wm` (`from_memory`, `fromWm`) is refused rather than
+  taken as an ordinary input object.
+- It can read any key, including an earlier wisp's `wisp/{wispId}/{stepId}/output` while it
+  lasts, which is how one batch feeds the next without the LLM carrying the data.
+- The definition hash and the execution log keep `{ "from_wm": ... }` as written, not the
+  content, so what was read is not copied into the log.
+- What was read is still a literal input: text in it that looks like a wisp template is
+  refused when a step puts it into params or text, as for any input. Used whole in a `value`
+  or a `when` it is wrapped as `$literal` and can hold anything.
+
+**Keys are full paths.** A wisp runs under whichever context spawned it (a conversation, a
+patrol, a subagent) and can't reliably tell that context's own namespace, so a bare key is
+refused rather than guessed at. `shared/...` is visible to every context. `save_as` also
+refuses `wisp/...` (the wisps' own outputs) and the tool-result stash.
+
+### Chained fan-out
+
+A `for_each` step's output is a JSON array, so a later `for_each` step can iterate it (#899).
+That is how a loop body of several steps is written: stage by stage, with no nested step list.
+
+```json
+{ "id": "fetch", "mode": "Direct", "gateway": "Mcp", "tool": "mail__get_message",
+  "for_each": "{{steps.search.result.messages}}",
+  "params": { "messageId": "{{item.id}}" },
+  "carry": ["id", "threadId"], "on_item_failure": "continue" },
+{ "id": "file", "mode": "Direct", "gateway": "Mcp", "tool": "mail__add_label",
+  "for_each": "{{steps.fetch.result}}", "as": "got",
+  "when": { "eq": ["{{got.ok}}", true] },
+  "params": { "messageId": "{{got.source.id}}", "label": "{{got.result.category}}" } }
+```
+
+- The second step's element is the first step's entry: `{ "index", "ok", "result" }`, so
+  `{{got.result.<field>}}` is what the first call returned for that item.
+- `carry` on the first step adds `"source"` to every entry, failed and skipped ones included:
+  the whole source element for `true`, or an object of the named top-level fields. A field
+  list on an element that isn't an object keeps the element. Without `carry` an entry holds
+  only what the call returned. It is checked by `ForEachStepValidator` and is part of the shape
+  hash.
+- The second step sees every entry. A guard on `{{got.ok}}` passes only the ones whose first
+  call succeeded; entries it rejects are filtered (`"reason": "when"`), not failures. To also
+  test what the first call returned, put `ok` first so the rest isn't evaluated for an entry
+  with no result: `{ "and": [ { "eq": ["{{got.ok}}", true] }, { "eq": ["{{got.result.kind}}",
+  "invoice"] } ] }`.
+- Without a guard, an entry whose first call failed has no `result`, so
+  `{{got.result.<field>}}` can't be filled for it. In a chained step that element fails (Data)
+  and no call is made for it; the template is not sent to the tool as text. Script steps are
+  left alone, since a script may use braces for its own templates. A `for_each` over an
+  ordinary list keeps the rule above: a template that doesn't resolve is left literal.
+- `ForEachStepValidator` checks the second step's element templates against the entry shape:
+  `{{got.id}}` (an original field read straight off the entry) and `{{got.source...}}` without
+  a matching `carry` on the first step are Structural errors that name the form to use.
+- `max_items` of the second step counts the first step's entries, which is the size of the
+  original list.
+- Order is stage by stage: every element makes the first call before any makes the second.
+  Under `on_item_failure: abort` a failed first stage fails the step, so the second never runs.
+- A chain can have more stages. Each stage's entries hold `source` only if that stage carries
+  it, and what a later stage carries is the entry before it: `"carry": ["source"]` on stage two
+  keeps stage one's source, which stage three reads as `{{item.source.source.<field>}}`;
+  `"carry": true` keeps the whole stage-one entry, so `{{item.source.result.<field>}}` is what
+  stage one's call returned.
+- `ForEachStepValidator` runs for every step before any step runs, so a mistake in a later
+  stage is reported before the first stage makes a call.
+- It is one level deep. A loop inside a loop is still iterated by the parent agent across
+  `spawn_wisps` batches.
+
+### Running a saved wisp by reference
+
+A `spawn_wisps` definition can name a skill's `Wisp` resource instead of carrying steps (#899):
+
+```json
+{ "definitions": [
+    { "wisp": "mail/unread.json", "inputs": { "account": "home" } },
+    { "wisp": "mail/unread.json", "inputs": { "account": "work", "max": 25 } }
+] }
+```
+
+`SavedWispReferences.ResolveAsync` replaces each such entry with the saved definition before
+the definitions are parsed, so from there on it is an ordinary wisp: same executor, hashes,
+circuit breaker and execution log.
+
+- `wisp` is `"<skill>/<resource file>"`, split at the last `/` (a skill name may contain `/`).
+  The file extension may be left off. The resource must be of type `Wisp`.
+- The given `inputs` are laid over the saved wisp's own, name by name. The saved `inputs` are
+  the wisp's defaults and the only names it accepts: an input it doesn't declare is refused,
+  since a misspelled name would otherwise leave the saved default in place unnoticed.
+- Only `inputs` and `description` may accompany `wisp`. Changing steps means fetching the
+  resource and sending a full definition.
+- A missing skill, resource or input, or a saved body that isn't a wisp definition, fails the
+  whole `spawn_wisps` call before any wisp runs, like a definition that doesn't parse.
+- A run by reference has the saved wisp's shape hash, so it counts toward that resource's
+  validation the same as a run of the full definition.
+- It also records a skill invocation for the session and sets the skill's `LastUsedAt`, as
+  `get_skill` does, since a run by reference never calls `get_skill`.
+- Its `WispExecutionRecord` carries `SavedFrom` (`<skill>/<file>`). Eager scheduled-task
+  promotion and the dream's wisp-success pass leave such runs alone: they are uses of an
+  existing resource, not a new pattern, and the session's latest skill invocation need not be
+  the skill the wisp came from.
+- Eager promotion also skips a shape the invoking skill already has as a `Wisp` resource (by
+  `DefinitionHash` or by the saved body's own shape), which covers a saved wisp that was
+  fetched and sent in full.
+- The skill and resource are read once per call, however many entries name them.
+- A saved wisp with no `description` runs under its `<skill>/<file>` name.
+- A gate wisp's `{{last_run_at}}` / `{{last_run_date}}` are only filled by the scheduler. Run by
+  reference from a conversation, they stay as written.
 
 ### Transition patterns
 
@@ -307,6 +663,9 @@ pass, so text substituted from a step result or an element is never re-read as a
 ## Error handling
 
 ### On-failure branching
+
+For choosing between steps on a value rather than on a failure, see
+[Conditions](#conditions-when).
 
 Direct steps support `on_failure` with two actions:
 
@@ -562,7 +921,7 @@ The `spawn_wisps` tool is available to both the primary agent and subagents (sou
 src/RockBot.Wisp/
 ├── WispDefinition.cs          # Top-level pipeline definition
 ├── WispStep.cs                # Single step (id, mode, gateway, params, etc.)
-├── StepMode.cs                # Direct / Llm enum
+├── StepMode.cs                # Direct / Llm / Set enum
 ├── GatewayType.cs             # Mcp / A2A / Script / Web enum
 ├── OnFailureAction.cs         # abort / skip_to
 ├── FailureCategory.cs         # Structural / External / Judgment / Data
@@ -572,6 +931,11 @@ src/RockBot.Wisp/
 ├── WispStepError.cs           # Error with classification
 ├── GatewayRouter.cs           # Maps steps to tool invocations + template resolution
 ├── ForEachStepValidator.cs    # Structural checks for for_each steps
+├── WispInputs.cs              # Fills {{inputs...}} references before the first step
+├── WispCondition.cs           # 'when' guards: validation and evaluation
+├── WispValue.cs               # Set steps: validation and evaluation of 'value'
+├── WispMemory.cs              # save_as and from_wm: hand-off through working memory
+├── SavedWispReferences.cs     # Loads a saved wisp named by a spawn_wisps definition
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool
 ├── WispBatchResult.cs         # Batch result with per-wisp outcomes
@@ -585,7 +949,7 @@ src/RockBot.Host.Abstractions/
 ├── IWispExecutionLog.cs       # Execution log interface
 ├── WispExecutionRecord.cs     # Persistent execution record
 │
-tests/RockBot.Wisp.Tests/      # 71 unit tests
+tests/RockBot.Wisp.Tests/      # Unit tests, one file per area (inputs, conditions, values, memory, for_each, ...)
 ```
 
 ---
@@ -600,5 +964,6 @@ tests/RockBot.Wisp.Tests/      # 71 unit tests
 | `WispOptions.ForEachDefaultMaxItems` | `25` | Elements a `for_each` step may iterate when it sets no `max_items` |
 | `WispOptions.ForEachMaxItemsCeiling` | `100` | Hard ceiling on `max_items` |
 | `WispOptions.ForEachMaxConcurrency` | `4` | Hard ceiling on a `for_each` step's `concurrency` (default 1) |
+| `WispOptions.SaveAsMaxTtlMinutes` | `1440` | Longest a step's `save_as` entry may be kept (`save_ttl_minutes`) |
 | `DreamOptions.WispFailureAnalysisEnabled` | `true` | Enable wisp failure analysis dream pass |
 | `DreamOptions.WispFailureDirectivePath` | `wisp-failure-dream.md` | Custom directive for the dream pass |

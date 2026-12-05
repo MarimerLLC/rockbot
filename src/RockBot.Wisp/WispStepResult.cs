@@ -49,7 +49,27 @@ public sealed record WispStepResult
     /// <summary>
     /// Whether this step was skipped (e.g. due to on_failure skip_to).
     /// </summary>
+    /// <summary>
+    /// For a <c>Set</c> step (#899): the value it computed, with its JSON type. Conditions and
+    /// other Set steps read this rather than <see cref="Content"/>, so the string "12345" stays a
+    /// string. Null for every other step.
+    /// </summary>
+    public System.Text.Json.JsonElement? ComputedValue { get; init; }
+
+    /// <summary>The working-memory key this step's output was saved under (<c>save_as</c>, #899), if any.</summary>
+    public string? SavedAs { get; init; }
+
+    /// <summary>The entries working memory evicted to make room for <see cref="SavedAs"/>, if any.</summary>
+    public IReadOnlyList<string>? SaveEvicted { get; init; }
+
     public bool WasSkipped { get; init; }
+
+    /// <summary>
+    /// Why a skipped step was skipped (#899): <c>when</c> for a guard that was false,
+    /// <c>on_failure</c> for a step an earlier step's <c>skip_to</c> jumped over. Null for a step
+    /// that ran.
+    /// </summary>
+    public string? SkipReason { get; init; }
 
     /// <summary>
     /// Whether this step's failure was handled by an on_failure action (e.g. skip_to).
@@ -82,4 +102,5 @@ public sealed record ForEachItemOutcome(
     int Failed,
     int Skipped,
     IReadOnlyList<int> FailedIndices,
-    bool ContinueOnFailure);
+    bool ContinueOnFailure,
+    int Filtered = 0);

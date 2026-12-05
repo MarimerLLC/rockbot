@@ -55,6 +55,20 @@ internal sealed class SpawnWispsExecutor(
             return Error(request, "Invalid arguments JSON");
         }
 
+        var usedSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var savedFrom = new List<string?>();
+
+        // #899: a definition that names a saved wisp ("wisp": "<skill>/<resource>") is replaced by
+        // that saved definition, with the given inputs laid over its own.
+        if (args.TryGetValue("definitions", out var rawDefinitions))
+        {
+            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(
+                rawDefinitions, skillStore, usedSkills, savedFrom);
+            if (referenceError is not null)
+                return Error(request, referenceError);
+            args["definitions"] = resolved;
+        }
+
         // Parse the definitions array
         var definitions = ParseDefinitions(args, out var parseError);
         if (definitions is null)
@@ -63,13 +77,17 @@ internal sealed class SpawnWispsExecutor(
         if (definitions.Count == 0)
             return Error(request, "definitions array must contain at least one wisp definition");
 
+        // Only once the call is going to run: a call refused above used no skill.
+        await RecordSkillUseAsync(usedSkills, request.SessionId);
+
         // Generate batch ID
         var batchId = $"batch-{Guid.NewGuid():N}"[..18];
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Execute all wisps concurrently, gated by the configured concurrency limit
         using var semaphore = new SemaphoreSlim(options.MaxConcurrentWisps);
-        var tasks = definitions.Select(def => ExecuteOneAsync(def, batchId, request.SessionId, semaphore, ct)).ToList();
+        var tasks = definitions.Select((def, i) => ExecuteOneAsync(def, batchId, request.SessionId, semaphore, ct,
+            savedFrom: savedFrom.Count == definitions.Count ? savedFrom[i] : null)).ToList();
         var results = await Task.WhenAll(tasks);
 
         stopwatch.Stop();
@@ -99,6 +117,56 @@ internal sealed class SpawnWispsExecutor(
             Content = content,
             IsError = false
         };
+    }
+
+    // A run by reference never goes through get_skill, which is what normally records that a
+    // skill was used. Recorded here the same way, so usage-based passes still see the skill.
+    private async Task RecordSkillUseAsync(IReadOnlyCollection<string> skills, string? sessionId)
+    {
+        foreach (var name in skills)
+        {
+            try
+            {
+                // LastUsedAt is what the dream reads as a skill's last activity.
+                if (skillStore is not null)
+                    await skillStore.TouchLastUsedAsync(name, DateTimeOffset.UtcNow);
+
+                if (skillUsageStore is not null && !string.IsNullOrEmpty(sessionId))
+                {
+                    await skillUsageStore.AppendAsync(new SkillInvocationEvent(
+                        Id: Guid.NewGuid().ToString("N")[..12],
+                        SkillName: name,
+                        SessionId: sessionId,
+                        Timestamp: DateTimeOffset.UtcNow));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Could not record use of skill '{Skill}' for a saved wisp", name);
+            }
+        }
+    }
+
+    // Whether a Wisp resource already on the skill has this shape. A wisp saved with save_skill
+    // carries no DefinitionHash, so its body is what says it is the same wisp.
+    private async Task<bool> HasSavedWispOfShapeAsync(Skill skill, string shapeHash)
+    {
+        var wisps = (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).ToList();
+
+        // Every hash first: a match there costs no file read.
+        if (wisps.Any(r => string.Equals(r.DefinitionHash, shapeHash, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        foreach (var entry in wisps)
+        {
+            var body = await skillStore!.GetResourceAsync(skill.Name, entry.Filename);
+            if (string.IsNullOrWhiteSpace(body) || ParseDefinition(body, out _) is not { } saved)
+                continue;
+            saved = McpStepResolver.CanonicalizeShorthand(saved, mcpToolDirectory);
+            if (string.Equals(ComputeShapeHash(saved), shapeHash, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -142,7 +210,8 @@ internal sealed class SpawnWispsExecutor(
         string batchId,
         string? sessionId,
         SemaphoreSlim semaphore,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? savedFrom = null)
     {
         await semaphore.WaitAsync(ct);
         try
@@ -183,7 +252,7 @@ internal sealed class SpawnWispsExecutor(
             var result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
 
             // Log execution (fire-and-forget, don't block the batch)
-            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct);
+            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom);
 
             return result;
         }
@@ -202,7 +271,7 @@ internal sealed class SpawnWispsExecutor(
 
     private async Task LogExecutionAsync(
         WispExecutionResult result, string defHash, string shapeHash, string defJson,
-        string batchId, string? sessionId, CancellationToken ct)
+        string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null)
     {
         if (executionLog is null)
             return;
@@ -281,7 +350,9 @@ internal sealed class SpawnWispsExecutor(
                 BatchId = batchId,
                 DefinitionBody = definitionBody,
                 BodyOmittedTooLarge = bodyOmittedTooLarge,
-                IteratedSteps = SummarizeIteratedSteps(result)
+                IteratedSteps = SummarizeIteratedSteps(result),
+                SavedFrom = savedFrom,
+                GuardSkippedSteps = GuardSkippedSteps(result)
             };
 
             await executionLog.AppendAsync(record, ct);
@@ -317,6 +388,11 @@ internal sealed class SpawnWispsExecutor(
         if (!record.SessionId.StartsWith(options.ScheduledTaskSessionPrefix, StringComparison.OrdinalIgnoreCase))
             return;
 
+        // Run by reference (#899): already a saved resource, and the session's latest skill
+        // invocation need not be the skill it came from.
+        if (!string.IsNullOrEmpty(record.SavedFrom))
+            return;
+
         try
         {
             // Count prior successful runs of this shape (including the one just
@@ -343,8 +419,7 @@ internal sealed class SpawnWispsExecutor(
             var skill = await skillStore.GetAsync(invokingSkill);
             if (skill is null)
                 return;
-            if (skill.Manifest?.Any(r =>
-                    string.Equals(r.DefinitionHash, record.ShapeHash, StringComparison.OrdinalIgnoreCase)) == true)
+            if (await HasSavedWispOfShapeAsync(skill, record.ShapeHash))
                 return;
 
             var filename = $"eager-{record.ShapeHash[..Math.Min(8, record.ShapeHash.Length)]}.json";
@@ -425,6 +500,10 @@ internal sealed class SpawnWispsExecutor(
                         durationMs = (int)r.Duration.TotalMilliseconds,
                         stepsCompleted = r.StepResults.Count(s => s.IsSuccess || s.WasSkipped),
                         stepCount = r.Definition.Steps.Count,
+                        // #899: counted under stepsCompleted, but their work did not run.
+                        skippedByWhen = GuardSkippedSteps(r),
+                        // #899: where steps saved their output, by step id.
+                        saved = SavedKeys(r),
                         output = lastOutput,
                         error = r.FailedStep is { Error: not null }
                             ? new { category = r.FailedStep.Error.Category.ToString(), message = r.FailedStep.Error.Message }
@@ -570,9 +649,10 @@ internal sealed class SpawnWispsExecutor(
     /// </summary>
     internal static string ComputeShapeHash(WispDefinition definition)
     {
-        var canonical = new
+        var canonical = new Shape
         {
-            steps = definition.Steps.Select(s => new ShapeStep
+            Inputs = WispInputs.Names(definition),
+            Steps = definition.Steps.Select(s => new ShapeStep
             {
                 Id = s.Id,
                 Mode = s.Mode.ToString(),
@@ -593,13 +673,30 @@ internal sealed class SpawnWispsExecutor(
                 As = s.As,
                 MaxItems = s.MaxItems,
                 Concurrency = s.Concurrency,
-                OnItemFailure = s.OnItemFailure
+                OnItemFailure = s.OnItemFailure,
+                When = s.When is { } when ? JsonSerializer.Serialize(when) : null,
+                Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null,
+                HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true,
+                Carry = s.Carry is { } carry ? JsonSerializer.Serialize(carry) : null
             }).ToList()
         };
 
         var json = JsonSerializer.Serialize(canonical, JsonOptions);
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(json));
         return Convert.ToHexStringLower(bytes)[..16];
+    }
+
+    /// <summary>
+    /// A wisp's shape. With no inputs it serializes as the <c>{ steps }</c> object that preceded
+    /// this record did, so existing shape hashes are unchanged. Input names (#899) are structural,
+    /// like param keys; their values are not hashed.
+    /// </summary>
+    private sealed record Shape
+    {
+        public required IReadOnlyList<ShapeStep> Steps { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? Inputs { get; init; }
     }
 
     /// <summary>
@@ -640,6 +737,23 @@ internal sealed class SpawnWispsExecutor(
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? OnItemFailure { get; init; }
+
+        // A guard (#899) is structural, like the for_each source. Hashed re-serialized, so the
+        // spacing a model happened to send it with doesn't change the shape.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? When { get; init; }
+
+        // What a Set step computes (#899): its expression is the step, as the tool is for a call.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Value { get; init; }
+
+        // That it saves (#899), like HasOutputTo: the key itself is a value.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? HasSaveAs { get; init; }
+
+        // What a for_each step keeps of each element (#899): it shapes the step's output.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Carry { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)
@@ -778,6 +892,28 @@ internal sealed class SpawnWispsExecutor(
                               $"indices {FormatIndices(items.FailedIndices)}. Their work did NOT happen; the per-item errors are in the step output.");
             }
 
+            // #899: a step its guard skipped did no work, and a wisp that is [ok] says nothing
+            // about it otherwise. Name them, so the model doesn't report that work as done.
+            var guarded = result.StepResults.Where(s => s.SkipReason == WispCondition.SkippedByWhen).Select(s => s.StepId).ToList();
+            if (guarded.Count > 0)
+                sb.AppendLine($"  Skipped by 'when' (condition was false, so {(guarded.Count == 1 ? "this step" : "these steps")} did NOT run): {string.Join(", ", guarded)}");
+
+            foreach (var iterated in result.StepResults.Where(s => s.ItemOutcome is { Filtered: > 0 }))
+            {
+                var items = iterated.ItemOutcome!;
+                sb.AppendLine($"  Step {iterated.StepId}: {items.Filtered} of {items.Total} items skipped by 'when'; no call was made for them.");
+            }
+
+            // #899: the keys are the point of save_as, so say them. They outlive this wisp.
+            foreach (var saved in result.StepResults.Where(s => s.SavedAs is not null))
+            {
+                sb.Append($"  Step {saved.StepId} saved its output to working memory: `{saved.SavedAs}`");
+                // The store made room by dropping these. Whoever saved them needs to hear it.
+                if (saved.SaveEvicted is { Count: > 0 } evicted)
+                    sb.Append($". To make room, working memory EVICTED: {string.Join(", ", evicted.Select(k => $"`{k}`"))}");
+                sb.AppendLine();
+            }
+
             if (result.IsSuccess)
             {
                 var lastStep = result.StepResults.LastOrDefault(s => s.IsSuccess && s.Content is not null);
@@ -836,12 +972,39 @@ internal sealed class SpawnWispsExecutor(
                 Succeeded = s.ItemOutcome.Succeeded,
                 Failed = s.ItemOutcome.Failed,
                 Skipped = s.ItemOutcome.Skipped,
+                Filtered = s.ItemOutcome.Filtered,
                 FailedIndices = s.ItemOutcome.FailedIndices.Count > 0
                     ? s.ItemOutcome.FailedIndices.Take(WispIteratedStepSummary.MaxFailedIndices).ToList()
                     : null
             })
             .ToList();
         return summaries.Count > 0 ? summaries : null;
+    }
+
+    /// <summary>
+    /// The ids of the steps a <c>when</c> guard skipped (#899), or null when there were none, so a
+    /// record for a wisp without guards stays as it was.
+    /// </summary>
+    internal static IReadOnlyList<string>? GuardSkippedSteps(WispExecutionResult result)
+    {
+        var skipped = result.StepResults
+            .Where(s => s.SkipReason == WispCondition.SkippedByWhen)
+            .Select(s => s.StepId)
+            .ToList();
+        return skipped.Count > 0 ? skipped : null;
+    }
+
+    /// <summary>
+    /// The working-memory keys a wisp's steps saved their output under (<c>save_as</c>, #899), by
+    /// step id, or null when there were none.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? SavedKeys(WispExecutionResult result)
+    {
+        var saved = result.StepResults
+            .Where(s => s.SavedAs is not null)
+            .GroupBy(s => s.StepId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Last().SavedAs!, StringComparer.OrdinalIgnoreCase);
+        return saved.Count > 0 ? saved : null;
     }
 
     private static ToolInvokeResponse Error(ToolInvokeRequest req, string msg) =>

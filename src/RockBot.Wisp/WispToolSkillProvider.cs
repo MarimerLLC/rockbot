@@ -16,8 +16,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         A wisp is a **deterministic pipeline** — a static step graph the harness executes
         top-down. It has exactly one loop: a Direct step can run once per element of a list
-        an earlier step returned (`for_each`, below). No other loops, no runtime branching
-        beyond `on_failure`, no cross-wisp state. Iteration that needs more than that —
+        an earlier step returned (`for_each`, below). A step can carry a condition that skips
+        it (`when`, below), which is how if/else and switch are written. No other loops, no
+        steps decided at run time, no cross-wisp state. Iteration that needs more than that —
         nested discovery, judgment between stages — happens in the *parent agent*, by
         calling `spawn_wisps` more than once.
 
@@ -32,7 +33,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         | `fetch_event → transform → write_file → send_email` | `discover_accounts → for-each-account: discover_calendars → for-each-calendar: fetch_events` |
         | `search_mail → for_each message: get_message` | Step count depends on runtime data |
         | Every step's inputs are known (or come from a prior step) | A loop nested inside another loop |
-        | Fan-out is one Direct call per element of one list | A loop whose body needs several steps or judgment |
+        | Fan-out is one Direct call per element of one list, or a chain of them | A loop whose body needs judgment between its steps |
 
         If the shape on the right is what you need, the iteration lives in the parent agent
         (see "When a single wisp is not enough" below).
@@ -50,9 +51,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         - The number of steps isn't known until something earlier runs.
         - A loop other than `for_each` is required (while-condition, retry-until, a loop
-          nested inside another loop, a loop body of several steps).
+          nested inside another loop).
         - Results of one step determine how many *different* downstream steps there should be.
-        - Complex conditional branching is needed (if/else trees beyond simple `on_failure`).
+        - Branching that changes the plan is needed. A `when` guard can skip a step or pick
+          between known steps; it can't decide what the steps are.
         - Heavy reasoning or multi-turn deliberation is required inside the pipeline.
 
         In those cases, either the **parent agent** does the iteration (spawning additional
@@ -63,8 +65,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         A wisp has a static step graph — it cannot generate new steps from runtime data. It
         can run one Direct step once per element of a discovered list (`for_each`, next
-        section). When the per-item work is more than that one call, or the fan-out is
-        nested, iterate at the agent level by calling `spawn_wisps` more than once.
+        section), and chain a second such step over the first one's result. When the per-item
+        work needs judgment between calls, or the fan-out is nested, iterate at the agent level
+        by calling `spawn_wisps` more than once.
 
         **Batch or `for_each`?** Independent work you already know goes in a **batch**: one
         definition per item in a single `spawn_wisps` call. Fan-out over a list a step
@@ -203,8 +206,40 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         cannot iterate — make the per-item call a Direct step, or give one `Llm` step the
         whole list. A2A steps cannot iterate either: `invoke_agent` allows one pending agent
         task per session. Send the agent the whole list in one message instead. `{{item}}` in a step without `for_each` is an error, not a literal.
-        One `for_each` step is one tool call per item; a multi-step loop body, or a loop
-        inside a loop, belongs in the parent agent (see above).
+        One `for_each` step is one tool call per item. For more calls per item, chain a
+        second `for_each` over the first one's result (below). A loop inside a loop belongs in
+        the parent agent (see above).
+
+        **Several calls per item (chained `for_each`).** A `for_each` step's result is a
+        list, so another `for_each` can run over it. That gives a loop body of several steps,
+        run stage by stage: every item does step one, then every item that got through does
+        step two.
+        ```json
+        { "id": "fetch", "mode": "Direct", "gateway": "Mcp", "tool": "mail__get_message",
+          "for_each": "{{steps.search.result.messages}}",
+          "params": { "messageId": "{{item.id}}" },
+          "carry": ["id", "threadId"], "on_item_failure": "continue" },
+        { "id": "file", "mode": "Direct", "gateway": "Mcp", "tool": "mail__add_label",
+          "for_each": "{{steps.fetch.result}}", "as": "got",
+          "when": { "eq": ["{{got.ok}}", true] },
+          "params": { "messageId": "{{got.source.id}}", "label": "{{got.result.category}}" } }
+        ```
+
+        - Each entry of the first step is `{ "index", "ok", "result" }`. In the second step
+          `{{got.result...}}` is what the first call returned for that item.
+        - **`carry`** keeps the original element in the entry as `"source"`: `true` for the
+          whole element, or a list of its fields. Without it the second step can only see
+          what the first call returned.
+        - **Guard on `ok`.** The second step sees failed and skipped entries too;
+          `"when": { "eq": ["{{got.ok}}", true] }` passes only the ones that worked. To also
+          test the result, put `ok` first:
+          `{ "and": [ { "eq": ["{{got.ok}}", true] }, { "eq": ["{{got.result.kind}}", "invoice"] } ] }`.
+          Without a guard, an entry with no result fails as an element; no call is made.
+        - For a third stage, stage two must carry too: `"carry": ["source"]` on stage two
+          keeps the original element, read in stage three as `{{item.source.source.<field>}}`.
+        - This is stage by stage, not item by item, and still one level deep: a loop inside
+          a loop (for each account, for each calendar) belongs in the parent agent.
+
 
         ## spawn_wisps
 
@@ -439,10 +474,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - Upstream content must parse as a **JSON object**. Plain text, arrays at the root,
           or invalid JSON all cause the template to fall back to the literal.
         - **No array indexing.** There is no `[0]` syntax. To call a tool once per element
-          of an array, use `for_each`. To pick one element, add an `Llm` step between that
-          flattens the element you want into a top-level object (e.g.
-          `{ "eventId": "...", "accountId": "..." }`), then field-path the next step's
-          params from that.
+          of an array, use `for_each`. To take the first element, use a `Set` step:
+          `"value": { "first": "{{steps.list.result.events}}" }`, then field-path the next
+          step's params from `{{steps.<set id>.result.<field>}}`. Picking an element by
+          judgment still takes an `Llm` step.
         - **Silent fallback** — if the upstream isn't JSON or the path doesn't resolve,
           the literal `{{steps.id.result.path}}` is passed to the tool unchanged. The
           downstream call will then fail visibly (soft-error detection catches these).
@@ -451,6 +486,147 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - **Static resolution.** You cannot use substitution to generate new steps — the
           step graph is fixed at submission time. Templates only fill in string values
           inside an existing step's params/message/input_from.
+
+        **Inputs** — values that change from run to run go in a top-level `inputs` object,
+        and the steps reference them:
+        ```json
+        {
+          "description": "Unread mail for one account",
+          "inputs": { "account": "work", "max": 10, "labels": ["INBOX", "UNREAD"] },
+          "steps": [
+            { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search",
+              "params": { "accountId": "{{inputs.account}}", "limit": "{{inputs.max}}",
+                          "labels": "{{inputs.labels}}", "query": "to:{{inputs.account}}@example.com" } }
+          ]
+        }
+        ```
+
+        - `{{inputs.<name>}}` / `{{inputs.<name>.<field>}}` work in `params`, `metadata`,
+          `message`, `prompt`, `input_from` and `output_to`.
+        - A value that is **exactly one** reference keeps the input's JSON type: `limit`
+          above is the number `10` and `labels` is the array. Inside longer text, strings are
+          inserted as written and anything else as its JSON.
+        - A reference to an input that isn't in `inputs` fails the wisp **before any step
+          runs** (Structural), and the error lists the inputs that exist.
+        - Input values are literal. A `{{steps...}}`, `{{inputs...}}`, `{{item...}}` or
+          `for_each` alias template inside an input value is refused; put the template in the step.
+        - Only values are filled, never property names, and never a Script step's `script`
+          source. Give a script its inputs through `"input_data": "{{inputs}}"`, which it reads
+          from the `ROCKBOT_INPUT` environment variable.
+        - An input can't build a template (`{{steps.{{inputs.id}}.result}}` is refused).
+        - `tool`, `server`, `agent`, `skill` and `for_each` are not filled from inputs.
+        - When you save a wisp as a skill resource, move its run-specific values into
+          `inputs`. Reusing it is then a matter of changing `inputs`, not editing steps.
+
+        **Run a saved wisp by reference** — when a skill has a Wisp resource, don't re-send
+        its steps. Name it and give only the inputs you want to change:
+        ```json
+        { "definitions": [
+            { "wisp": "mail/unread.json", "inputs": { "account": "home" } },
+            { "wisp": "mail/unread.json", "inputs": { "account": "work", "max": 25 } }
+        ] }
+        ```
+
+        - `wisp` is `"<skill>/<resource file>"`. The saved definition runs exactly as saved.
+        - The saved wisp's own `inputs` are its defaults and the only inputs it accepts: a
+          name it doesn't have is refused, and the error lists the ones it has.
+        - Only `inputs` and `description` can accompany `wisp`. To change steps, fetch the
+          resource with `get_skill_resource` and send the full definition.
+        - A missing skill, resource or input stops the whole call before any wisp runs.
+
+        **Conditions (`when`)** — any step (Direct or Llm) can carry a guard. The harness
+        evaluates it with zero LLM tokens; false skips the step:
+        ```json
+        { "id": "check", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__get", "params": { "id": "42" } },
+        { "id": "close", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__close", "params": { "id": "42" },
+          "when": { "eq": ["{{steps.check.result.status}}", "resolved"] } },
+        { "id": "nudge", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__comment",
+          "params": { "id": "42", "text": "Still open?" },
+          "when": { "ne": ["{{steps.check.result.status}}", "resolved"] } }
+        ```
+
+        - **One operator per object:** `eq`, `ne`, `gt`, `gte`, `lt`, `lte` take `[a, b]`;
+          `in` takes `[value, list]`; `contains` takes `[text or list, value]`; `exists` and
+          `empty` take one operand; `ran` takes an earlier step's id; `and` / `or` take a list
+          of conditions; `not` takes one condition.
+        - **Operands** are literals or templates: `{{steps.<id>.result.<field>}}`, an
+          `{{inputs.<name>}}`, or on a `for_each` step `{{item.<field>}}`. A string that is
+          exactly one template has the value's own type. A number and a numeric string compare
+          by value, as do a boolean and `"true"` / `"false"`. `gt`/`lt` compare two numbers or
+          two strings (ISO dates order correctly as strings).
+        - **if / else** is two steps with opposite conditions. **switch** is one step per case,
+          each testing the same value. There are no nested blocks.
+        - **A condition that can't be evaluated fails the step.** A field that isn't there or
+          a step that didn't run is an error, never "false". Use `exists` to ask whether a
+          field is present and `ran` to ask whether a step ran. `and` / `or` stop at the first
+          deciding branch, so put `ran` first:
+          `{ "and": [ { "ran": "close" }, { "eq": ["{{steps.close.result.ok}}", true] } ] }`.
+        - **Guard the steps that depend on a guarded step.** A step that uses
+          `{{steps.close.result}}` when `close` was skipped fails; give it
+          `"when": { "ran": "close" }` (or the same condition).
+        - **On a `for_each` step**, a condition that reads `{{item...}}` is a filter: it is
+          evaluated per element and the ones it rejects are skipped
+          (`{"index": 2, "ok": false, "skipped": true, "reason": "when"}`). A condition that
+          doesn't read the element guards the whole step.
+        - The batch result names every step and element a condition skipped. Don't report
+          their work as done.
+
+        **Derived values (`Set` steps)** — a step with `"mode": "Set"` computes a value from
+        earlier steps. No tool is called and no LLM is involved; later steps read it as
+        `{{steps.<id>.result}}`:
+        ```json
+        { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" } },
+        { "id": "n",      "mode": "Set", "value": { "count": "{{steps.search.result.messages}}" } },
+        { "id": "notify", "mode": "Direct", "gateway": "Mcp", "tool": "chat__post",
+          "params": { "text": "{{steps.n.result}} unread messages" },
+          "when": { "gt": ["{{steps.n.result}}", 0] } }
+        ```
+
+        - **`value`** is a literal whose strings may hold templates, or one operator:
+          `{ "count": list }` (size of a list, object or text), `{ "first": list }` (first
+          element, or null), `{ "coalesce": [a, b, ...] }` (first that resolves and isn't
+          null), or any `when` operator, which gives true or false.
+        - A string that is exactly one template keeps that value's type. An object or array
+          is built member by member, so one Set step can gather fields from several steps:
+          `"value": { "id": "{{steps.pick.result.id}}", "account": "{{inputs.account}}" }`.
+          This replaces the Llm step that used to be needed just to reshape data.
+        - **Each step is set once.** There is no reassignment and no counter to increment.
+          `count` of a `for_each` result is the number of elements it was given, including
+          the ones that failed or were skipped.
+        - **Switch:** compute the value once, then guard one step per case on it.
+        - **Rejoining an if/else:** `{ "coalesce": ["{{steps.then.result}}",
+          "{{steps.else.result}}"] }` takes whichever branch ran. `coalesce` is the only
+          place a template that doesn't resolve is passed over; anywhere else it fails the
+          step.
+        - A Set step takes `id`, `value`, and optionally `when` and `output_to`. No gateway,
+          tool, params or `for_each`.
+
+        **Working memory hand-off** — a step's output normally lives under
+        `wisp/<wisp-id>/<step>/output` and expires with the wisp. To keep it, name it:
+        ```json
+        { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" },
+          "save_as": "shared/mail/unread", "save_ttl_minutes": 240 }
+        ```
+        and to start a wisp from something saved earlier, read it as an input:
+        ```json
+        { "description": "Summarize what the last batch found",
+          "inputs": { "unread": { "from_wm": "shared/mail/unread" } },
+          "steps": [ { "id": "n", "mode": "Set", "value": { "count": "{{inputs.unread.messages}}" } } ] }
+        ```
+
+        - **Keys are full paths** with at least one `/`: `shared/...` is visible to every
+          context; you can also use your own namespace as `save_to_working_memory` reports
+          it. A bare key is refused, because a wisp can't tell whose namespace it means.
+        - `save_as` works on Direct (a `for_each` step saves its whole result), Set and Llm
+          steps, not on A2A steps. Default lifetime 60 minutes. `{{inputs.<name>}}` may be
+          used in the key.
+        - `from_wm` can read any key, including the `Output key` of an earlier wisp
+          (`wisp/<id>/<step>/output`) while it lasts. That is how one batch feeds the next
+          without you copying the data.
+        - A key that isn't there fails the wisp before any step runs. The batch result lists
+          every key a step saved.
+        - A saved entry can be left over from an earlier run. When you need this run's
+          result, add a limit: `{ "from_wm": "<key>", "max_age_minutes": 30 }`.
 
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume

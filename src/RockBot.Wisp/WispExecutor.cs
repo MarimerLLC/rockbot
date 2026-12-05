@@ -109,6 +109,50 @@ internal sealed class WispExecutor(
         var wispNamespace = $"wisp/{wispId}";
         var skipToStepId = (string?)null;
 
+        // #899: everything that can be known to be wrong before a step runs is checked here, so a
+        // wisp with such a mistake does no work at all. In order: inputs read from working memory
+        // are fetched; every {{inputs...}} reference is filled; 'when', Set 'value', 'save_as' and
+        // 'for_each' are checked. The result keeps the definition as authored.
+        var authored = definition;
+        var notStartedAt = 0;
+        var (withMemoryInputs, notStarted) = await WispMemory.ResolveInputsAsync(definition, workingMemory);
+        definition = withMemoryInputs;
+        notStarted ??= WispInputs.TryExpand(definition, out definition, out notStartedAt);
+        notStarted ??= WispCondition.Validate(definition, out notStartedAt);
+        notStarted ??= WispValue.Validate(definition, out notStartedAt);
+        notStarted ??= WispMemory.Validate(definition, options, out notStartedAt);
+
+        // for_each mistakes are in the definition too. Found only when the step was reached, a
+        // wrong template in the second stage of a chain would surface after the first stage had
+        // made its call for every element.
+        for (var s = 0; notStarted is null && s < definition.Steps.Count; s++)
+        {
+            notStarted = ForEachStepValidator.Validate(definition.Steps[s], s, definition);
+            notStartedAt = s;
+        }
+        if (notStarted is not null)
+        {
+            logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, notStarted.Message);
+            return new WispExecutionResult
+            {
+                WispId = wispId,
+                IsSuccess = false,
+                StepResults =
+                [
+                    new WispStepResult
+                    {
+                        StepId = notStartedAt < authored.Steps.Count ? authored.Steps[notStartedAt].Id : WispInputs.Name,
+                        StepIndex = notStartedAt,
+                        IsSuccess = false,
+                        Error = notStarted,
+                        Duration = TimeSpan.Zero
+                    }
+                ],
+                Duration = overallSw.Elapsed,
+                Definition = authored
+            };
+        }
+
         // #665: files a wisp writes or uploads count toward the conversation that spawned it.
         if (!string.IsNullOrEmpty(parentSessionId))
         {
@@ -131,6 +175,7 @@ internal sealed class WispExecutor(
                         StepIndex = i,
                         IsSuccess = true,
                         WasSkipped = true,
+                        SkipReason = WispCondition.SkippedByOnFailure,
                         Duration = TimeSpan.Zero
                     };
                     stepResults.Add(skippedResult);
@@ -140,6 +185,46 @@ internal sealed class WispExecutor(
                 skipToStepId = null; // Reached the target step, resume normal execution
             }
 
+            // #899: a step-level guard. One that reads the for_each element is evaluated per
+            // element instead, inside the step. An operand that doesn't resolve fails the step:
+            // it is never taken as false, which would skip the step's work unnoticed.
+            WispStepError? guardError = null;
+            if (step.When is { } when)
+            {
+                // A guard that reads the element can still be false for every element (its source
+                // step didn't run, say): then the step is skipped like any other.
+                var readsElement = step.IsIterated && WispCondition.ReadsElement(when, step.As);
+                string? whenProblem = null;
+                bool? verdict = readsElement
+                    ? (WispCondition.IsFalseForEveryElement(when, resultsByStepId, step.As) ? false : true)
+                    : WispCondition.Evaluate(when, resultsByStepId, item: null, out whenProblem);
+                if (verdict == false)
+                {
+                    logger.LogInformation("Wisp {WispId} step {StepId} skipped: its 'when' was false", wispId, step.Id);
+                    var guarded = new WispStepResult
+                    {
+                        StepId = step.Id,
+                        StepIndex = i,
+                        IsSuccess = true,
+                        WasSkipped = true,
+                        SkipReason = WispCondition.SkippedByWhen,
+                        Duration = TimeSpan.Zero
+                    };
+                    stepResults.Add(guarded);
+                    resultsByStepId[step.Id] = guarded;
+                    continue;
+                }
+                if (verdict is null)
+                    guardError = new WispStepError
+                    {
+                        Category = FailureCategory.Data,
+                        Message = $"Step '{step.Id}' could not evaluate its 'when': {whenProblem}"
+                    };
+            }
+
+            // A step that runs must not read the result of one its guard skipped.
+            guardError ??= WispCondition.SkippedDependency(step, definition, resultsByStepId);
+
             logger.LogInformation("Wisp {WispId} step {StepIndex}/{StepCount}: {StepId} (mode={Mode})",
                 wispId, i + 1, definition.Steps.Count, step.Id, step.Mode);
 
@@ -148,9 +233,9 @@ internal sealed class WispExecutor(
 
             try
             {
-                // #779: for_each is checked before either mode runs, so an LLM step that tries to
-                // iterate is refused rather than silently running once.
-                if (ForEachStepValidator.Validate(step, i, definition) is { } forEachError)
+                // A guard that couldn't be evaluated, or a dependency on a skipped step. (for_each
+                // itself was checked for every step before the first one ran: see the pre-flight.)
+                if (guardError is { } forEachError)
                 {
                     stepResult = new WispStepResult
                     {
@@ -167,6 +252,7 @@ internal sealed class WispExecutor(
                     {
                         StepMode.Direct => await ExecuteDirectStepAsync(step, i, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
                         StepMode.Llm => await ExecuteLlmStepAsync(step, i, definition, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
+                        StepMode.Set => await ExecuteSetStepAsync(step, i, wispId, wispNamespace, resultsByStepId, stepSw, ct),
                         _ => new WispStepResult
                         {
                             StepId = step.Id,
@@ -212,6 +298,30 @@ internal sealed class WispExecutor(
                     },
                     Duration = stepSw.Elapsed
                 };
+            }
+
+            // #899: a step that did its work hands its output on under the name it gave. A save
+            // that fails makes the step fail, with its output and calls kept: the work happened.
+            if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false })
+            {
+                try
+                {
+                    // A step with no content still ran: its (empty) output is saved, as it is
+                    // under the wisp's own key, so a reader of the key finds it.
+                    var (saveError, evicted) = await WispMemory.SaveAsync(
+                        step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct);
+                    stepResult = saveError is not null
+                        ? stepResult with { IsSuccess = false, Error = saveError }
+                        : stepResult with { SavedAs = step.SaveAs.Trim(), SaveEvicted = evicted };
+                }
+                catch (OperationCanceledException)
+                {
+                    stepResult = stepResult with
+                    {
+                        IsSuccess = false,
+                        Error = new WispStepError { Category = FailureCategory.External, Message = "Step was cancelled" }
+                    };
+                }
             }
 
             stepResults.Add(stepResult);
@@ -296,7 +406,56 @@ internal sealed class WispExecutor(
             IsSuccess = isSuccess,
             StepResults = stepResults,
             Duration = overallSw.Elapsed,
-            Definition = definition
+            Definition = authored
+        };
+    }
+
+    /// <summary>
+    /// Runs a <c>Set</c> step (#899): computes its value from earlier steps. No tool is called and
+    /// no gate applies, since nothing outside the wisp changes. The value is stored as the
+    /// step's output, like a tool's response.
+    /// </summary>
+    private async Task<WispStepResult> ExecuteSetStepAsync(
+        WispStep step,
+        int index,
+        string wispId,
+        string wispNamespace,
+        IReadOnlyDictionary<string, WispStepResult> priorResults,
+        Stopwatch stepSw,
+        CancellationToken ct)
+    {
+        string? problem = "it has none.";
+        JsonElement computed = default;
+        if (step.Value is not { } value || !WispValue.TryEvaluate(value, priorResults, out computed, out problem))
+        {
+            return new WispStepResult
+            {
+                StepId = step.Id,
+                StepIndex = index,
+                IsSuccess = false,
+                Error = new WispStepError
+                {
+                    Category = FailureCategory.Data,
+                    Message = $"Step '{step.Id}' could not compute its 'value': {problem}"
+                },
+                Duration = stepSw.Elapsed
+            };
+        }
+
+        var content = WispValue.ToContent(computed);
+        await workingMemory.SetAsync($"{wispNamespace}/{step.Id}/output", content,
+            ttl: TimeSpan.FromMinutes(60), category: "wisp-output");
+
+        var writeError = await TryWriteOutputToAsync(step, wispId, content, ct);
+        return new WispStepResult
+        {
+            StepId = step.Id,
+            StepIndex = index,
+            IsSuccess = writeError is null,
+            Content = content,
+            ComputedValue = computed.Clone(),
+            Error = writeError,
+            Duration = stepSw.Elapsed
         };
     }
 
@@ -514,6 +673,11 @@ internal sealed class WispExecutor(
         bool Succeeded, string? Content, WispStepError? Error, LoopToolCall? ToolCall)
     {
         public JsonElement? StructuredContent { get; init; }
+
+        /// <summary>A <c>for_each</c> element its step's <c>when</c> left out (#899): no call was made.</summary>
+        public bool Filtered { get; init; }
+
+        public static DirectCallOutcome FilteredOut { get; } = new(true, null, null, null) { Filtered = true };
 
         public static DirectCallOutcome Failed(WispStepError error, string? content = null, LoopToolCall? call = null) =>
             new(false, content, error, call);
@@ -762,6 +926,14 @@ internal sealed class WispExecutor(
         var concurrency = Math.Clamp(step.Concurrency ?? 1, 1, Math.Max(1, options.ForEachMaxConcurrency));
         var continueOnFailure = step.ContinuesOnItemFailure;
 
+        // #899: whether this step iterates another for_each step's entries (chained fan-out).
+        var overEntries = GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceStepId, out var sourceStepPath)
+                          && sourceStepPath is null
+                          && priorResults.TryGetValue(sourceStepId, out var sourceStep) && sourceStep.ItemOutcome is not null;
+
+        // #899: a guard that reads the element is a filter, evaluated for each one.
+        var elementGuard = step.When is { } guard && WispCondition.ReadsElement(guard, step.As) ? guard : (JsonElement?)null;
+
         logger.LogInformation(
             "Wisp {WispId} step {StepId}: for_each over {Count} item(s), concurrency {Concurrency}, on_item_failure={Mode}",
             wispId, step.Id, items.Count, concurrency, continueOnFailure ? "continue" : "abort");
@@ -804,6 +976,46 @@ internal sealed class WispExecutor(
             try
             {
                 var item = new ForEachItem(items[i], i, step.As);
+                if (elementGuard is { } condition)
+                {
+                    var keep = WispCondition.Evaluate(condition, priorResults, item, out var problem);
+                    if (keep == false)
+                    {
+                        outcomes[i] = DirectCallOutcome.FilteredOut;
+                        return;
+                    }
+                    if (keep is null)
+                    {
+                        outcomes[i] = DirectCallOutcome.Failed(new WispStepError
+                        {
+                            Category = FailureCategory.Data,
+                            Message = $"could not evaluate 'when': {problem}"
+                        });
+                        if (!continueOnFailure)
+                            abort.Cancel();
+                        return;
+                    }
+                }
+
+                // #899: in a chained step, an entry whose first call failed has no result, so a
+                // template reading it can't be filled and would reach the tool as its own text.
+                // That element is failed instead, with no call made. (A plain for_each keeps the
+                // #779 rule: an unresolved template is left as written.)
+                if (overEntries && ForEachStepValidator.UnresolvedForElement(step, item) is { } unresolved)
+                {
+                    outcomes[i] = DirectCallOutcome.Failed(new WispStepError
+                    {
+                        Category = FailureCategory.Data,
+                        Message = $"{unresolved} did not resolve for this element, so no call was made. " +
+                                  (items[i].ValueKind == JsonValueKind.Object
+                                      ? $"The element has: {string.Join(", ", items[i].EnumerateObject().Select(p => p.Name).Take(20))}."
+                                      : $"The element is a JSON {items[i].ValueKind.ToString().ToLowerInvariant()}.")
+                    });
+                    if (!continueOnFailure)
+                        abort.Cancel();
+                    return;
+                }
+
                 var route = GatewayRouter.Route(step, wispId, priorResults, typed, item);
                 var outcome = route.IsSuccess
                     ? await InvokeOnceAsync(step, typed, route, ItemToolCallId(wispId, step.Id, i), i, wispId, parentSessionId, ct)
@@ -850,24 +1062,33 @@ internal sealed class WispExecutor(
         var failedIndices = new List<int>();
         var succeeded = 0;
         var skipped = 0;
+        var filtered = 0;
         for (var i = 0; i < outcomes.Length; i++)
         {
             if (outcomes[i] is null) skipped++;
+            else if (outcomes[i]!.Filtered) filtered++;
             else if (outcomes[i]!.Succeeded) succeeded++;
             else failedIndices.Add(i);
         }
 
         var itemOutcome = new ForEachItemOutcome(
-            items.Count, succeeded, failedIndices.Count, skipped, failedIndices, continueOnFailure);
-        var content = BuildForEachContent(outcomes);
+            items.Count, succeeded, failedIndices.Count, skipped, failedIndices, continueOnFailure, filtered);
+        // #899: with 'carry', each entry also holds its source element (or the chosen fields),
+        // so a for_each over this result can read what the element was, not only what came back.
+        var sources = step.Carry is { } carry
+            ? items.Select(element => ForEachStepValidator.Carried(carry, element)).ToList()
+            : null;
+        var content = BuildForEachContent(outcomes, sources);
         var toolCalls = outcomes.Where(o => o?.ToolCall is not null).Select(o => o!.ToolCall!).ToList();
 
         logger.LogInformation(
             "Wisp {WispId} step {StepId}: for_each finished, {Succeeded} of {Count} item(s) succeeded, {Failed} failed, {Skipped} not run",
             wispId, step.Id, succeeded, items.Count, failedIndices.Count, skipped);
 
+        // Filtered elements are neither successes nor failures: a step whose guard kept nothing
+        // did what it was asked.
         var isSuccess = !cancelled && (continueOnFailure
-            ? items.Count == 0 || succeeded > 0
+            ? failedIndices.Count == 0 || succeeded > 0
             : failedIndices.Count == 0);
 
         // The aggregate is the step's output, like a single call's response. It is kept on failure
@@ -960,9 +1181,14 @@ internal sealed class WispExecutor(
     /// A <c>for_each</c> step's result (#779): one entry per element, in input order.
     /// <c>{"index":0,"ok":true,"result":...}</c> carries the call's output (as its JSON value when
     /// it parses as JSON, scalars included, otherwise as a string); a failed element has <c>"ok":false</c> with its
-    /// <c>error</c> and <c>category</c>; one that never ran has <c>"skipped":true</c>.
+    /// <c>error</c> and <c>category</c>; one that never ran has <c>"skipped":true</c>, with
+    /// <c>"reason":"when"</c> when the step's guard left it out (#899). With <c>carry</c>, every
+    /// entry also has <c>"source"</c>: its element, or the fields of it the step chose to keep.
     /// </summary>
-    internal static string BuildForEachContent(IReadOnlyList<(bool Ran, bool Ok, string? Result, WispStepError? Error)> entries)
+    internal static string BuildForEachContent(
+        IReadOnlyList<(bool Ran, bool Ok, string? Result, WispStepError? Error)> entries,
+        IReadOnlySet<int>? filtered = null,
+        IReadOnlyList<JsonElement>? sources = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, ForEachWriterOptions))
@@ -973,8 +1199,20 @@ internal sealed class WispExecutor(
                 var (ran, ok, result, error) = entries[i];
                 writer.WriteStartObject();
                 writer.WriteNumber("index", i);
-                writer.WriteBoolean("ok", ran && ok);
-                if (!ran)
+                var filteredOut = filtered?.Contains(i) == true;
+                writer.WriteBoolean("ok", ran && ok && !filteredOut);
+                if (sources is not null && i < sources.Count)
+                {
+                    // On every entry, failed and skipped ones too: what to retry is the source.
+                    writer.WritePropertyName("source");
+                    sources[i].WriteTo(writer);
+                }
+                if (filteredOut)
+                {
+                    writer.WriteBoolean("skipped", true);
+                    writer.WriteString("reason", WispCondition.SkippedByWhen);
+                }
+                else if (!ran)
                 {
                     writer.WriteBoolean("skipped", true);
                 }
@@ -996,10 +1234,12 @@ internal sealed class WispExecutor(
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static string BuildForEachContent(DirectCallOutcome?[] outcomes) =>
+    private static string BuildForEachContent(DirectCallOutcome?[] outcomes, IReadOnlyList<JsonElement>? sources) =>
         BuildForEachContent(outcomes
             .Select(o => (o is not null, o?.Succeeded == true, o?.Content, o?.Error))
-            .ToList());
+            .ToList(),
+            outcomes.Select((o, i) => (o, i)).Where(x => x.o?.Filtered == true).Select(x => x.i).ToHashSet(),
+            sources);
 
     private static void WriteResultValue(Utf8JsonWriter writer, string? result)
     {

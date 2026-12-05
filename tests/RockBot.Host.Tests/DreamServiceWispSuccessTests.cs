@@ -13,6 +13,27 @@ namespace RockBot.Host.Tests;
 public class DreamServiceWispSuccessTests
 {
     [TestMethod]
+    public void GroupRecords_LeavesOutRunsOfASavedWispByReference()
+    {
+        static WispExecutionRecord Run(string shape, string? savedFrom = null, bool succeeded = true) => new()
+        {
+            WispId = Guid.NewGuid().ToString("N"), Description = "d", DefinitionHash = "def-" + shape, ShapeHash = shape,
+            Succeeded = succeeded, StepCount = 1, StepsCompleted = 1, DurationMs = 1,
+            Timestamp = DateTimeOffset.UtcNow, SessionId = "s", SavedFrom = savedFrom
+        };
+
+        var groups = DreamService.GroupWispSuccessRecords(
+        [
+            Run("inline"), Run("inline"), Run("inline"),
+            Run("saved", "mail/unread.json"), Run("saved", "mail/unread.json"), Run("saved", "mail/unread.json"),
+            // Two full-definition runs of a shape that is also run by reference: below the threshold on their own.
+            Run("mixed"), Run("mixed"), Run("mixed", "mail/other.json"),
+        ], threshold: 3);
+
+        CollectionAssert.AreEqual(new[] { "inline" }, groups.Select(g => g.Key).ToArray());
+    }
+
+    [TestMethod]
     public void SelectCandidatesForPrompt_CapsToMostFrequent()
     {
         var candidates = Enumerable.Range(0, 50)

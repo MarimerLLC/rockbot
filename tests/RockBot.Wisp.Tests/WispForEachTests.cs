@@ -628,7 +628,7 @@ public class WispForEachTests
 
         var result = await executor.ExecuteAsync(Wisp(ask), "wisp-fe", CancellationToken.None);
 
-        var error = result.StepResults[1].Error!;
+        var error = result.FailedStep!.Error!;
         Assert.AreEqual(FailureCategory.Structural, error.Category);
         StringAssert.Contains(error.Message, "isn't supported on A2A steps");
         Assert.AreEqual(0, invoke.Calls.Count);
@@ -670,7 +670,7 @@ public class WispForEachTests
 
         var result = await executor.ExecuteAsync(Wisp(llm), "wisp-fe", CancellationToken.None);
 
-        var error = result.StepResults[1].Error!;
+        var error = result.FailedStep!.Error!;
         Assert.AreEqual(FailureCategory.Structural, error.Category);
         StringAssert.Contains(error.Message, "only supported on Direct steps");
     }
@@ -740,7 +740,7 @@ public class WispForEachTests
         var step = ForEachStep() with { ForEach = null };
         var result = await executor.ExecuteAsync(Wisp(step), "wisp-fe", CancellationToken.None);
 
-        var error = result.StepResults[1].Error!;
+        var error = result.FailedStep!.Error!;
         Assert.AreEqual(FailureCategory.Structural, error.Category);
         StringAssert.Contains(error.Message, "has no 'for_each'");
         Assert.AreEqual(0, browse.Calls.Count);

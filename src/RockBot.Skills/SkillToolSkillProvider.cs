@@ -300,11 +300,11 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         - **Save working wisps back to their skill** — once a wisp is authored, debugged,
           and confirmed working, save the final definition as a `Wisp`-type resource on the
           relevant skill with a description. Future sessions that load the skill will see
-          the resource in the manifest and can reuse it via `get_skill_resource` + `spawn_wisps`
-          instead of re-authoring from scratch
+          the resource in the manifest and can run it by reference, `spawn_wisps` with
+          `{ "wisp": "<skill>/<file>", "inputs": { ... } }`, instead of re-authoring from scratch
         - **Check for Wisp resources before authoring** — when a loaded skill's manifest
-          lists a Wisp resource, fetch it first; start from the saved definition and adapt
-          it rather than composing a new one
+          lists a Wisp resource, run it by reference with the inputs you need; fetch it with
+          `get_skill_resource` only to change its steps
         - **Rules are permanent and broad** — confirm intent with the user before adding
           one; they affect every future interaction
         - **Use `list_rules` to audit** — periodically surfacing active rules helps

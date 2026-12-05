@@ -97,6 +97,23 @@ public sealed record WispExecutionRecord
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WispIteratedStepSummary>? IteratedSteps { get; init; }
+
+    /// <summary>
+    /// The saved wisp this run came from, as <c>&lt;skill&gt;/&lt;resource file&gt;</c>, when it was run
+    /// by reference (#899). Such a run is a use of an existing skill resource, not a newly found
+    /// pattern, so promotion passes leave it alone. Null, and left out of the JSONL line, for a
+    /// run of a definition the caller sent in full and on records from before this field existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SavedFrom { get; init; }
+
+    /// <summary>
+    /// The ids of the steps a <c>when</c> guard skipped on this run (#899). A wisp with guards can
+    /// succeed having run only one branch, so this says which steps a success did not exercise.
+    /// Null, and left out of the JSONL line, when no step was skipped that way.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? GuardSkippedSteps { get; init; }
 }
 
 /// <summary>
@@ -121,6 +138,10 @@ public sealed record WispIteratedStepSummary
 
     /// <summary>Items that never ran because an earlier one failed under <c>on_item_failure: abort</c>.</summary>
     public int Skipped { get; init; }
+
+    /// <summary>Elements the step's <c>when</c> left out (#899): no call was made for them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Filtered { get; init; }
 
     /// <summary>The first <see cref="MaxFailedIndices"/> failed item indices; null when none failed.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

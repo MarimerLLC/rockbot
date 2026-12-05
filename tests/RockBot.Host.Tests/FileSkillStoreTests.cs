@@ -956,6 +956,29 @@ public class FileSkillStoreTests
     // ── EditContentAsync ──────────────────────────────────────────────────────
 
     [TestMethod]
+    public async Task TouchLastUsedAsync_SetsOnlyLastUsedAt_AndSurvivesAReload()
+    {
+        var store = CreateStore();
+        await store.SaveAsync(
+            MakeSkill("calendar/scan", "Scans the calendar", "# Scan. Step one."),
+            [new SkillResourceInput("scan.json", SkillResourceType.Wisp, "Fan-out", "{\"v\":1}")]);
+        var before = await store.GetAsync("calendar/scan");
+        var at = DateTimeOffset.UtcNow.AddMinutes(5);
+
+        await store.TouchLastUsedAsync("calendar/scan", at);
+        await store.TouchLastUsedAsync("no/such-skill", at);
+
+        foreach (var skill in new[] { await store.GetAsync("calendar/scan"), await CreateStore().GetAsync("calendar/scan") })
+        {
+            Assert.AreEqual(at, skill!.LastUsedAt);
+            Assert.AreEqual(before!.Content, skill.Content);
+            Assert.AreEqual(before.Summary, skill.Summary);
+            Assert.AreEqual("scan.json", skill.Manifest!.Single().Filename);
+        }
+        Assert.IsNull(await store.GetAsync("no/such-skill"));
+    }
+
+    [TestMethod]
     public async Task EditContentAsync_ReplacesTextInTheBody()
     {
         var store = CreateStore();

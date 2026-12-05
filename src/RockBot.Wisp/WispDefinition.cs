@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace RockBot.Wisp;
@@ -21,6 +22,16 @@ public sealed record WispDefinition
     /// </summary>
     [JsonPropertyName("tools")]
     public IReadOnlyList<string>? Tools { get; init; }
+
+    /// <summary>
+    /// Named values the steps reference as <c>{{inputs.name}}</c> / <c>{{inputs.name.a.b}}</c>
+    /// (#899): a JSON object of name → value. Filled in before any step runs; a reference to an
+    /// input that isn't here fails the wisp. Left out when null, so a wisp without inputs
+    /// serializes, and therefore hashes, as it did before they existed.
+    /// </summary>
+    [JsonPropertyName("inputs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Inputs { get; init; }
 
     /// <summary>
     /// Ordered sequence of steps to execute.

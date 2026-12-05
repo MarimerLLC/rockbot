@@ -331,7 +331,10 @@ internal static partial class GatewayRouter
 
         if (source.WasSkipped)
         {
-            error = $"'for_each' references step '{stepId}', which was skipped (on_failure skip_to), so there is no list to iterate.";
+            error = source.SkipReason == WispCondition.SkippedByWhen
+                ? $"'for_each' references step '{stepId}', which was skipped by its 'when', so there is no list to iterate. " +
+                  $"Give this step a guard too, e.g. \"when\": {{ \"ran\": \"{stepId}\" }}."
+                : $"'for_each' references step '{stepId}', which was skipped (on_failure skip_to), so there is no list to iterate.";
             return false;
         }
 
@@ -410,7 +413,7 @@ internal static partial class GatewayRouter
     /// Walks a dotted object-property <paramref name="path"/> from <paramref name="root"/>.
     /// A null or empty path returns the root itself.
     /// </summary>
-    private static bool TryNavigate(JsonElement root, string? path, out JsonElement value)
+    internal static bool TryNavigate(JsonElement root, string? path, out JsonElement value)
     {
         value = root;
         if (string.IsNullOrEmpty(path))
@@ -426,7 +429,7 @@ internal static partial class GatewayRouter
     }
 
     // JSON strings are unwrapped; null is empty; other kinds are their raw JSON text.
-    private static string ElementText(JsonElement element) => element.ValueKind switch
+    internal static string ElementText(JsonElement element) => element.ValueKind switch
     {
         JsonValueKind.String => element.GetString() ?? "",
         JsonValueKind.Null => "",

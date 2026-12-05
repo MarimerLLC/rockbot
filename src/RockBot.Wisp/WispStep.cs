@@ -189,6 +189,52 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OnItemFailure { get; init; }
 
+    /// <summary>
+    /// A guard (#899): a JSON condition (see <see cref="WispCondition"/>) evaluated before the step
+    /// runs. False skips the step. On a <c>for_each</c> step whose condition reads the element
+    /// (<c>{{item...}}</c>) it is evaluated per element and skips that element. Left out when
+    /// null, so a step without a guard serializes, and hashes, as before.
+    /// </summary>
+    [JsonPropertyName("when")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? When { get; init; }
+
+    /// <summary>
+    /// What a <c>Set</c> step computes (#899): a literal whose strings may hold templates, or an
+    /// operator (see <see cref="WispValue"/>). The result is addressed like any step's:
+    /// <c>{{steps.&lt;id&gt;.result}}</c>. Left out when null.
+    /// </summary>
+    [JsonPropertyName("value")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Value { get; init; }
+
+    /// <summary>
+    /// A working-memory key to save this step's output under (#899), as a full path such as
+    /// <c>shared/mail/unread</c>. The harness writes it when the step succeeds, and the entry
+    /// outlives the wisp, so the caller or a later batch can read it by name. Left out when null.
+    /// </summary>
+    [JsonPropertyName("save_as")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SaveAs { get; init; }
+
+    /// <summary>
+    /// How long the <see cref="SaveAs"/> entry lives, in minutes. Defaults to
+    /// <see cref="WispMemory.DefaultSaveTtlMinutes"/>; at most <see cref="WispOptions.SaveAsMaxTtlMinutes"/>.
+    /// </summary>
+    [JsonPropertyName("save_ttl_minutes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SaveTtlMinutes { get; init; }
+
+    /// <summary>
+    /// For a <see cref="ForEach"/> step (#899): what of each source element to keep in that
+    /// element's result entry, as <c>"source"</c>, so a later <c>for_each</c> over this step's
+    /// result can still read it. <c>true</c> keeps the whole element; a list of field names keeps
+    /// those fields. Without it an entry holds only what the call returned. Left out when null.
+    /// </summary>
+    [JsonPropertyName("carry")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Carry { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);
