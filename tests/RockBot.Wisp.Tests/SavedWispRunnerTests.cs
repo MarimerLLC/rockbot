@@ -127,6 +127,34 @@ public sealed class SavedWispRunnerTests
     }
 
     [TestMethod]
+    public async Task RunAsync_LeavesOutAForEachStepWhoseGuardKeptNothing()
+    {
+        var registry = new FakeToolRegistry();
+        var memory = new ConcurrentWorkingMemory();
+        var options = new WispOptions();
+        var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WispExecutor>.Instance);
+        var spawn = new SpawnWispsExecutor(wispExecutor, executionLog: null, feedbackStore: null, memory, options,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SpawnWispsExecutor>.Instance);
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor("""{"messages":[{"id":"a","unread":false},{"id":"b","unread":false}]}"""));
+        registry.Register(new ToolRegistration { Name = "web_browse", Description = "Browse", Source = "web" },
+            new FakeToolExecutor("page"));
+        var runner = new SavedWispRunner(spawn,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SavedWispRunner>.Instance);
+
+        var run = await runner.RunAsync("""
+            {"description":"unread mail","steps":[
+              {"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}},
+              {"id":"fetch","mode":"Direct","gateway":"Web","tool":"web_browse","for_each":"{{steps.search.result.messages}}",
+               "params":{"url":"{{item.id}}"},"when":{"eq":["{{item.unread}}",true]}}]}
+            """, "session-1", CancellationToken.None);
+
+        Assert.IsTrue(run.Succeeded, run.Error);
+        CollectionAssert.AreEqual(new[] { "search" }, run.Outputs.Select(o => o.StepId).ToArray());
+    }
+
+    [TestMethod]
     public void ParseDefinition_ReadsOneWisp_AndRejectsBadJson()
     {
         var def = SpawnWispsExecutor.ParseDefinition("""

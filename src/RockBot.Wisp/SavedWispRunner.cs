@@ -57,6 +57,9 @@ internal sealed class SavedWispRunner : ISavedWispRunner
             // Every step that produced output: a gate is judged on all of them, not just the last.
             var outputs = result.StepResults
                 .Where(s => s.IsSuccess && !s.WasSkipped && s.Content is not null)
+                // #899: a for_each step whose guard filtered out every element made no call. Its
+                // output is a list of "skipped" entries, not something that was found.
+                .Where(s => s.ItemOutcome is not { Filtered: > 0, Succeeded: 0, Failed: 0 })
                 .Select(s => new SavedWispStepOutput(s.StepId, s.Content!, $"wisp/{result.WispId}/{s.StepId}/output",
                     s.StructuredContent))
                 .ToList();

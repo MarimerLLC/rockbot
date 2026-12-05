@@ -152,7 +152,10 @@ internal static partial class WispCondition
 
         if (condition.ValueKind != JsonValueKind.Object)
         {
-            error = $"a condition is an object with one operator ({Operators}); got a JSON {Kind(condition)}.";
+            error = $"a condition is an object with one operator ({Operators}); got a JSON {Kind(condition)}." +
+                    (condition.ValueKind is JsonValueKind.String or JsonValueKind.True or JsonValueKind.False
+                        ? " To test a value for true, write { \"eq\": [\"{{steps.<id>.result.<field>}}\", true] }."
+                        : "");
             return false;
         }
 
@@ -447,7 +450,9 @@ internal static partial class WispCondition
         {
             if (path is null)
             {
-                value = JsonSerializer.SerializeToElement(content); // plain text output
+                // Plain text output, without the whitespace around it: a script's stdout ends
+                // with a newline, and "yes\n" must still equal "yes".
+                value = JsonSerializer.SerializeToElement(content.Trim());
                 error = null;
                 return true;
             }
@@ -573,10 +578,19 @@ internal static partial class WispCondition
     };
 
     // {{item...}}, {{item_index}} or {{<alias>...}}.
-    private static Regex ElementPattern(string? alias) => string.IsNullOrEmpty(alias)
-        ? ItemPattern()
-        : AliasPatterns.GetOrAdd(alias, static a => new Regex(
+    private static Regex ElementPattern(string? alias)
+    {
+        if (string.IsNullOrEmpty(alias))
+            return ItemPattern();
+
+        // Aliases are names a model chooses, so the cache is bounded: past the cap it starts over.
+        if (AliasPatterns.Count >= MaxAliasPatterns)
+            AliasPatterns.Clear();
+        return AliasPatterns.GetOrAdd(alias, static a => new Regex(
             @"\{\{(?:item|item_index|" + Regex.Escape(a) + @")(?:\.[a-zA-Z0-9_\-.]+)?\}\}", RegexOptions.CultureInvariant));
+    }
+
+    private const int MaxAliasPatterns = 256;
 
     // One pattern per alias, not one per element evaluated. Aliases are short identifiers the
     // step validator has already checked, and there are few of them.

@@ -83,7 +83,7 @@ public class WispConditionTests
     [TestMethod]
     public void Evaluate_PlainTextOutput_IsItsText_AndRanIsFalseForSkippedOrFailedSteps()
     {
-        var prior = Prior(("plain", "DONE"));
+        var prior = Prior(("plain", "DONE\r\n"));
         prior["skipped"] = new WispStepResult { StepId = "skipped", StepIndex = 1, IsSuccess = true, WasSkipped = true, Duration = TimeSpan.Zero };
         prior["failed"] = new WispStepResult { StepId = "failed", StepIndex = 2, IsSuccess = false, FailureHandled = true, Duration = TimeSpan.Zero };
 
@@ -134,6 +134,7 @@ public class WispConditionTests
     [DataRow("""{"eq":"a"}""", "exactly two operands")]
     [DataRow("""{"eq":[1,1],"ne":[1,2]}""", "exactly one operator")]
     [DataRow("""true""", "a condition is an object")]
+    [DataRow("\"{{steps.check.result.urgent}}\"", "To test a value for true")]
     [DataRow("""{"and":[]}""", "one or more conditions")]
     [DataRow("""{"not":{"eq":["a"]}}""", "exactly two operands")]
     [DataRow("""{"ran":"later"}""", "not an earlier step")]

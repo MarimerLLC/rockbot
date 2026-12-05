@@ -391,6 +391,7 @@ they did.
   JSON type; one with templates inside other text is text.
 - Equality is JSON equality, except that a number and a numeric string compare by value, and a
   boolean and `"true"` / `"false"` do too: tools return counts and flags as text often enough.
+  A step's output that isn't JSON is used as text, without the whitespace around it.
 - `WispCondition.Validate` checks every guard before any step runs: an unknown operator, the
   wrong number of operands, a reference to a step that isn't earlier, or `{{item}}` on a step
   without `for_each` fails the wisp as Structural.
@@ -425,6 +426,8 @@ they did.
   elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per
   wisp. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
   ids, and `WispIteratedStepSummary.Filtered` the filtered count; both are left out when empty.
+- A scheduled-task gate ignores the output of a `for_each` step whose guard filtered out every
+  element: nothing was found.
 - Hashes: `when` is in the definition hash and, re-serialized so spacing doesn't matter, in
   the shape hash. Both leave it out when absent.
 - Not decided yet: a wisp with guards can succeed having run one branch only. The validation
