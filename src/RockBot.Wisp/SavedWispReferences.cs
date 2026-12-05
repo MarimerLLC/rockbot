@@ -20,6 +20,9 @@ internal static class SavedWispReferences
     /// <summary>The property that names a saved wisp.</summary>
     internal const string Property = "wisp";
 
+    // Carries the resolved <skill>/<file> from Merge back to ResolveAsync; removed before parsing.
+    private const string SavedFromMarker = "$savedFrom";
+
     private static readonly HashSet<string> AllowedWithReference =
         new(StringComparer.Ordinal) { Property, "inputs", "description" };
 
@@ -29,8 +32,11 @@ internal static class SavedWispReferences
     /// </summary>
     /// <returns>The definitions to parse, or the error that stops the call before anything runs.</returns>
     /// <param name="usedSkills">Receives the name of each skill a saved wisp was loaded from.</param>
+    /// <param name="savedFrom">Receives one entry per definition, in order: the
+    /// <c>&lt;skill&gt;/&lt;file&gt;</c> it was loaded from, or null for a definition sent in full.</param>
     public static async Task<(JsonElement Definitions, string? Error)> ResolveAsync(
-        JsonElement definitions, ISkillStore? skills, ICollection<string>? usedSkills = null)
+        JsonElement definitions, ISkillStore? skills, ICollection<string>? usedSkills = null,
+        IList<string?>? savedFrom = null)
     {
         definitions = ToolArgumentJson.UnwrapStringified(definitions);
         if (definitions.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
@@ -49,6 +55,7 @@ internal static class SavedWispReferences
             if (AsReference(items[i]) is not { } reference)
             {
                 resolved?.Add(JsonNode.Parse(items[i].GetRawText()));
+                savedFrom?.Add(null);
                 continue;
             }
 
@@ -74,6 +81,8 @@ internal static class SavedWispReferences
                     resolved.Add(JsonNode.Parse(items[earlier].GetRawText()));
             }
             resolved.Add(definition);
+            savedFrom?.Add(definition[SavedFromMarker]?.GetValue<string>());
+            definition.Remove(SavedFromMarker);
         }
 
         return resolved is null
@@ -174,9 +183,12 @@ internal static class SavedWispReferences
         if (string.IsNullOrWhiteSpace(body))
             return (null, $"Saved wisp '{skillName}/{entry.Filename}' has no content.");
 
-        var merged = Merge(reference, body, $"{skillName}/{entry.Filename}");
+        var merged = Merge(reference, body, $"{skill.Name}/{entry.Filename}");
         if (merged.Definition is not null)
+        {
             usedSkills?.Add(skill.Name);
+            merged.Definition[SavedFromMarker] = $"{skill.Name}/{entry.Filename}";
+        }
         return merged;
     }
 

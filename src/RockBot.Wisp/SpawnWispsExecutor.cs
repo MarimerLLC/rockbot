@@ -55,16 +55,18 @@ internal sealed class SpawnWispsExecutor(
             return Error(request, "Invalid arguments JSON");
         }
 
+        var usedSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var savedFrom = new List<string?>();
+
         // #899: a definition that names a saved wisp ("wisp": "<skill>/<resource>") is replaced by
         // that saved definition, with the given inputs laid over its own.
         if (args.TryGetValue("definitions", out var rawDefinitions))
         {
-            var usedSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(rawDefinitions, skillStore, usedSkills);
+            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(
+                rawDefinitions, skillStore, usedSkills, savedFrom);
             if (referenceError is not null)
                 return Error(request, referenceError);
             args["definitions"] = resolved;
-            await RecordSkillUseAsync(usedSkills, request.SessionId);
         }
 
         // Parse the definitions array
@@ -75,13 +77,17 @@ internal sealed class SpawnWispsExecutor(
         if (definitions.Count == 0)
             return Error(request, "definitions array must contain at least one wisp definition");
 
+        // Only once the call is going to run: a call refused above used no skill.
+        await RecordSkillUseAsync(usedSkills, request.SessionId);
+
         // Generate batch ID
         var batchId = $"batch-{Guid.NewGuid():N}"[..18];
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
 
         // Execute all wisps concurrently, gated by the configured concurrency limit
         using var semaphore = new SemaphoreSlim(options.MaxConcurrentWisps);
-        var tasks = definitions.Select(def => ExecuteOneAsync(def, batchId, request.SessionId, semaphore, ct)).ToList();
+        var tasks = definitions.Select((def, i) => ExecuteOneAsync(def, batchId, request.SessionId, semaphore, ct,
+            savedFrom: savedFrom.Count == definitions.Count ? savedFrom[i] : null)).ToList();
         var results = await Task.WhenAll(tasks);
 
         stopwatch.Stop();
@@ -122,8 +128,8 @@ internal sealed class SpawnWispsExecutor(
             try
             {
                 // LastUsedAt is what the dream reads as a skill's last activity.
-                if (skillStore is not null && await skillStore.GetAsync(name) is { } skill)
-                    await skillStore.SaveAsync(skill with { LastUsedAt = DateTimeOffset.UtcNow });
+                if (skillStore is not null)
+                    await skillStore.TouchLastUsedAsync(name, DateTimeOffset.UtcNow);
 
                 if (skillUsageStore is not null && !string.IsNullOrEmpty(sessionId))
                 {
@@ -145,11 +151,14 @@ internal sealed class SpawnWispsExecutor(
     // carries no DefinitionHash, so its body is what says it is the same wisp.
     private async Task<bool> HasSavedWispOfShapeAsync(Skill skill, string shapeHash)
     {
-        foreach (var entry in (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp))
-        {
-            if (string.Equals(entry.DefinitionHash, shapeHash, StringComparison.OrdinalIgnoreCase))
-                return true;
+        var wisps = (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).ToList();
 
+        // Every hash first: a match there costs no file read.
+        if (wisps.Any(r => string.Equals(r.DefinitionHash, shapeHash, StringComparison.OrdinalIgnoreCase)))
+            return true;
+
+        foreach (var entry in wisps)
+        {
             var body = await skillStore!.GetResourceAsync(skill.Name, entry.Filename);
             if (string.IsNullOrWhiteSpace(body) || ParseDefinition(body, out _) is not { } saved)
                 continue;
@@ -201,7 +210,8 @@ internal sealed class SpawnWispsExecutor(
         string batchId,
         string? sessionId,
         SemaphoreSlim semaphore,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? savedFrom = null)
     {
         await semaphore.WaitAsync(ct);
         try
@@ -242,7 +252,7 @@ internal sealed class SpawnWispsExecutor(
             var result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
 
             // Log execution (fire-and-forget, don't block the batch)
-            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct);
+            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom);
 
             return result;
         }
@@ -261,7 +271,7 @@ internal sealed class SpawnWispsExecutor(
 
     private async Task LogExecutionAsync(
         WispExecutionResult result, string defHash, string shapeHash, string defJson,
-        string batchId, string? sessionId, CancellationToken ct)
+        string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null)
     {
         if (executionLog is null)
             return;
@@ -340,7 +350,8 @@ internal sealed class SpawnWispsExecutor(
                 BatchId = batchId,
                 DefinitionBody = definitionBody,
                 BodyOmittedTooLarge = bodyOmittedTooLarge,
-                IteratedSteps = SummarizeIteratedSteps(result)
+                IteratedSteps = SummarizeIteratedSteps(result),
+                SavedFrom = savedFrom
             };
 
             await executionLog.AppendAsync(record, ct);
@@ -374,6 +385,11 @@ internal sealed class SpawnWispsExecutor(
             return;
 
         if (!record.SessionId.StartsWith(options.ScheduledTaskSessionPrefix, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        // Run by reference (#899): already a saved resource, and the session's latest skill
+        // invocation need not be the skill it came from.
+        if (!string.IsNullOrEmpty(record.SavedFrom))
             return;
 
         try

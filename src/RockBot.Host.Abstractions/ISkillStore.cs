@@ -43,6 +43,17 @@ public interface ISkillStore
     Task<ContentEditResult> EditContentAsync(string name, string oldText, string newText, bool replaceAll = false)
         => Task.FromResult(ContentEditResult.NotSupported);
 
+    /// <summary>
+    /// Sets a skill's <see cref="Skill.LastUsedAt"/> and nothing else. A store that can should do
+    /// this under its own lock: reading the skill and saving it back from outside can undo an
+    /// edit that lands in between. No-op if the skill does not exist.
+    /// </summary>
+    async Task TouchLastUsedAsync(string name, DateTimeOffset at)
+    {
+        if (await GetAsync(name) is { } skill)
+            await SaveAsync(skill with { LastUsedAt = at });
+    }
+
     /// <summary>Returns all skills ordered by name.</summary>
     Task<IReadOnlyList<Skill>> ListAsync();
 

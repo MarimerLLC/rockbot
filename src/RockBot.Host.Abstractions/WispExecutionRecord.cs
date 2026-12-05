@@ -97,6 +97,15 @@ public sealed record WispExecutionRecord
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<WispIteratedStepSummary>? IteratedSteps { get; init; }
+
+    /// <summary>
+    /// The saved wisp this run came from, as <c>&lt;skill&gt;/&lt;resource file&gt;</c>, when it was run
+    /// by reference (#899). Such a run is a use of an existing skill resource, not a newly found
+    /// pattern, so promotion passes leave it alone. Null, and left out of the JSONL line, for a
+    /// run of a definition the caller sent in full and on records from before this field existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SavedFrom { get; init; }
 }
 
 /// <summary>

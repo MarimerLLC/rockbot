@@ -387,9 +387,13 @@ circuit breaker and execution log.
   validation the same as a run of the full definition.
 - It also records a skill invocation for the session and sets the skill's `LastUsedAt`, as
   `get_skill` does, since a run by reference never calls `get_skill`.
-- Eager scheduled-task promotion skips a shape the invoking skill already has as a `Wisp`
-  resource (by `DefinitionHash` or by the saved body's own shape), so a task that runs a saved
-  wisp by reference doesn't get a copy of it attached.
+- Its `WispExecutionRecord` carries `SavedFrom` (`<skill>/<file>`). Eager scheduled-task
+  promotion and the dream's wisp-success pass leave such runs alone: they are uses of an
+  existing resource, not a new pattern, and the session's latest skill invocation need not be
+  the skill the wisp came from.
+- Eager promotion also skips a shape the invoking skill already has as a `Wisp` resource (by
+  `DefinitionHash` or by the saved body's own shape), which covers a saved wisp that was
+  fetched and sent in full.
 - The skill and resource are read once per call, however many entries name them.
 - A saved wisp with no `description` runs under its `<skill>/<file>` name.
 - A gate wisp's `{{last_run_at}}` / `{{last_run_date}}` are only filled by the scheduler. Run by

@@ -5276,11 +5276,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             // the shape hash existed. Keep groups where every recorded run
             // succeeded and the cumulative count meets the threshold. Tighter than
             // the failure pass intentionally — we want zero false positives.
-            var groups = records
-                .Where(r => !string.IsNullOrEmpty(r.ShapeHash) || !string.IsNullOrEmpty(r.DefinitionHash))
-                .GroupBy(r => !string.IsNullOrEmpty(r.ShapeHash) ? r.ShapeHash! : r.DefinitionHash)
-                .Where(g => g.Count() >= threshold && g.All(r => r.Succeeded))
-                .ToList();
+            var groups = GroupWispSuccessRecords(records, threshold);
 
             if (groups.Count == 0)
             {
@@ -5406,6 +5402,20 @@ internal sealed partial class DreamService : IHostedService, IDisposable
     /// pass reads its whole record window.
     /// </summary>
     internal const int MaxWispSuccessCandidatesPerPass = 30;
+
+    /// <summary>
+    /// The groups of runs the success pass considers: same shape, every run succeeded, at least
+    /// <paramref name="threshold"/> runs. A run of a saved wisp by reference (#899) is left out:
+    /// it is a use of a resource a skill already has, not a pattern to promote.
+    /// </summary>
+    internal static List<IGrouping<string, WispExecutionRecord>> GroupWispSuccessRecords(
+        IEnumerable<WispExecutionRecord> records, int threshold) =>
+        records
+            .Where(r => string.IsNullOrEmpty(r.SavedFrom))
+            .Where(r => !string.IsNullOrEmpty(r.ShapeHash) || !string.IsNullOrEmpty(r.DefinitionHash))
+            .GroupBy(r => !string.IsNullOrEmpty(r.ShapeHash) ? r.ShapeHash! : r.DefinitionHash)
+            .Where(g => g.Count() >= threshold && g.All(r => r.Succeeded))
+            .ToList();
 
     /// <summary>
     /// Chooses which success candidates go into the prompt. Drops candidates whose shape

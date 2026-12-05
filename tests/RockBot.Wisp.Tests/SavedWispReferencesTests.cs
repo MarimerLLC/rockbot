@@ -170,6 +170,80 @@ public class SavedWispReferencesTests
     [TestMethod]
     public async Task ScheduledTaskRunningAReference_DoesNotGetADuplicateAttached()
     {
+        var (executor, log, skills) = await CreatePromotingAsync();
+
+        for (var run = 0; run < 3; run++)
+        {
+            var response = await executor.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = $"tc{run}", ToolName = "spawn_wisps", SessionId = "patrol/heartbeat",
+                Arguments = $$"""{ "definitions": [ { "wisp": "research/search.json", "inputs": { "max": {{run + 1}} } } ] }"""
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+            await WaitForRecords(log, run + 1);
+        }
+
+        var manifest = (await skills.GetAsync("research"))!.Manifest!;
+        Assert.AreEqual(1, manifest.Count, string.Join(", ", manifest.Select(m => m.Filename)));
+        lock (log.Records) { Assert.IsTrue(log.Records.All(r => r.SavedFrom == "research/search.json")); }
+    }
+
+    [TestMethod]
+    public async Task BatchOfSavedWispsFromTwoSkills_AttachesNeitherToTheOther()
+    {
+        var (executor, log, skills) = await CreatePromotingAsync();
+        await skills.SaveAsync(new Skill("calendar/scan", "scan", "# scan", DateTimeOffset.UtcNow));
+        await skills.AttachResourceAsync("calendar/scan", new SkillResourceInput("fanout.json", SkillResourceType.Wisp, "fanout",
+            """{"description":"fan","steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q","extra":1}}]}"""));
+
+        for (var run = 0; run < 3; run++)
+        {
+            var response = await executor.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = $"tc{run}", ToolName = "spawn_wisps", SessionId = "patrol/morning",
+                Arguments = $$"""{ "definitions": [ { "wisp": "research/search.json", "inputs": { "max": {{run + 1}} } }, { "wisp": "calendar/scan/fanout.json" } ] }"""
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+            await WaitForRecords(log, (run + 1) * 2);
+        }
+
+        Assert.AreEqual(1, (await skills.GetAsync("research"))!.Manifest!.Count);
+        Assert.AreEqual(1, (await skills.GetAsync("calendar/scan"))!.Manifest!.Count);
+    }
+
+    [TestMethod]
+    public async Task CallRefusedAfterResolving_RecordsNoSkillUse()
+    {
+        var usage = new InMemorySkillUsageStore();
+        var skills = new InMemorySkillStore();
+        var (executor, _, _) = await CreateAsync(usage, skills);
+
+        var response = await Spawn(executor, """[ { "wisp": "research/search.json" }, { "description": "empty", "steps": [] } ]""");
+
+        Assert.IsTrue(response.IsError);
+        Assert.AreEqual(0, (await usage.GetBySessionAsync("s1")).Count);
+        Assert.IsNull((await skills.GetAsync("research"))!.LastUsedAt);
+    }
+
+    // The log write and the promotion that follows it run in the background: wait for the
+    // records, then give the promotion (in-memory fakes, no I/O) a moment to finish.
+    private static async Task WaitForRecords(TrackingWispExecutionLog log, int count)
+    {
+        for (var waited = 0; waited < 10_000; waited += 20)
+        {
+            lock (log.Records)
+            {
+                if (log.Records.Count >= count)
+                    break;
+            }
+            await Task.Delay(20);
+        }
+        lock (log.Records) { Assert.IsTrue(log.Records.Count >= count, "The execution log was not written."); }
+        await Task.Delay(100);
+    }
+
+    private static async Task<(SpawnWispsExecutor Executor, TrackingWispExecutionLog Log, InMemorySkillStore Skills)> CreatePromotingAsync()
+    {
         var registry = new FakeToolRegistry();
         var memory = new FakeWorkingMemory();
         var options = new WispOptions();
@@ -182,20 +256,7 @@ public class SavedWispReferencesTests
             new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance),
             log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance,
             skillStore: skills, skillUsageStore: new InMemorySkillUsageStore());
-
-        for (var run = 0; run < 3; run++)
-        {
-            var response = await executor.ExecuteAsync(new ToolInvokeRequest
-            {
-                ToolCallId = $"tc{run}", ToolName = "spawn_wisps", SessionId = "patrol/heartbeat",
-                Arguments = $$"""{ "definitions": [ { "wisp": "research/search.json", "inputs": { "max": {{run + 1}} } } ] }"""
-            }, CancellationToken.None);
-            Assert.IsFalse(response.IsError, response.Content);
-            await Task.Delay(200); // eager promotion runs after the background log write
-        }
-
-        var manifest = (await skills.GetAsync("research"))!.Manifest!;
-        Assert.AreEqual(1, manifest.Count, string.Join(", ", manifest.Select(m => m.Filename)));
+        return (executor, log, skills);
     }
 
     [TestMethod]
