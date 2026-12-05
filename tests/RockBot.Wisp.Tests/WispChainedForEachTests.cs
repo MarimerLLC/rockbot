@@ -1,0 +1,209 @@
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using RockBot.Tools;
+using RockBot.Wisp;
+
+namespace RockBot.Wisp.Tests;
+
+/// <summary>
+/// Chained fan-out (#899): a <c>for_each</c> step over an earlier <c>for_each</c> step's result,
+/// which is how a loop body of several steps is written.
+/// </summary>
+[TestClass]
+public class WispChainedForEachTests
+{
+    private const string Messages = """{"messages":[{"id":"m1","thread":"t1","size":10},{"id":"m2","thread":"t2","size":20},{"id":"m3","thread":"t3","size":30}]}""";
+
+    [TestMethod]
+    public async Task SecondForEach_RunsOverTheFirstOnesEntries_ReadingResultAndCarriedSource()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok(Messages));
+        Register(registry, "web_browse", r => Ok($$"""{"category":"cat-{{Arg(r, "url")}}"}"""));
+        var label = Register(registry, "label", _ => Ok("labelled"));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch() with { Carry = Json("""["id","thread","missing"]""") },
+            new WispStep
+            {
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.fetch.result}}", As = "got",
+                When = Json("""{"eq":["{{got.ok}}",true]}"""),
+                Params = Json("""{"url":"{{got.source.id}}/{{got.source.thread}}/{{got.result.category}}/{{item_index}}"}""")
+            }), "wisp-c", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        var first = JsonDocument.Parse(result.StepResults[1].Content!).RootElement;
+        Assert.AreEqual("""{"id":"m1","thread":"t1"}""", first[0].GetProperty("source").GetRawText());
+        Assert.AreEqual(3, result.StepResults[2].ItemOutcome!.Succeeded);
+        var second = JsonDocument.Parse(result.StepResults[2].Content!).RootElement;
+        Assert.AreEqual(3, second.GetArrayLength());
+        Assert.IsFalse(second[0].TryGetProperty("source", out _), "the second step didn't ask to carry");
+        Assert.AreEqual(0, label.Calls.Count);
+    }
+
+    [TestMethod]
+    public async Task GuardOnOk_PassesOnlyTheElementsWhoseFirstCallSucceeded()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok(Messages));
+        var browse = Register(registry, "web_browse", r =>
+            Arg(r, "url") == "m2" ? new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = "not found", IsError = true }
+            : Ok($$"""{"fetched":"{{Arg(r, "url")}}"}"""));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch() with { Carry = Json("true"), OnItemFailure = "continue" },
+            new WispStep
+            {
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.fetch.result}}", As = "got",
+                When = Json("""{"eq":["{{got.ok}}",true]}"""),
+                Params = Json("""{"url":"file:{{got.source.id}}:{{got.source.size}}:{{got.result.fetched}}"}""")
+            }), "wisp-c", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        CollectionAssert.AreEquivalent(
+            new[] { "file:m1:10:m1", "file:m3:30:m3" },
+            browse.Calls.Select(c => Arg(c, "url")).Where(u => u.StartsWith("file:", StringComparison.Ordinal)).ToArray());
+
+        var fetched = JsonDocument.Parse(result.StepResults[1].Content!).RootElement;
+        Assert.AreEqual("""{"id":"m2","thread":"t2","size":20}""", fetched[1].GetProperty("source").GetRawText(), "a failed entry keeps its source");
+        Assert.IsFalse(fetched[1].GetProperty("ok").GetBoolean());
+
+        var filed = result.StepResults[2].ItemOutcome!;
+        Assert.AreEqual(2, filed.Succeeded);
+        Assert.AreEqual(1, filed.Filtered);
+        Assert.AreEqual(0, filed.Failed);
+    }
+
+    [TestMethod]
+    public async Task WithoutAGuard_TheSecondStageFailsOnAnEntryThatHasNoResult()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok(Messages));
+        Register(registry, "web_browse", r =>
+            Arg(r, "url") == "m1" ? new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = "boom", IsError = true }
+            : Ok("""{"fetched":true}"""));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch() with { OnItemFailure = "continue" },
+            new WispStep
+            {
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "label",
+                ForEach = "{{steps.fetch.result}}", Params = Json("""{"v":"{{item.result.fetched}}"}""")
+            }), "wisp-c", CancellationToken.None);
+
+        // The unresolved template is left literal, as for any step template, and the call fails
+        // visibly (here: the tool isn't registered at all, so every element fails).
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual("file", result.FailedStep!.StepId);
+    }
+
+    [TestMethod]
+    public async Task Carry_OfAScalarElement_KeepsTheElement_AndTrueKeepsEverything()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok("""["https://a","https://b"]"""));
+        Register(registry, "web_browse", _ => Ok("page"));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch("{{steps.search.result}}") with { Params = Json("""{"url":"{{item}}"}"""), Carry = Json("""["id"]""") }),
+            "wisp-c", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        var entries = JsonDocument.Parse(result.StepResults[1].Content!).RootElement;
+        Assert.AreEqual("https://b", entries[1].GetProperty("source").GetString());
+    }
+
+    [TestMethod]
+    [DataRow("false", "'carry' is true")]
+    [DataRow("[]", "'carry' is true")]
+    [DataRow("\"id\"", "'carry' is true")]
+    [DataRow("""["id",3]""", "got 3 in the list")]
+    [DataRow("""["a.b"]""", "no paths")]
+    public async Task Carry_ThatIsMalformed_FailsTheStep(string carry, string expected)
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok(Messages));
+        var browse = Register(registry, "web_browse", _ => Ok("page"));
+
+        var result = await executor.ExecuteAsync(Wisp(Search(), Fetch() with { Carry = Json(carry) }), "wisp-c", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, browse.Calls.Count);
+        Assert.AreEqual(FailureCategory.Structural, result.FailedStep!.Error!.Category);
+        StringAssert.Contains(result.FailedStep.Error.Message, expected);
+    }
+
+    [TestMethod]
+    public void Carry_OnAStepWithoutForEach_IsRefused_AndItIsPartOfTheShape()
+    {
+        var stray = Search() with { Carry = Json("true") };
+        var definition = Wisp(stray);
+
+        StringAssert.Contains(ForEachStepValidator.Validate(stray, 0, definition)!.Message, "sets carry but has no 'for_each'");
+
+        var plain = Wisp(Search(), Fetch());
+        var carrying = Wisp(Search(), Fetch() with { Carry = Json("""["id"]""") });
+        var respaced = Wisp(Search(), Fetch() with { Carry = Json("""[ "id" ]""") });
+        Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(plain), SpawnWispsExecutor.ComputeShapeHash(carrying));
+        Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(carrying), SpawnWispsExecutor.ComputeShapeHash(respaced));
+        Assert.IsFalse(JsonSerializer.Serialize(plain, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
+            .Contains("\"carry\"", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void Carry_IsParsedFromTheDefinitionJson()
+    {
+        var definition = SpawnWispsExecutor.ParseDefinition("""
+            {"description":"d","steps":[
+              {"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}},
+              {"id":"fetch","mode":"Direct","gateway":"Web","tool":"web_browse","for_each":"{{steps.search.result.messages}}",
+               "params":{"url":"{{item.id}}"},"carry":["id"]}]}
+            """, out var error);
+
+        Assert.IsNull(error);
+        Assert.AreEqual("""["id"]""", definition!.Steps[1].Carry!.Value.GetRawText());
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement;
+
+    private static ToolInvokeResponse Ok(string content) => new() { ToolCallId = "c", ToolName = "t", Content = content };
+
+    private static string Arg(ToolInvokeRequest request, string name) =>
+        JsonDocument.Parse(request.Arguments!).RootElement.GetProperty(name).GetString()!;
+
+    private static (WispExecutor Executor, FakeToolRegistry Registry) Create()
+    {
+        var registry = new FakeToolRegistry();
+        var executor = new WispExecutor(registry, new ConcurrentWorkingMemory(), agentLoopRunner: null!,
+            new WispOptions(), NullLogger<WispExecutor>.Instance);
+        return (executor, registry);
+    }
+
+    private static DelegateToolExecutor Register(FakeToolRegistry registry, string name, Func<ToolInvokeRequest, ToolInvokeResponse> respond)
+    {
+        var executor = new DelegateToolExecutor(r => Task.FromResult(respond(r)));
+        registry.Register(new ToolRegistration { Name = name, Description = name, Source = "web" }, executor);
+        return executor;
+    }
+
+    private static WispStep Search() => new()
+    {
+        Id = "search", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search", Params = Json("""{"query":"q"}""")
+    };
+
+    private static WispStep Fetch(string source = "{{steps.search.result.messages}}") => new()
+    {
+        Id = "fetch", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+        ForEach = source, Params = Json("""{"url":"{{item.id}}"}""")
+    };
+
+    private static WispDefinition Wisp(params WispStep[] steps) => new() { Description = "chain test", Steps = steps };
+}

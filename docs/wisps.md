@@ -111,6 +111,7 @@ a subagent.
 | `max_items` | `ForEachDefaultMaxItems` (25) | Most elements allowed, clamped to `ForEachMaxItemsCeiling` (100). A longer list fails the step (Data) before any element runs |
 | `concurrency` | 1 | Elements in flight at once, clamped to `ForEachMaxConcurrency` (4) |
 | `on_item_failure` | `abort` | `abort` stops launching elements at the first failure and fails the step; `continue` runs the rest and succeeds if at least one element succeeded |
+| `carry` | — | Keeps each source element in its result entry as `"source"`: `true` for the whole element, or a list of its field names. See [Chained fan-out](#chained-fan-out) |
 
 - Validation, MCP resolution, the schema check, pre-flight fills and auto-correction run
   once, on the step as written; the `{{item...}}` placeholders don't change the params'
@@ -134,8 +135,9 @@ a subagent.
 - The elements run inside the one wisp, which already holds a batch slot, so a batch has at
   most `MaxConcurrentWisps × ForEachMaxConcurrency` element calls in flight.
   `WispDispatchCircuitBreaker` counts wisp dispatches; elements don't add to it.
-- Only one call per element. A multi-step loop body, or a loop inside a loop, is iterated by
-  the parent agent across `spawn_wisps` batches.
+- One call per element per step. For several calls per element, chain a second `for_each`
+  over this step's result: see [Chained fan-out](#chained-fan-out). A loop inside a loop is
+  iterated by the parent agent across `spawn_wisps` batches.
 
 ### LLM mode
 
@@ -551,6 +553,38 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
 patrol, a subagent) and can't reliably tell that context's own namespace, so a bare key is
 refused rather than guessed at. `shared/...` is visible to every context. `save_as` also
 refuses `wisp/...` (the wisps' own outputs) and the tool-result stash.
+
+### Chained fan-out
+
+A `for_each` step's output is a JSON array, so a later `for_each` step can iterate it (#899).
+That is how a loop body of several steps is written: stage by stage, with no nested step list.
+
+```json
+{ "id": "fetch", "mode": "Direct", "gateway": "Mcp", "tool": "mail__get_message",
+  "for_each": "{{steps.search.result.messages}}",
+  "params": { "messageId": "{{item.id}}" },
+  "carry": ["id", "threadId"], "on_item_failure": "continue" },
+{ "id": "file", "mode": "Direct", "gateway": "Mcp", "tool": "mail__add_label",
+  "for_each": "{{steps.fetch.result}}", "as": "got",
+  "when": { "eq": ["{{got.ok}}", true] },
+  "params": { "messageId": "{{got.source.id}}", "label": "{{got.result.category}}" } }
+```
+
+- The second step's element is the first step's entry: `{ "index", "ok", "result" }`, so
+  `{{got.result.<field>}}` is what the first call returned for that item.
+- `carry` on the first step adds `"source"` to every entry, failed and skipped ones included:
+  the whole source element for `true`, or an object of the named top-level fields. A field
+  list on an element that isn't an object keeps the element. Without `carry` an entry holds
+  only what the call returned. It is checked by `ForEachStepValidator` and is part of the shape
+  hash.
+- The second step sees every entry. A guard on `{{got.ok}}` passes only the ones whose first
+  call succeeded; entries it rejects are filtered (`"reason": "when"`), not failures.
+- `max_items` of the second step counts the first step's entries, which is the size of the
+  original list.
+- Order is stage by stage: every element makes the first call before any makes the second.
+  Under `on_item_failure: abort` a failed first stage fails the step, so the second never runs.
+- It is one level deep. A loop inside a loop is still iterated by the parent agent across
+  `spawn_wisps` batches.
 
 ### Running a saved wisp by reference
 

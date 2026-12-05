@@ -33,7 +33,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         | `fetch_event → transform → write_file → send_email` | `discover_accounts → for-each-account: discover_calendars → for-each-calendar: fetch_events` |
         | `search_mail → for_each message: get_message` | Step count depends on runtime data |
         | Every step's inputs are known (or come from a prior step) | A loop nested inside another loop |
-        | Fan-out is one Direct call per element of one list | A loop whose body needs several steps or judgment |
+        | Fan-out is one Direct call per element of one list, or a chain of them | A loop whose body needs judgment between its steps |
 
         If the shape on the right is what you need, the iteration lives in the parent agent
         (see "When a single wisp is not enough" below).
@@ -51,7 +51,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         - The number of steps isn't known until something earlier runs.
         - A loop other than `for_each` is required (while-condition, retry-until, a loop
-          nested inside another loop, a loop body of several steps).
+          nested inside another loop).
         - Results of one step determine how many *different* downstream steps there should be.
         - Branching that changes the plan is needed. A `when` guard can skip a step or pick
           between known steps; it can't decide what the steps are.
@@ -65,8 +65,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         A wisp has a static step graph — it cannot generate new steps from runtime data. It
         can run one Direct step once per element of a discovered list (`for_each`, next
-        section). When the per-item work is more than that one call, or the fan-out is
-        nested, iterate at the agent level by calling `spawn_wisps` more than once.
+        section), and chain a second such step over the first one's result. When the per-item
+        work needs judgment between calls, or the fan-out is nested, iterate at the agent level
+        by calling `spawn_wisps` more than once.
 
         **Batch or `for_each`?** Independent work you already know goes in a **batch**: one
         definition per item in a single `spawn_wisps` call. Fan-out over a list a step
@@ -205,8 +206,35 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         cannot iterate — make the per-item call a Direct step, or give one `Llm` step the
         whole list. A2A steps cannot iterate either: `invoke_agent` allows one pending agent
         task per session. Send the agent the whole list in one message instead. `{{item}}` in a step without `for_each` is an error, not a literal.
-        One `for_each` step is one tool call per item; a multi-step loop body, or a loop
-        inside a loop, belongs in the parent agent (see above).
+        One `for_each` step is one tool call per item. For more calls per item, chain a
+        second `for_each` over the first one's result (below). A loop inside a loop belongs in
+        the parent agent (see above).
+
+        **Several calls per item (chained `for_each`).** A `for_each` step's result is a
+        list, so another `for_each` can run over it. That gives a loop body of several steps,
+        run stage by stage: every item does step one, then every item that got through does
+        step two.
+        ```json
+        { "id": "fetch", "mode": "Direct", "gateway": "Mcp", "tool": "mail__get_message",
+          "for_each": "{{steps.search.result.messages}}",
+          "params": { "messageId": "{{item.id}}" },
+          "carry": ["id", "threadId"], "on_item_failure": "continue" },
+        { "id": "file", "mode": "Direct", "gateway": "Mcp", "tool": "mail__add_label",
+          "for_each": "{{steps.fetch.result}}", "as": "got",
+          "when": { "eq": ["{{got.ok}}", true] },
+          "params": { "messageId": "{{got.source.id}}", "label": "{{got.result.category}}" } }
+        ```
+
+        - Each entry of the first step is `{ "index", "ok", "result" }`. In the second step
+          `{{got.result...}}` is what the first call returned for that item.
+        - **`carry`** keeps the original element in the entry as `"source"`: `true` for the
+          whole element, or a list of its fields. Without it the second step can only see
+          what the first call returned.
+        - **Guard on `ok`.** The second step sees failed and skipped entries too;
+          `"when": { "eq": ["{{got.ok}}", true] }` passes only the ones that worked.
+        - This is stage by stage, not item by item, and still one level deep: a loop inside
+          a loop (for each account, for each calendar) belongs in the parent agent.
+
 
         ## spawn_wisps
 

@@ -1040,7 +1040,12 @@ internal sealed class WispExecutor(
 
         var itemOutcome = new ForEachItemOutcome(
             items.Count, succeeded, failedIndices.Count, skipped, failedIndices, continueOnFailure, filtered);
-        var content = BuildForEachContent(outcomes);
+        // #899: with 'carry', each entry also holds its source element (or the chosen fields),
+        // so a for_each over this result can read what the element was, not only what came back.
+        var sources = step.Carry is { } carry
+            ? items.Select(element => ForEachStepValidator.Carried(carry, element)).ToList()
+            : null;
+        var content = BuildForEachContent(outcomes, sources);
         var toolCalls = outcomes.Where(o => o?.ToolCall is not null).Select(o => o!.ToolCall!).ToList();
 
         logger.LogInformation(
@@ -1144,11 +1149,13 @@ internal sealed class WispExecutor(
     /// <c>{"index":0,"ok":true,"result":...}</c> carries the call's output (as its JSON value when
     /// it parses as JSON, scalars included, otherwise as a string); a failed element has <c>"ok":false</c> with its
     /// <c>error</c> and <c>category</c>; one that never ran has <c>"skipped":true</c>, with
-    /// <c>"reason":"when"</c> when the step's guard left it out (#899).
+    /// <c>"reason":"when"</c> when the step's guard left it out (#899). With <c>carry</c>, every
+    /// entry also has <c>"source"</c>: its element, or the fields of it the step chose to keep.
     /// </summary>
     internal static string BuildForEachContent(
         IReadOnlyList<(bool Ran, bool Ok, string? Result, WispStepError? Error)> entries,
-        IReadOnlySet<int>? filtered = null)
+        IReadOnlySet<int>? filtered = null,
+        IReadOnlyList<JsonElement>? sources = null)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, ForEachWriterOptions))
@@ -1161,6 +1168,12 @@ internal sealed class WispExecutor(
                 writer.WriteNumber("index", i);
                 var filteredOut = filtered?.Contains(i) == true;
                 writer.WriteBoolean("ok", ran && ok && !filteredOut);
+                if (sources is not null && i < sources.Count)
+                {
+                    // On every entry, failed and skipped ones too: what to retry is the source.
+                    writer.WritePropertyName("source");
+                    sources[i].WriteTo(writer);
+                }
                 if (filteredOut)
                 {
                     writer.WriteBoolean("skipped", true);
@@ -1188,11 +1201,12 @@ internal sealed class WispExecutor(
         return Encoding.UTF8.GetString(stream.ToArray());
     }
 
-    private static string BuildForEachContent(DirectCallOutcome?[] outcomes) =>
+    private static string BuildForEachContent(DirectCallOutcome?[] outcomes, IReadOnlyList<JsonElement>? sources) =>
         BuildForEachContent(outcomes
             .Select(o => (o is not null, o?.Succeeded == true, o?.Content, o?.Error))
             .ToList(),
-            outcomes.Select((o, i) => (o, i)).Where(x => x.o?.Filtered == true).Select(x => x.i).ToHashSet());
+            outcomes.Select((o, i) => (o, i)).Where(x => x.o?.Filtered == true).Select(x => x.i).ToHashSet(),
+            sources);
 
     private static void WriteResultValue(Utf8JsonWriter writer, string? result)
     {

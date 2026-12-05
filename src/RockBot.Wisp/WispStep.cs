@@ -225,6 +225,16 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? SaveTtlMinutes { get; init; }
 
+    /// <summary>
+    /// For a <see cref="ForEach"/> step (#899): what of each source element to keep in that
+    /// element's result entry, as <c>"source"</c>, so a later <c>for_each</c> over this step's
+    /// result can still read it. <c>true</c> keeps the whole element; a list of field names keeps
+    /// those fields. Without it an entry holds only what the call returned. Left out when null.
+    /// </summary>
+    [JsonPropertyName("carry")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? Carry { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);

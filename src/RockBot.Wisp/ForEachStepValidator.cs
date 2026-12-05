@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace RockBot.Wisp;
@@ -73,6 +74,9 @@ internal static partial class ForEachStepValidator
             && !string.Equals(onItemFailure, "abort", StringComparison.OrdinalIgnoreCase))
             return Error($"'on_item_failure' must be 'continue' or 'abort'; got '{onItemFailure}'.");
 
+        if (step.Carry is { } carry && CarryProblem(carry) is { } carryProblem)
+            return Error(carryProblem);
+
         if (step.MaxItems is < 1)
             return Error($"'max_items' must be at least 1; got {step.MaxItems}.");
         if (step.Concurrency is < 1)
@@ -90,6 +94,7 @@ internal static partial class ForEachStepValidator
         if (step.MaxItems is not null) stray.Add("max_items");
         if (step.Concurrency is not null) stray.Add("concurrency");
         if (step.OnItemFailure is not null) stray.Add("on_item_failure");
+        if (step.Carry is not null) stray.Add("carry");
         if (stray.Count > 0)
             return Error($"Step '{step.Id}' sets {string.Join(", ", stray)} but has no 'for_each'. " +
                          "Add 'for_each' naming the array to iterate, or remove them.");
@@ -99,6 +104,45 @@ internal static partial class ForEachStepValidator
                          "current item. Add 'for_each' naming the array to iterate over.");
 
         return null;
+    }
+
+    // carry is true (the whole element) or a list of field names to keep.
+    private static string? CarryProblem(JsonElement carry)
+    {
+        const string usage = "'carry' is true (keep the whole source element) or a list of its field names to keep, e.g. [\"id\", \"accountId\"]";
+        switch (carry.ValueKind)
+        {
+            case JsonValueKind.True:
+                return null;
+            case JsonValueKind.Array when carry.GetArrayLength() > 0:
+                foreach (var field in carry.EnumerateArray())
+                {
+                    if (field.ValueKind != JsonValueKind.String || !FieldNamePattern().IsMatch(field.GetString()!))
+                        return $"{usage}; got {field.GetRawText()} in the list. Field names are top-level: no paths.";
+                }
+                return null;
+            default:
+                return $"{usage}; got {carry.GetRawText()}.";
+        }
+    }
+
+    /// <summary>
+    /// What <paramref name="carry"/> keeps of <paramref name="element"/> for its result entry: the
+    /// element itself, or an object of the named fields it has. A field list on an element that
+    /// isn't an object keeps the element, since it has no fields to choose from.
+    /// </summary>
+    internal static JsonElement Carried(JsonElement carry, JsonElement element)
+    {
+        if (carry.ValueKind != JsonValueKind.Array || element.ValueKind != JsonValueKind.Object)
+            return element;
+
+        var kept = new System.Text.Json.Nodes.JsonObject();
+        foreach (var field in carry.EnumerateArray())
+        {
+            if (element.TryGetProperty(field.GetString()!, out var value))
+                kept[field.GetString()!] = System.Text.Json.Nodes.JsonNode.Parse(value.GetRawText());
+        }
+        return JsonSerializer.SerializeToElement(kept);
     }
 
     private static bool ReferencesItem(WispStep step)
@@ -124,6 +168,9 @@ internal static partial class ForEachStepValidator
 
     [GeneratedRegex(@"^[a-zA-Z_][a-zA-Z0-9_]*$")]
     private static partial Regex IdentifierPattern();
+
+    [GeneratedRegex(@"^[a-zA-Z0-9_\-]+$")]
+    private static partial Regex FieldNamePattern();
 
     [GeneratedRegex(@"\{\{item(?:_index)?(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
     private static partial Regex ItemReferencePattern();

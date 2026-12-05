@@ -676,7 +676,8 @@ internal sealed class SpawnWispsExecutor(
                 OnItemFailure = s.OnItemFailure,
                 When = s.When is { } when ? JsonSerializer.Serialize(when) : null,
                 Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null,
-                HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true
+                HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true,
+                Carry = s.Carry is { } carry ? JsonSerializer.Serialize(carry) : null
             }).ToList()
         };
 
@@ -749,6 +750,10 @@ internal sealed class SpawnWispsExecutor(
         // That it saves (#899), like HasOutputTo: the key itself is a value.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public bool? HasSaveAs { get; init; }
+
+        // What a for_each step keeps of each element (#899): it shapes the step's output.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Carry { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)
