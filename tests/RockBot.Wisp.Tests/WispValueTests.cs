@@ -32,6 +32,7 @@ public class WispValueTests
     [DataRow("""{"coalesce":["{{steps.search.result.owner}}","{{steps.search.result.missing}}","nobody"]}""", "\"nobody\"")]
     [DataRow("""{"coalesce":["{{steps.skipped.result}}","{{steps.search.result.status}}"]}""", "\"open\"")]
     [DataRow("""{"coalesce":["{{steps.search.result.missing}}"]}""", "null")]
+    [DataRow("""{"coalesce":[{"first":"{{steps.search.result.missing}}"},{"id":"{{steps.skipped.result}}"},"none"]}""", "\"none\"")]
     [DataRow("""{"eq":["{{steps.search.result.status}}","closed"]}""", "false")]
     [DataRow("""{"id":{"first":"{{steps.search.result.messages}}"},"n":{"count":"{{steps.search.result.messages}}"},"tags":["{{steps.search.result.status}}","x"],"count":3}""",
         """{"id":{"id":"m1","from":"bob"},"n":2,"tags":["open","x"],"count":3}""")]
@@ -49,6 +50,8 @@ public class WispValueTests
     [DataRow("""{"first":"{{steps.search.result.status}}"}""", "'first' needs a list")]
     [DataRow("""{"first":"{{steps.search.result.owner}}"}""", "got null")]
     [DataRow("""{"gt":["{{steps.search.result.status}}",1]}""", "can't order")]
+    [DataRow("""{"coalesce":[{"first":"{{steps.search.result.status}}"},"none"]}""", "'first' needs a list")]
+    [DataRow("""{"coalesce":[{"gt":["{{steps.search.result.status}}",1]},false]}""", "can't order")]
     public void TryEvaluate_ThatCannotBeComputed_IsAnError(string value, string expected)
     {
         Assert.IsFalse(WispValue.TryEvaluate(Json(value), Prior(), out _, out var error));
@@ -60,7 +63,7 @@ public class WispValueTests
     {
         Assert.AreEqual("open", WispValue.ToContent(Json("\"open\"")));
         Assert.AreEqual("2", WispValue.ToContent(Json("2")));
-        Assert.AreEqual("null", WispValue.ToContent(Json("null")));
+        Assert.AreEqual("", WispValue.ToContent(Json("null")));
         Assert.AreEqual("""{"a":1}""", WispValue.ToContent(Json("""{"a":1}""")));
     }
 
@@ -269,6 +272,30 @@ public class WispValueTests
         Assert.IsTrue(ran.IsSuccess, ran.FailedStep?.Error?.Message);
         Assert.AreEqual("""{"account":"work","n":2}""", ran.StepResults[1].Content);
         Assert.AreEqual("when", skipped.StepResults[1].SkipReason);
+    }
+
+    [TestMethod]
+    public async Task SetValue_KeepsItsType_ForLaterSetStepsAndConditions()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", """{"accountId":"12345","flag":"true","none":"null","empty":[]}""");
+        var browse = Register(registry, "web_browse", "page");
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Step("lookup"),
+            Set("acct", "\"{{steps.lookup.result.accountId}}\""),
+            Set("wrapped", """{"id":"{{steps.acct.result}}","len":{"count":"{{steps.acct.result}}"}}"""),
+            Set("word", "\"{{steps.lookup.result.none}}\""),
+            Set("nothing", """{"first":"{{steps.lookup.result.empty}}"}"""),
+            Browse("use", "https://use?id={{steps.acct.result}}&n=[{{steps.nothing.result}}]")
+                with { When = Json("""{"and":[{"exists":"{{steps.word.result}}"},{"not":{"exists":"{{steps.nothing.result}}"}},{"eq":["{{steps.wrapped.result.id}}","12345"]}]}""") }),
+            "wisp-v", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual("""{"id":"12345","len":5}""", result.StepResults[2].Content);
+        Assert.AreEqual(JsonValueKind.String, result.StepResults[3].ComputedValue!.Value.ValueKind);
+        Assert.AreEqual("", result.StepResults[4].Content);
+        Assert.AreEqual("https://use?id=12345&n=[]", Arg(browse.Calls.Single(), "url"));
     }
 
     // ── Hashes, parsing, gates ───────────────────────────────────────────────

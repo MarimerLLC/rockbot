@@ -462,6 +462,18 @@ internal static partial class WispCondition
             return false;
         }
 
+        // A Set step's value is read as computed, not guessed back from its result text.
+        if (step.ComputedValue is { } computed)
+        {
+            if (GatewayRouter.TryNavigate(computed, path, out value))
+            {
+                error = null;
+                return true;
+            }
+            error = $"{reference} was not found in step '{stepId}''s value, which is {Describe(computed)}.";
+            return false;
+        }
+
         var content = step.Content ?? "";
         JsonElement root;
         try

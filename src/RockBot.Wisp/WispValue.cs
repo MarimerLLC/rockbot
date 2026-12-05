@@ -197,7 +197,7 @@ internal static class WispValue
         JsonElement value, IReadOnlyDictionary<string, WispStepResult> priorResults, out JsonElement result, out string? error)
     {
         result = default;
-        if (!TryCompute(value, priorResults, 0, out var node, out error))
+        if (!TryCompute(value, priorResults, 0, out var node, out error, out _))
             return false;
 
         result = JsonSerializer.SerializeToElement(node);
@@ -205,17 +205,28 @@ internal static class WispValue
     }
 
     /// <summary>
-    /// A computed value as a step's result text: a string as itself, anything else as JSON, the
-    /// way a tool's output reads. Later templates and conditions take it from there.
+    /// A computed value as a step's result text, for templates that insert it into params or a
+    /// message: a string as itself, null as nothing, anything else as JSON, the way a field read
+    /// by path is inserted. Conditions and other Set steps read the value itself
+    /// (<see cref="WispStepResult.ComputedValue"/>), so its type is not guessed back from this text.
     /// </summary>
-    public static string ToContent(JsonElement value) =>
-        value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : value.GetRawText();
+    public static string ToContent(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => value.GetString() ?? "",
+        JsonValueKind.Null => "",
+        _ => value.GetRawText()
+    };
 
+    // unresolved: the failure is a template that didn't resolve (a field that isn't there, a step
+    // that was skipped), as opposed to an operator given the wrong kind of value. coalesce passes
+    // over the first and not the second.
     private static bool TryCompute(
-        JsonElement value, IReadOnlyDictionary<string, WispStepResult> prior, int depth, out JsonNode? node, out string? error)
+        JsonElement value, IReadOnlyDictionary<string, WispStepResult> prior, int depth,
+        out JsonNode? node, out string? error, out bool unresolved)
     {
         node = null;
         error = null;
+        unresolved = false;
         if (depth > MaxDepth)
         {
             error = "the value is nested too deeply.";
@@ -226,7 +237,10 @@ internal static class WispValue
         {
             case JsonValueKind.String:
                 if (!WispCondition.TryResolveOperand(value, prior, out var resolved, out error))
+                {
+                    unresolved = true;
                     return false;
+                }
                 node = ToNode(resolved);
                 return true;
 
@@ -234,7 +248,7 @@ internal static class WispValue
                 var array = new JsonArray();
                 foreach (var element in value.EnumerateArray())
                 {
-                    if (!TryCompute(element, prior, depth + 1, out var item, out error))
+                    if (!TryCompute(element, prior, depth + 1, out var item, out error, out unresolved))
                         return false;
                     array.Add(item);
                 }
@@ -243,12 +257,12 @@ internal static class WispValue
 
             case JsonValueKind.Object:
                 if (TryReadOperator(value, out var op, out var argument))
-                    return TryApply(op, argument, value, prior, depth, out node, out error);
+                    return TryApply(op, argument, value, prior, depth, out node, out error, out unresolved);
 
                 var obj = new JsonObject();
                 foreach (var property in value.EnumerateObject())
                 {
-                    if (!TryCompute(property.Value, prior, depth + 1, out var member, out error))
+                    if (!TryCompute(property.Value, prior, depth + 1, out var member, out error, out unresolved))
                         return false;
                     obj[property.Name] = member;
                 }
@@ -263,10 +277,11 @@ internal static class WispValue
 
     private static bool TryApply(
         string op, JsonElement argument, JsonElement whole, IReadOnlyDictionary<string, WispStepResult> prior, int depth,
-        out JsonNode? node, out string? error)
+        out JsonNode? node, out string? error, out bool unresolved)
     {
         node = null;
         error = null;
+        unresolved = false;
 
         if (WispCondition.IsOperator(op))
         {
@@ -283,21 +298,27 @@ internal static class WispValue
                 error = "'coalesce' takes a list of values, tried in order.";
                 return false;
             }
-            // The first that resolves and isn't null. One that doesn't resolve (a field that
-            // isn't there, a step that was skipped) is passed over: that is the point.
+            // The first that resolves and isn't null. A template that doesn't resolve (a field
+            // that isn't there, a step that was skipped) is passed over: that is the point. An
+            // operator given the wrong kind of value is a mistake, and still fails.
             foreach (var candidate in argument.EnumerateArray())
             {
-                if (TryCompute(candidate, prior, depth + 1, out var found, out _) && found is not null)
+                if (TryCompute(candidate, prior, depth + 1, out var found, out error, out var missing))
                 {
+                    if (found is null)
+                        continue;
                     node = found;
                     return true;
                 }
+                if (!missing)
+                    return false;
             }
+            error = null;
             return true; // none: null
         }
 
         if (!WispCondition.TryOneOperand(op, argument, out var operand, out error)
-            || !TryCompute(operand, prior, depth + 1, out var computed, out error))
+            || !TryCompute(operand, prior, depth + 1, out var computed, out error, out unresolved))
             return false;
 
         switch (op)

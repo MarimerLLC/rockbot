@@ -49,6 +49,13 @@ public sealed record WispStepResult
     /// <summary>
     /// Whether this step was skipped (e.g. due to on_failure skip_to).
     /// </summary>
+    /// <summary>
+    /// For a <c>Set</c> step (#899): the value it computed, with its JSON type. Conditions and
+    /// other Set steps read this rather than <see cref="Content"/>, so the string "12345" stays a
+    /// string. Null for every other step.
+    /// </summary>
+    public System.Text.Json.JsonElement? ComputedValue { get; init; }
+
     public bool WasSkipped { get; init; }
 
     /// <summary>

@@ -436,6 +436,7 @@ internal sealed class WispExecutor(
             StepIndex = index,
             IsSuccess = writeError is null,
             Content = content,
+            ComputedValue = computed.Clone(),
             Error = writeError,
             Duration = stepSw.Elapsed
         };

@@ -77,6 +77,11 @@ The harness invokes a tool with the exact parameters provided in the step defini
 No LLM is involved — zero token cost. Use for all deterministic operations where you
 know the tool name, server, and parameters in advance.
 
+### Set mode
+
+The harness computes a value from earlier steps: no tool, no LLM (#899). See
+[Derived values](#derived-values-set-steps).
+
 ### Iterated direct steps (`for_each`)
 
 A direct step can run once per element of a JSON array that an earlier step returned
@@ -462,15 +467,17 @@ step's inputs can still be traced to the steps that produced them.
   `{ "gt": [{ "count": ... }, 0] }` is refused up front. Compute the count in one Set step and
   compare `{{steps.<id>.result}}`.
 - A template that doesn't resolve fails the step (Data), as in a condition. `coalesce` is the
-  exception, by design: it passes over an operand that doesn't resolve, including a step a
-  guard skipped. That is how the two branches of an if/else rejoin:
+  exception, by design: it passes over an operand whose template doesn't resolve, including a
+  step a guard skipped. An operator given the wrong kind of value (`first` of text) still
+  fails, inside `coalesce` too. That is how the two branches of an if/else rejoin:
   `{ "coalesce": ["{{steps.then.result}}", "{{steps.else.result}}"] }`.
 - `WispValue.Validate` checks every Set step before any step runs: a missing `value`, call
   fields a Set step doesn't take (`gateway`, `tool`, `params`, `prompt`, ...), a template that
   isn't one, a reference to a step that isn't earlier. A `value` on a step that isn't a Set
   step is refused too. All Structural.
-- The result text is the value as JSON, or the bare text of a string, the way a tool's output
-  reads.
+- The result text, which templates insert into params and messages, is the value as JSON, the
+  bare text of a string, or nothing for `null`. Conditions and other Set steps read the value
+  itself (`WispStepResult.ComputedValue`), so the string `"12345"` stays a string.
 - `when` and `output_to` work on a Set step. `for_each`, `on_failure` and the fields of a call
   don't, and are refused before any step runs.
 - `{{inputs...}}` references in `value` are filled like anywhere else. An input is a literal
