@@ -78,6 +78,7 @@ internal sealed class WispToolRegistrar(
                             "skip_to": { "type": "string", "description": "Step ID to jump to on failure." }
                           }
                         },
+                        "when": { "type": "object", "description": "Optional guard: the step runs only if this condition is true; otherwise it is skipped and reported as skipped. One operator per object: eq, ne, gt, gte, lt, lte ([a, b]); in ([value, list]); contains ([text or list, value]); exists, empty (one operand); ran (an earlier step id); and, or ([conditions]); not (condition). An operand is a literal or a template such as {{steps.<id>.result.<field>}}. Example: {\"eq\": [\"{{steps.check.result.status}}\", \"open\"]}. On a for_each step, a condition that reads {{item...}} filters the elements." },
                         "for_each": { "type": "string", "description": "Direct steps only, not A2A. Run this step once per element of a JSON array from an earlier step: a single {{steps.<id>.result}} or {{steps.<id>.result.<path>}} template that resolves to an array. Reference the element in params as {{item}} / {{item.<field>}}, its position as {{item_index}}. Zero LLM tokens. Result: a JSON array in input order of {index, ok, result} or {index, ok:false, error}." },
                         "as": { "type": "string", "description": "for_each only: an alias for {{item}}, e.g. \"msg\" for {{msg.id}}." },
                         "max_items": { "type": "integer", "minimum": 1, "description": "for_each only: most elements allowed (default 25, ceiling 100). A longer list fails the step before any element runs." },
@@ -138,6 +139,12 @@ internal sealed class WispToolRegistrar(
                 reference keeps the input's JSON type. A reference to an input that isn't there
                 fails the wisp before any step runs. A saved wisp run by reference accepts only
                 the inputs it was saved with.
+
+                Conditions: any step can carry `"when": { ... }`, a condition the harness checks
+                with zero LLM tokens; false skips the step. if/else is two steps with opposite
+                conditions; a switch is one step per case. A step that uses the result of a
+                skipped step must be guarded too (`{ "ran": "<id>" }`). A condition that can't be
+                evaluated fails the step; it is never treated as false. See get_tool_guide("wisp").
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,

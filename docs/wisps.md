@@ -359,6 +359,65 @@ reusing it means changing `inputs`, not re-authoring step params.
 A scheduled-task gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
 before the wisp is parsed, so they can also appear inside an input's value.
 
+### Conditions (`when`)
+
+Any step, Direct or Llm, can carry a `when` guard (#899): a JSON condition the harness
+evaluates before the step, with no LLM. False skips the step.
+
+```json
+{ "id": "close", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__close", "params": { "id": "42" },
+  "when": { "eq": ["{{steps.check.result.status}}", "resolved"] } }
+```
+
+There are no nested blocks: if/else is two steps with opposite guards, and a switch is one
+step per case. The step list stays flat, so the hashes, validators and skip handling work as
+they did.
+
+| Operator | Argument | True when |
+|----------|----------|-----------|
+| `eq`, `ne` | `[a, b]` | The values are (not) equal |
+| `gt`, `gte`, `lt`, `lte` | `[a, b]` | Two numbers, or two strings (ordinal), order that way |
+| `in` | `[value, list]` | The list holds the value |
+| `contains` | `[text or list, value]` | The text holds the text, or the list holds the value |
+| `exists` | operand | It resolves and isn't `null` |
+| `empty` | operand | It is `null`, blank text, `[]` or `{}` |
+| `ran` | step id | That earlier step ran and succeeded |
+| `and`, `or` | `[conditions]` | All / any are true |
+| `not` | condition | It is false |
+
+- An operand is a literal, or a string holding a template: `{{steps.<id>.result[.path]}}`, and
+  on a `for_each` step `{{item[.path]}}`, its `as` alias or `{{item_index}}`. `{{inputs...}}` is
+  filled beforehand like anywhere else. A string that is exactly one template has that value's
+  JSON type; one with templates inside other text is text.
+- Equality is JSON equality, except that a number and a numeric string compare by value, and a
+  boolean and `"true"` / `"false"` do too: tools return counts and flags as text often enough.
+- `WispCondition.Validate` checks every guard before any step runs: an unknown operator, the
+  wrong number of operands, a reference to a step that isn't earlier, or `{{item}}` on a step
+  without `for_each` fails the wisp as Structural.
+- At run time an operand that doesn't resolve fails the step (Data). It is never taken as
+  false, since a write skipped by a typo would read as a wisp that succeeded. That covers a
+  missing field, plain-text output where a path was asked for, and a step that was skipped or
+  failed. Only `exists` and `ran` ask whether something is there. `and` / `or` evaluate every
+  branch, so a broken operand is reported whatever the others are.
+- A skipped step's result is `WasSkipped` with `SkipReason` `when` (a step jumped over by
+  `on_failure: skip_to` has `on_failure`). It counts as success for the wisp.
+- A step that runs and uses `{{steps.<id>...}}` of a step its guard skipped fails
+  (Structural), with the guard to add: `"when": { "ran": "<id>" }`. The same goes for a
+  `for_each` whose source step was skipped. Nothing cascades silently.
+- On a `for_each` step, a guard that reads the element is a filter, evaluated per element.
+  A filtered element makes no call and is neither a success nor a failure:
+  `{"index": 2, "ok": false, "skipped": true, "reason": "when"}`. A step whose guard kept
+  nothing succeeds. `max_items` still counts the whole source list. A guard that doesn't read
+  the element is evaluated once, before the source is resolved.
+- `on_failure` applies to a guard that can't be evaluated, as to any failed Direct step.
+- Reporting: the batch result lists the steps skipped by `when` and the number of filtered
+  elements per `for_each` step. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
+  ids, and `WispIteratedStepSummary.Filtered` the filtered count; both are left out when empty.
+- Hashes: `when` is in the definition hash and, as written, in the shape hash. Both leave it
+  out when absent.
+- Not decided yet: a wisp with guards can succeed having run one branch only. The validation
+  pass doesn't yet require every step to have run before promoting it.
+
 ### Running a saved wisp by reference
 
 A `spawn_wisps` definition can name a skill's `Wisp` resource instead of carrying steps (#899):
@@ -413,6 +472,9 @@ circuit breaker and execution log.
 ## Error handling
 
 ### On-failure branching
+
+For choosing between steps on a value rather than on a failure, see
+[Conditions](#conditions-when).
 
 Direct steps support `on_failure` with two actions:
 
@@ -679,6 +741,8 @@ src/RockBot.Wisp/
 ├── GatewayRouter.cs           # Maps steps to tool invocations + template resolution
 ├── ForEachStepValidator.cs    # Structural checks for for_each steps
 ├── WispInputs.cs              # Fills {{inputs...}} references before the first step
+├── WispCondition.cs           # 'when' guards: validation and evaluation
+├── SavedWispReferences.cs     # Loads a saved wisp named by a spawn_wisps definition
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool
 ├── WispBatchResult.cs         # Batch result with per-wisp outcomes

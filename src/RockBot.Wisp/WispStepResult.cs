@@ -52,6 +52,13 @@ public sealed record WispStepResult
     public bool WasSkipped { get; init; }
 
     /// <summary>
+    /// Why a skipped step was skipped (#899): <c>when</c> for a guard that was false,
+    /// <c>on_failure</c> for a step an earlier step's <c>skip_to</c> jumped over. Null for a step
+    /// that ran.
+    /// </summary>
+    public string? SkipReason { get; init; }
+
+    /// <summary>
     /// Whether this step's failure was handled by an on_failure action (e.g. skip_to).
     /// When true, the failure does not abort the pipeline.
     /// </summary>
@@ -82,4 +89,5 @@ public sealed record ForEachItemOutcome(
     int Failed,
     int Skipped,
     IReadOnlyList<int> FailedIndices,
-    bool ContinueOnFailure);
+    bool ContinueOnFailure,
+    int Filtered = 0);

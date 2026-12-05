@@ -331,7 +331,10 @@ internal static partial class GatewayRouter
 
         if (source.WasSkipped)
         {
-            error = $"'for_each' references step '{stepId}', which was skipped (on_failure skip_to), so there is no list to iterate.";
+            error = source.SkipReason == WispCondition.SkippedByWhen
+                ? $"'for_each' references step '{stepId}', which was skipped by its 'when', so there is no list to iterate. " +
+                  $"Give this step a guard too, e.g. \"when\": {{ \"ran\": \"{stepId}\" }}."
+                : $"'for_each' references step '{stepId}', which was skipped (on_failure skip_to), so there is no list to iterate.";
             return false;
         }
 

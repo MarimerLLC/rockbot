@@ -52,7 +52,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - A loop other than `for_each` is required (while-condition, retry-until, a loop
           nested inside another loop, a loop body of several steps).
         - Results of one step determine how many *different* downstream steps there should be.
-        - Complex conditional branching is needed (if/else trees beyond simple `on_failure`).
+        - Branching that changes the plan is needed. A `when` guard can skip a step or pick
+          between known steps; it can't decide what the steps are.
         - Heavy reasoning or multi-turn deliberation is required inside the pipeline.
 
         In those cases, either the **parent agent** does the iteration (spawning additional
@@ -498,6 +499,41 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - Only `inputs` and `description` can accompany `wisp`. To change steps, fetch the
           resource with `get_skill_resource` and send the full definition.
         - A missing skill, resource or input stops the whole call before any wisp runs.
+
+        **Conditions (`when`)** — any step (Direct or Llm) can carry a guard. The harness
+        evaluates it with zero LLM tokens; false skips the step:
+        ```json
+        { "id": "check", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__get", "params": { "id": "42" } },
+        { "id": "close", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__close", "params": { "id": "42" },
+          "when": { "eq": ["{{steps.check.result.status}}", "resolved"] } },
+        { "id": "nudge", "mode": "Direct", "gateway": "Mcp", "tool": "tickets__comment",
+          "params": { "id": "42", "text": "Still open?" },
+          "when": { "ne": ["{{steps.check.result.status}}", "resolved"] } }
+        ```
+
+        - **One operator per object:** `eq`, `ne`, `gt`, `gte`, `lt`, `lte` take `[a, b]`;
+          `in` takes `[value, list]`; `contains` takes `[text or list, value]`; `exists` and
+          `empty` take one operand; `ran` takes an earlier step's id; `and` / `or` take a list
+          of conditions; `not` takes one condition.
+        - **Operands** are literals or templates: `{{steps.<id>.result.<field>}}`, an
+          `{{inputs.<name>}}`, or on a `for_each` step `{{item.<field>}}`. A string that is
+          exactly one template has the value's own type. A number and a numeric string compare
+          by value, as do a boolean and `"true"` / `"false"`. `gt`/`lt` compare two numbers or
+          two strings (ISO dates order correctly as strings).
+        - **if / else** is two steps with opposite conditions. **switch** is one step per case,
+          each testing the same value. There are no nested blocks.
+        - **A condition that can't be evaluated fails the step.** A field that isn't there or
+          a step that didn't run is an error, never "false". Use `exists` to ask whether a
+          field is present and `ran` to ask whether a step ran.
+        - **Guard the steps that depend on a guarded step.** A step that uses
+          `{{steps.close.result}}` when `close` was skipped fails; give it
+          `"when": { "ran": "close" }` (or the same condition).
+        - **On a `for_each` step**, a condition that reads `{{item...}}` is a filter: it is
+          evaluated per element and the ones it rejects are skipped
+          (`{"index": 2, "ok": false, "skipped": true, "reason": "when"}`). A condition that
+          doesn't read the element guards the whole step.
+        - The batch result names every step and element a condition skipped. Don't report
+          their work as done.
 
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume

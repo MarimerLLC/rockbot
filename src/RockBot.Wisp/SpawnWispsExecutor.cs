@@ -351,7 +351,8 @@ internal sealed class SpawnWispsExecutor(
                 DefinitionBody = definitionBody,
                 BodyOmittedTooLarge = bodyOmittedTooLarge,
                 IteratedSteps = SummarizeIteratedSteps(result),
-                SavedFrom = savedFrom
+                SavedFrom = savedFrom,
+                GuardSkippedSteps = GuardSkippedSteps(result)
             };
 
             await executionLog.AppendAsync(record, ct);
@@ -668,7 +669,8 @@ internal sealed class SpawnWispsExecutor(
                 As = s.As,
                 MaxItems = s.MaxItems,
                 Concurrency = s.Concurrency,
-                OnItemFailure = s.OnItemFailure
+                OnItemFailure = s.OnItemFailure,
+                When = s.When?.GetRawText()
             }).ToList()
         };
 
@@ -728,6 +730,10 @@ internal sealed class SpawnWispsExecutor(
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? OnItemFailure { get; init; }
+
+        // A guard (#899) is structural, like the for_each source: hashed as written.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? When { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)
@@ -866,6 +872,18 @@ internal sealed class SpawnWispsExecutor(
                               $"indices {FormatIndices(items.FailedIndices)}. Their work did NOT happen; the per-item errors are in the step output.");
             }
 
+            // #899: a step its guard skipped did no work, and a wisp that is [ok] says nothing
+            // about it otherwise. Name them, so the model doesn't report that work as done.
+            var guarded = result.StepResults.Where(s => s.SkipReason == WispCondition.SkippedByWhen).Select(s => s.StepId).ToList();
+            if (guarded.Count > 0)
+                sb.AppendLine($"  Skipped by 'when' (condition was false, so {(guarded.Count == 1 ? "this step" : "these steps")} did NOT run): {string.Join(", ", guarded)}");
+
+            foreach (var iterated in result.StepResults.Where(s => s.ItemOutcome is { Filtered: > 0 }))
+            {
+                var items = iterated.ItemOutcome!;
+                sb.AppendLine($"  Step {iterated.StepId}: {items.Filtered} of {items.Total} items skipped by 'when'; no call was made for them.");
+            }
+
             if (result.IsSuccess)
             {
                 var lastStep = result.StepResults.LastOrDefault(s => s.IsSuccess && s.Content is not null);
@@ -924,12 +942,26 @@ internal sealed class SpawnWispsExecutor(
                 Succeeded = s.ItemOutcome.Succeeded,
                 Failed = s.ItemOutcome.Failed,
                 Skipped = s.ItemOutcome.Skipped,
+                Filtered = s.ItemOutcome.Filtered,
                 FailedIndices = s.ItemOutcome.FailedIndices.Count > 0
                     ? s.ItemOutcome.FailedIndices.Take(WispIteratedStepSummary.MaxFailedIndices).ToList()
                     : null
             })
             .ToList();
         return summaries.Count > 0 ? summaries : null;
+    }
+
+    /// <summary>
+    /// The ids of the steps a <c>when</c> guard skipped (#899), or null when there were none, so a
+    /// record for a wisp without guards stays as it was.
+    /// </summary>
+    internal static IReadOnlyList<string>? GuardSkippedSteps(WispExecutionResult result)
+    {
+        var skipped = result.StepResults
+            .Where(s => s.SkipReason == WispCondition.SkippedByWhen)
+            .Select(s => s.StepId)
+            .ToList();
+        return skipped.Count > 0 ? skipped : null;
     }
 
     private static ToolInvokeResponse Error(ToolInvokeRequest req, string msg) =>

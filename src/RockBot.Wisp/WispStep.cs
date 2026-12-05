@@ -189,6 +189,16 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OnItemFailure { get; init; }
 
+    /// <summary>
+    /// A guard (#899): a JSON condition (see <see cref="WispCondition"/>) evaluated before the step
+    /// runs. False skips the step. On a <c>for_each</c> step whose condition reads the element
+    /// (<c>{{item...}}</c>) it is evaluated per element and skips that element. Left out when
+    /// null, so a step without a guard serializes, and hashes, as before.
+    /// </summary>
+    [JsonPropertyName("when")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonElement? When { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);
