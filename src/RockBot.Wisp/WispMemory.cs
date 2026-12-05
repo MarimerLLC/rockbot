@@ -75,7 +75,8 @@ internal static class WispMemory
     /// </summary>
     /// <returns>Null when it was stored; otherwise why not.</returns>
     public static async Task<WispStepError?> SaveAsync(
-        WispStep step, string content, string wispNamespace, IWorkingMemory workingMemory, CancellationToken ct)
+        WispStep step, string content, string wispNamespace, string? parentSessionId,
+        IWorkingMemory workingMemory, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var key = step.SaveAs!.Trim();
@@ -85,7 +86,9 @@ internal static class WispMemory
                 key, content,
                 ttl: TimeSpan.FromMinutes(step.SaveTtlMinutes ?? DefaultSaveTtlMinutes),
                 category: "wisp-saved",
-                writer: wispNamespace);
+                // Who it was saved for, then by which wisp: the wisp's id is gone within the
+                // hour, and the reader needs to know which conversation or patrol this came from.
+                writer: string.IsNullOrEmpty(parentSessionId) ? wispNamespace : $"{parentSessionId} via {wispNamespace}");
             return written.Stored
                 ? null
                 : NotSaved(step, key, written.Reason ?? "working memory refused the entry");

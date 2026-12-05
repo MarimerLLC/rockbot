@@ -293,11 +293,14 @@ internal sealed class WispExecutor(
 
             // #899: a step that did its work hands its output on under the name it gave. A save
             // that fails makes the step fail, with its output and calls kept: the work happened.
-            if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false, Content: not null })
+            if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false })
             {
                 try
                 {
-                    stepResult = await WispMemory.SaveAsync(step, stepResult.Content, wispNamespace, workingMemory, ct) is { } saveError
+                    // A step with no content still ran: its (empty) output is saved, as it is
+                    // under the wisp's own key, so a reader of the key finds it.
+                    stepResult = await WispMemory.SaveAsync(
+                            step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct) is { } saveError
                         ? stepResult with { IsSuccess = false, Error = saveError }
                         : stepResult with { SavedAs = step.SaveAs.Trim() };
                 }

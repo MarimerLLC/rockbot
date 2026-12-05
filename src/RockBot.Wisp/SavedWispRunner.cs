@@ -112,6 +112,10 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         effects ??= ToolEffectClassifier.Heuristic;
         foreach (var step in definition.Steps)
         {
+            // #899: save_as writes to working memory on every run, whatever the step is.
+            if (!string.IsNullOrEmpty(step.SaveAs))
+                return new SavedWispCheck(true, false, $"step '{step.Id}' saves to working memory (save_as)");
+
             // A Set step (#899) computes from earlier steps and calls nothing.
             if (step.Mode == StepMode.Set)
                 continue;

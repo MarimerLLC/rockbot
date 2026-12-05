@@ -33,7 +33,7 @@ public class WispMemoryTests
         var saved = memory.Writes.Single(w => w.Key == "shared/mail/unread");
         Assert.AreEqual(Found, saved.Value);
         Assert.AreEqual(TimeSpan.FromMinutes(240), saved.Ttl);
-        Assert.AreEqual("wisp/wisp-m", saved.Writer);
+        Assert.AreEqual("wisp/wisp-m", saved.Writer, "no spawning session was given");
         Assert.AreEqual("wisp-saved", saved.Category);
         Assert.AreEqual(TimeSpan.FromMinutes(60), memory.Writes.Single(w => w.Key == "shared/mail/count").Ttl);
         Assert.AreEqual("shared/mail/unread", result.StepResults[0].SavedAs);
@@ -41,6 +41,52 @@ public class WispMemoryTests
         var text = SpawnWispsExecutor.FormatBatchResult(Batch(result));
         StringAssert.Contains(text, "Step search saved its output to working memory: `shared/mail/unread`");
         Assert.AreEqual("shared/mail/count", SpawnWispsExecutor.SavedKeys(result)!["n"]);
+    }
+
+    [TestMethod]
+    public async Task SaveAs_RecordsTheSpawningSession_AndSavesAnEmptyOutputToo()
+    {
+        var memory = new RecordingWorkingMemory();
+        var (executor, registry) = Create(memory);
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" }, new FakeToolExecutor(content: null));
+
+        var result = await executor.ExecuteAsync(
+            Wisp(Step("search") with { SaveAs = "shared/job/status" }), "wisp-m", parentSessionId: "patrol/mail", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        var saved = memory.Writes.Single(w => w.Key == "shared/job/status");
+        Assert.AreEqual("", saved.Value);
+        Assert.AreEqual("patrol/mail via wisp/wisp-m", saved.Writer);
+        Assert.AreEqual("shared/job/status", result.StepResults[0].SavedAs);
+    }
+
+    [TestMethod]
+    public async Task FromWm_DataShapedLikeAnOperator_IsUsedAsData()
+    {
+        var memory = new RecordingWorkingMemory();
+        memory.Store["shared/search/last"] = """{"items":[{"id":"a"}],"paging":{"count":5}}""";
+        var (executor, registry) = Create(memory);
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Set("all", "\"{{inputs.found}}\""),
+            Set("more", """{"gt":["{{inputs.found.paging.count}}",1]}"""),
+            Set("page", """{"eq":["{{inputs.found.paging}}",{"$literal":{"count":5}}]}"""))
+            with { Inputs = Json("""{"found":{"from_wm":"shared/search/last"}}""") }, "wisp-m", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual("""{"items":[{"id":"a"}],"paging":{"count":5}}""", result.StepResults[0].Content);
+        Assert.AreEqual("true", result.StepResults[1].Content);
+        Assert.AreEqual("true", result.StepResults[2].Content);
+    }
+
+    [TestMethod]
+    public void AWispThatSaves_IsNotReadOnly_ForAGate()
+    {
+        var check = SavedWispRunner.InspectDefinition(Wisp(
+            new WispStep { Id = "search", Mode = StepMode.Direct, Gateway = GatewayType.Mcp, Server = "mail", Tool = "search_messages", SaveAs = "shared/mail/unread" }));
+
+        Assert.IsFalse(check.ReadOnly);
+        StringAssert.Contains(check.Reason, "save_as");
     }
 
     [TestMethod]

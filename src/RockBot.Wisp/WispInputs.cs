@@ -298,8 +298,8 @@ internal static partial class WispInputs
 
         /// <summary>
         /// A <c>when</c> or a Set step's <c>value</c>: evaluated later, where an object with one
-        /// member named as an operator is that operator. An input is a literal, so one that would
-        /// be read that way is refused rather than run.
+        /// member named as an operator is that operator. An input is a literal, so one used whole
+        /// there is wrapped as <c>{ "$literal": ... }</c>, which the evaluators take as it is.
         /// </summary>
         public JsonElement? Expression(JsonElement? element)
         {
@@ -387,13 +387,17 @@ internal static partial class WispInputs
                     {
                         if (!TryResolve(whole, out var typed))
                             return JsonValue.Create(text);
-                        if (_inExpression && WispValue.FindOperator(typed) is { } op)
-                        {
-                            Failure ??= $"takes {whole.Value} where it would be read as the '{op}' operator. Input values are literal: " +
-                                        "write the operator in the step, and pass the input the operator works on.";
-                            return JsonValue.Create(text);
-                        }
                         Changed = true;
+
+                        // In a 'when' or a Set 'value' an object with one member named as an
+                        // operator is that operator, and a string may hold a template. An input
+                        // is neither: it is marked as a literal, and used exactly as given.
+                        if (_inExpression)
+                            return new JsonObject
+                            {
+                                [WispValue.LiteralMarker] = typed.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(typed.GetRawText())
+                            };
+
                         return typed.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(typed.GetRawText());
                     }
                     return JsonValue.Create(Text(text));

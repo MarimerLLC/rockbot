@@ -486,8 +486,11 @@ step's inputs can still be traced to the steps that produced them.
 - `when` and `output_to` work on a Set step. `for_each`, `on_failure` and the fields of a call
   don't, and are refused before any step runs.
 - `{{inputs...}}` references in `value` are filled like anywhere else. An input is a literal
-  there too: an input object that would be read as an operator (`{ "count": [...] }`) is
-  refused, in a `value` and in a `when`.
+  there too. One used whole in a `value` or a `when` is wrapped as `{ "$literal": ... }` when
+  it is filled, and the evaluators use what is inside as it is: an input object such as
+  `{ "count": 5 }` is data, not the `count` operator. `{ "$literal": ... }` can also be written
+  by hand, for a literal object that would otherwise read as an operator. A whole `when` can't
+  come from an input.
 - A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate,
   and its value is not one of the outputs the gate judges: a count of 0 is not a finding.
 - Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
@@ -506,8 +509,11 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
 
 - It works on Direct, Set and Llm steps; a `for_each` step saves its aggregate. An A2A step
   can't use it, for the reason it can't use `output_to`: it returns before the agent answers.
-- The write happens when the step succeeds, with the wisp recorded as the writer
-  (`wisp/{wispId}`) and category `wisp-saved`. A step that failed or was skipped saves nothing.
+- The write happens when the step succeeds, with category `wisp-saved` and the writer recorded
+  as `<spawning session> via wisp/{wispId}`. A step that failed or was skipped saves nothing; one
+  that returned no content saves an empty entry.
+- A wisp with a `save_as` step is not read-only, so the dream won't switch it on as a
+  scheduled-task gate by itself.
 - If working memory refuses the entry, the step fails (External) with its output and calls
   kept: the step's work did happen.
 - The entry lives `save_ttl_minutes` (default 60, at most `WispOptions.SaveAsMaxTtlMinutes`).

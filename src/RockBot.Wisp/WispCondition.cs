@@ -118,6 +118,8 @@ internal static partial class WispCondition
         // be compared as that literal object, and quietly never match.
         if (operand.ValueKind == JsonValueKind.Object)
         {
+            if (WispValue.IsLiteral(operand, out _))
+                return null; // an input: used as it is
             var members = operand.EnumerateObject().ToList();
             if (members.Count == 1 && (IsOperator(members[0].Name) || members[0].Name is "coalesce" or "count" or "first"))
                 return $"'{members[0].Name}' can't be used inside an operand. Compute it in a Set step first " +
@@ -180,6 +182,13 @@ internal static partial class WispCondition
         argument = properties[0].Value;
         if (IsOperator(op))
             return true;
+
+        if (op == WispValue.LiteralMarker)
+        {
+            error = "a condition can't be taken from an input: inputs are literal values. Write the condition in the step " +
+                    "and compare the input in it, e.g. { \"eq\": [\"{{inputs.<name>}}\", true] }.";
+            return false;
+        }
 
         error = $"'{op}' is not an operator. The operators are: {Operators}.";
         return false;
@@ -408,6 +417,11 @@ internal static partial class WispCondition
     {
         value = operand;
         error = null;
+        if (WispValue.IsLiteral(operand, out var literal))
+        {
+            value = literal;
+            return true;
+        }
         if (operand.ValueKind != JsonValueKind.String)
             return true;
 

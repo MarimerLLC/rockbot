@@ -109,33 +109,39 @@ public class WispValueTests
     }
 
     [TestMethod]
-    public async Task InputShapedLikeAnOperator_IsRefused_NotRun()
+    public async Task InputShapedLikeAnOperator_IsUsedAsData_NotRun()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", Search);
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Set("whole", "\"{{inputs.stats}}\""),
+            Set("inside", """{"s":"{{inputs.deep}}","n":{"count":"{{inputs.stats}}"}}"""),
+            Set("text", "\"{{inputs.braces}}\""),
+            Step("search") with { When = Json("""{"and":[{"eq":["{{inputs.stats}}",{"$literal":{"count":[1,2,3]}}]},{"contains":["{{inputs.braces}}",{"$literal":"{{name}}"}]}]}""") })
+            with { Inputs = Json("""{"stats":{"count":[1,2,3]},"deep":{"list":[{"first":[1]},{"not":true}]},"braces":"Hi {{name}}"}""") },
+            "wisp-v", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual("""{"count":[1,2,3]}""", result.StepResults[0].Content);
+        Assert.AreEqual("""{"s":{"list":[{"first":[1]},{"not":true}]},"n":1}""", result.StepResults[1].Content);
+        Assert.AreEqual("Hi {{name}}", result.StepResults[2].Content);
+        Assert.IsNull(result.StepResults[3].SkipReason);
+    }
+
+    [TestMethod]
+    public async Task WholeConditionFromAnInput_IsRefused()
     {
         var (executor, registry) = Create();
         var search = Register(registry, "web_search", Search);
 
-        foreach (var (inputs, step) in new[]
-                 {
-                     ("""{"stats":{"count":[1,2,3]}}""", Set("v", "\"{{inputs.stats}}\"")),
-                     ("""{"stats":{"deep":[{"first":[1]}]}}""", Set("v", """{"s":"{{inputs.stats}}"}""")),
-                     ("""{"cond":{"eq":[1,1]}}""", Step("act") with { When = Json("\"{{inputs.cond}}\"") }),
-                 })
-        {
-            var result = await executor.ExecuteAsync(
-                Wisp(Step("search"), step) with { Inputs = Json(inputs) }, "wisp-v", CancellationToken.None);
+        var result = await executor.ExecuteAsync(
+            Wisp(Step("search") with { When = Json("\"{{inputs.cond}}\"") }) with { Inputs = Json("""{"cond":{"eq":[1,1]}}""") },
+            "wisp-v", CancellationToken.None);
 
-            Assert.IsFalse(result.IsSuccess, inputs);
-            Assert.AreEqual(FailureCategory.Structural, result.StepResults.Single().Error!.Category);
-            StringAssert.Contains(result.StepResults.Single().Error!.Message, "Input values are literal");
-        }
+        Assert.IsFalse(result.IsSuccess);
         Assert.AreEqual(0, search.Calls.Count);
-
-        // An input object that is not an operator is used as it is, and params are not expressions.
-        var plain = await executor.ExecuteAsync(
-            Wisp(Step("search") with { Params = Json("""{"query":"{{inputs.stats}}"}""") }, Set("v", "\"{{inputs.other}}\""))
-                with { Inputs = Json("""{"stats":{"count":[1,2,3]},"other":{"count":3,"name":"x"}}""") }, "wisp-v2", CancellationToken.None);
-        Assert.IsTrue(plain.IsSuccess, plain.FailedStep?.Error?.Message);
-        Assert.AreEqual("""{"count":3,"name":"x"}""", plain.StepResults[1].Content);
+        StringAssert.Contains(result.StepResults.Single().Error!.Message, "a condition can't be taken from an input");
     }
 
     [TestMethod]

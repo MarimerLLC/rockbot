@@ -111,6 +111,8 @@ internal static class WispValue
                 return null;
 
             case JsonValueKind.Object:
+                if (IsLiteral(value, out _))
+                    return null;
                 if (TryReadOperator(value, out var op, out var argument))
                 {
                     if (WispCondition.IsOperator(op))
@@ -144,33 +146,25 @@ internal static class WispValue
     }
 
     /// <summary>
-    /// The operator an object anywhere inside <paramref name="value"/> would be read as, or null.
-    /// Used on values that must stay literal (an input's), which a <c>value</c> or <c>when</c>
-    /// would otherwise run.
+    /// Marks a value to be used exactly as given: <c>{ "$literal": &lt;value&gt; }</c>. Nothing inside
+    /// it is read as an operator or a template. Inputs used whole in a <c>value</c> or a
+    /// <c>when</c> are wrapped this way, since an input is data — often another step's output —
+    /// and data can hold an object that happens to look like <c>{ "count": 5 }</c>.
     /// </summary>
-    internal static string? FindOperator(JsonElement value)
+    internal const string LiteralMarker = "$literal";
+
+    /// <summary>Whether <paramref name="value"/> is <c>{ "$literal": ... }</c>, and what it holds.</summary>
+    internal static bool IsLiteral(JsonElement value, out JsonElement literal)
     {
-        switch (value.ValueKind)
-        {
-            case JsonValueKind.Object:
-                if (TryReadOperator(value, out var op, out _))
-                    return op;
-                foreach (var property in value.EnumerateObject())
-                {
-                    if (FindOperator(property.Value) is { } found)
-                        return found;
-                }
-                return null;
-            case JsonValueKind.Array:
-                foreach (var element in value.EnumerateArray())
-                {
-                    if (FindOperator(element) is { } found)
-                        return found;
-                }
-                return null;
-            default:
-                return null;
-        }
+        literal = default;
+        if (value.ValueKind != JsonValueKind.Object)
+            return false;
+
+        using var members = value.EnumerateObject();
+        if (!members.MoveNext() || members.Current.Name != LiteralMarker)
+            return false;
+        literal = members.Current.Value;
+        return !members.MoveNext();
     }
 
     // An object with exactly one member, named as an operator.
@@ -259,6 +253,11 @@ internal static class WispValue
                 return true;
 
             case JsonValueKind.Object:
+                if (IsLiteral(value, out var literal))
+                {
+                    node = ToNode(literal);
+                    return true;
+                }
                 if (TryReadOperator(value, out var op, out var argument))
                     return TryApply(op, argument, value, prior, depth, out node, out error, out unresolved);
 
