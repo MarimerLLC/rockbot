@@ -451,7 +451,7 @@ step's inputs can still be traced to the steps that produced them.
 |---------|--------|
 | A literal | Itself. A string that is exactly one template has that value's JSON type; templates inside other text give text |
 | An object or array | Built member by member, each member a value in turn |
-| `{ "count": x }` | The size of a list, an object or text; 0 for `null` |
+| `{ "count": x }` | The size of a list, an object or text; 0 for `null`. Of a `for_each` result it is the number of elements, failed, skipped and filtered ones included |
 | `{ "first": list }` | The first element, or `null` for an empty list |
 | `{ "coalesce": [a, b, ...] }` | The first that resolves and isn't `null`; `null` if none does |
 | Any `when` operator | `true` or `false` |
@@ -471,9 +471,13 @@ step's inputs can still be traced to the steps that produced them.
   step is refused too. All Structural.
 - The result text is the value as JSON, or the bare text of a string, the way a tool's output
   reads.
-- `when` and `output_to` work on a Set step. `for_each` and `on_failure` don't.
-- `{{inputs...}}` references in `value` are filled like anywhere else.
-- A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate.
+- `when` and `output_to` work on a Set step. `for_each`, `on_failure` and the fields of a call
+  don't, and are refused before any step runs.
+- `{{inputs...}}` references in `value` are filled like anywhere else. An input is a literal
+  there too: an input object that would be read as an operator (`{ "count": [...] }`) is
+  refused, in a `value` and in a `when`.
+- A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate,
+  and its value is not one of the outputs the gate judges: a count of 0 is not a finding.
 - Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
 
 ### Running a saved wisp by reference

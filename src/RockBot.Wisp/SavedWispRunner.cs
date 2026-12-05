@@ -54,9 +54,15 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         try
         {
             var result = await _executor.ExecuteSavedAsync(definition, sessionId, ct);
+            // #899: a Set step's value is derived from the others' output. A count of 0 or a
+            // "false" is text, and would read as something found.
+            var derived = definition.Steps.Where(s => s.Mode == StepMode.Set).Select(s => s.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
             // Every step that produced output: a gate is judged on all of them, not just the last.
             var outputs = result.StepResults
                 .Where(s => s.IsSuccess && !s.WasSkipped && s.Content is not null)
+                .Where(s => !derived.Contains(s.StepId))
                 // #899: a for_each step whose guard filtered out every element made no call. Its
                 // output is a list of "skipped" entries, not something that was found.
                 .Where(s => s.ItemOutcome is not { Filtered: > 0, Succeeded: 0, Failed: 0 })

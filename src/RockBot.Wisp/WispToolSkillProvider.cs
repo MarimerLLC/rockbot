@@ -558,7 +558,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           `"value": { "id": "{{steps.pick.result.id}}", "account": "{{inputs.account}}" }`.
           This replaces the Llm step that used to be needed just to reshape data.
         - **Each step is set once.** There is no reassignment and no counter to increment.
-          To total a `for_each`, `count` its result afterwards.
+          `count` of a `for_each` result is the number of elements it was given, including
+          the ones that failed or were skipped.
         - **Switch:** compute the value once, then guard one step per case on it.
         - **Rejoining an if/else:** `{ "coalesce": ["{{steps.then.result}}",
           "{{steps.else.result}}"] }` takes whichever branch ran. `coalesce` is the only

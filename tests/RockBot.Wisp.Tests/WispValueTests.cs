@@ -74,6 +74,8 @@ public class WispValueTests
             (new WispStep { Id = "v", Mode = StepMode.Set }, "is a Set step with no 'value'"),
             (Set("v", "1") with { Gateway = GatewayType.Web, Tool = "web_search" }, "remove 'gateway', 'tool'"),
             (Set("v", "1") with { Params = Json("""{"a":1}""") }, "remove 'params'"),
+            (Set("v", "1") with { ForEach = "{{steps.search.result.messages}}" }, "remove 'for_each'"),
+            (Set("v", "1") with { Skill = "s", TimeoutMinutes = 2 }, "remove 'skill', 'timeout_minutes'"),
             (Set("v", "\"{{steps.later.result}}\""), "reads step 'later'"),
             (Set("v", "\"{{steps.search.results.x}}\""), "is not a template"),
             (Set("v", """{"coalesce":[]}"""), "'coalesce' takes a list of one or more"),
@@ -99,17 +101,63 @@ public class WispValueTests
     }
 
     [TestMethod]
-    public async Task ForEachOnASetStep_IsRefused()
+    public async Task InputShapedLikeAnOperator_IsRefused_NotRun()
     {
         var (executor, registry) = Create();
-        Register(registry, "web_search", Search);
+        var search = Register(registry, "web_search", Search);
 
-        var result = await executor.ExecuteAsync(Wisp(
-            Step("search"),
-            Set("each", "\"x\"") with { ForEach = "{{steps.search.result.messages}}" }), "wisp-v", CancellationToken.None);
+        foreach (var (inputs, step) in new[]
+                 {
+                     ("""{"stats":{"count":[1,2,3]}}""", Set("v", "\"{{inputs.stats}}\"")),
+                     ("""{"stats":{"deep":[{"first":[1]}]}}""", Set("v", """{"s":"{{inputs.stats}}"}""")),
+                     ("""{"cond":{"eq":[1,1]}}""", Step("act") with { When = Json("\"{{inputs.cond}}\"") }),
+                 })
+        {
+            var result = await executor.ExecuteAsync(
+                Wisp(Step("search"), step) with { Inputs = Json(inputs) }, "wisp-v", CancellationToken.None);
 
-        Assert.IsFalse(result.IsSuccess);
-        StringAssert.Contains(result.FailedStep!.Error!.Message, "A Set step computes one value");
+            Assert.IsFalse(result.IsSuccess, inputs);
+            Assert.AreEqual(FailureCategory.Structural, result.StepResults.Single().Error!.Category);
+            StringAssert.Contains(result.StepResults.Single().Error!.Message, "Input values are literal");
+        }
+        Assert.AreEqual(0, search.Calls.Count);
+
+        // An input object that is not an operator is used as it is, and params are not expressions.
+        var plain = await executor.ExecuteAsync(
+            Wisp(Step("search") with { Params = Json("""{"query":"{{inputs.stats}}"}""") }, Set("v", "\"{{inputs.other}}\""))
+                with { Inputs = Json("""{"stats":{"count":[1,2,3]},"other":{"count":3,"name":"x"}}""") }, "wisp-v2", CancellationToken.None);
+        Assert.IsTrue(plain.IsSuccess, plain.FailedStep?.Error?.Message);
+        Assert.AreEqual("""{"count":3,"name":"x"}""", plain.StepResults[1].Content);
+    }
+
+    [TestMethod]
+    public async Task SetStep_WritesItsValueToOutputTo()
+    {
+        var volume = Path.Combine(Path.GetTempPath(), $"rockbot-set-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Combine(volume, "taken"));
+        try
+        {
+            var registry = new FakeToolRegistry();
+            var executor = new WispExecutor(registry, new ConcurrentWorkingMemory(), agentLoopRunner: null!,
+                new WispOptions { SharedVolumePath = volume }, NullLogger<WispExecutor>.Instance);
+            Register(registry, "web_search", Search);
+
+            var written = await executor.ExecuteAsync(Wisp(
+                Step("search"),
+                Set("pick", """{"first":"{{steps.search.result.messages}}"}""") with { OutputTo = "out/pick.json" }), "wisp-v", CancellationToken.None);
+            var blocked = await executor.ExecuteAsync(Wisp(
+                Step("search"),
+                Set("pick", "1") with { OutputTo = "taken" }), "wisp-v2", CancellationToken.None);
+
+            Assert.IsTrue(written.IsSuccess, written.FailedStep?.Error?.Message);
+            Assert.AreEqual("""{"id":"m1","from":"bob"}""", File.ReadAllText(Path.Combine(volume, "out", "pick.json")));
+            Assert.IsFalse(blocked.IsSuccess);
+            Assert.AreEqual("pick", blocked.FailedStep!.StepId);
+        }
+        finally
+        {
+            try { Directory.Delete(volume, recursive: true); } catch { /* best-effort */ }
+        }
     }
 
     // ── In the executor ──────────────────────────────────────────────────────

@@ -84,6 +84,11 @@ internal static class WispValue
         if (step.Message is not null) extras.Add("message");
         if (step.InputFrom is not null) extras.Add("input_from");
         if (step.OnFailure is not null) extras.Add("on_failure");
+        if (step.ForEach is not null) extras.Add("for_each");
+        if (step.Skill is not null) extras.Add("skill");
+        if (step.Metadata is not null) extras.Add("metadata");
+        if (step.Language is not null) extras.Add("language");
+        if (step.TimeoutMinutes is not null) extras.Add("timeout_minutes");
         return extras;
     }
 
@@ -130,6 +135,36 @@ internal static class WispValue
                 }
                 return null;
 
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The operator an object anywhere inside <paramref name="value"/> would be read as, or null.
+    /// Used on values that must stay literal (an input's), which a <c>value</c> or <c>when</c>
+    /// would otherwise run.
+    /// </summary>
+    internal static string? FindOperator(JsonElement value)
+    {
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Object:
+                if (TryReadOperator(value, out var op, out _))
+                    return op;
+                foreach (var property in value.EnumerateObject())
+                {
+                    if (FindOperator(property.Value) is { } found)
+                        return found;
+                }
+                return null;
+            case JsonValueKind.Array:
+                foreach (var element in value.EnumerateArray())
+                {
+                    if (FindOperator(element) is { } found)
+                        return found;
+                }
+                return null;
             default:
                 return null;
         }

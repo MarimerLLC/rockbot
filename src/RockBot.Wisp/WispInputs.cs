@@ -124,8 +124,8 @@ internal static partial class WispInputs
                     Input = context.Params(step.Input, "input"),
                     Arguments = context.Params(step.Arguments, "arguments"),
                     Metadata = context.Json(step.Metadata),
-                    When = context.Json(step.When),
-                    Value = context.Json(step.Value),
+                    When = context.Expression(step.When),
+                    Value = context.Expression(step.Value),
                     Message = context.Text(step.Message),
                     Prompt = context.Text(step.Prompt),
                     InputFrom = context.JsonOrText(step.InputFrom),
@@ -295,6 +295,26 @@ internal static partial class WispInputs
             return filled;
         }
 
+        /// <summary>
+        /// A <c>when</c> or a Set step's <c>value</c>: evaluated later, where an object with one
+        /// member named as an operator is that operator. An input is a literal, so one that would
+        /// be read that way is refused rather than run.
+        /// </summary>
+        public JsonElement? Expression(JsonElement? element)
+        {
+            _inExpression = true;
+            try
+            {
+                return Json(element);
+            }
+            finally
+            {
+                _inExpression = false;
+            }
+        }
+
+        private bool _inExpression;
+
         public JsonElement? Json(JsonElement? element)
         {
             // Left as it is when it holds no reference, so an untouched step keeps its exact JSON.
@@ -366,6 +386,12 @@ internal static partial class WispInputs
                     {
                         if (!TryResolve(whole, out var typed))
                             return JsonValue.Create(text);
+                        if (_inExpression && WispValue.FindOperator(typed) is { } op)
+                        {
+                            Failure ??= $"takes {whole.Value} where it would be read as the '{op}' operator. Input values are literal: " +
+                                        "write the operator in the step, and pass the input the operator works on.";
+                            return JsonValue.Create(text);
+                        }
                         Changed = true;
                         return typed.ValueKind == JsonValueKind.Null ? null : JsonNode.Parse(typed.GetRawText());
                     }
