@@ -64,7 +64,7 @@ internal sealed class SpawnWispsExecutor(
             if (referenceError is not null)
                 return Error(request, referenceError);
             args["definitions"] = resolved;
-            RecordSkillUse(usedSkills, request.SessionId);
+            await RecordSkillUseAsync(usedSkills, request.SessionId);
         }
 
         // Parse the definitions array
@@ -115,19 +115,49 @@ internal sealed class SpawnWispsExecutor(
 
     // A run by reference never goes through get_skill, which is what normally records that a
     // skill was used. Recorded here the same way, so usage-based passes still see the skill.
-    private void RecordSkillUse(IReadOnlyCollection<string> skills, string? sessionId)
+    private async Task RecordSkillUseAsync(IReadOnlyCollection<string> skills, string? sessionId)
     {
-        if (skillUsageStore is null || string.IsNullOrEmpty(sessionId))
-            return;
-
-        foreach (var skill in skills)
+        foreach (var name in skills)
         {
-            _ = skillUsageStore.AppendAsync(new SkillInvocationEvent(
-                Id: Guid.NewGuid().ToString("N")[..12],
-                SkillName: skill,
-                SessionId: sessionId,
-                Timestamp: DateTimeOffset.UtcNow));
+            try
+            {
+                // LastUsedAt is what the dream reads as a skill's last activity.
+                if (skillStore is not null && await skillStore.GetAsync(name) is { } skill)
+                    await skillStore.SaveAsync(skill with { LastUsedAt = DateTimeOffset.UtcNow });
+
+                if (skillUsageStore is not null && !string.IsNullOrEmpty(sessionId))
+                {
+                    await skillUsageStore.AppendAsync(new SkillInvocationEvent(
+                        Id: Guid.NewGuid().ToString("N")[..12],
+                        SkillName: name,
+                        SessionId: sessionId,
+                        Timestamp: DateTimeOffset.UtcNow));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Could not record use of skill '{Skill}' for a saved wisp", name);
+            }
         }
+    }
+
+    // Whether a Wisp resource already on the skill has this shape. A wisp saved with save_skill
+    // carries no DefinitionHash, so its body is what says it is the same wisp.
+    private async Task<bool> HasSavedWispOfShapeAsync(Skill skill, string shapeHash)
+    {
+        foreach (var entry in (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp))
+        {
+            if (string.Equals(entry.DefinitionHash, shapeHash, StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            var body = await skillStore!.GetResourceAsync(skill.Name, entry.Filename);
+            if (string.IsNullOrWhiteSpace(body) || ParseDefinition(body, out _) is not { } saved)
+                continue;
+            saved = McpStepResolver.CanonicalizeShorthand(saved, mcpToolDirectory);
+            if (string.Equals(ComputeShapeHash(saved), shapeHash, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
     }
 
     /// <summary>
@@ -372,8 +402,7 @@ internal sealed class SpawnWispsExecutor(
             var skill = await skillStore.GetAsync(invokingSkill);
             if (skill is null)
                 return;
-            if (skill.Manifest?.Any(r =>
-                    string.Equals(r.DefinitionHash, record.ShapeHash, StringComparison.OrdinalIgnoreCase)) == true)
+            if (await HasSavedWispOfShapeAsync(skill, record.ShapeHash))
                 return;
 
             var filename = $"eager-{record.ShapeHash[..Math.Min(8, record.ShapeHash.Length)]}.json";

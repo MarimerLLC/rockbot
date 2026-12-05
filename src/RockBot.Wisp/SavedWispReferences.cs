@@ -40,6 +40,9 @@ internal static class SavedWispReferences
             ? definitions.EnumerateArray().ToList()
             : [definitions];
 
+        // One read of each skill and resource per call, however many entries name it.
+        var store = skills is null ? null : new CachedStore(skills);
+
         JsonArray? resolved = null;
         for (var i = 0; i < items.Count; i++)
         {
@@ -53,7 +56,7 @@ internal static class SavedWispReferences
             string? error;
             try
             {
-                (definition, error) = await LoadAsync(reference, skills, usedSkills);
+                (definition, error) = await LoadAsync(reference, store, usedSkills);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -104,8 +107,42 @@ internal static class SavedWispReferences
             : "(unnamed)";
     }
 
+    /// <summary>Remembers what one <see cref="ResolveAsync"/> call has read from the skill store.</summary>
+    private sealed class CachedStore(ISkillStore skills)
+    {
+        private readonly Dictionary<string, Skill?> _skills = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string?> _bodies = new(StringComparer.OrdinalIgnoreCase);
+
+        public async Task<Skill?> GetAsync(string name)
+        {
+            if (!_skills.TryGetValue(name, out var skill))
+                _skills[name] = skill = await skills.GetAsync(name);
+            return skill;
+        }
+
+        public async Task<string?> GetResourceAsync(string skillName, string filename)
+        {
+            var key = $"{skillName}\n{filename}";
+            if (!_bodies.TryGetValue(key, out var body))
+                _bodies[key] = body = await skills.GetResourceAsync(skillName, filename);
+            return body;
+        }
+    }
+
+    // "calendar/scan" may be a skill itself, with the resource file left off.
+    private static async Task<string?> SkillOnlyHintAsync(CachedStore skills, string target)
+    {
+        var whole = await skills.GetAsync(target.Trim());
+        if (whole is null)
+            return null;
+
+        var itsWisps = (whole.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).Select(r => r.Filename).ToList();
+        return $"'{whole.Name}' is a skill, not a saved wisp. Add the resource file: " +
+               (itsWisps.Count > 0 ? $"its saved wisps are {Quote(itsWisps)}." : "it has no saved wisps.");
+    }
+
     private static async Task<(JsonObject? Definition, string? Error)> LoadAsync(
-        JsonObject reference, ISkillStore? skills, ICollection<string>? usedSkills)
+        JsonObject reference, CachedStore? skills, ICollection<string>? usedSkills)
     {
         if (reference[Property] is not JsonValue nameValue || !nameValue.TryGetValue<string>(out var target)
             || !TrySplit(target, out var skillName, out var filename))
@@ -121,22 +158,16 @@ internal static class SavedWispReferences
 
         var skill = await skills.GetAsync(skillName);
         if (skill is null)
-        {
-            // "calendar/scan" may be the skill itself, with the file name left off.
-            var whole = await skills.GetAsync(target!.Trim());
-            var itsWisps = (whole?.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).Select(r => r.Filename).ToList();
-            return (null, whole is null
-                ? $"Saved wisp '{target}': skill '{skillName}' was not found."
-                : $"Saved wisp '{target}': '{whole.Name}' is a skill, not a saved wisp. Add the resource file: " +
-                  (itsWisps.Count > 0 ? $"its saved wisps are {Quote(itsWisps)}." : "it has no saved wisps."));
-        }
+            return (null, $"Saved wisp '{target}': " +
+                          (await SkillOnlyHintAsync(skills, target!) ?? $"skill '{skillName}' was not found."));
 
         var saved = (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).ToList();
         var entry = saved.FirstOrDefault(r => string.Equals(r.Filename, filename, StringComparison.OrdinalIgnoreCase))
             ?? saved.FirstOrDefault(r => string.Equals(
                 Path.GetFileNameWithoutExtension(r.Filename), filename, StringComparison.OrdinalIgnoreCase));
         if (entry is null)
-            return (null, $"Saved wisp '{target}': skill '{skillName}' has no Wisp resource '{filename}'. " +
+            return (null, $"Saved wisp '{target}': " + (await SkillOnlyHintAsync(skills, target!) is { } hint ? hint + " " : "") +
+                          $"Skill '{skillName}' has no Wisp resource '{filename}'. " +
                           (saved.Count > 0 ? $"Its saved wisps are: {Quote(saved.Select(r => r.Filename))}." : "It has no saved wisps."));
 
         var body = await skills.GetResourceAsync(skillName, entry.Filename);
@@ -173,6 +204,10 @@ internal static class SavedWispReferences
 
         if (definition is null || definition["steps"] is not JsonArray)
             return (null, $"Saved wisp '{target}' is not a wisp definition (it has no steps).");
+
+        if (definition["inputs"] is { } savedInputs and not JsonObject)
+            return (null, $"Saved wisp '{target}' has 'inputs' that is not a JSON object, so it can't be run by reference. " +
+                          "Fix the saved file with get_skill_resource and save_skill.");
 
         var declared = definition["inputs"] as JsonObject;
         switch (reference["inputs"])

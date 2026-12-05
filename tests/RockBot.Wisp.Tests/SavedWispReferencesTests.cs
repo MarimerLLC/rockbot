@@ -154,6 +154,89 @@ public class SavedWispReferencesTests
     }
 
     [TestMethod]
+    public async Task Reference_UpdatesTheSkillsLastUsedAt()
+    {
+        var skills = new InMemorySkillStore();
+        var (executor, _, _) = await CreateAsync(skills: skills);
+        Assert.IsNull((await skills.GetAsync("research"))!.LastUsedAt);
+
+        await Spawn(executor, """[ { "wisp": "research/search.json" } ]""");
+
+        var skill = await skills.GetAsync("research");
+        Assert.IsNotNull(skill!.LastUsedAt);
+        Assert.AreEqual(4, skill.Manifest!.Count, "the manifest is kept");
+    }
+
+    [TestMethod]
+    public async Task ScheduledTaskRunningAReference_DoesNotGetADuplicateAttached()
+    {
+        var registry = new FakeToolRegistry();
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        var log = new TrackingWispExecutionLog();
+        var skills = new InMemorySkillStore();
+        await skills.SaveAsync(new Skill("research", "research", "# research", DateTimeOffset.UtcNow));
+        await skills.AttachResourceAsync("research", new SkillResourceInput("search.json", SkillResourceType.Wisp, "search", Saved));
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" }, new FakeToolExecutor("ok"));
+        var executor = new SpawnWispsExecutor(
+            new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance),
+            log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance,
+            skillStore: skills, skillUsageStore: new InMemorySkillUsageStore());
+
+        for (var run = 0; run < 3; run++)
+        {
+            var response = await executor.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = $"tc{run}", ToolName = "spawn_wisps", SessionId = "patrol/heartbeat",
+                Arguments = $$"""{ "definitions": [ { "wisp": "research/search.json", "inputs": { "max": {{run + 1}} } } ] }"""
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+            await Task.Delay(200); // eager promotion runs after the background log write
+        }
+
+        var manifest = (await skills.GetAsync("research"))!.Manifest!;
+        Assert.AreEqual(1, manifest.Count, string.Join(", ", manifest.Select(m => m.Filename)));
+    }
+
+    [TestMethod]
+    public async Task SingleObjectAndStringifiedReferences_AreResolved()
+    {
+        var (executor, search, _) = await CreateAsync();
+
+        var single = await Spawn(executor, """{ "wisp": "research/search.json", "inputs": { "term": "one" } }""");
+        var stringified = await Spawn(executor,
+            JsonSerializer.Serialize(new[] { """{ "wisp": "research/search.json", "inputs": { "term": "two" } }""" }));
+
+        Assert.IsFalse(single.IsError, single.Content);
+        Assert.IsFalse(stringified.IsError, stringified.Content);
+        CollectionAssert.AreEquivalent(new[] { "one", "two" },
+            search.Calls.Select(c => JsonDocument.Parse(c.Arguments!).RootElement.GetProperty("query").GetString()).ToArray());
+    }
+
+    [TestMethod]
+    public async Task SkillOnlyReference_IsExplained_EvenWhenAParentSkillExists()
+    {
+        var skills = new InMemorySkillStore();
+        var (executor, _, _) = await CreateAsync(skills: skills);
+        await skills.SaveAsync(new Skill("calendar", "calendar", "# calendar", DateTimeOffset.UtcNow));
+
+        var response = await Spawn(executor, """[ { "wisp": "calendar/scan" } ]""");
+
+        Assert.IsTrue(response.IsError);
+        StringAssert.Contains(response.Content!, "'calendar/scan' is a skill");
+    }
+
+    [TestMethod]
+    public void Merge_SavedInputsThatAreNotAnObject_AreReportedAsSuch()
+    {
+        var saved = """{"description":"d","inputs":["account"],"steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search"}]}""";
+
+        var (_, error) = SavedWispReferences.Merge(Reference("""{"wisp":"a/b.json","inputs":{"account":"work"}}"""), saved, "a/b.json");
+
+        StringAssert.Contains(error!, "'inputs' that is not a JSON object");
+    }
+
+    [TestMethod]
     public void Merge_SavedWispWithoutInputs_TakesNone()
     {
         var saved = """{"description":"d","steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search"}]}""";
@@ -182,13 +265,13 @@ public class SavedWispReferencesTests
     private static JsonObject Reference(string json) => (JsonObject)JsonNode.Parse(json)!;
 
     private static async Task<(SpawnWispsExecutor Executor, DelegateToolExecutor Search, FakeWispExecutionLog Log)> CreateAsync(
-        InMemorySkillUsageStore? usage = null)
+        InMemorySkillUsageStore? usage = null, InMemorySkillStore? skills = null)
     {
         var registry = new FakeToolRegistry();
         var memory = new ConcurrentWorkingMemory();
         var options = new WispOptions();
         var log = new FakeWispExecutionLog();
-        var skills = new InMemorySkillStore();
+        skills ??= new InMemorySkillStore();
         await skills.SaveAsync(new Skill("research", "research", "# research", DateTimeOffset.UtcNow));
         await skills.AttachResourceAsync("research", new SkillResourceInput("search.json", SkillResourceType.Wisp, "search", Saved));
         await skills.AttachResourceAsync("research", new SkillResourceInput("broken.json", SkillResourceType.Wisp, "broken", """{"description":"no steps"}"""));
