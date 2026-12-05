@@ -410,7 +410,7 @@ internal static partial class GatewayRouter
     /// Walks a dotted object-property <paramref name="path"/> from <paramref name="root"/>.
     /// A null or empty path returns the root itself.
     /// </summary>
-    private static bool TryNavigate(JsonElement root, string? path, out JsonElement value)
+    internal static bool TryNavigate(JsonElement root, string? path, out JsonElement value)
     {
         value = root;
         if (string.IsNullOrEmpty(path))
@@ -426,7 +426,7 @@ internal static partial class GatewayRouter
     }
 
     // JSON strings are unwrapped; null is empty; other kinds are their raw JSON text.
-    private static string ElementText(JsonElement element) => element.ValueKind switch
+    internal static string ElementText(JsonElement element) => element.ValueKind switch
     {
         JsonValueKind.String => element.GetString() ?? "",
         JsonValueKind.Null => "",

@@ -452,6 +452,33 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           step graph is fixed at submission time. Templates only fill in string values
           inside an existing step's params/message/input_from.
 
+        **Inputs** — values that change from run to run go in a top-level `inputs` object,
+        and the steps reference them:
+        ```json
+        {
+          "description": "Unread mail for one account",
+          "inputs": { "account": "work", "max": 10, "labels": ["INBOX", "UNREAD"] },
+          "steps": [
+            { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search",
+              "params": { "accountId": "{{inputs.account}}", "limit": "{{inputs.max}}",
+                          "labels": "{{inputs.labels}}", "query": "to:{{inputs.account}}@example.com" } }
+          ]
+        }
+        ```
+
+        - `{{inputs.<name>}}` / `{{inputs.<name>.<field>}}` work in `params`, `metadata`,
+          `message`, `prompt`, `input_from` and `output_to`.
+        - A value that is **exactly one** reference keeps the input's JSON type: `limit`
+          above is the number `10` and `labels` is the array. Inside longer text, strings are
+          inserted as written and anything else as its JSON.
+        - A reference to an input that isn't in `inputs` fails the wisp **before any step
+          runs** (Structural), and the error lists the inputs that exist.
+        - Input values are literal. A `{{steps...}}`, `{{inputs...}}` or `{{item...}}` template
+          inside an input value is refused; put the template in the step.
+        - `tool`, `server`, `agent`, `skill` and `for_each` are not filled from inputs.
+        - When you save a wisp as a skill resource, move its run-specific values into
+          `inputs`. Reusing it is then a matter of changing `inputs`, not editing steps.
+
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume
         - `Direct → Llm`: Harness reads file, chunks into working memory if large

@@ -109,6 +109,33 @@ internal sealed class WispExecutor(
         var wispNamespace = $"wisp/{wispId}";
         var skipToStepId = (string?)null;
 
+        // #899: inputs are known up front, so every {{inputs...}} reference is filled before the
+        // first step, and one that doesn't resolve fails the wisp with nothing run. The result
+        // keeps the definition as authored.
+        var authored = definition;
+        if (WispInputs.TryExpand(definition, out definition, out var inputsStepIndex) is { } inputsError)
+        {
+            logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, inputsError.Message);
+            return new WispExecutionResult
+            {
+                WispId = wispId,
+                IsSuccess = false,
+                StepResults =
+                [
+                    new WispStepResult
+                    {
+                        StepId = inputsStepIndex < authored.Steps.Count ? authored.Steps[inputsStepIndex].Id : WispInputs.Name,
+                        StepIndex = inputsStepIndex,
+                        IsSuccess = false,
+                        Error = inputsError,
+                        Duration = TimeSpan.Zero
+                    }
+                ],
+                Duration = overallSw.Elapsed,
+                Definition = authored
+            };
+        }
+
         // #665: files a wisp writes or uploads count toward the conversation that spawned it.
         if (!string.IsNullOrEmpty(parentSessionId))
         {
@@ -296,7 +323,7 @@ internal sealed class WispExecutor(
             IsSuccess = isSuccess,
             StepResults = stepResults,
             Duration = overallSw.Elapsed,
-            Definition = definition
+            Definition = authored
         };
     }
 

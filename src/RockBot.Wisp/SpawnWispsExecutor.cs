@@ -570,9 +570,10 @@ internal sealed class SpawnWispsExecutor(
     /// </summary>
     internal static string ComputeShapeHash(WispDefinition definition)
     {
-        var canonical = new
+        var canonical = new Shape
         {
-            steps = definition.Steps.Select(s => new ShapeStep
+            Inputs = WispInputs.Names(definition),
+            Steps = definition.Steps.Select(s => new ShapeStep
             {
                 Id = s.Id,
                 Mode = s.Mode.ToString(),
@@ -600,6 +601,19 @@ internal sealed class SpawnWispsExecutor(
         var json = JsonSerializer.Serialize(canonical, JsonOptions);
         var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(json));
         return Convert.ToHexStringLower(bytes)[..16];
+    }
+
+    /// <summary>
+    /// A wisp's shape. With no inputs it serializes as the <c>{ steps }</c> object that preceded
+    /// this record did, so existing shape hashes are unchanged. Input names (#899) are structural,
+    /// like param keys; their values are not hashed.
+    /// </summary>
+    private sealed record Shape
+    {
+        public required IReadOnlyList<ShapeStep> Steps { get; init; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IReadOnlyList<string>? Inputs { get; init; }
     }
 
     /// <summary>

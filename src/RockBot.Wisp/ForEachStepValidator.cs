@@ -12,7 +12,7 @@ internal static partial class ForEachStepValidator
 {
     private static readonly HashSet<string> ReservedAliases = new(StringComparer.Ordinal)
     {
-        "steps", GatewayRouter.ItemIndexName
+        "steps", GatewayRouter.ItemIndexName, WispInputs.Name
     };
 
     /// <param name="step">The step about to run.</param>

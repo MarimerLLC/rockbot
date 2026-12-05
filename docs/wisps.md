@@ -289,9 +289,57 @@ In a `for_each` step, params also support:
 - `{{<as>}}` / `{{<as>.a.b}}` — The same, under the step's `as` alias
 - `{{item_index}}` — The element's zero-based position
 
+`{{inputs.<name>}}` references are a separate, earlier pass: see [Inputs](#inputs).
+
 Strings are inserted unwrapped; objects and arrays as their JSON text. A template that doesn't
 resolve is left literal, so the downstream call fails visibly. All templates are resolved in one
 pass, so text substituted from a step result or an element is never re-read as a template.
+
+### Inputs
+
+A wisp can carry named values in a top-level `inputs` object and reference them from its
+steps (#899). A saved wisp keeps the values that change between runs in that one block, so
+reusing it means changing `inputs`, not re-authoring step params.
+
+```json
+{
+  "description": "Unread mail for one account",
+  "inputs": { "account": "work", "max": 10, "labels": ["INBOX", "UNREAD"] },
+  "steps": [
+    { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search",
+      "params": { "accountId": "{{inputs.account}}", "limit": "{{inputs.max}}",
+                  "labels": "{{inputs.labels}}", "query": "to:{{inputs.account}}@example.com" } }
+  ]
+}
+```
+
+- `{{inputs}}`, `{{inputs.<name>}}` and `{{inputs.<name>.a.b}}` (object paths only) are filled
+  in `params` (and its `input` / `arguments` aliases), `metadata`, `message`, `prompt`,
+  `input_from` and `output_to`. `tool`, `server`, `agent`, `skill` and `for_each` are not
+  filled: they are the wisp's shape.
+- A JSON string that is exactly one reference takes the input's JSON type, so `limit` above is
+  the number `10` and `labels` is the array. Inside longer text a string is inserted as
+  written, `null` as nothing, and anything else as its JSON text.
+- `WispInputs.TryExpand` fills every reference once, at the top of `WispExecutor.ExecuteAsync`.
+  A reference to an input or path that isn't there fails the wisp before any step runs
+  (Structural). The failure is reported on the step that holds the reference and lists the
+  inputs that exist.
+- Input values are literal. A value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
+  template is refused, so substituted text is never re-read as a template.
+- `inputs` must be a JSON object, and a name may use letters, digits, `_` and `-`.
+- A wisp with no `inputs` that references one fails the same way. A Script step's `params` are
+  the exception: with no `inputs` block they are left alone, since a script may use `{{...}}`
+  for its own template engine.
+- `inputs` can't be a `for_each` `as` alias.
+- Hashes: the definition hash covers the input values, so the same wisp with the same inputs is
+  the same call for retry detection and the dispatch circuit breaker. The shape hash covers the
+  sorted input names only. Both leave `inputs` out when it is absent, so existing wisps keep
+  their hashes.
+- The execution log and `WispExecutionResult.Definition` keep the definition as authored, with
+  its `inputs` and references.
+
+A scheduled-task gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
+before the wisp is parsed, so they can also appear inside an input's value.
 
 ### Transition patterns
 
@@ -572,6 +620,7 @@ src/RockBot.Wisp/
 ├── WispStepError.cs           # Error with classification
 ├── GatewayRouter.cs           # Maps steps to tool invocations + template resolution
 ├── ForEachStepValidator.cs    # Structural checks for for_each steps
+├── WispInputs.cs              # Fills {{inputs...}} references before the first step
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool
 ├── WispBatchResult.cs         # Batch result with per-wisp outcomes

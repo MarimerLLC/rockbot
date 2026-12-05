@@ -1,0 +1,348 @@
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using RockBot.Tools;
+using RockBot.Wisp;
+
+namespace RockBot.Wisp.Tests;
+
+/// <summary>
+/// A wisp's <c>inputs</c> (#899): named values filled into its steps before the first one runs.
+/// </summary>
+[TestClass]
+public class WispInputsTests
+{
+    private static readonly JsonSerializerOptions CamelCase = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+
+    // ── Substitution ─────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task WholeValueReference_KeepsTheInputsJsonType_EmbeddedReferenceIsText()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search");
+
+        var result = await executor.ExecuteAsync(Wisp(
+            """{"account":"work","max":10,"unread":true,"labels":["INBOX","UNREAD"],"filter":{"from":"bob"}}""",
+            SearchStep("""
+                {"query":"to:{{inputs.account}}@example.com max {{inputs.max}}","limit":"{{inputs.max}}",
+                 "unread":"{{inputs.unread}}","labels":"{{inputs.labels}}","from":"{{inputs.filter.from}}",
+                 "filter":"{{inputs.filter}}","nested":{"list":["{{inputs.account}}",1]}}
+                """)), "wisp-in", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        var args = JsonDocument.Parse(search.Calls.Single().Arguments!).RootElement;
+        Assert.AreEqual("to:work@example.com max 10", args.GetProperty("query").GetString());
+        Assert.AreEqual(JsonValueKind.Number, args.GetProperty("limit").ValueKind);
+        Assert.AreEqual(10, args.GetProperty("limit").GetInt32());
+        Assert.AreEqual(JsonValueKind.True, args.GetProperty("unread").ValueKind);
+        Assert.AreEqual("""["INBOX","UNREAD"]""", args.GetProperty("labels").GetRawText());
+        Assert.AreEqual("bob", args.GetProperty("from").GetString());
+        Assert.AreEqual("bob", args.GetProperty("filter").GetProperty("from").GetString());
+        Assert.AreEqual("work", args.GetProperty("nested").GetProperty("list")[0].GetString());
+    }
+
+    [TestMethod]
+    public void EmbeddedObjectAndNull_AreInsertedAsJsonTextAndNothing()
+    {
+        var definition = Wisp("""{"filter":{"from":"bob"},"none":null}""",
+            SearchStep("""{"query":"f={{inputs.filter}} n=[{{inputs.none}}]","whole":"{{inputs.none}}","all":"{{inputs}}"}"""));
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+
+        var args = expanded.Steps[0].Params!.Value;
+        Assert.AreEqual("""f={"from":"bob"} n=[]""", args.GetProperty("query").GetString());
+        Assert.AreEqual(JsonValueKind.Null, args.GetProperty("whole").ValueKind);
+        Assert.AreEqual("bob", args.GetProperty("all").GetProperty("filter").GetProperty("from").GetString());
+    }
+
+    [TestMethod]
+    public void TextFields_AndMetadata_AreFilled()
+    {
+        var definition = Wisp("""{"who":"Bob \"B\" Smith","dir":"out","count":3}""",
+            new WispStep
+            {
+                Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "helper", Skill = "s",
+                Message = "Write to {{inputs.who}}",
+                Metadata = Json("""{"count":"{{inputs.count}}"}""")
+            },
+            new WispStep
+            {
+                Id = "sum", Mode = StepMode.Llm, Prompt = "Summarize for {{inputs.who}}",
+                InputFrom = "{{inputs.dir}}/in.json", OutputTo = "{{inputs.dir}}/summary.md"
+            });
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+
+        Assert.AreEqual("Write to Bob \"B\" Smith", expanded.Steps[0].Message);
+        Assert.AreEqual(3, expanded.Steps[0].Metadata!.Value.GetProperty("count").GetInt32());
+        Assert.AreEqual("Summarize for Bob \"B\" Smith", expanded.Steps[1].Prompt);
+        Assert.AreEqual("out/in.json", expanded.Steps[1].InputFrom);
+        Assert.AreEqual("out/summary.md", expanded.Steps[1].OutputTo);
+    }
+
+    [TestMethod]
+    public void ParamsAliases_AreFilled()
+    {
+        var definition = Wisp("""{"q":"x"}""",
+            new WispStep { Id = "a", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search", Input = Json("""{"query":"{{inputs.q}}"}""") },
+            new WispStep { Id = "b", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search", Arguments = Json("""{"query":"{{inputs.q}}"}""") });
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+
+        Assert.AreEqual("x", expanded.Steps[0].ResolvedParams!.Value.GetProperty("query").GetString());
+        Assert.AreEqual("x", expanded.Steps[1].ResolvedParams!.Value.GetProperty("query").GetString());
+    }
+
+    [TestMethod]
+    public void StepsWithoutReferences_AreLeftAsTheyAre()
+    {
+        var untouched = SearchStep("""{"query":"{{steps.other.result}}"}""");
+        var definition = Wisp("""{"q":"x"}""", untouched, SearchStep("""{"query":"{{inputs.q}}"}""") with { Id = "second" });
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+
+        Assert.AreSame(untouched, expanded.Steps[0]);
+        Assert.AreNotSame(definition, expanded);
+
+        var noReferences = Wisp("""{"q":"x"}""", untouched);
+        Assert.IsNull(WispInputs.TryExpand(noReferences, out var same, out _));
+        Assert.AreSame(noReferences, same);
+    }
+
+    [TestMethod]
+    public async Task ForEachStep_UsesItemAndInputsTogether()
+    {
+        var (executor, registry) = Create();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor("""{"items":[{"id":"a"},{"id":"b"}]}"""));
+        var browse = Register(registry, "web_browse");
+
+        var result = await executor.ExecuteAsync(Wisp("""{"base":"https://example.com"}""",
+            SearchStep("""{"query":"q"}"""),
+            new WispStep
+            {
+                Id = "fetch", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.search.result.items}}",
+                Params = Json("""{"url":"{{inputs.base}}/{{item.id}}"}""")
+            }), "wisp-in", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        CollectionAssert.AreEqual(
+            new[] { "https://example.com/a", "https://example.com/b" },
+            browse.Calls.Select(c => JsonDocument.Parse(c.Arguments!).RootElement.GetProperty("url").GetString()).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Result_KeepsTheDefinitionAsAuthored()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search");
+        var definition = Wisp("""{"q":"x"}""", SearchStep("""{"query":"{{inputs.q}}"}"""));
+
+        var result = await executor.ExecuteAsync(definition, "wisp-in", CancellationToken.None);
+
+        Assert.AreSame(definition, result.Definition);
+    }
+
+    // ── Failures: nothing runs ───────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task UnknownInput_FailsTheWispBeforeAnyStepRuns_NamingTheInputs()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search");
+
+        var result = await executor.ExecuteAsync(Wisp("""{"account":"work","max":10}""",
+            SearchStep("""{"query":"{{inputs.account}}"}"""),
+            SearchStep("""{"query":"{{inputs.acount}}"}""") with { Id = "second" }), "wisp-in", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        var failed = result.StepResults.Single();
+        Assert.AreEqual("second", failed.StepId);
+        Assert.AreEqual(1, failed.StepIndex);
+        Assert.AreEqual(FailureCategory.Structural, failed.Error!.Category);
+        StringAssert.Contains(failed.Error.Message, "{{inputs.acount}}");
+        StringAssert.Contains(failed.Error.Message, "account (string), max (number)");
+    }
+
+    [TestMethod]
+    public void UnknownPath_Fails()
+    {
+        var definition = Wisp("""{"filter":{"from":"bob"}}""", SearchStep("""{"query":"{{inputs.filter.to}}"}"""));
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, "{{inputs.filter.to}}");
+    }
+
+    [TestMethod]
+    public void UnknownInput_InAWholeValueReference_Fails()
+    {
+        var definition = Wisp("""{"max":10}""", SearchStep("""{"limit":"{{inputs.limit}}"}"""));
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        StringAssert.Contains(error!.Message, "{{inputs.limit}}");
+    }
+
+    [TestMethod]
+    public async Task ReferenceWithoutAnInputsBlock_Fails()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search");
+
+        var result = await executor.ExecuteAsync(
+            Wisp(null, SearchStep("""{"query":"{{inputs.account}}"}""")), "wisp-in", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        Assert.AreEqual(FailureCategory.Structural, result.FailedStep!.Error!.Category);
+        StringAssert.Contains(result.FailedStep.Error.Message, "has no 'inputs'");
+    }
+
+    [TestMethod]
+    public void ScriptSource_WithoutAnInputsBlock_IsLeftAlone()
+    {
+        var script = new WispStep
+        {
+            Id = "render", Mode = StepMode.Direct, Gateway = GatewayType.Script,
+            Params = Json("""{"script":"print('{{inputs.name}}')"}""")
+        };
+        var definition = Wisp(null, script);
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+        Assert.AreSame(definition, expanded);
+    }
+
+    [TestMethod]
+    public void InputsThatAreNotAnObject_Fail()
+    {
+        var error = WispInputs.TryExpand(Wisp("""["a","b"]""", SearchStep("""{"query":"q"}""")), out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, "JSON array");
+    }
+
+    [TestMethod]
+    public void InputNameThatCannotBeReferenced_Fails()
+    {
+        var error = WispInputs.TryExpand(Wisp("""{"a.b":1}""", SearchStep("""{"query":"q"}""")), out _, out _);
+
+        StringAssert.Contains(error!.Message, "'a.b'");
+    }
+
+    [TestMethod]
+    [DataRow("""{"body":"see {{steps.fetch.result}}"}""", "{{steps.fetch.result}}")]
+    [DataRow("""{"body":{"deep":["{{inputs.other}}"]},"other":"x"}""", "{{inputs.other}}")]
+    [DataRow("""{"body":"{{item.id}}"}""", "{{item.id}}")]
+    public void TemplateInsideAnInputValue_IsRefused(string inputs, string template)
+    {
+        var error = WispInputs.TryExpand(Wisp(inputs, SearchStep("""{"query":"{{inputs.body}}"}""")), out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, template);
+        StringAssert.Contains(error.Message, "literal");
+    }
+
+    [TestMethod]
+    public void OtherDoubleBraceText_InAnInputValue_IsAllowed()
+    {
+        var definition = Wisp("""{"body":"Hello {{name}}, since {{last_seen}}"}""", SearchStep("""{"query":"{{inputs.body}}"}"""));
+
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+        Assert.AreEqual("Hello {{name}}, since {{last_seen}}", expanded.Steps[0].Params!.Value.GetProperty("query").GetString());
+    }
+
+    [TestMethod]
+    public void InputsAsAForEachAlias_IsRefused()
+    {
+        var definition = Wisp(null,
+            SearchStep("""{"query":"q"}"""),
+            new WispStep
+            {
+                Id = "fetch", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.search.result.items}}", As = "inputs", Params = Json("""{"url":"{{item.id}}"}""")
+            });
+
+        var error = ForEachStepValidator.Validate(definition.Steps[1], 1, definition);
+
+        StringAssert.Contains(error!.Message, "reserved");
+    }
+
+    // ── Parsing and hashes ───────────────────────────────────────────────────
+
+    [TestMethod]
+    public void Inputs_AreParsedFromTheDefinitionJson()
+    {
+        var definition = SpawnWispsExecutor.ParseDefinition("""
+            {"description":"d","inputs":{"account":"work"},
+             "steps":[{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.account}}"}}]}
+            """, out var error);
+
+        Assert.IsNull(error);
+        Assert.AreEqual("work", definition!.Inputs!.Value.GetProperty("account").GetString());
+    }
+
+    [TestMethod]
+    public void DefinitionJson_OfAWispWithoutInputs_HasNoInputsKey()
+    {
+        var json = JsonSerializer.Serialize(Wisp(null, SearchStep("""{"query":"q"}""")), CamelCase);
+
+        Assert.IsFalse(json.Contains("\"inputs\"", StringComparison.Ordinal), json);
+    }
+
+    [TestMethod]
+    public void DefinitionHash_CoversInputValues_ShapeHashOnlyTheirNames()
+    {
+        var step = SearchStep("""{"query":"{{inputs.account}}"}""");
+        var work = Wisp("""{"account":"work","max":10}""", step);
+        var home = Wisp("""{"max":5,"account":"home"}""", step);
+        var renamed = Wisp("""{"acct":"work","max":10}""", step);
+        var none = Wisp(null, step);
+        var empty = Wisp("{}", step);
+
+        Assert.AreNotEqual(DefinitionHash(work), DefinitionHash(home));
+        Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(work), SpawnWispsExecutor.ComputeShapeHash(home));
+        Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(work), SpawnWispsExecutor.ComputeShapeHash(renamed));
+        Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(work), SpawnWispsExecutor.ComputeShapeHash(none));
+        Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(none), SpawnWispsExecutor.ComputeShapeHash(empty));
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string DefinitionHash(WispDefinition definition) =>
+        SpawnWispsExecutor.ComputeDefinitionHash(JsonSerializer.Serialize(definition, CamelCase));
+
+    private static (WispExecutor Executor, FakeToolRegistry Registry) Create()
+    {
+        var registry = new FakeToolRegistry();
+        var executor = new WispExecutor(registry, new ConcurrentWorkingMemory(), agentLoopRunner: null!,
+            new WispOptions(), NullLogger<WispExecutor>.Instance);
+        return (executor, registry);
+    }
+
+    private static DelegateToolExecutor Register(FakeToolRegistry registry, string name)
+    {
+        var executor = new DelegateToolExecutor(_ => Task.FromResult(
+            new ToolInvokeResponse { ToolCallId = "c", ToolName = name, Content = "ok" }));
+        registry.Register(new ToolRegistration { Name = name, Description = name, Source = "web" }, executor);
+        return executor;
+    }
+
+    private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement;
+
+    private static WispStep SearchStep(string paramsJson) => new()
+    {
+        Id = "search", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search",
+        Params = Json(paramsJson)
+    };
+
+    private static WispDefinition Wisp(string? inputsJson, params WispStep[] steps) => new()
+    {
+        Description = "inputs test",
+        Inputs = inputsJson is null ? null : Json(inputsJson),
+        Steps = steps
+    };
+}

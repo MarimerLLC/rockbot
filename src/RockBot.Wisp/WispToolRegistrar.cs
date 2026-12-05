@@ -42,6 +42,10 @@ internal sealed class WispToolRegistrar(
                     "items": { "type": "string" },
                     "description": "Optional additional tools for LLM steps: a tool name (e.g. web_browse), a typed MCP tool name (server__tool), or an MCP server name for all of that server's typed tools. LLM steps already get the typed tools the Direct steps call."
                   },
+                  "inputs": {
+                    "type": "object",
+                    "description": "Optional named values for this run, referenced from steps as {{inputs.<name>}} or {{inputs.<name>.<field>}}. Keep the values that change between runs here, so a saved wisp is reused by changing inputs only. Values are literal (no templates inside them)."
+                  },
                   "steps": {
                     "type": "array",
                     "description": "Ordered steps to execute. Each step runs sequentially within this wisp.",
@@ -122,6 +126,13 @@ internal sealed class WispToolRegistrar(
                 - `{{steps.<id>.output_to}}` — the file path that step wrote to.
                 If a template can't be resolved it is left literal in the params and the
                 tool call will fail — check your path against the upstream step's output.
+
+                Inputs: put the values that change between runs in a top-level
+                `"inputs": { "account": "work", "max": 10 }` and reference them as `{{inputs.account}}`
+                in params, message, prompt, input_from or output_to. A param that is exactly one
+                reference keeps the input's JSON type. A reference to an input that isn't there
+                fails the wisp before any step runs. To reuse a saved wisp that has inputs, change
+                the inputs and leave the steps as they are.
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,
