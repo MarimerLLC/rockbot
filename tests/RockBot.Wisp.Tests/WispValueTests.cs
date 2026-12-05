@@ -82,6 +82,7 @@ public class WispValueTests
             (Set("v", "\"{{steps.later.result}}\""), "reads step 'later'"),
             (Set("v", "\"{{steps.search.results.x}}\""), "is not a template"),
             (Set("v", """{"coalesce":[]}"""), "'coalesce' takes a list of one or more"),
+            (Set("v", """{"{{steps.search.result.status}}":1,"b":2}"""), "holds a template"),
             (Set("v", """{"count":["a","b"]}"""), "'count' takes one operand"),
             (Set("v", """{"eq":["a"]}"""), "exactly two operands"),
             (Set("v", "\"{{item.id}}\""), "has no 'for_each'"),
@@ -318,6 +319,23 @@ public class WispValueTests
         Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(definition), SpawnWispsExecutor.ComputeShapeHash(respaced));
         Assert.IsFalse(JsonSerializer.Serialize(Wisp(Step("search")), new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase })
             .Contains("\"value\"", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public void SpawnWispsSchema_IsValidJson_AndDeclaresTheStepFields()
+    {
+        // The schema is hand-written text with escaped quotes in its descriptions: a wrong
+        // escape would break the tool for every caller, and nothing else parses it.
+        using var schema = JsonDocument.Parse(WispToolRegistrar.SpawnWispsSchema);
+
+        var definition = schema.RootElement.GetProperty("properties").GetProperty("definitions").GetProperty("items").GetProperty("properties");
+        var step = definition.GetProperty("steps").GetProperty("items").GetProperty("properties");
+        foreach (var name in new[] { "wisp", "inputs", "description", "steps" })
+            Assert.IsTrue(definition.TryGetProperty(name, out _), name);
+        foreach (var name in new[] { "id", "mode", "when", "value", "for_each", "params" })
+            Assert.IsTrue(step.TryGetProperty(name, out _), name);
+        CollectionAssert.AreEqual(new[] { "Direct", "Llm", "Set" },
+            step.GetProperty("mode").GetProperty("enum").EnumerateArray().Select(e => e.GetString()).ToArray());
     }
 
     [TestMethod]

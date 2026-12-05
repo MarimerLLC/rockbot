@@ -469,7 +469,9 @@ step's inputs can still be traced to the steps that produced them.
 - A template that doesn't resolve fails the step (Data), as in a condition. `coalesce` is the
   exception, by design: it passes over an operand whose template doesn't resolve, including a
   step a guard skipped. An operator given the wrong kind of value (`first` of text) still
-  fails, inside `coalesce` too. That is how the two branches of an if/else rejoin:
+  fails, inside `coalesce` too. So does a condition operator whose template doesn't resolve:
+  put `ran` first in it (`{ "and": [ { "ran": "then" }, { "eq": [...] } ] }`).
+- A template in a property name of an object `value` is refused: only values are computed. That is how the two branches of an if/else rejoin:
   `{ "coalesce": ["{{steps.then.result}}", "{{steps.else.result}}"] }`.
 - `WispValue.Validate` checks every Set step before any step runs: a missing `value`, call
   fields a Set step doesn't take (`gateway`, `tool`, `params`, `prompt`, ...), a template that

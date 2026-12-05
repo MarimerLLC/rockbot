@@ -130,6 +130,9 @@ internal static class WispValue
 
                 foreach (var property in value.EnumerateObject())
                 {
+                    // Only values are computed. A template in a name would stay as written.
+                    if (property.Name.Contains("{{", StringComparison.Ordinal))
+                        return $"the property name '{property.Name}' holds a template. Only values are computed; write the name out.";
                     if (ValidateValue(property.Value, step, earlier, depth + 1) is { } problem)
                         return problem;
                 }

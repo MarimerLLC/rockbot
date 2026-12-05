@@ -22,7 +22,7 @@ internal sealed class WispToolRegistrar(
     ISkillUsageStore? skillUsageStore = null,
     IMcpToolDirectory? mcpToolDirectory = null) : IHostedService
 {
-    private const string SpawnWispsSchema = """
+    internal const string SpawnWispsSchema = """
         {
           "type": "object",
           "properties": {
@@ -35,7 +35,7 @@ internal sealed class WispToolRegistrar(
                 "properties": {
                   "wisp": {
                     "type": "string",
-                    "description": "Run a saved wisp instead of sending steps: \"<skill>/<resource file>\" of a skill's Wisp resource, e.g. \"mail/unread.json\". Give only 'inputs' (values to change from the saved ones) and optionally 'description' with it."
+                    "description": "Run a saved wisp instead of sending steps: \"<skill>/<resource file>\", e.g. \"mail/unread.json\". Give only 'inputs' to change, and optionally 'description'."
                   },
                   "description": {
                     "type": "string",
@@ -48,7 +48,7 @@ internal sealed class WispToolRegistrar(
                   },
                   "inputs": {
                     "type": "object",
-                    "description": "Optional named values for this run, referenced from steps as {{inputs.<name>}} or {{inputs.<name>.<field>}}. Keep the values that change between runs here, so a saved wisp is reused by changing inputs only. Values are literal (no templates inside them)."
+                    "description": "Optional named values for this run, read in steps as {{inputs.<name>}} or {{inputs.<name>.<field>}}. Values are literal."
                   },
                   "steps": {
                     "type": "array",
@@ -59,7 +59,7 @@ internal sealed class WispToolRegistrar(
                       "properties": {
                         "id": { "type": "string", "description": "Unique step identifier." },
                         "mode": { "type": "string", "enum": ["Direct", "Llm", "Set"], "description": "Direct = harness calls tool (zero LLM tokens). Llm = lightweight LLM interprets prompt. Set = harness computes 'value' from earlier steps (no tool, zero LLM tokens)." },
-                        "value": { "description": "mode=Set only: the value this step computes, read later as {{steps.<id>.result}}. A literal (strings may hold templates; a string that is exactly one template keeps that value's type; objects and arrays are built member by member), or one operator: {\"coalesce\": [a, b, ...]} first that resolves and isn't null; {\"count\": list}; {\"first\": list}; or any 'when' operator, giving true or false." },
+                        "value": { "description": "mode=Set only: the value to compute, read later as {{steps.<id>.result}}. A literal (strings may hold templates; objects and arrays are built member by member), or one operator: {\"count\": list}, {\"first\": list}, {\"coalesce\": [a, b, ...]}, or any 'when' operator." },
                         "gateway": { "type": "string", "enum": ["Mcp", "A2A", "Script", "Web"], "description": "Tool backend for Direct steps." },
                         "server": { "type": "string", "description": "MCP server name (gateway=Mcp). Optional when 'tool' is a typed name." },
                         "tool": { "type": "string", "description": "gateway=Mcp: the typed tool name as it appears in your tool list (server__tool), or the server's own tool name together with 'server'. gateway=Web: the web tool name." },
@@ -79,7 +79,7 @@ internal sealed class WispToolRegistrar(
                             "skip_to": { "type": "string", "description": "Step ID to jump to on failure." }
                           }
                         },
-                        "when": { "type": "object", "description": "Optional guard: the step runs only if this condition is true; otherwise it is skipped and reported as skipped. One operator per object: eq, ne, gt, gte, lt, lte ([a, b]); in ([value, list]); contains ([text or list, value]); exists, empty (one operand); ran (an earlier step id); and, or ([conditions]); not (condition). An operand is a literal or a template such as {{steps.<id>.result.<field>}}. Example: {\"eq\": [\"{{steps.check.result.status}}\", \"open\"]}. On a for_each step, a condition that reads {{item...}} filters the elements." },
+                        "when": { "type": "object", "description": "Optional guard: the step runs only if this condition is true, else it is skipped. One operator per object: eq, ne, gt, gte, lt, lte, in, contains ([a, b]); exists, empty (one operand); ran (an earlier step id); and, or ([conditions]); not (condition). Operands are literals or templates. On a for_each step, a condition that reads {{item...}} filters the elements." },
                         "for_each": { "type": "string", "description": "Direct steps only, not A2A. Run this step once per element of a JSON array from an earlier step: a single {{steps.<id>.result}} or {{steps.<id>.result.<path>}} template that resolves to an array. Reference the element in params as {{item}} / {{item.<field>}}, its position as {{item_index}}. Zero LLM tokens. Result: a JSON array in input order of {index, ok, result} or {index, ok:false, error}." },
                         "as": { "type": "string", "description": "for_each only: an alias for {{item}}, e.g. \"msg\" for {{msg.id}}." },
                         "max_items": { "type": "integer", "minimum": 1, "description": "for_each only: most elements allowed (default 25, ceiling 100). A longer list fails the step before any element runs." },
@@ -134,24 +134,13 @@ internal sealed class WispToolRegistrar(
                 If a template can't be resolved it is left literal in the params and the
                 tool call will fail — check your path against the upstream step's output.
 
-                Inputs: put the values that change between runs in a top-level
-                `"inputs": { "account": "work", "max": 10 }` and reference them as `{{inputs.account}}`
-                in params, message, prompt, input_from or output_to. A param that is exactly one
-                reference keeps the input's JSON type. A reference to an input that isn't there
-                fails the wisp before any step runs. A saved wisp run by reference accepts only
-                the inputs it was saved with.
-
-                Conditions: any step can carry `"when": { ... }`, a condition the harness checks
-                with zero LLM tokens; false skips the step. if/else is two steps with opposite
-                conditions; a switch is one step per case. A step that uses the result of a
-                skipped step must be guarded too (`{ "ran": "<id>" }`). A condition that can't be
-                evaluated fails the step; it is never treated as false. See get_tool_guide("wisp").
-
-                Derived values: a step with `"mode": "Set"` and a `"value"` computes something
-                once, with no tool call, for later steps to read as `{{steps.<id>.result}}`: a
-                count, the first of a list, a default (`coalesce`), a true/false test, or an object
-                gathered from several steps. Compute the value a switch tests once, then guard
-                each case on it.
+                Beyond plain steps (details and examples in get_tool_guide("wisp")):
+                - Inputs: a top-level `"inputs": { ... }`, read as `{{inputs.<name>}}`. A missing
+                  input fails the wisp before any step runs.
+                - Conditions: `"when": { "eq": ["{{steps.<id>.result.<field>}}", "x"] }` on a step
+                  skips it when false. One that can't be evaluated fails the step.
+                - Derived values: a `"mode": "Set"` step with a `"value"` computes a count, a
+                  first element, a default or a test for later steps, with no tool call.
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,
