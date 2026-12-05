@@ -483,6 +483,22 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - When you save a wisp as a skill resource, move its run-specific values into
           `inputs`. Reusing it is then a matter of changing `inputs`, not editing steps.
 
+        **Run a saved wisp by reference** — when a skill has a Wisp resource, don't re-send
+        its steps. Name it and give only the inputs you want to change:
+        ```json
+        { "definitions": [
+            { "wisp": "mail/unread.json", "inputs": { "account": "home" } },
+            { "wisp": "mail/unread.json", "inputs": { "account": "work", "max": 25 } }
+        ] }
+        ```
+
+        - `wisp` is `"<skill>/<resource file>"`. The saved definition runs exactly as saved.
+        - The saved wisp's own `inputs` are its defaults and the only inputs it accepts: a
+          name it doesn't have is refused, and the error lists the ones it has.
+        - Only `inputs` and `description` can accompany `wisp`. To change steps, fetch the
+          resource with `get_skill_resource` and send the full definition.
+        - A missing skill, resource or input stops the whole call before any wisp runs.
+
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume
         - `Direct → Llm`: Harness reads file, chunks into working memory if large

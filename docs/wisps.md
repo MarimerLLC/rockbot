@@ -359,6 +359,35 @@ reusing it means changing `inputs`, not re-authoring step params.
 A scheduled-task gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
 before the wisp is parsed, so they can also appear inside an input's value.
 
+### Running a saved wisp by reference
+
+A `spawn_wisps` definition can name a skill's `Wisp` resource instead of carrying steps (#899):
+
+```json
+{ "definitions": [
+    { "wisp": "mail/unread.json", "inputs": { "account": "home" } },
+    { "wisp": "mail/unread.json", "inputs": { "account": "work", "max": 25 } }
+] }
+```
+
+`SavedWispReferences.ResolveAsync` replaces each such entry with the saved definition before
+the definitions are parsed, so from there on it is an ordinary wisp: same executor, hashes,
+circuit breaker and execution log.
+
+- `wisp` is `"<skill>/<resource file>"`, split at the last `/` (a skill name may contain `/`).
+  The file extension may be left off. The resource must be of type `Wisp`.
+- The given `inputs` are laid over the saved wisp's own, name by name. The saved `inputs` are
+  the wisp's defaults and the only names it accepts: an input it doesn't declare is refused,
+  since a misspelled name would otherwise leave the saved default in place unnoticed.
+- Only `inputs` and `description` may accompany `wisp`. Changing steps means fetching the
+  resource and sending a full definition.
+- A missing skill, resource or input, or a saved body that isn't a wisp definition, fails the
+  whole `spawn_wisps` call before any wisp runs, like a definition that doesn't parse.
+- A run by reference has the saved wisp's shape hash, so it counts toward that resource's
+  validation the same as a run of the full definition.
+- A gate wisp's `{{last_run_at}}` / `{{last_run_date}}` are only filled by the scheduler. Run by
+  reference from a conversation, they stay as written.
+
 ### Transition patterns
 
 | Transition | Data path |

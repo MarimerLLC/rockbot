@@ -28,11 +28,15 @@ internal sealed class WispToolRegistrar(
           "properties": {
             "definitions": {
               "type": "array",
-              "description": "One or more wisp pipeline definitions to execute. Multiple definitions run concurrently.",
+              "description": "One or more wisp pipeline definitions to execute. Multiple definitions run concurrently. Each is either a full definition (description + steps) or a saved wisp by reference (wisp + inputs).",
               "minItems": 1,
               "items": {
                 "type": "object",
                 "properties": {
+                  "wisp": {
+                    "type": "string",
+                    "description": "Run a saved wisp instead of sending steps: \"<skill>/<resource file>\" of a skill's Wisp resource, e.g. \"mail/unread.json\". Give only 'inputs' (values to change from the saved ones) and optionally 'description' with it."
+                  },
                   "description": {
                     "type": "string",
                     "description": "Human-readable description of what this pipeline does."
@@ -83,8 +87,7 @@ internal sealed class WispToolRegistrar(
                       "required": ["id", "mode"]
                     }
                   }
-                },
-                "required": ["description", "steps"]
+                }
               }
             }
           },
@@ -113,8 +116,10 @@ internal sealed class WispToolRegistrar(
                 server and cannot be guessed reliably.
 
                 Reuse before authoring: if a skill you've loaded has a Wisp resource listed in
-                its manifest, fetch it with get_skill_resource and start from that definition
-                rather than composing from scratch. Conversely, once you've authored a wisp
+                its manifest, run it by reference rather than composing from scratch:
+                `{ "wisp": "<skill>/<resource file>", "inputs": { ... } }`, giving only the inputs
+                you want to change. To change its steps, fetch it with get_skill_resource and send
+                the full definition. Conversely, once you've authored a wisp
                 that works — especially after debugging through a failure — save it back as
                 a Wisp resource on the relevant skill so future sessions can reuse it.
 
@@ -131,8 +136,8 @@ internal sealed class WispToolRegistrar(
                 `"inputs": { "account": "work", "max": 10 }` and reference them as `{{inputs.account}}`
                 in params, message, prompt, input_from or output_to. A param that is exactly one
                 reference keeps the input's JSON type. A reference to an input that isn't there
-                fails the wisp before any step runs. To reuse a saved wisp that has inputs, change
-                the inputs and leave the steps as they are.
+                fails the wisp before any step runs. A saved wisp run by reference accepts only
+                the inputs it was saved with.
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,

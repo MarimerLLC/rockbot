@@ -1,0 +1,188 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using RockBot.Host;
+using RockBot.Tools;
+
+namespace RockBot.Wisp;
+
+/// <summary>
+/// Running a saved wisp by reference (#899): a <c>spawn_wisps</c> definition of
+/// <c>{ "wisp": "&lt;skill&gt;/&lt;resource&gt;", "inputs": { ... } }</c> instead of steps. The saved
+/// definition is loaded from the skill store and run as saved, with the given inputs laid over
+/// the ones it was saved with, so the caller sends a few values rather than the whole definition.
+/// <para>
+/// The saved wisp's own <c>inputs</c> are what it accepts: an input it doesn't declare is refused,
+/// since a misspelled name would otherwise leave the saved default in place unnoticed.
+/// </para>
+/// </summary>
+internal static class SavedWispReferences
+{
+    /// <summary>The property that names a saved wisp.</summary>
+    internal const string Property = "wisp";
+
+    private static readonly HashSet<string> AllowedWithReference =
+        new(StringComparer.Ordinal) { Property, "inputs", "description" };
+
+    /// <summary>
+    /// Replaces every reference in a <c>definitions</c> argument with the saved definition it
+    /// names. Returns <paramref name="definitions"/> itself when it holds no reference.
+    /// </summary>
+    /// <returns>The definitions to parse, or the error that stops the call before anything runs.</returns>
+    public static async Task<(JsonElement Definitions, string? Error)> ResolveAsync(
+        JsonElement definitions, ISkillStore? skills)
+    {
+        definitions = ToolArgumentJson.UnwrapStringified(definitions);
+        if (definitions.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
+            return (definitions, null);
+
+        var items = definitions.ValueKind == JsonValueKind.Array
+            ? definitions.EnumerateArray().ToList()
+            : [definitions];
+
+        JsonArray? resolved = null;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (AsReference(items[i]) is not { } reference)
+            {
+                resolved?.Add(JsonNode.Parse(items[i].GetRawText()));
+                continue;
+            }
+
+            var (definition, error) = await LoadAsync(reference, skills);
+            if (definition is null)
+                return (definitions, error);
+
+            if (resolved is null)
+            {
+                resolved = [];
+                for (var earlier = 0; earlier < i; earlier++)
+                    resolved.Add(JsonNode.Parse(items[earlier].GetRawText()));
+            }
+            resolved.Add(definition);
+        }
+
+        return resolved is null
+            ? (definitions, null)
+            : (JsonSerializer.SerializeToElement(resolved), null);
+    }
+
+    // A definition that names a saved wisp: an object (or a JSON string holding one) with a "wisp" property.
+    private static JsonObject? AsReference(JsonElement item)
+    {
+        item = ToolArgumentJson.UnwrapStringified(item);
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(Property, out _))
+            return null;
+
+        try
+        {
+            return JsonNode.Parse(item.GetRawText()) as JsonObject;
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            return null; // left for the definition parser to report
+        }
+    }
+
+    private static async Task<(JsonObject? Definition, string? Error)> LoadAsync(JsonObject reference, ISkillStore? skills)
+    {
+        if (reference[Property] is not JsonValue nameValue || !nameValue.TryGetValue<string>(out var target)
+            || !TrySplit(target, out var skillName, out var filename))
+            return (null, "'wisp' must name a saved wisp as \"<skill>/<resource file>\", e.g. \"mail/unread.json\".");
+
+        var extra = reference.Select(p => p.Key).Where(k => !AllowedWithReference.Contains(k)).ToList();
+        if (extra.Count > 0)
+            return (null, $"A saved wisp runs as saved: with 'wisp' only 'inputs' and 'description' can be given, not {Quote(extra)}. " +
+                          "To change its steps, fetch it with get_skill_resource and send the full definition.");
+
+        if (skills is null)
+            return (null, "Saved wisps are not available on this agent: send the full definition instead.");
+
+        var skill = await skills.GetAsync(skillName);
+        if (skill is null)
+            return (null, $"Saved wisp '{target}': skill '{skillName}' was not found.");
+
+        var saved = (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).ToList();
+        var entry = saved.FirstOrDefault(r => string.Equals(r.Filename, filename, StringComparison.OrdinalIgnoreCase))
+            ?? saved.FirstOrDefault(r => string.Equals(
+                Path.GetFileNameWithoutExtension(r.Filename), filename, StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+            return (null, $"Saved wisp '{target}': skill '{skillName}' has no Wisp resource '{filename}'. " +
+                          (saved.Count > 0 ? $"Its saved wisps are: {Quote(saved.Select(r => r.Filename))}." : "It has no saved wisps."));
+
+        var body = await skills.GetResourceAsync(skillName, entry.Filename);
+        if (string.IsNullOrWhiteSpace(body))
+            return (null, $"Saved wisp '{skillName}/{entry.Filename}' has no content.");
+
+        return Merge(reference, body, $"{skillName}/{entry.Filename}");
+    }
+
+    /// <summary>
+    /// The saved definition in <paramref name="savedBody"/> with the reference's inputs and
+    /// description laid over it.
+    /// </summary>
+    internal static (JsonObject? Definition, string? Error) Merge(JsonObject reference, string savedBody, string target)
+    {
+        JsonObject? definition;
+        try
+        {
+            var node = JsonNode.Parse(savedBody);
+            definition = node switch
+            {
+                JsonObject obj => obj,
+                JsonArray { Count: 1 } array => array[0]?.DeepClone() as JsonObject,
+                _ => null
+            };
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
+        {
+            return (null, $"Saved wisp '{target}' is not valid JSON: {ex.Message}");
+        }
+
+        if (definition is null || definition["steps"] is not JsonArray)
+            return (null, $"Saved wisp '{target}' is not a wisp definition (it has no steps).");
+
+        var declared = definition["inputs"] as JsonObject;
+        switch (reference["inputs"])
+        {
+            case null:
+                break;
+
+            case JsonObject given:
+                var unknown = given.Select(p => p.Key).Where(k => declared is null || !declared.ContainsKey(k)).ToList();
+                if (unknown.Count > 0)
+                    return (null, $"Saved wisp '{target}' has no input {Quote(unknown)}. " +
+                                  (declared is { Count: > 0 }
+                                      ? $"Its inputs are: {Quote(declared.Select(p => p.Key))}."
+                                      : "It takes no inputs."));
+
+                foreach (var (name, value) in given)
+                    declared![name] = value?.DeepClone();
+                break;
+
+            default:
+                return (null, $"'inputs' for saved wisp '{target}' must be a JSON object of name → value.");
+        }
+
+        if (reference["description"] is JsonValue description && description.TryGetValue<string>(out var text)
+            && !string.IsNullOrWhiteSpace(text))
+            definition["description"] = text;
+
+        return (definition, null);
+    }
+
+    // "<skill>/<file>": a skill name may itself contain '/', a resource filename may not.
+    private static bool TrySplit(string? target, out string skill, out string filename)
+    {
+        skill = filename = "";
+        var slash = target?.Trim().LastIndexOf('/') ?? -1;
+        if (slash <= 0)
+            return false;
+
+        var trimmed = target!.Trim();
+        skill = trimmed[..slash].Trim();
+        filename = trimmed[(slash + 1)..].Trim();
+        return skill.Length > 0 && filename.Length > 0;
+    }
+
+    private static string Quote(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));
+}

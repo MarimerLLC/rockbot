@@ -55,6 +55,16 @@ internal sealed class SpawnWispsExecutor(
             return Error(request, "Invalid arguments JSON");
         }
 
+        // #899: a definition that names a saved wisp ("wisp": "<skill>/<resource>") is replaced by
+        // that saved definition, with the given inputs laid over its own.
+        if (args.TryGetValue("definitions", out var rawDefinitions))
+        {
+            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(rawDefinitions, skillStore);
+            if (referenceError is not null)
+                return Error(request, referenceError);
+            args["definitions"] = resolved;
+        }
+
         // Parse the definitions array
         var definitions = ParseDefinitions(args, out var parseError);
         if (definitions is null)
