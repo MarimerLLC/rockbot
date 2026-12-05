@@ -520,6 +520,8 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
   The 30-minute shortening of a successful wisp's outputs doesn't touch it.
 - The key may use `{{inputs.<name>}}`. No other template is allowed in it.
 - The batch result lists each saved key, and the batch summary has `saved` (step id → key).
+  If working memory evicted entries to make room, the batch result names them.
+- Two steps of one wisp can't save to the same key: the wisp is refused before any step runs.
 
 **`from_wm`** reads an entry in as an input, before the first step:
 
@@ -536,7 +538,8 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
 - The definition hash and the execution log keep `{ "from_wm": ... }` as written, not the
   content, so what was read is not copied into the log.
 - What was read is still a literal input: text in it that looks like a wisp template is
-  refused when a step uses it, as for any input.
+  refused when a step puts it into params or text, as for any input. Used whole in a `value`
+  or a `when` it is wrapped as `$literal` and can hold anything.
 
 **Keys are full paths.** A wisp runs under whichever context spawned it (a conversation, a
 patrol, a subagent) and can't reliably tell that context's own namespace, so a bare key is

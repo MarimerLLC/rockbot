@@ -35,6 +35,7 @@ internal static class WispMemory
     public static WispStepError? Validate(WispDefinition definition, WispOptions options, out int failedStepIndex)
     {
         failedStepIndex = 0;
+        var keys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
@@ -60,6 +61,11 @@ internal static class WispMemory
             {
                 problem = $"has 'save_ttl_minutes' of {ttl}; it must be between 1 and {options.SaveAsMaxTtlMinutes}.";
             }
+            else if (!keys.TryAdd(step.SaveAs.Trim(), step.Id))
+            {
+                // The later one would replace the earlier, and both would be reported as saved.
+                problem = $"saves to '{step.SaveAs.Trim()}', which step '{keys[step.SaveAs.Trim()]}' already saves to. Give each step its own key.";
+            }
 
             if (problem is not null)
             {
@@ -73,8 +79,8 @@ internal static class WispMemory
     /// <summary>
     /// Writes a successful step's output to its <c>save_as</c> key.
     /// </summary>
-    /// <returns>Null when it was stored; otherwise why not.</returns>
-    public static async Task<WispStepError?> SaveAsync(
+    /// <returns>The error when it was not stored; otherwise any entries the store evicted to make room.</returns>
+    public static async Task<(WispStepError? Error, IReadOnlyList<string>? Evicted)> SaveAsync(
         WispStep step, string content, string wispNamespace, string? parentSessionId,
         IWorkingMemory workingMemory, CancellationToken ct)
     {
@@ -90,12 +96,12 @@ internal static class WispMemory
                 // hour, and the reader needs to know which conversation or patrol this came from.
                 writer: string.IsNullOrEmpty(parentSessionId) ? wispNamespace : $"{parentSessionId} via {wispNamespace}");
             return written.Stored
-                ? null
-                : NotSaved(step, key, written.Reason ?? "working memory refused the entry");
+                ? (null, written.EvictedKeys is { Count: > 0 } evicted ? evicted : null)
+                : (NotSaved(step, key, written.Reason ?? "working memory refused the entry"), null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            return NotSaved(step, key, ex.Message);
+            return (NotSaved(step, key, ex.Message), null);
         }
     }
 

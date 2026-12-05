@@ -901,7 +901,13 @@ internal sealed class SpawnWispsExecutor(
 
             // #899: the keys are the point of save_as, so say them. They outlive this wisp.
             foreach (var saved in result.StepResults.Where(s => s.SavedAs is not null))
-                sb.AppendLine($"  Step {saved.StepId} saved its output to working memory: `{saved.SavedAs}`");
+            {
+                sb.Append($"  Step {saved.StepId} saved its output to working memory: `{saved.SavedAs}`");
+                // The store made room by dropping these. Whoever saved them needs to hear it.
+                if (saved.SaveEvicted is { Count: > 0 } evicted)
+                    sb.Append($". To make room, working memory EVICTED: {string.Join(", ", evicted.Select(k => $"`{k}`"))}");
+                sb.AppendLine();
+            }
 
             if (result.IsSuccess)
             {

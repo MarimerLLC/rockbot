@@ -59,6 +59,9 @@ public sealed record WispStepResult
     /// <summary>The working-memory key this step's output was saved under (<c>save_as</c>, #899), if any.</summary>
     public string? SavedAs { get; init; }
 
+    /// <summary>The entries working memory evicted to make room for <see cref="SavedAs"/>, if any.</summary>
+    public IReadOnlyList<string>? SaveEvicted { get; init; }
+
     public bool WasSkipped { get; init; }
 
     /// <summary>

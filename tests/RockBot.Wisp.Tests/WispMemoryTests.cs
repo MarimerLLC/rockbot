@@ -61,6 +61,54 @@ public class WispMemoryTests
     }
 
     [TestMethod]
+    public async Task SaveAs_ReportsWhatWorkingMemoryEvictedToMakeRoom()
+    {
+        var memory = new RecordingWorkingMemory { Evict = ["shared/drafts/tina", "shared/old"] };
+        var (executor, registry) = Create(memory);
+        Register(registry, "web_search", Found);
+
+        var result = await executor.ExecuteAsync(Wisp(Step("search") with { SaveAs = "shared/mail/unread" }), "wisp-m", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess);
+        CollectionAssert.AreEqual(new[] { "shared/drafts/tina", "shared/old" }, result.StepResults[0].SaveEvicted!.ToArray());
+        StringAssert.Contains(SpawnWispsExecutor.FormatBatchResult(Batch(result)),
+            "`shared/mail/unread`. To make room, working memory EVICTED: `shared/drafts/tina`, `shared/old`");
+    }
+
+    [TestMethod]
+    public void Validate_RefusesTwoStepsSavingToTheSameKey()
+    {
+        var error = WispMemory.Validate(Wisp(
+            Step("search") with { SaveAs = "shared/mail/unread" },
+            Step("fetch") with { SaveAs = " Shared/Mail/Unread " }), new WispOptions(), out var index);
+
+        Assert.AreEqual(1, index);
+        StringAssert.Contains(error!.Message, "which step 'search' already saves to");
+    }
+
+    [TestMethod]
+    public async Task FromWm_TemplateLookingText_IsFineInAValue_AndRefusedInParams()
+    {
+        var memory = new RecordingWorkingMemory();
+        memory.Store["shared/mail/found"] = """{"messages":[{"body":"quoting {{steps.fetch.result}} here"}]}""";
+        var (executor, registry) = Create(memory);
+        var search = Register(registry, "web_search", "{}");
+
+        var counted = await executor.ExecuteAsync(
+            Wisp(Set("n", """{"count":"{{inputs.found.messages}}"}""")) with { Inputs = Json("""{"found":{"from_wm":"shared/mail/found"}}""") },
+            "wisp-m", CancellationToken.None);
+        var inParams = await executor.ExecuteAsync(
+            Wisp(Step("search") with { Params = Json("""{"query":"{{inputs.found.messages}}"}""") }) with { Inputs = Json("""{"found":{"from_wm":"shared/mail/found"}}""") },
+            "wisp-m2", CancellationToken.None);
+
+        Assert.IsTrue(counted.IsSuccess, counted.FailedStep?.Error?.Message);
+        Assert.AreEqual("1", counted.StepResults[0].Content);
+        Assert.IsFalse(inParams.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        StringAssert.Contains(inParams.StepResults.Single().Error!.Message, "contains the template");
+    }
+
+    [TestMethod]
     public async Task FromWm_DataShapedLikeAnOperator_IsUsedAsData()
     {
         var memory = new RecordingWorkingMemory();
@@ -370,6 +418,9 @@ internal sealed class RecordingWorkingMemory : IWorkingMemory
     /// <summary>When set, <see cref="TrySetAsync"/> refuses every key outside <c>wisp/</c> with this reason.</summary>
     public string? Refuse { get; set; }
 
+    /// <summary>Keys <see cref="TrySetAsync"/> reports as evicted for a write outside <c>wisp/</c>.</summary>
+    public IReadOnlyList<string>? Evict { get; set; }
+
     public Task SetAsync(string key, string value, TimeSpan? ttl = null, string? category = null, IReadOnlyList<string>? tags = null) =>
         SetAsync(key, value, ttl, category, tags, writer: null);
 
@@ -389,7 +440,9 @@ internal sealed class RecordingWorkingMemory : IWorkingMemory
         if (Refuse is not null && !key.StartsWith("wisp/", StringComparison.Ordinal))
             return WorkingMemoryWriteResult.Refused(Refuse);
         await SetAsync(key, value, ttl, category, tags, writer);
-        return WorkingMemoryWriteResult.Ok;
+        return Evict is not null && !key.StartsWith("wisp/", StringComparison.Ordinal)
+            ? new WorkingMemoryWriteResult(true, EvictedKeys: Evict)
+            : WorkingMemoryWriteResult.Ok;
     }
 
     public Task<string?> GetAsync(string key)

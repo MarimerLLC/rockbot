@@ -299,10 +299,11 @@ internal sealed class WispExecutor(
                 {
                     // A step with no content still ran: its (empty) output is saved, as it is
                     // under the wisp's own key, so a reader of the key finds it.
-                    stepResult = await WispMemory.SaveAsync(
-                            step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct) is { } saveError
+                    var (saveError, evicted) = await WispMemory.SaveAsync(
+                        step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct);
+                    stepResult = saveError is not null
                         ? stepResult with { IsSuccess = false, Error = saveError }
-                        : stepResult with { SavedAs = step.SaveAs.Trim() };
+                        : stepResult with { SavedAs = step.SaveAs.Trim(), SaveEvicted = evicted };
                 }
                 catch (OperationCanceledException)
                 {

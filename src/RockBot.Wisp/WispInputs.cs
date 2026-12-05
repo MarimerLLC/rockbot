@@ -385,7 +385,9 @@ internal static partial class WispInputs
                     // number stays a number and a list stays a list.
                     if (WholeReferencePattern().Match(text) is { Success: true } whole)
                     {
-                        if (!TryResolve(whole, out var typed))
+                        // Wrapped as a literal below, an input in a 'when' or 'value' is never
+                        // read as a template again, so text in it that looks like one is harmless.
+                        if (!TryResolve(whole, out var typed, checkTemplates: !_inExpression))
                             return JsonValue.Create(text);
                         Changed = true;
 
@@ -407,7 +409,7 @@ internal static partial class WispInputs
             }
         }
 
-        private bool TryResolve(Match match, out JsonElement value)
+        private bool TryResolve(Match match, out JsonElement value, bool checkTemplates = true)
         {
             var path = match.Groups["path"].Success ? match.Groups["path"].Value : null;
             if (!GatewayRouter.TryNavigate(inputs, path, out value))
@@ -417,7 +419,7 @@ internal static partial class WispInputs
             }
 
             // Checked on what is actually used, so an input no step references can hold anything.
-            if (FindTemplate(value, aliases) is { } template)
+            if (checkTemplates && FindTemplate(value, aliases) is { } template)
             {
                 Failure ??= $"references {match.Value}, whose value contains the template {template}. Input values are literal: " +
                             "they are never read as templates. Put the template in the step that needs it.";
