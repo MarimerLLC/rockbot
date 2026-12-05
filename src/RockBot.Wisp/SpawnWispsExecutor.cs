@@ -59,10 +59,12 @@ internal sealed class SpawnWispsExecutor(
         // that saved definition, with the given inputs laid over its own.
         if (args.TryGetValue("definitions", out var rawDefinitions))
         {
-            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(rawDefinitions, skillStore);
+            var usedSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(rawDefinitions, skillStore, usedSkills);
             if (referenceError is not null)
                 return Error(request, referenceError);
             args["definitions"] = resolved;
+            RecordSkillUse(usedSkills, request.SessionId);
         }
 
         // Parse the definitions array
@@ -109,6 +111,23 @@ internal sealed class SpawnWispsExecutor(
             Content = content,
             IsError = false
         };
+    }
+
+    // A run by reference never goes through get_skill, which is what normally records that a
+    // skill was used. Recorded here the same way, so usage-based passes still see the skill.
+    private void RecordSkillUse(IReadOnlyCollection<string> skills, string? sessionId)
+    {
+        if (skillUsageStore is null || string.IsNullOrEmpty(sessionId))
+            return;
+
+        foreach (var skill in skills)
+        {
+            _ = skillUsageStore.AppendAsync(new SkillInvocationEvent(
+                Id: Guid.NewGuid().ToString("N")[..12],
+                SkillName: skill,
+                SessionId: sessionId,
+                Timestamp: DateTimeOffset.UtcNow));
+        }
     }
 
     /// <summary>

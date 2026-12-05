@@ -39,7 +39,7 @@ internal sealed class WispToolRegistrar(
                   },
                   "description": {
                     "type": "string",
-                    "description": "Human-readable description of what this pipeline does."
+                    "description": "Human-readable description of what this pipeline does. Required unless 'wisp' is given."
                   },
                   "tools": {
                     "type": "array",
@@ -52,7 +52,7 @@ internal sealed class WispToolRegistrar(
                   },
                   "steps": {
                     "type": "array",
-                    "description": "Ordered steps to execute. Each step runs sequentially within this wisp.",
+                    "description": "Ordered steps to execute. Each step runs sequentially within this wisp. Required unless 'wisp' is given.",
                     "minItems": 1,
                     "items": {
                       "type": "object",

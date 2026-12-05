@@ -28,8 +28,9 @@ internal static class SavedWispReferences
     /// names. Returns <paramref name="definitions"/> itself when it holds no reference.
     /// </summary>
     /// <returns>The definitions to parse, or the error that stops the call before anything runs.</returns>
+    /// <param name="usedSkills">Receives the name of each skill a saved wisp was loaded from.</param>
     public static async Task<(JsonElement Definitions, string? Error)> ResolveAsync(
-        JsonElement definitions, ISkillStore? skills)
+        JsonElement definitions, ISkillStore? skills, ICollection<string>? usedSkills = null)
     {
         definitions = ToolArgumentJson.UnwrapStringified(definitions);
         if (definitions.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
@@ -48,7 +49,18 @@ internal static class SavedWispReferences
                 continue;
             }
 
-            var (definition, error) = await LoadAsync(reference, skills);
+            JsonObject? definition;
+            string? error;
+            try
+            {
+                (definition, error) = await LoadAsync(reference, skills, usedSkills);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A store read that failed, or JSON the node model refuses (a duplicate property
+                // name): reported like any other bad reference, not thrown out of the tool call.
+                (definition, error) = (null, $"Saved wisp {Describe(items[i])} could not be loaded: {ex.Message}");
+            }
             if (definition is null)
                 return (definitions, error);
 
@@ -83,7 +95,17 @@ internal static class SavedWispReferences
         }
     }
 
-    private static async Task<(JsonObject? Definition, string? Error)> LoadAsync(JsonObject reference, ISkillStore? skills)
+    private static string Describe(JsonElement item)
+    {
+        item = ToolArgumentJson.UnwrapStringified(item);
+        return item.ValueKind == JsonValueKind.Object && item.TryGetProperty(Property, out var name)
+               && name.ValueKind == JsonValueKind.String
+            ? $"'{name.GetString()}'"
+            : "(unnamed)";
+    }
+
+    private static async Task<(JsonObject? Definition, string? Error)> LoadAsync(
+        JsonObject reference, ISkillStore? skills, ICollection<string>? usedSkills)
     {
         if (reference[Property] is not JsonValue nameValue || !nameValue.TryGetValue<string>(out var target)
             || !TrySplit(target, out var skillName, out var filename))
@@ -99,7 +121,15 @@ internal static class SavedWispReferences
 
         var skill = await skills.GetAsync(skillName);
         if (skill is null)
-            return (null, $"Saved wisp '{target}': skill '{skillName}' was not found.");
+        {
+            // "calendar/scan" may be the skill itself, with the file name left off.
+            var whole = await skills.GetAsync(target!.Trim());
+            var itsWisps = (whole?.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).Select(r => r.Filename).ToList();
+            return (null, whole is null
+                ? $"Saved wisp '{target}': skill '{skillName}' was not found."
+                : $"Saved wisp '{target}': '{whole.Name}' is a skill, not a saved wisp. Add the resource file: " +
+                  (itsWisps.Count > 0 ? $"its saved wisps are {Quote(itsWisps)}." : "it has no saved wisps."));
+        }
 
         var saved = (skill.Manifest ?? []).Where(r => r.Type == SkillResourceType.Wisp).ToList();
         var entry = saved.FirstOrDefault(r => string.Equals(r.Filename, filename, StringComparison.OrdinalIgnoreCase))
@@ -113,7 +143,10 @@ internal static class SavedWispReferences
         if (string.IsNullOrWhiteSpace(body))
             return (null, $"Saved wisp '{skillName}/{entry.Filename}' has no content.");
 
-        return Merge(reference, body, $"{skillName}/{entry.Filename}");
+        var merged = Merge(reference, body, $"{skillName}/{entry.Filename}");
+        if (merged.Definition is not null)
+            usedSkills?.Add(skill.Name);
+        return merged;
     }
 
     /// <summary>
@@ -166,6 +199,9 @@ internal static class SavedWispReferences
         if (reference["description"] is JsonValue description && description.TryGetValue<string>(out var text)
             && !string.IsNullOrWhiteSpace(text))
             definition["description"] = text;
+        else if (definition["description"] is not JsonValue saved || !saved.TryGetValue<string>(out var own)
+                 || string.IsNullOrWhiteSpace(own))
+            definition["description"] = target; // a definition needs one; the saved file has none
 
         return (definition, null);
     }

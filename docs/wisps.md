@@ -385,6 +385,9 @@ circuit breaker and execution log.
   whole `spawn_wisps` call before any wisp runs, like a definition that doesn't parse.
 - A run by reference has the saved wisp's shape hash, so it counts toward that resource's
   validation the same as a run of the full definition.
+- It also records a skill invocation for the session, as `get_skill` does, since a run by
+  reference never calls `get_skill`.
+- A saved wisp with no `description` runs under its `<skill>/<file>` name.
 - A gate wisp's `{{last_run_at}}` / `{{last_run_date}}` are only filled by the scheduler. Run by
   reference from a conversation, they stay as written.
 

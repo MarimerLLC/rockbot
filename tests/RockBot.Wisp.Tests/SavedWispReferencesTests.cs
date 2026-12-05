@@ -105,6 +105,55 @@ public class SavedWispReferencesTests
     }
 
     [TestMethod]
+    public async Task SavedBodyTheNodeModelRefuses_IsAnError_NotAnException()
+    {
+        var (executor, search, _) = await CreateAsync();
+
+        var response = await Spawn(executor, """[ { "wisp": "research/duplicate.json" } ]""");
+
+        Assert.IsTrue(response.IsError);
+        StringAssert.Contains(response.Content!, "'research/duplicate.json' could not be loaded");
+        Assert.AreEqual(0, search.Calls.Count);
+    }
+
+    [TestMethod]
+    public async Task ReferenceNamingOnlyASkill_SaysToAddTheFile()
+    {
+        var (executor, _, _) = await CreateAsync();
+
+        var response = await Spawn(executor, """[ { "wisp": "calendar/scan" } ]""");
+
+        Assert.IsTrue(response.IsError);
+        StringAssert.Contains(response.Content!, "'calendar/scan' is a skill");
+        StringAssert.Contains(response.Content!, "'fanout.json'");
+    }
+
+    [TestMethod]
+    public async Task SavedWispWithoutADescription_RunsUnderItsName()
+    {
+        var (executor, _, _) = await CreateAsync();
+
+        var response = await Spawn(executor, """[ { "wisp": "calendar/scan/fanout.json" } ]""");
+
+        Assert.IsFalse(response.IsError, response.Content);
+        StringAssert.Contains(response.Content!, "\"calendar/scan/fanout.json\" [ok]");
+    }
+
+    [TestMethod]
+    public async Task Reference_RecordsThatTheSkillWasUsed_OncePerCall()
+    {
+        var usage = new InMemorySkillUsageStore();
+        var (executor, _, _) = await CreateAsync(usage);
+
+        await Spawn(executor, """[ { "wisp": "research/search.json" }, { "wisp": "research/search.json", "inputs": { "max": 2 } } ]""");
+        await Spawn(executor, """[ { "wisp": "research/missing.json" } ]""");
+
+        var events = await usage.GetBySessionAsync("s1");
+        Assert.AreEqual(1, events.Count);
+        Assert.AreEqual("research", events[0].SkillName);
+    }
+
+    [TestMethod]
     public void Merge_SavedWispWithoutInputs_TakesNone()
     {
         var saved = """{"description":"d","steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search"}]}""";
@@ -132,7 +181,8 @@ public class SavedWispReferencesTests
 
     private static JsonObject Reference(string json) => (JsonObject)JsonNode.Parse(json)!;
 
-    private static async Task<(SpawnWispsExecutor Executor, DelegateToolExecutor Search, FakeWispExecutionLog Log)> CreateAsync()
+    private static async Task<(SpawnWispsExecutor Executor, DelegateToolExecutor Search, FakeWispExecutionLog Log)> CreateAsync(
+        InMemorySkillUsageStore? usage = null)
     {
         var registry = new FakeToolRegistry();
         var memory = new ConcurrentWorkingMemory();
@@ -143,6 +193,11 @@ public class SavedWispReferencesTests
         await skills.AttachResourceAsync("research", new SkillResourceInput("search.json", SkillResourceType.Wisp, "search", Saved));
         await skills.AttachResourceAsync("research", new SkillResourceInput("broken.json", SkillResourceType.Wisp, "broken", """{"description":"no steps"}"""));
         await skills.AttachResourceAsync("research", new SkillResourceInput("notes.md", SkillResourceType.Markdown, "notes", "# notes"));
+        await skills.AttachResourceAsync("research", new SkillResourceInput("duplicate.json", SkillResourceType.Wisp, "duplicate",
+            """{"description":"d","inputs":{"a":1},"inputs":{"a":2},"steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search"}]}"""));
+        await skills.SaveAsync(new Skill("calendar/scan", "scan", "# scan", DateTimeOffset.UtcNow));
+        await skills.AttachResourceAsync("calendar/scan", new SkillResourceInput("fanout.json", SkillResourceType.Wisp, "fanout",
+            """{"steps":[{"id":"s","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}}]}"""));
 
         var search = new DelegateToolExecutor(_ => Task.FromResult(
             new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" }));
@@ -150,7 +205,8 @@ public class SavedWispReferencesTests
 
         var executor = new SpawnWispsExecutor(
             new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance),
-            log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance, skillStore: skills);
+            log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance, skillStore: skills,
+            skillUsageStore: usage);
         return (executor, search, log);
     }
 
