@@ -473,8 +473,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           inserted as written and anything else as its JSON.
         - A reference to an input that isn't in `inputs` fails the wisp **before any step
           runs** (Structural), and the error lists the inputs that exist.
-        - Input values are literal. A `{{steps...}}`, `{{inputs...}}` or `{{item...}}` template
-          inside an input value is refused; put the template in the step.
+        - Input values are literal. A `{{steps...}}`, `{{inputs...}}`, `{{item...}}` or
+          `for_each` alias template inside an input value is refused; put the template in the step.
+        - Only values are filled, never property names, and never a Script step's `script`
+          source.
         - `tool`, `server`, `agent`, `skill` and `for_each` are not filled from inputs.
         - When you save a wisp as a skill resource, move its run-specific values into
           `inputs`. Reusing it is then a matter of changing `inputs`, not editing steps.

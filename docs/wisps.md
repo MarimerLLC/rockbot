@@ -277,7 +277,9 @@ auto-injected (see LLM mode above).
 
 ### Template substitution
 
-Step parameters and prompts support template references to prior step outputs:
+Step parameters, A2A messages and `input_from` support template references to prior step
+outputs. An LLM step's `prompt` is not resolved: it gets prior results through `input_from` or
+the auto-injected `## Prior Step Results` section.
 
 - `{{steps.<id>.result}}` — Replaced with the step's output content
 - `{{steps.<id>.result.a.b}}` — The value at that object path in the step's JSON output
@@ -323,13 +325,20 @@ reusing it means changing `inputs`, not re-authoring step params.
 - `WispInputs.TryExpand` fills every reference once, at the top of `WispExecutor.ExecuteAsync`.
   A reference to an input or path that isn't there fails the wisp before any step runs
   (Structural). The failure is reported on the step that holds the reference and lists the
-  inputs that exist.
+  inputs, or the fields of the object the path stopped at.
+- Only values are filled. A reference in a property name is refused (Structural).
+- An `input_from` that holds a JSON object (params an LLM put in the wrong field) is filled as
+  JSON, so it stays valid JSON.
 - Input values are literal. A value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
-  template is refused, so substituted text is never re-read as a template.
+  template, or one named by a `for_each` step's `as` alias in the same wisp, is refused, so
+  substituted text is never re-read as a template.
 - `inputs` must be a JSON object, and a name may use letters, digits, `_` and `-`.
-- A wisp with no `inputs` that references one fails the same way. A Script step's `params` are
-  the exception: with no `inputs` block they are left alone, since a script may use `{{...}}`
-  for its own template engine.
+- A Script step's `script` source is never filled, since a script may use `{{...}}` for its own
+  template engine and a value spliced into code would not be escaped. Its other params are.
+- A wisp with no `inputs` that references one fails the same way. With no `inputs` block all of
+  a Script step's `params` are left alone.
+- Params JSON that can't be read for filling (a duplicate property name) fails the wisp as
+  Structural; it does not fail the rest of the batch.
 - `inputs` can't be a `for_each` `as` alias.
 - Hashes: the definition hash covers the input values, so the same wisp with the same inputs is
   the same call for retry detection and the dispatch circuit breaker. The shape hash covers the

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
+using RockBot.Host;
 using RockBot.Tools;
 using RockBot.Wisp;
 
@@ -167,14 +168,125 @@ public class WispInputsTests
     }
 
     [TestMethod]
-    public void UnknownPath_Fails()
+    public void UnknownPath_Fails_NamingTheMissingFieldAndWhatIsThere()
     {
-        var definition = Wisp("""{"filter":{"from":"bob"}}""", SearchStep("""{"query":"{{inputs.filter.to}}"}"""));
+        var definition = Wisp("""{"filter":{"from":"bob"},"max":10}""", SearchStep("""{"query":"{{inputs.filter.to}}"}"""));
 
         var error = WispInputs.TryExpand(definition, out _, out _);
 
         Assert.AreEqual(FailureCategory.Structural, error!.Category);
         StringAssert.Contains(error.Message, "{{inputs.filter.to}}");
+        StringAssert.Contains(error.Message, "'to' was not found in inputs.filter");
+        StringAssert.Contains(error.Message, "from (string)");
+
+        var intoScalar = WispInputs.TryExpand(
+            Wisp("""{"max":10}""", SearchStep("""{"query":"{{inputs.max.value}}"}""")), out _, out _);
+        StringAssert.Contains(intoScalar!.Message, "inputs.max is a JSON number");
+    }
+
+    [TestMethod]
+    public void ReferenceInAPropertyName_IsRefused()
+    {
+        var definition = Wisp("""{"field":"subject"}""", SearchStep("""{"{{inputs.field}}":"hello"}"""));
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, "property name");
+    }
+
+    [TestMethod]
+    public void ParamsInInputFrom_AreFilledAsJson()
+    {
+        var step = new WispStep
+        {
+            Id = "search", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search",
+            InputFrom = """{"query":"{{inputs.q}}","limit":"{{inputs.max}}"}"""
+        };
+
+        Assert.IsNull(WispInputs.TryExpand(Wisp("""{"q":"say \"hi\"\nnow","max":10}""", step), out var expanded, out _));
+
+        var args = expanded.Steps[0].ResolvedParams!.Value;
+        Assert.AreEqual("say \"hi\"\nnow", args.GetProperty("query").GetString());
+        Assert.AreEqual(10, args.GetProperty("limit").GetInt32());
+    }
+
+    [TestMethod]
+    public void ScriptSource_IsNeverFilled_OtherScriptParamsAre()
+    {
+        var script = new WispStep
+        {
+            Id = "render", Mode = StepMode.Direct, Gateway = GatewayType.Script,
+            Params = Json("""{"script":"print('{{inputs.user}} {{inputs.name}}')","timeout":"{{inputs.timeout}}"}""")
+        };
+
+        Assert.IsNull(WispInputs.TryExpand(Wisp("""{"name":"O'Brien","timeout":30}""", script), out var expanded, out _));
+
+        var args = expanded.Steps[0].Params!.Value;
+        Assert.AreEqual("print('{{inputs.user}} {{inputs.name}}')", args.GetProperty("script").GetString());
+        Assert.AreEqual(30, args.GetProperty("timeout").GetInt32());
+    }
+
+    [TestMethod]
+    public void ForEachAliasTemplate_InsideAnInputValue_IsRefused()
+    {
+        var definition = Wisp("""{"subject":"Re: {{msg.id}}"}""",
+            SearchStep("""{"query":"q"}"""),
+            new WispStep
+            {
+                Id = "fetch", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.search.result.items}}", As = "msg",
+                Params = Json("""{"url":"{{msg.id}}","title":"{{inputs.subject}}"}""")
+            });
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        StringAssert.Contains(error!.Message, "{{msg.id}}");
+        StringAssert.Contains(error.Message, "literal");
+    }
+
+    [TestMethod]
+    public async Task ParamsTheNodeModelRefuses_FailThatWispOnly()
+    {
+        var log = new FakeWispExecutionLog();
+        var registry = new FakeToolRegistry();
+        var memory = new ConcurrentWorkingMemory();
+        var options = new WispOptions();
+        var spawn = new SpawnWispsExecutor(
+            new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance),
+            log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+        var search = Register(registry, "web_search");
+
+        var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "tc", ToolName = "spawn_wisps", SessionId = "s1",
+            Arguments = """
+                {"definitions":[
+                  {"description":"good","inputs":{"q":"cats"},
+                   "steps":[{"id":"a","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.q}}"}}]},
+                  {"description":"duplicate key","inputs":{"q":"dogs"},
+                   "steps":[{"id":"a","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.q}}","query":"x"}}]},
+                  {"description":"missing input","inputs":{"q":"birds"},
+                   "steps":[{"id":"a","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.q}}"}},
+                            {"id":"b","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"{{inputs.missing}}"}}]}
+                ]}
+                """
+        }, CancellationToken.None);
+
+        // The good wisp ran and is reported; the other two failed before any step, on their own.
+        Assert.AreEqual("cats", JsonDocument.Parse(search.Calls.Single().Arguments!).RootElement.GetProperty("query").GetString());
+        StringAssert.Contains(response.Content!, "PARTIAL FAILURE: 2 of 3 wisps failed");
+        StringAssert.Contains(response.Content!, "\"good\" [ok]");
+        StringAssert.Contains(response.Content!, "{{inputs.missing}}");
+        StringAssert.Contains(response.Content!, "could not be filled");
+
+        await Task.Delay(150); // the execution log is written in the background
+        List<WispExecutionRecord> records;
+        lock (log.Records) { records = [.. log.Records]; }
+        Assert.AreEqual(3, records.Count);
+        var missing = records.Single(r => r.Description == "missing input");
+        Assert.IsFalse(missing.Succeeded);
+        Assert.AreEqual(2, missing.StepCount);
     }
 
     [TestMethod]

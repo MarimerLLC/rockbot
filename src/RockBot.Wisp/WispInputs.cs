@@ -20,8 +20,13 @@ internal static partial class WispInputs
     /// <summary>The template name of a wisp's inputs.</summary>
     internal const string Name = "inputs";
 
+    /// <summary>The Script gateway's source param. It is never filled: see <see cref="TryExpand"/>.</summary>
+    private const string ScriptSourceParam = "script";
+
     /// <summary>
-    /// Fills every input reference in <paramref name="definition"/>'s steps.
+    /// Fills every input reference in <paramref name="definition"/>'s steps. A Script step's
+    /// <c>script</c> source is left as written: it may hold <c>{{...}}</c> for its own template
+    /// engine, and a value spliced into code would not be escaped for it.
     /// </summary>
     /// <param name="expanded">The definition to run: a copy with the references filled, or
     /// <paramref name="definition"/> itself when it has none.</param>
@@ -29,6 +34,23 @@ internal static partial class WispInputs
     /// when it is about the <c>inputs</c> block itself).</param>
     /// <returns>Null on success; otherwise a <see cref="FailureCategory.Structural"/> error.</returns>
     public static WispStepError? TryExpand(
+        WispDefinition definition, out WispDefinition expanded, out int failedStepIndex)
+    {
+        try
+        {
+            return Expand(definition, out expanded, out failedStepIndex);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            // Params JSON the node model refuses (a duplicate property name, nesting too deep).
+            // This runs outside the per-step catch, so an escape would fail the whole batch.
+            expanded = definition;
+            failedStepIndex = 0;
+            return Error($"The wisp's inputs could not be filled: {ex.Message}");
+        }
+    }
+
+    private static WispStepError? Expand(
         WispDefinition definition, out WispDefinition expanded, out int failedStepIndex)
     {
         expanded = definition;
@@ -40,11 +62,16 @@ internal static partial class WispInputs
         if (inputs.ValueKind != JsonValueKind.Object)
             return Error($"'inputs' must be a JSON object of name → value; got a JSON {Kind(inputs)}.");
 
+        var aliases = definition.Steps
+            .Select(s => s.As)
+            .Where(a => !string.IsNullOrEmpty(a))
+            .ToHashSet(StringComparer.Ordinal);
+
         foreach (var input in inputs.EnumerateObject())
         {
             if (!InputNamePattern().IsMatch(input.Name))
                 return Error($"Input name '{input.Name}' can't be referenced: use letters, digits, '_' or '-' only.");
-            if (FindTemplate(input.Value) is { } template)
+            if (FindTemplate(input.Value, aliases) is { } template)
                 return Error($"Input '{input.Name}' contains the template {template}. Input values are literal: " +
                              "they are never read as templates. Put the template in the step that needs it.");
         }
@@ -54,7 +81,7 @@ internal static partial class WispInputs
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
-            var context = new Expansion(inputs);
+            var context = new Expansion(inputs, skipProperty: step.Gateway == GatewayType.Script ? ScriptSourceParam : null);
             var filled = step with
             {
                 Params = context.Json(step.Params),
@@ -63,15 +90,14 @@ internal static partial class WispInputs
                 Metadata = context.Json(step.Metadata),
                 Message = context.Text(step.Message),
                 Prompt = context.Text(step.Prompt),
-                InputFrom = context.Text(step.InputFrom),
+                InputFrom = context.JsonOrText(step.InputFrom),
                 OutputTo = context.Text(step.OutputTo)
             };
 
-            if (context.Unresolved is { } reference)
+            if (context.Failure is { } failure)
             {
                 failedStepIndex = i;
-                return Error($"Step '{step.Id}' references {reference}, which is not in this wisp's inputs. " +
-                             $"The inputs are: {Describe(inputs)}.");
+                return Error($"Step '{step.Id}' {failure}");
             }
 
             changed |= context.Changed;
@@ -97,8 +123,8 @@ internal static partial class WispInputs
     }
 
     // A wisp without inputs must not reference one: the reference would reach the tool as literal
-    // text. A script's source is left alone, since it may hold {{...}} for its own template engine
-    // (Jinja, Handlebars), as ForEachStepValidator does for {{item}}.
+    // text. A script's params are left alone, since its source may hold {{...}} for its own
+    // template engine (Jinja, Handlebars), as ForEachStepValidator does for {{item}}.
     private static WispStepError? CheckNoReferences(WispDefinition definition, out int failedStepIndex)
     {
         failedStepIndex = 0;
@@ -126,11 +152,13 @@ internal static partial class WispInputs
         return null;
     }
 
-    /// <summary>One step's expansion: what it filled, and the first reference it couldn't.</summary>
-    private sealed class Expansion(JsonElement inputs)
+    /// <summary>One step's expansion: what it filled, and the first thing it couldn't.</summary>
+    private sealed class Expansion(JsonElement inputs, string? skipProperty)
     {
         public bool Changed { get; private set; }
-        public string? Unresolved { get; private set; }
+
+        /// <summary>The rest of a "Step 'x' ..." error sentence, or null when everything resolved.</summary>
+        public string? Failure { get; private set; }
 
         public string? Text(string? text)
         {
@@ -151,20 +179,54 @@ internal static partial class WispInputs
 
             var before = Changed;
             Changed = false;
-            var node = Node(JsonNode.Parse(value.GetRawText()));
+            var node = Node(JsonNode.Parse(value.GetRawText()), topLevel: true);
             var touched = Changed;
             Changed |= before;
             return touched ? JsonSerializer.SerializeToElement(node) : element;
         }
 
-        private JsonNode? Node(JsonNode? node)
+        /// <summary>
+        /// For <c>input_from</c>: a JSON object there is params an LLM put in the wrong field
+        /// (<see cref="WispStep.ResolvedParams"/>), so it is filled as JSON and stays valid JSON.
+        /// Anything else is a path or a template, filled as text.
+        /// </summary>
+        public string? JsonOrText(string? text)
+        {
+            if (text is null || !text.TrimStart().StartsWith('{') || text.TrimStart().StartsWith("{{", StringComparison.Ordinal))
+                return Text(text);
+
+            JsonElement element;
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                element = doc.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                return Text(text);
+            }
+
+            var filled = Json(element);
+            return filled is { } json && json.GetRawText() != element.GetRawText() ? json.GetRawText() : text;
+        }
+
+        private JsonNode? Node(JsonNode? node, bool topLevel = false)
         {
             switch (node)
             {
                 case JsonObject obj:
                     var filledObject = new JsonObject();
                     foreach (var (key, child) in obj)
-                        filledObject[key] = Node(child);
+                    {
+                        // Only values are filled. A reference in a name would reach the tool as
+                        // literal text, so it is refused rather than passed through.
+                        if (ReferencePattern().Match(key) is { Success: true } inKey)
+                            Failure ??= $"uses {inKey.Value} in a property name. Inputs fill values only; write the name out.";
+
+                        filledObject[key] = topLevel && skipProperty is not null && key == skipProperty
+                            ? child?.DeepClone()
+                            : Node(child);
+                    }
                     return filledObject;
 
                 case JsonArray array:
@@ -196,31 +258,61 @@ internal static partial class WispInputs
             if (GatewayRouter.TryNavigate(inputs, path, out value))
                 return true;
 
-            Unresolved ??= match.Value;
+            Failure ??= $"references {match.Value}, {DescribeMiss(inputs, path ?? "")}";
             return false;
         }
     }
 
+    // Says which part of a reference's path was not found, and what is there instead.
+    private static string DescribeMiss(JsonElement inputs, string path)
+    {
+        var current = inputs;
+        var found = Name;
+        foreach (var segment in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (current.ValueKind == JsonValueKind.Object && current.TryGetProperty(segment, out var next))
+            {
+                current = next;
+                found += "." + segment;
+                continue;
+            }
+
+            if (found == Name)
+                return $"which is not in this wisp's inputs. The inputs are: {Describe(current)}.";
+            return current.ValueKind == JsonValueKind.Object
+                ? $"but '{segment}' was not found in {found}. Its fields are: {Describe(current)}."
+                : $"but {found} is a JSON {Kind(current)}, so it has no '{segment}'.";
+        }
+        return "which could not be resolved.";
+    }
+
     // The first wisp template inside an input value, searching strings at any depth.
-    private static string? FindTemplate(JsonElement value)
+    private static string? FindTemplate(JsonElement value, IReadOnlySet<string?> aliases)
     {
         switch (value.ValueKind)
         {
             case JsonValueKind.String:
-                return TemplateInValuePattern().Match(value.GetString() ?? "") is { Success: true } match
-                    ? match.Value
-                    : null;
+                var text = value.GetString() ?? "";
+                if (TemplateInValuePattern().Match(text) is { Success: true } match)
+                    return match.Value;
+                // A for_each step's `as` alias is a template name too, in this wisp.
+                foreach (Match named in NamedTemplatePattern().Matches(text))
+                {
+                    if (aliases.Contains(named.Groups["name"].Value))
+                        return named.Value;
+                }
+                return null;
             case JsonValueKind.Object:
                 foreach (var property in value.EnumerateObject())
                 {
-                    if (FindTemplate(property.Value) is { } found)
+                    if (FindTemplate(property.Value, aliases) is { } found)
                         return found;
                 }
                 return null;
             case JsonValueKind.Array:
                 foreach (var element in value.EnumerateArray())
                 {
-                    if (FindTemplate(element) is { } found)
+                    if (FindTemplate(element, aliases) is { } found)
                         return found;
                 }
                 return null;
@@ -229,9 +321,9 @@ internal static partial class WispInputs
         }
     }
 
-    private static string Describe(JsonElement inputs)
+    private static string Describe(JsonElement obj)
     {
-        var names = inputs.EnumerateObject().Select(p => $"{p.Name} ({Kind(p.Value)})").Take(20).ToList();
+        var names = obj.EnumerateObject().Select(p => $"{p.Name} ({Kind(p.Value)})").Take(20).ToList();
         return names.Count > 0 ? string.Join(", ", names) : "(none)";
     }
 
@@ -252,7 +344,10 @@ internal static partial class WispInputs
     [GeneratedRegex(@"^[a-zA-Z0-9_\-]+$")]
     private static partial Regex InputNamePattern();
 
-    // What the step resolver would act on: a step result, an input, or a for_each element.
+    // What the step resolver would act on in any wisp: a step result, an input, or a for_each element.
     [GeneratedRegex(@"\{\{(?:steps\.[a-zA-Z0-9_\-]+\.(?:result|output_to)|inputs|item|item_index)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
     private static partial Regex TemplateInValuePattern();
+
+    [GeneratedRegex(@"\{\{(?<name>[a-zA-Z_][a-zA-Z0-9_]*)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
+    private static partial Regex NamedTemplatePattern();
 }
