@@ -233,9 +233,9 @@ internal sealed class WispExecutor(
 
             try
             {
-                // #779: for_each is checked before either mode runs, so an LLM step that tries to
-                // iterate is refused rather than silently running once.
-                if ((guardError ?? ForEachStepValidator.Validate(step, i, definition)) is { } forEachError)
+                // A guard that couldn't be evaluated, or a dependency on a skipped step. (for_each
+                // itself was checked for every step before the first one ran: see the pre-flight.)
+                if (guardError is { } forEachError)
                 {
                     stepResult = new WispStepResult
                     {

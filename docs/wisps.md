@@ -401,6 +401,9 @@ they did.
 - Equality is JSON equality, except that a number and a numeric string compare by value, and a
   boolean and `"true"` / `"false"` do too: tools return counts and flags as text often enough.
   A step's output that isn't JSON is used as text, without the whitespace around it.
+- Every step is checked before any step runs, whatever its guard will turn out to be: a
+  malformed `for_each`, `when`, `value` or `save_as` on a step behind a false guard still fails
+  the wisp. A guard skips a step's work, not its validation.
 - `WispCondition.Validate` checks every guard before any step runs: an unknown operator, the
   wrong number of operands, a reference to a step that isn't earlier, or `{{item}}` on a step
   without `for_each` fails the wisp as Structural.
@@ -946,7 +949,7 @@ src/RockBot.Host.Abstractions/
 ├── IWispExecutionLog.cs       # Execution log interface
 ├── WispExecutionRecord.cs     # Persistent execution record
 │
-tests/RockBot.Wisp.Tests/      # 71 unit tests
+tests/RockBot.Wisp.Tests/      # Unit tests, one file per area (inputs, conditions, values, memory, for_each, ...)
 ```
 
 ---

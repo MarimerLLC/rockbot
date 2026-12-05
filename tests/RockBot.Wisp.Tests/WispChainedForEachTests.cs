@@ -98,6 +98,21 @@ public class WispChainedForEachTests
     }
 
     [TestMethod]
+    public async Task MalformedForEachStep_BehindAFalseGuard_StillFailsTheWispUpFront()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search", _ => Ok(Messages));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch() with { MaxItems = 0, When = Json("""{"eq":[1,2]}""") }), "wisp-c", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        StringAssert.Contains(result.StepResults.Single().Error!.Message, "'max_items' must be at least 1");
+    }
+
+    [TestMethod]
     public async Task GuardOnOk_PassesOnlyTheElementsWhoseFirstCallSucceeded()
     {
         var (executor, registry) = Create();
