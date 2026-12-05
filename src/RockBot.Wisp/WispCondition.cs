@@ -375,15 +375,25 @@ internal static partial class WispCondition
         }
     }
 
-    // exists and empty take one operand. Every other operator takes a list, so a one-element
-    // list is read as that operand; taken as a literal it would make exists always true.
+    // exists, empty, count and first take one operand. Every other operator takes a list, so a
+    // template wrapped in a one-element list is read as that operand; taken as a literal list it
+    // would make exists always true.
     internal static bool TryOneOperand(string op, JsonElement argument, out JsonElement operand, out string? error)
     {
         operand = argument;
         error = null;
         if (argument.ValueKind != JsonValueKind.Array)
             return true;
-        if (argument.GetArrayLength() == 1)
+
+        // A list here is one of two things. Written by the author around a template, it is the
+        // operand wrapped the way every other operator takes its operands. Without a template in
+        // it, it is a literal list — typically an input that was filled in — and is the operand
+        // itself: { "count": "{{inputs.accounts}}" } must count the accounts.
+        var templates = argument.EnumerateArray()
+            .Count(e => e.ValueKind == JsonValueKind.String && e.GetString()!.Contains("{{", StringComparison.Ordinal));
+        if (templates == 0)
+            return true;
+        if (templates == 1 && argument.GetArrayLength() == 1)
         {
             operand = argument[0];
             return true;

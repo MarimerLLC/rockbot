@@ -568,6 +568,31 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - A Set step takes `id`, `value`, and optionally `when` and `output_to`. No gateway,
           tool, params or `for_each`.
 
+        **Working memory hand-off** — a step's output normally lives under
+        `wisp/<wisp-id>/<step>/output` and expires with the wisp. To keep it, name it:
+        ```json
+        { "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" },
+          "save_as": "shared/mail/unread", "save_ttl_minutes": 240 }
+        ```
+        and to start a wisp from something saved earlier, read it as an input:
+        ```json
+        { "description": "Summarize what the last batch found",
+          "inputs": { "unread": { "from_wm": "shared/mail/unread" } },
+          "steps": [ { "id": "n", "mode": "Set", "value": { "count": "{{inputs.unread.messages}}" } } ] }
+        ```
+
+        - **Keys are full paths** with at least one `/`: `shared/...` is visible to every
+          context; you can also use your own namespace as `save_to_working_memory` reports
+          it. A bare key is refused, because a wisp can't tell whose namespace it means.
+        - `save_as` works on Direct (a `for_each` step saves its whole result), Set and Llm
+          steps, not on A2A steps. Default lifetime 60 minutes. `{{inputs.<name>}}` may be
+          used in the key.
+        - `from_wm` can read any key, including the `Output key` of an earlier wisp
+          (`wisp/<id>/<step>/output`) while it lasts. That is how one batch feeds the next
+          without you copying the data.
+        - A key that isn't there fails the wisp before any step runs. The batch result lists
+          every key a step saved.
+
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume
         - `Direct → Llm`: Harness reads file, chunks into working memory if large

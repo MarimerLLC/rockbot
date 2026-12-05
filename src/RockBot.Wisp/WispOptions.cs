@@ -108,4 +108,10 @@ public sealed class WispOptions
     /// <see cref="MaxConcurrentWisps"/> × this many element calls in flight.
     /// </summary>
     public int ForEachMaxConcurrency { get; set; } = 4;
+
+    /// <summary>
+    /// The longest a step's <c>save_as</c> entry may be kept in working memory, in minutes
+    /// (<c>save_ttl_minutes</c>, #899). The default is a day.
+    /// </summary>
+    public int SaveAsMaxTtlMinutes { get; set; } = 1440;
 }

@@ -109,13 +109,21 @@ internal sealed class WispExecutor(
         var wispNamespace = $"wisp/{wispId}";
         var skipToStepId = (string?)null;
 
-        // #899: inputs are known up front, so every {{inputs...}} reference is filled before the
-        // first step, and one that doesn't resolve fails the wisp with nothing run. The result
-        // keeps the definition as authored.
+        // #899: everything that can be known to be wrong before a step runs is checked here, so a
+        // wisp with such a mistake does no work at all. In order: inputs read from working memory
+        // are fetched; every {{inputs...}} reference is filled; 'when', Set 'value' and 'save_as'
+        // are checked. The result keeps the definition as authored.
         var authored = definition;
-        if (WispInputs.TryExpand(definition, out definition, out var inputsStepIndex) is { } inputsError)
+        var notStartedAt = 0;
+        var (withMemoryInputs, notStarted) = await WispMemory.ResolveInputsAsync(definition, workingMemory);
+        definition = withMemoryInputs;
+        notStarted ??= WispInputs.TryExpand(definition, out definition, out notStartedAt);
+        notStarted ??= WispCondition.Validate(definition, out notStartedAt);
+        notStarted ??= WispValue.Validate(definition, out notStartedAt);
+        notStarted ??= WispMemory.Validate(definition, options, out notStartedAt);
+        if (notStarted is not null)
         {
-            logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, inputsError.Message);
+            logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, notStarted.Message);
             return new WispExecutionResult
             {
                 WispId = wispId,
@@ -124,34 +132,10 @@ internal sealed class WispExecutor(
                 [
                     new WispStepResult
                     {
-                        StepId = inputsStepIndex < authored.Steps.Count ? authored.Steps[inputsStepIndex].Id : WispInputs.Name,
-                        StepIndex = inputsStepIndex,
+                        StepId = notStartedAt < authored.Steps.Count ? authored.Steps[notStartedAt].Id : WispInputs.Name,
+                        StepIndex = notStartedAt,
                         IsSuccess = false,
-                        Error = inputsError,
-                        Duration = TimeSpan.Zero
-                    }
-                ],
-                Duration = overallSw.Elapsed,
-                Definition = authored
-            };
-        }
-
-        // #899: a malformed 'when' or Set 'value' is an authoring mistake, found before anything runs.
-        if ((WispCondition.Validate(definition, out var whenStepIndex) ?? WispValue.Validate(definition, out whenStepIndex)) is { } whenError)
-        {
-            logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, whenError.Message);
-            return new WispExecutionResult
-            {
-                WispId = wispId,
-                IsSuccess = false,
-                StepResults =
-                [
-                    new WispStepResult
-                    {
-                        StepId = definition.Steps[whenStepIndex].Id,
-                        StepIndex = whenStepIndex,
-                        IsSuccess = false,
-                        Error = whenError,
+                        Error = notStarted,
                         Duration = TimeSpan.Zero
                     }
                 ],
@@ -305,6 +289,26 @@ internal sealed class WispExecutor(
                     },
                     Duration = stepSw.Elapsed
                 };
+            }
+
+            // #899: a step that did its work hands its output on under the name it gave. A save
+            // that fails makes the step fail, with its output and calls kept: the work happened.
+            if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false, Content: not null })
+            {
+                try
+                {
+                    stepResult = await WispMemory.SaveAsync(step, stepResult.Content, wispNamespace, workingMemory, ct) is { } saveError
+                        ? stepResult with { IsSuccess = false, Error = saveError }
+                        : stepResult with { SavedAs = step.SaveAs.Trim() };
+                }
+                catch (OperationCanceledException)
+                {
+                    stepResult = stepResult with
+                    {
+                        IsSuccess = false,
+                        Error = new WispStepError { Category = FailureCategory.External, Message = "Step was cancelled" }
+                    };
+                }
             }
 
             stepResults.Add(stepResult);

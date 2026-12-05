@@ -502,6 +502,8 @@ internal sealed class SpawnWispsExecutor(
                         stepCount = r.Definition.Steps.Count,
                         // #899: counted under stepsCompleted, but their work did not run.
                         skippedByWhen = GuardSkippedSteps(r),
+                        // #899: where steps saved their output, by step id.
+                        saved = SavedKeys(r),
                         output = lastOutput,
                         error = r.FailedStep is { Error: not null }
                             ? new { category = r.FailedStep.Error.Category.ToString(), message = r.FailedStep.Error.Message }
@@ -673,7 +675,8 @@ internal sealed class SpawnWispsExecutor(
                 Concurrency = s.Concurrency,
                 OnItemFailure = s.OnItemFailure,
                 When = s.When is { } when ? JsonSerializer.Serialize(when) : null,
-                Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null
+                Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null,
+                HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true
             }).ToList()
         };
 
@@ -742,6 +745,10 @@ internal sealed class SpawnWispsExecutor(
         // What a Set step computes (#899): its expression is the step, as the tool is for a call.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Value { get; init; }
+
+        // That it saves (#899), like HasOutputTo: the key itself is a value.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? HasSaveAs { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)
@@ -892,6 +899,10 @@ internal sealed class SpawnWispsExecutor(
                 sb.AppendLine($"  Step {iterated.StepId}: {items.Filtered} of {items.Total} items skipped by 'when'; no call was made for them.");
             }
 
+            // #899: the keys are the point of save_as, so say them. They outlive this wisp.
+            foreach (var saved in result.StepResults.Where(s => s.SavedAs is not null))
+                sb.AppendLine($"  Step {saved.StepId} saved its output to working memory: `{saved.SavedAs}`");
+
             if (result.IsSuccess)
             {
                 var lastStep = result.StepResults.LastOrDefault(s => s.IsSuccess && s.Content is not null);
@@ -970,6 +981,19 @@ internal sealed class SpawnWispsExecutor(
             .Select(s => s.StepId)
             .ToList();
         return skipped.Count > 0 ? skipped : null;
+    }
+
+    /// <summary>
+    /// The working-memory keys a wisp's steps saved their output under (<c>save_as</c>, #899), by
+    /// step id, or null when there were none.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? SavedKeys(WispExecutionResult result)
+    {
+        var saved = result.StepResults
+            .Where(s => s.SavedAs is not null)
+            .GroupBy(s => s.StepId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Last().SavedAs!, StringComparer.OrdinalIgnoreCase);
+        return saved.Count > 0 ? saved : null;
     }
 
     private static ToolInvokeResponse Error(ToolInvokeRequest req, string msg) =>

@@ -208,6 +208,23 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? Value { get; init; }
 
+    /// <summary>
+    /// A working-memory key to save this step's output under (#899), as a full path such as
+    /// <c>shared/mail/unread</c>. The harness writes it when the step succeeds, and the entry
+    /// outlives the wisp, so the caller or a later batch can read it by name. Left out when null.
+    /// </summary>
+    [JsonPropertyName("save_as")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SaveAs { get; init; }
+
+    /// <summary>
+    /// How long the <see cref="SaveAs"/> entry lives, in minutes. Defaults to
+    /// <see cref="WispMemory.DefaultSaveTtlMinutes"/>; at most <see cref="WispOptions.SaveAsMaxTtlMinutes"/>.
+    /// </summary>
+    [JsonPropertyName("save_ttl_minutes")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? SaveTtlMinutes { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);

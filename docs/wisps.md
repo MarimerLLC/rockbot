@@ -425,7 +425,10 @@ they did.
   (`WispCondition.IsFalseForEveryElement`). If it is already false, the step is skipped before
   its source is resolved, so one guard can both require the source step and filter:
   `{ "and": [ { "ran": "list" }, { "eq": ["{{item.unread}}", true] } ] }`.
-- `exists` and `empty` take one operand; a one-element list is read as that operand.
+- `exists` and `empty` (and `count` and `first` in a `value`) take one operand. A template
+  wrapped in a one-element list is read as that operand. A list with no template in it is a
+  literal list and is the operand itself, so `{ "count": "{{inputs.accounts}}" }` counts the
+  accounts once the input is filled in.
 - `on_failure` applies to a guard that can't be evaluated, as to any failed Direct step.
 - Reporting: the batch result lists the steps skipped by `when` and the number of filtered
   elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per
@@ -488,6 +491,51 @@ step's inputs can still be traced to the steps that produced them.
 - A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate,
   and its value is not one of the outputs the gate judges: a count of 0 is not a finding.
 - Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
+
+### Working memory hand-off
+
+A step's output always goes to `wisp/{wispId}/{stepId}/output`, which expires with the wisp.
+Two things let a wisp hand data on by name, both done by the harness with no LLM (#899).
+
+**`save_as`** on a step writes its output to a key that outlives the wisp:
+
+```json
+{ "id": "search", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" },
+  "save_as": "shared/mail/unread", "save_ttl_minutes": 240 }
+```
+
+- It works on Direct, Set and Llm steps; a `for_each` step saves its aggregate. An A2A step
+  can't use it, for the reason it can't use `output_to`: it returns before the agent answers.
+- The write happens when the step succeeds, with the wisp recorded as the writer
+  (`wisp/{wispId}`) and category `wisp-saved`. A step that failed or was skipped saves nothing.
+- If working memory refuses the entry, the step fails (External) with its output and calls
+  kept: the step's work did happen.
+- The entry lives `save_ttl_minutes` (default 60, at most `WispOptions.SaveAsMaxTtlMinutes`).
+  The 30-minute shortening of a successful wisp's outputs doesn't touch it.
+- The key may use `{{inputs.<name>}}`. No other template is allowed in it.
+- The batch result lists each saved key, and the batch summary has `saved` (step id → key).
+
+**`from_wm`** reads an entry in as an input, before the first step:
+
+```json
+{ "inputs": { "unread": { "from_wm": "shared/mail/unread" } }, "steps": [ ... ] }
+```
+
+- `WispMemory.ResolveInputsAsync` replaces an input that is exactly `{ "from_wm": "<key>" }`
+  with the entry: its JSON value when it parses as JSON, its text otherwise. From there it is
+  an ordinary input (`{{inputs.unread.messages}}`).
+- A key that isn't there or has expired fails the wisp before any step runs (Structural).
+- It can read any key, including an earlier wisp's `wisp/{wispId}/{stepId}/output` while it
+  lasts, which is how one batch feeds the next without the LLM carrying the data.
+- The definition hash and the execution log keep `{ "from_wm": ... }` as written, not the
+  content, so what was read is not copied into the log.
+- What was read is still a literal input: text in it that looks like a wisp template is
+  refused when a step uses it, as for any input.
+
+**Keys are full paths.** A wisp runs under whichever context spawned it (a conversation, a
+patrol, a subagent) and can't reliably tell that context's own namespace, so a bare key is
+refused rather than guessed at. `shared/...` is visible to every context. `save_as` also
+refuses `wisp/...` (the wisps' own outputs) and the tool-result stash.
 
 ### Running a saved wisp by reference
 
@@ -814,6 +862,7 @@ src/RockBot.Wisp/
 ├── WispInputs.cs              # Fills {{inputs...}} references before the first step
 ├── WispCondition.cs           # 'when' guards: validation and evaluation
 ├── WispValue.cs               # Set steps: validation and evaluation of 'value'
+├── WispMemory.cs              # save_as and from_wm: hand-off through working memory
 ├── SavedWispReferences.cs     # Loads a saved wisp named by a spawn_wisps definition
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool
@@ -843,5 +892,6 @@ tests/RockBot.Wisp.Tests/      # 71 unit tests
 | `WispOptions.ForEachDefaultMaxItems` | `25` | Elements a `for_each` step may iterate when it sets no `max_items` |
 | `WispOptions.ForEachMaxItemsCeiling` | `100` | Hard ceiling on `max_items` |
 | `WispOptions.ForEachMaxConcurrency` | `4` | Hard ceiling on a `for_each` step's `concurrency` (default 1) |
+| `WispOptions.SaveAsMaxTtlMinutes` | `1440` | Longest a step's `save_as` entry may be kept (`save_ttl_minutes`) |
 | `DreamOptions.WispFailureAnalysisEnabled` | `true` | Enable wisp failure analysis dream pass |
 | `DreamOptions.WispFailureDirectivePath` | `wisp-failure-dream.md` | Custom directive for the dream pass |

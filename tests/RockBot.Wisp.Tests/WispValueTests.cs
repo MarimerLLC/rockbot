@@ -24,6 +24,10 @@ public class WispValueTests
     [DataRow("\"status: {{steps.search.result.status}}\"", "\"status: open\"")]
     [DataRow("""{"count":"{{steps.search.result.messages}}"}""", "2")]
     [DataRow("""{"count":["{{steps.search.result.empty}}"]}""", "0")]
+    [DataRow("""{"count":["a","b","c"]}""", "3")]
+    [DataRow("""{"count":[{"id":"only"}]}""", "1")]
+    [DataRow("""{"first":[{"id":"only"}]}""", """{"id":"only"}""")]
+    [DataRow("""{"first":[]}""", "null")]
     [DataRow("""{"count":"{{steps.search.result.owner}}"}""", "0")]
     [DataRow("""{"count":"{{steps.search.result.status}}"}""", "4")]
     [DataRow("""{"count":"{{steps.search.result}}"}""", "5")]
@@ -83,7 +87,7 @@ public class WispValueTests
             (Set("v", "\"{{steps.search.results.x}}\""), "is not a template"),
             (Set("v", """{"coalesce":[]}"""), "'coalesce' takes a list of one or more"),
             (Set("v", """{"{{steps.search.result.status}}":1,"b":2}"""), "holds a template"),
-            (Set("v", """{"count":["a","b"]}"""), "'count' takes one operand"),
+            (Set("v", """{"count":["{{steps.search.result.a}}","{{steps.search.result.b}}"]}"""), "'count' takes one operand"),
             (Set("v", """{"eq":["a"]}"""), "exactly two operands"),
             (Set("v", "\"{{item.id}}\""), "has no 'for_each'"),
             (Set("v", """{"gt":[{"count":"{{steps.search.result.messages}}"},1]}"""), "'count' can't be used inside an operand"),
@@ -297,6 +301,27 @@ public class WispValueTests
         Assert.AreEqual(JsonValueKind.String, result.StepResults[3].ComputedValue!.Value.ValueKind);
         Assert.AreEqual("", result.StepResults[4].Content);
         Assert.AreEqual("https://use?id=12345&n=[]", Arg(browse.Calls.Single(), "url"));
+    }
+
+    [TestMethod]
+    public async Task ListValuedInput_IsCountedAndRead_WhateverItsLength()
+    {
+        foreach (var (accounts, count, first) in new[] { ("""["work","home"]""", "2", "work"), ("""["solo"]""", "1", "solo"), ("[]", "0", "") })
+        {
+            var (executor, registry) = Create();
+            Register(registry, "web_search", Search);
+
+            var result = await executor.ExecuteAsync(Wisp(
+                Set("n", """{"count":"{{inputs.accounts}}"}"""),
+                Set("lead", """{"first":"{{inputs.accounts}}"}"""),
+                Step("search") with { When = Json("""{"not":{"empty":"{{inputs.accounts}}"}}""") })
+                with { Inputs = Json($$"""{"accounts":{{accounts}}}""") }, "wisp-v", CancellationToken.None);
+
+            Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+            Assert.AreEqual(count, result.StepResults[0].Content, accounts);
+            Assert.AreEqual(first, result.StepResults[1].Content, accounts);
+            Assert.AreEqual(count == "0" ? "when" : null, result.StepResults[2].SkipReason, accounts);
+        }
     }
 
     // ── Hashes, parsing, gates ───────────────────────────────────────────────

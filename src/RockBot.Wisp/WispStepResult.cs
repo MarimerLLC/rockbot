@@ -56,6 +56,9 @@ public sealed record WispStepResult
     /// </summary>
     public System.Text.Json.JsonElement? ComputedValue { get; init; }
 
+    /// <summary>The working-memory key this step's output was saved under (<c>save_as</c>, #899), if any.</summary>
+    public string? SavedAs { get; init; }
+
     public bool WasSkipped { get; init; }
 
     /// <summary>

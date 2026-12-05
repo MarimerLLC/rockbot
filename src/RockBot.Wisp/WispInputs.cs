@@ -129,7 +129,8 @@ internal static partial class WispInputs
                     Message = context.Text(step.Message),
                     Prompt = context.Text(step.Prompt),
                     InputFrom = context.JsonOrText(step.InputFrom),
-                    OutputTo = context.Text(step.OutputTo)
+                    OutputTo = context.Text(step.OutputTo),
+                    SaveAs = context.Text(step.SaveAs)
                 };
             }
             catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
@@ -195,7 +196,7 @@ internal static partial class WispInputs
         var isScript = step.Gateway == GatewayType.Script;
         return
         [
-            step.Metadata?.GetRawText(), step.When?.GetRawText(), step.Value?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
+            step.Metadata?.GetRawText(), step.When?.GetRawText(), step.Value?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo, step.SaveAs,
             RawParams(step.Params, isScript), RawParams(step.Input, isScript), RawParams(step.Arguments, isScript)
         ];
     }
