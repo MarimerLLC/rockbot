@@ -44,6 +44,60 @@ public class WispChainedForEachTests
     }
 
     [TestMethod]
+    public async Task ThreeStages_CarryTheOriginalElementThrough()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok(Messages));
+        var browse = Register(registry, "web_browse", r => Ok($$"""{"seen":"{{Arg(r, "url")}}"}"""));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch() with { Carry = Json("""["id"]""") },
+            new WispStep
+            {
+                Id = "classify", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.fetch.result}}", Carry = Json("""["source"]"""),
+                Params = Json("""{"url":"classify:{{item.source.id}}"}""")
+            },
+            new WispStep
+            {
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.classify.result}}",
+                Params = Json("""{"url":"file:{{item.source.source.id}}:{{item.result.seen}}"}""")
+            }), "wisp-c", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        CollectionAssert.AreEquivalent(
+            new[] { "file:m1:classify:m1", "file:m2:classify:m2", "file:m3:classify:m3" },
+            browse.Calls.Select(c => Arg(c, "url")).Where(u => u.StartsWith("file:", StringComparison.Ordinal)).ToArray());
+    }
+
+    [TestMethod]
+    public async Task MistakeInALaterStage_FailsTheWispBeforeTheFirstStageRuns()
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search", _ => Ok(Messages));
+        var browse = Register(registry, "web_browse", _ => Ok("page"));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Search(),
+            Fetch(),
+            new WispStep
+            {
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.fetch.result}}", Params = Json("""{"url":"{{item.id}}"}""")
+            }), "wisp-c", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, search.Calls.Count);
+        Assert.AreEqual(0, browse.Calls.Count);
+        var failed = result.StepResults.Single();
+        Assert.AreEqual("file", failed.StepId);
+        Assert.AreEqual(2, failed.StepIndex);
+        StringAssert.Contains(failed.Error!.Message, "are its entries");
+    }
+
+    [TestMethod]
     public async Task GuardOnOk_PassesOnlyTheElementsWhoseFirstCallSucceeded()
     {
         var (executor, registry) = Create();

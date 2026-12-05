@@ -113,6 +113,8 @@ a subagent.
 | `on_item_failure` | `abort` | `abort` stops launching elements at the first failure and fails the step; `continue` runs the rest and succeeds if at least one element succeeded |
 | `carry` | — | Keeps each source element in its result entry as `"source"`: `true` for the whole element, or a list of its field names. See [Chained fan-out](#chained-fan-out) |
 
+- `ForEachStepValidator`'s checks run for every step before the wisp's first step (#899), so
+  a malformed `for_each` fails the wisp with nothing run.
 - Validation, MCP resolution, the schema check, pre-flight fills and auto-correction run
   once, on the step as written; the `{{item...}}` placeholders don't change the params'
   keys. The step is then routed, gated by the consequential-action gate, and invoked per
@@ -594,6 +596,13 @@ That is how a loop body of several steps is written: stage by stage, with no nes
   original list.
 - Order is stage by stage: every element makes the first call before any makes the second.
   Under `on_item_failure: abort` a failed first stage fails the step, so the second never runs.
+- A chain can have more stages. Each stage's entries hold `source` only if that stage carries
+  it, and what a later stage carries is the entry before it: `"carry": ["source"]` on stage two
+  keeps stage one's source, which stage three reads as `{{item.source.source.<field>}}`;
+  `"carry": true` keeps the whole stage-one entry, so `{{item.source.result.<field>}}` is what
+  stage one's call returned.
+- `ForEachStepValidator` runs for every step before any step runs, so a mistake in a later
+  stage is reported before the first stage makes a call.
 - It is one level deep. A loop inside a loop is still iterated by the parent agent across
   `spawn_wisps` batches.
 

@@ -235,6 +235,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           test the result, put `ok` first:
           `{ "and": [ { "eq": ["{{got.ok}}", true] }, { "eq": ["{{got.result.kind}}", "invoice"] } ] }`.
           Without a guard, an entry with no result fails as an element; no call is made.
+        - For a third stage, stage two must carry too: `"carry": ["source"]` on stage two
+          keeps the original element, read in stage three as `{{item.source.source.<field>}}`.
         - This is stage by stage, not item by item, and still one level deep: a loop inside
           a loop (for each account, for each calendar) belongs in the parent agent.
 

@@ -111,8 +111,8 @@ internal sealed class WispExecutor(
 
         // #899: everything that can be known to be wrong before a step runs is checked here, so a
         // wisp with such a mistake does no work at all. In order: inputs read from working memory
-        // are fetched; every {{inputs...}} reference is filled; 'when', Set 'value' and 'save_as'
-        // are checked. The result keeps the definition as authored.
+        // are fetched; every {{inputs...}} reference is filled; 'when', Set 'value', 'save_as' and
+        // 'for_each' are checked. The result keeps the definition as authored.
         var authored = definition;
         var notStartedAt = 0;
         var (withMemoryInputs, notStarted) = await WispMemory.ResolveInputsAsync(definition, workingMemory);
@@ -121,6 +121,15 @@ internal sealed class WispExecutor(
         notStarted ??= WispCondition.Validate(definition, out notStartedAt);
         notStarted ??= WispValue.Validate(definition, out notStartedAt);
         notStarted ??= WispMemory.Validate(definition, options, out notStartedAt);
+
+        // for_each mistakes are in the definition too. Found only when the step was reached, a
+        // wrong template in the second stage of a chain would surface after the first stage had
+        // made its call for every element.
+        for (var s = 0; notStarted is null && s < definition.Steps.Count; s++)
+        {
+            notStarted = ForEachStepValidator.Validate(definition.Steps[s], s, definition);
+            notStartedAt = s;
+        }
         if (notStarted is not null)
         {
             logger.LogWarning("Wisp {WispId} not started: {Error}", wispId, notStarted.Message);
