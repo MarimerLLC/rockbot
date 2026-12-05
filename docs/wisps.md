@@ -329,15 +329,17 @@ reusing it means changing `inputs`, not re-authoring step params.
 - Only values are filled. A reference in a property name is refused (Structural), and so is
   one in `tool`, `server`, `agent`, `skill`, `language`, `for_each`, `as` or
   `on_failure.skip_to`, before any step runs.
-- `"params": "{{inputs.args}}"` takes the whole arguments object from an input. An input that
-  isn't an object there is refused.
+- A near miss is refused, not passed through: `{{ inputs.account }}` (spaces) or
+  `{{inputs.list[0]}}` (an array index) is not a reference. So is a reference in the wisp's
+  `tools` list, and a Script step whose whole `script` is a reference.
 - An input can't be used to build a template: `{{steps.{{inputs.id}}.result}}` is refused.
 - An `input_from` that holds a JSON object (params an LLM put in the wrong field) is filled as
   JSON, so it stays valid JSON.
-- Input values are literal. A value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
+- Input values are literal. A referenced value holding a `{{steps...}}`, `{{inputs...}}` or `{{item...}}`
   template, or one named by a `for_each` step's `as` alias in the same wisp, is refused, so
   substituted text is never re-read as a template.
-- `inputs` must be a JSON object, and a name may use letters, digits, `_` and `-`.
+- `inputs` must be a JSON object. An input no step references is not checked; one whose name
+  has characters other than letters, digits, `_` and `-` can't be referenced.
 - A Script step's `script` source is never filled, since a script may use `{{...}}` for its own
   template engine and a value spliced into code would not be escaped. Its other params are:
   give a script its inputs through `input_data` (`"input_data": "{{inputs}}"`), which the script

@@ -58,21 +58,44 @@ internal static partial class WispInputs
 
         // The fields that are a wisp's shape are never filled. A reference there is refused now,
         // not when its step is reached, so no earlier step has run.
+        foreach (var tool in definition.Tools ?? [])
+        {
+            if (tool is not null && LooseReferencePattern().Match(tool) is { Success: true } inTools)
+                return Error($"The wisp's 'tools' list uses {inTools.Value}, which can't be filled from inputs. Write the tool name out.");
+        }
+
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
+            failedStepIndex = i;
             foreach (var (field, text) in ShapeFields(step))
             {
-                if (text is not null && ReferencePattern().Match(text) is { Success: true } match)
-                {
-                    failedStepIndex = i;
+                if (text is not null && LooseReferencePattern().Match(text) is { Success: true } match)
                     return Error($"Step '{step.Id}' uses {match.Value} in '{field}', which can't be filled from inputs. " +
                                  (field == "for_each"
                                      ? "for_each iterates an earlier step's result: {{steps.<id>.result.<path>}}."
                                      : "Write the value out."));
+            }
+
+            // A script's source is never filled, so one that is nothing but a reference would run
+            // the placeholder as code.
+            if (ScriptSourceReference(step) is { } source)
+                return Error($"Step '{step.Id}' takes its 'script' from {source}, but a script's source is never filled from inputs. " +
+                             "Write the script out and pass it data through \"input_data\".");
+
+            // A near miss ({{ inputs.x }}, {{inputs.list[0]}}) is not a reference, so it would
+            // reach the tool as literal text.
+            foreach (var text in FillableTexts(step))
+            {
+                foreach (Match loose in LooseReferencePattern().Matches(text ?? ""))
+                {
+                    if (!WholeReferencePattern().IsMatch(loose.Value))
+                        return Error($"Step '{step.Id}' has {loose.Value}, which is not a valid input reference. " +
+                                     "Write {{inputs.<name>}} or {{inputs.<name>.<field>}}: no spaces, no array indexes.");
                 }
             }
         }
+        failedStepIndex = 0;
 
         if (definition.Inputs is not { } inputs || inputs.ValueKind == JsonValueKind.Null)
             return CheckNoReferences(definition, out failedStepIndex);
@@ -84,15 +107,6 @@ internal static partial class WispInputs
             .Select(s => s.As)
             .Where(a => !string.IsNullOrEmpty(a))
             .ToHashSet(StringComparer.Ordinal);
-
-        foreach (var input in inputs.EnumerateObject())
-        {
-            if (!InputNamePattern().IsMatch(input.Name))
-                return Error($"Input name '{input.Name}' can't be referenced: use letters, digits, '_' or '-' only.");
-            if (FindTemplate(input.Value, aliases) is { } template)
-                return Error($"Input '{input.Name}' contains the template {template}. Input values are literal: " +
-                             "they are never read as templates. Put the template in the step that needs it.");
-        }
 
         var steps = new List<WispStep>(definition.Steps.Count);
         var changed = false;
@@ -160,14 +174,7 @@ internal static partial class WispInputs
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
-            var isScript = step.Gateway == GatewayType.Script;
-            var texts = new List<string?>
-            {
-                step.Metadata?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
-                RawParams(step.Params, isScript), RawParams(step.Input, isScript), RawParams(step.Arguments, isScript)
-            };
-
-            foreach (var text in texts)
+            foreach (var text in FillableTexts(step))
             {
                 if (text is not null && ReferencePattern().Match(text) is { Success: true } match)
                 {
@@ -176,6 +183,36 @@ internal static partial class WispInputs
                                  "Add a top-level \"inputs\": { ... } object with that value, or write the value in the step.");
                 }
             }
+        }
+        return null;
+    }
+
+    // The text of every field of a step that inputs fill.
+    private static IReadOnlyList<string?> FillableTexts(WispStep step)
+    {
+        var isScript = step.Gateway == GatewayType.Script;
+        return
+        [
+            step.Metadata?.GetRawText(), step.Message, step.Prompt, step.InputFrom, step.OutputTo,
+            RawParams(step.Params, isScript), RawParams(step.Input, isScript), RawParams(step.Arguments, isScript)
+        ];
+    }
+
+    // The reference a Script step's whole source consists of, if it is nothing else.
+    private static string? ScriptSourceReference(WispStep step)
+    {
+        if (step.Gateway != GatewayType.Script)
+            return null;
+
+        foreach (var element in new[] { step.Params, step.Input, step.Arguments })
+        {
+            if (element is { ValueKind: JsonValueKind.Object } value
+                && value.TryGetProperty(ScriptSourceParam, out var script)
+                && script.ValueKind == JsonValueKind.String
+                && script.GetString()!.Trim() is var source
+                && LooseReferencePattern().Match(source) is { Success: true } match
+                && match.Length == source.Length)
+                return match.Value;
         }
         return null;
     }
@@ -340,11 +377,20 @@ internal static partial class WispInputs
         private bool TryResolve(Match match, out JsonElement value)
         {
             var path = match.Groups["path"].Success ? match.Groups["path"].Value : null;
-            if (GatewayRouter.TryNavigate(inputs, path, out value))
-                return true;
+            if (!GatewayRouter.TryNavigate(inputs, path, out value))
+            {
+                Failure ??= $"references {match.Value}, {DescribeMiss(inputs, path ?? "")}";
+                return false;
+            }
 
-            Failure ??= $"references {match.Value}, {DescribeMiss(inputs, path ?? "")}";
-            return false;
+            // Checked on what is actually used, so an input no step references can hold anything.
+            if (FindTemplate(value, aliases) is { } template)
+            {
+                Failure ??= $"references {match.Value}, whose value contains the template {template}. Input values are literal: " +
+                            "they are never read as templates. Put the template in the step that needs it.";
+                return false;
+            }
+            return true;
         }
     }
 
@@ -426,8 +472,9 @@ internal static partial class WispInputs
     [GeneratedRegex(@"^\{\{inputs(?:\.(?<path>[a-zA-Z0-9_\-.]+))?\}\}$")]
     private static partial Regex WholeReferencePattern();
 
-    [GeneratedRegex(@"^[a-zA-Z0-9_\-]+$")]
-    private static partial Regex InputNamePattern();
+    // Anything written as a reference to inputs, valid or not.
+    [GeneratedRegex(@"\{\{\s*inputs\b[^}]*\}\}")]
+    private static partial Regex LooseReferencePattern();
 
     // What the step resolver would act on in any wisp: a step result, an input, or a for_each element.
     [GeneratedRegex(@"\{\{(?:steps\.[a-zA-Z0-9_\-]+\.(?:result|output_to)|inputs|item|item_index)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]

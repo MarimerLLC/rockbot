@@ -442,11 +442,68 @@ public class WispInputsTests
     }
 
     [TestMethod]
-    public void InputNameThatCannotBeReferenced_Fails()
+    public void InputsNoStepReferences_AreNotChecked()
     {
-        var error = WispInputs.TryExpand(Wisp("""{"a.b":1}""", SearchStep("""{"query":"q"}""")), out _, out _);
+        var definition = Wisp("""{"account":"work","user.email":"a@b.c","note":"see {{steps.x.result}}"}""",
+            SearchStep("""{"query":"{{inputs.account}}"}"""));
 
-        StringAssert.Contains(error!.Message, "'a.b'");
+        Assert.IsNull(WispInputs.TryExpand(definition, out var expanded, out _));
+        Assert.AreEqual("work", expanded.Steps[0].Params!.Value.GetProperty("query").GetString());
+    }
+
+    [TestMethod]
+    [DataRow("""{"query":"{{ inputs.account }}"}""", "{{ inputs.account }}")]
+    [DataRow("""{"query":"x {{inputs.list[0]}}"}""", "{{inputs.list[0]}}")]
+    [DataRow("""{"query":"{{inputs.}}"}""", "{{inputs.}}")]
+    public async Task NearMissReference_FailsBeforeAnyStepRuns(string paramsJson, string written)
+    {
+        var (executor, registry) = Create();
+        var search = Register(registry, "web_search");
+
+        foreach (var inputs in new[] { """{"account":"work","list":["a"]}""", null })
+        {
+            var result = await executor.ExecuteAsync(Wisp(inputs,
+                SearchStep("""{"query":"q"}"""),
+                SearchStep(paramsJson) with { Id = "second" }), "wisp-in", CancellationToken.None);
+
+            Assert.IsFalse(result.IsSuccess);
+            var failed = result.StepResults.Single();
+            Assert.AreEqual("second", failed.StepId);
+            Assert.AreEqual(FailureCategory.Structural, failed.Error!.Category);
+            StringAssert.Contains(failed.Error.Message, written);
+            StringAssert.Contains(failed.Error.Message, "not a valid input reference");
+        }
+        Assert.AreEqual(0, search.Calls.Count);
+    }
+
+    [TestMethod]
+    public void ScriptSourceThatIsOnlyAReference_IsRefused()
+    {
+        var script = new WispStep
+        {
+            Id = "run", Mode = StepMode.Direct, Gateway = GatewayType.Script,
+            Params = Json("""{"script":" {{inputs.code}} "}""")
+        };
+
+        foreach (var inputs in new[] { """{"code":"print(1)"}""", null })
+        {
+            var error = WispInputs.TryExpand(Wisp(inputs, script), out _, out _);
+
+            Assert.AreEqual(FailureCategory.Structural, error!.Category);
+            StringAssert.Contains(error.Message, "{{inputs.code}}");
+            StringAssert.Contains(error.Message, "input_data");
+        }
+    }
+
+    [TestMethod]
+    public void ReferenceInTheToolsList_IsRefused()
+    {
+        var definition = Wisp("""{"server":"mail"}""", SearchStep("""{"query":"q"}""")) with { Tools = ["web_browse", "{{inputs.server}}"] };
+
+        var error = WispInputs.TryExpand(definition, out _, out _);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, "'tools'");
     }
 
     [TestMethod]
