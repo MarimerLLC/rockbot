@@ -917,6 +917,11 @@ internal sealed class WispExecutor(
         var concurrency = Math.Clamp(step.Concurrency ?? 1, 1, Math.Max(1, options.ForEachMaxConcurrency));
         var continueOnFailure = step.ContinuesOnItemFailure;
 
+        // #899: whether this step iterates another for_each step's entries (chained fan-out).
+        var overEntries = GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceStepId, out var sourceStepPath)
+                          && sourceStepPath is null
+                          && priorResults.TryGetValue(sourceStepId, out var sourceStep) && sourceStep.ItemOutcome is not null;
+
         // #899: a guard that reads the element is a filter, evaluated for each one.
         var elementGuard = step.When is { } guard && WispCondition.ReadsElement(guard, step.As) ? guard : (JsonElement?)null;
 
@@ -981,6 +986,25 @@ internal sealed class WispExecutor(
                             abort.Cancel();
                         return;
                     }
+                }
+
+                // #899: in a chained step, an entry whose first call failed has no result, so a
+                // template reading it can't be filled and would reach the tool as its own text.
+                // That element is failed instead, with no call made. (A plain for_each keeps the
+                // #779 rule: an unresolved template is left as written.)
+                if (overEntries && ForEachStepValidator.UnresolvedForElement(step, item) is { } unresolved)
+                {
+                    outcomes[i] = DirectCallOutcome.Failed(new WispStepError
+                    {
+                        Category = FailureCategory.Data,
+                        Message = $"{unresolved} did not resolve for this element, so no call was made. " +
+                                  (items[i].ValueKind == JsonValueKind.Object
+                                      ? $"The element has: {string.Join(", ", items[i].EnumerateObject().Select(p => p.Name).Take(20))}."
+                                      : $"The element is a JSON {items[i].ValueKind.ToString().ToLowerInvariant()}.")
+                    });
+                    if (!continueOnFailure)
+                        abort.Cancel();
+                    return;
                 }
 
                 var route = GatewayRouter.Route(step, wispId, priorResults, typed, item);

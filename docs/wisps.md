@@ -578,7 +578,18 @@ That is how a loop body of several steps is written: stage by stage, with no nes
   only what the call returned. It is checked by `ForEachStepValidator` and is part of the shape
   hash.
 - The second step sees every entry. A guard on `{{got.ok}}` passes only the ones whose first
-  call succeeded; entries it rejects are filtered (`"reason": "when"`), not failures.
+  call succeeded; entries it rejects are filtered (`"reason": "when"`), not failures. To also
+  test what the first call returned, put `ok` first so the rest isn't evaluated for an entry
+  with no result: `{ "and": [ { "eq": ["{{got.ok}}", true] }, { "eq": ["{{got.result.kind}}",
+  "invoice"] } ] }`.
+- Without a guard, an entry whose first call failed has no `result`, so
+  `{{got.result.<field>}}` can't be filled for it. In a chained step that element fails (Data)
+  and no call is made for it; the template is not sent to the tool as text. Script steps are
+  left alone, since a script may use braces for its own templates. A `for_each` over an
+  ordinary list keeps the rule above: a template that doesn't resolve is left literal.
+- `ForEachStepValidator` checks the second step's element templates against the entry shape:
+  `{{got.id}}` (an original field read straight off the entry) and `{{got.source...}}` without
+  a matching `carry` on the first step are Structural errors that name the form to use.
 - `max_items` of the second step counts the first step's entries, which is the size of the
   original list.
 - Order is stage by stage: every element makes the first call before any makes the second.

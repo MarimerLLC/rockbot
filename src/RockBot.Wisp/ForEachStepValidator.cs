@@ -41,7 +41,7 @@ internal static partial class ForEachStepValidator
                          "running. Send the agent the whole list in one message, or have the parent agent " +
                          "invoke it once per item, waiting for each result.");
 
-        if (!GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceId, out _))
+        if (!GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceId, out var sourcePath))
             return Error($"'for_each' must be a single {{{{steps.<id>.result}}}} or {{{{steps.<id>.result.<path>}}}} " +
                          $"template naming the array to iterate; got '{step.ForEach}'.");
 
@@ -60,6 +60,12 @@ internal static partial class ForEachStepValidator
         if (sourceIndex >= index)
             return Error($"'for_each' references step '{sourceId}', which does not run before step '{step.Id}'. " +
                          "The source must be an earlier step.");
+
+        // #899: iterating another for_each step's whole result. Its elements are that step's
+        // entries, whose shape is known here, so a template that can't match one is caught now.
+        if (sourcePath is null && definition.Steps[sourceIndex].IsIterated
+            && ChainedTemplateProblem(step, definition.Steps[sourceIndex]) is { } chained)
+            return Error(chained);
 
         if (step.As is { } alias)
         {
@@ -103,6 +109,86 @@ internal static partial class ForEachStepValidator
             return Error($"Step '{step.Id}' uses {{{{item}}}} or {{{{item_index}}}} but has no 'for_each', so there is no " +
                          "current item. Add 'for_each' naming the array to iterate over.");
 
+        return null;
+    }
+
+    private static readonly HashSet<string> EntryFields = new(StringComparer.Ordinal)
+    {
+        "index", "ok", "result", "source", "error", "category", "skipped", "reason"
+    };
+
+    // The element templates of a step that iterates another for_each step's entries
+    // ({ index, ok, result, source? }), checked against that shape and the first step's carry.
+    private static string? ChainedTemplateProblem(WispStep step, WispStep first)
+    {
+        foreach (var (template, name, path) in ElementTemplates(step))
+        {
+            if (path is null || name == GatewayRouter.ItemIndexName)
+                continue;
+
+            var segments = path.Split('.', StringSplitOptions.RemoveEmptyEntries);
+            var field = segments[0];
+            if (!EntryFields.Contains(field))
+                return $"Step '{step.Id}' uses {template}, but the elements of step '{first.Id}''s result are its entries " +
+                       $"({{ index, ok, result }}), not the original items. What its call returned is {{{{{name}.result.<field>}}}}; " +
+                       $"to read the original item, add \"carry\" to step '{first.Id}' and use {{{{{name}.source.<field>}}}}.";
+
+            if (field != "source")
+                continue;
+            if (first.Carry is not { } carry)
+                return $"Step '{step.Id}' uses {template}, but step '{first.Id}' doesn't keep its source elements. " +
+                       $"Add \"carry\": true (or a list of field names) to step '{first.Id}'.";
+            if (carry.ValueKind == JsonValueKind.Array && segments.Length > 1
+                && !carry.EnumerateArray().Any(f => f.ValueKind == JsonValueKind.String && f.GetString() == segments[1]))
+                return $"Step '{step.Id}' uses {template}, but step '{first.Id}''s \"carry\" doesn't keep '{segments[1]}'. " +
+                       $"Add it to that list.";
+        }
+        return null;
+    }
+
+    // Every {{item...}} / {{<alias>...}} / {{item_index}} a for_each step writes, in its params,
+    // message and guard. A script's source is skipped: it may use braces for its own templates.
+    private static IEnumerable<(string Template, string Name, string? Path)> ElementTemplates(WispStep step)
+    {
+        var texts = step.Gateway == GatewayType.Script
+            ? new[] { step.When?.GetRawText() }
+            : [step.ResolvedParams?.GetRawText(), step.Message, step.When?.GetRawText()];
+
+        foreach (var text in texts)
+        {
+            foreach (Match match in NamedTemplatePattern().Matches(text ?? ""))
+            {
+                var name = match.Groups["name"].Value;
+                if (name is GatewayRouter.ItemName or GatewayRouter.ItemIndexName
+                    || (!string.IsNullOrEmpty(step.As) && name == step.As))
+                    yield return (match.Value, name, match.Groups["path"].Success ? match.Groups["path"].Value : null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The first element template of <paramref name="step"/> that doesn't resolve for
+    /// <paramref name="item"/>, or null. Used for a chained for_each (#899), where every entry
+    /// whose first call failed has no <c>result</c>: the template would be left as written and
+    /// reach the tool as text, so that element is failed instead of called.
+    /// </summary>
+    internal static string? UnresolvedForElement(WispStep step, ForEachItem item)
+    {
+        if (step.Gateway == GatewayType.Script)
+            return null;
+
+        foreach (var text in new[] { step.ResolvedParams?.GetRawText(), step.Message })
+        {
+            foreach (Match match in NamedTemplatePattern().Matches(text ?? ""))
+            {
+                var name = match.Groups["name"].Value;
+                if (name == GatewayRouter.ItemIndexName || !item.Matches(name))
+                    continue;
+                var path = match.Groups["path"].Success ? match.Groups["path"].Value : null;
+                if (!GatewayRouter.TryNavigate(item.Value, path, out _))
+                    return match.Value;
+            }
+        }
         return null;
     }
 
@@ -171,6 +257,9 @@ internal static partial class ForEachStepValidator
 
     [GeneratedRegex(@"^[a-zA-Z0-9_\-]+$")]
     private static partial Regex FieldNamePattern();
+
+    [GeneratedRegex(@"\{\{(?<name>[a-zA-Z_][a-zA-Z0-9_]*)(?:\.(?<path>[a-zA-Z0-9_\-.]+))?\}\}")]
+    private static partial Regex NamedTemplatePattern();
 
     [GeneratedRegex(@"\{\{item(?:_index)?(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
     private static partial Regex ItemReferencePattern();

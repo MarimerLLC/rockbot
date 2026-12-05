@@ -231,7 +231,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           whole element, or a list of its fields. Without it the second step can only see
           what the first call returned.
         - **Guard on `ok`.** The second step sees failed and skipped entries too;
-          `"when": { "eq": ["{{got.ok}}", true] }` passes only the ones that worked.
+          `"when": { "eq": ["{{got.ok}}", true] }` passes only the ones that worked. To also
+          test the result, put `ok` first:
+          `{ "and": [ { "eq": ["{{got.ok}}", true] }, { "eq": ["{{got.result.kind}}", "invoice"] } ] }`.
+          Without a guard, an entry with no result fails as an element; no call is made.
         - This is stage by stage, not item by item, and still one level deep: a loop inside
           a loop (for each account, for each calendar) belongs in the parent agent.
 

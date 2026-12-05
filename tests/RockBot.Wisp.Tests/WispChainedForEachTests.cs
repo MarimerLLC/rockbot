@@ -79,27 +79,90 @@ public class WispChainedForEachTests
     }
 
     [TestMethod]
-    public async Task WithoutAGuard_TheSecondStageFailsOnAnEntryThatHasNoResult()
+    public async Task WithoutAGuard_AnEntryWithNoResult_FailsAsAnElement_AndIsNotSentToTheTool()
     {
         var (executor, registry) = Create();
         Register(registry, "web_search", _ => Ok(Messages));
-        Register(registry, "web_browse", r =>
+        var browse = Register(registry, "web_browse", r =>
             Arg(r, "url") == "m1" ? new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = "boom", IsError = true }
-            : Ok("""{"fetched":true}"""));
+            : Ok($$"""{"fetched":"{{Arg(r, "url")}}"}"""));
 
         var result = await executor.ExecuteAsync(Wisp(
             Search(),
             Fetch() with { OnItemFailure = "continue" },
             new WispStep
             {
-                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "label",
-                ForEach = "{{steps.fetch.result}}", Params = Json("""{"v":"{{item.result.fetched}}"}""")
+                Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+                ForEach = "{{steps.fetch.result}}", OnItemFailure = "continue",
+                Params = Json("""{"url":"file:{{item.result.fetched}}"}""")
             }), "wisp-c", CancellationToken.None);
 
-        // The unresolved template is left literal, as for any step template, and the call fails
-        // visibly (here: the tool isn't registered at all, so every element fails).
-        Assert.IsFalse(result.IsSuccess);
-        Assert.AreEqual("file", result.FailedStep!.StepId);
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        var filed = browse.Calls.Select(c => Arg(c, "url")).Where(u => u.StartsWith("file:", StringComparison.Ordinal)).ToList();
+        CollectionAssert.AreEquivalent(new[] { "file:m2", "file:m3" }, filed, "no call carried a literal template");
+        var entries = JsonDocument.Parse(result.StepResults[2].Content!).RootElement;
+        Assert.IsFalse(entries[0].GetProperty("ok").GetBoolean());
+        StringAssert.Contains(entries[0].GetProperty("error").GetString()!, "{{item.result.fetched}} did not resolve for this element");
+        StringAssert.Contains(entries[0].GetProperty("error").GetString()!, "index, ok, error");
+        Assert.AreEqual(1, result.StepResults[2].ItemOutcome!.Failed);
+    }
+
+    [TestMethod]
+    public async Task PlainForEach_KeepsLeavingAnUnresolvedTemplateLiteral_AndScriptsAreLeftAlone()
+    {
+        var (executor, registry) = Create();
+        Register(registry, "web_search", _ => Ok("""{"messages":[{"id":"m1"},{"name":"no id"}]}"""));
+        var browse = Register(registry, "web_browse", _ => Ok("page"));
+
+        var result = await executor.ExecuteAsync(Wisp(Search(), Fetch()), "wisp-c", CancellationToken.None);
+
+        // #779's rule for a for_each over an ordinary list is unchanged.
+        Assert.IsTrue(result.IsSuccess);
+        CollectionAssert.AreEqual(new[] { "m1", "{{item.id}}" }, browse.Calls.Select(c => Arg(c, "url")).ToArray());
+
+        var script = new WispStep
+        {
+            Id = "s", Mode = StepMode.Direct, Gateway = GatewayType.Script, ForEach = "{{steps.search.result.messages}}",
+            Params = Json("""{"script":"print('{{item.nope}}')"}""")
+        };
+        Assert.IsNull(ForEachStepValidator.UnresolvedForElement(script, new ForEachItem(Json("""{"id":"m1"}"""), 0)));
+    }
+
+    [TestMethod]
+    [DataRow("""{"url":"{{got.id}}"}""", null, "are its entries")]
+    [DataRow("""{"url":"{{got.source.id}}"}""", null, "doesn't keep its source elements")]
+    [DataRow("""{"url":"{{got.source.thread}}"}""", """["id"]""", "doesn't keep 'thread'")]
+    [DataRow("""{"url":"{{item.messageId}}"}""", "true", "are its entries")]
+    public void ChainedStep_ReadingWhatAnEntryDoesNotHave_IsRefused(string paramsJson, string? carry, string expected)
+    {
+        var second = new WispStep
+        {
+            Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+            ForEach = "{{steps.fetch.result}}", As = "got", Params = Json(paramsJson)
+        };
+        var definition = Wisp(Search(), Fetch() with { Carry = carry is null ? null : Json(carry) }, second);
+
+        var error = ForEachStepValidator.Validate(second, 2, definition);
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, expected);
+    }
+
+    [TestMethod]
+    public void ChainedStep_ReadingEntryFields_OrAPathIntoTheFirstResult_IsAccepted()
+    {
+        var entryFields = new WispStep
+        {
+            Id = "file", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_browse",
+            ForEach = "{{steps.fetch.result}}", As = "got",
+            When = Json("""{"eq":["{{got.ok}}",true]}"""),
+            Params = Json("""{"url":"{{got.source.id}}/{{got.result.any.thing}}/{{got.index}}/{{item_index}}/{{got}}"}""")
+        };
+        // A path into the first step's result is some other list: nothing is known about its elements.
+        var intoResult = entryFields with { ForEach = "{{steps.search.result.messages}}", Params = Json("""{"url":"{{got.id}}"}"""), When = null };
+
+        Assert.IsNull(ForEachStepValidator.Validate(entryFields, 2, Wisp(Search(), Fetch() with { Carry = Json("true") }, entryFields)));
+        Assert.IsNull(ForEachStepValidator.Validate(intoResult, 2, Wisp(Search(), Fetch(), intoResult)));
     }
 
     [TestMethod]
