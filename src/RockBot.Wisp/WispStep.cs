@@ -235,6 +235,15 @@ public sealed record WispStep
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? Carry { get; init; }
 
+    /// <summary>
+    /// A parallel group name (#901). Consecutive steps with the same name run at the same time,
+    /// and the step after them starts when all have finished. A member can't read another member
+    /// of its group. Left out when null, so a sequential step serializes, and hashes, as before.
+    /// </summary>
+    [JsonPropertyName("parallel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Parallel { get; init; }
+
     /// <summary>Whether this step iterates (<see cref="ForEach"/> is set).</summary>
     [JsonIgnore]
     public bool IsIterated => !string.IsNullOrWhiteSpace(ForEach);
