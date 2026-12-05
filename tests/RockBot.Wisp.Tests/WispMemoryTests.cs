@@ -303,6 +303,51 @@ public class WispMemoryTests
     }
 
     [TestMethod]
+    public async Task FromWm_WithMaxAge_RefusesAnEntryLeftFromAnEarlierRun()
+    {
+        var memory = new RecordingWorkingMemory();
+        var now = DateTimeOffset.UtcNow;
+        memory.Store["shared/fresh"] = "\"new\"";
+        memory.StoredAt["shared/fresh"] = now.AddMinutes(-5);
+        memory.Store["shared/old"] = "\"old\"";
+        memory.StoredAt["shared/old"] = now.AddMinutes(-90);
+        memory.Store["shared/undated"] = "\"?\"";
+
+        WispDefinition With(string inputs) => Wisp(Step("search")) with { Inputs = Json(inputs) };
+
+        var (fresh, freshError) = await WispMemory.ResolveInputsAsync(With("""{"v":{"from_wm":"shared/fresh","max_age_minutes":30}}"""), memory);
+        var (_, oldError) = await WispMemory.ResolveInputsAsync(With("""{"v":{"max_age_minutes":30,"from_wm":"shared/old"}}"""), memory);
+        var (old, noLimitError) = await WispMemory.ResolveInputsAsync(With("""{"v":{"from_wm":"shared/old"}}"""), memory);
+        var (_, undatedError) = await WispMemory.ResolveInputsAsync(With("""{"v":{"from_wm":"shared/undated","max_age_minutes":30}}"""), memory);
+        var (_, missingError) = await WispMemory.ResolveInputsAsync(With("""{"v":{"from_wm":"shared/none","max_age_minutes":30}}"""), memory);
+        var (_, badLimit) = await WispMemory.ResolveInputsAsync(With("""{"v":{"from_wm":"shared/fresh","max_age_minutes":"soon"}}"""), memory);
+
+        Assert.IsNull(freshError);
+        Assert.AreEqual("new", fresh.Inputs!.Value.GetProperty("v").GetString());
+        StringAssert.Contains(oldError!.Message, "stored 90 minutes ago, more than the 30 allowed");
+        Assert.IsNull(noLimitError);
+        Assert.AreEqual("old", old.Inputs!.Value.GetProperty("v").GetString());
+        StringAssert.Contains(undatedError!.Message, "is not known");
+        StringAssert.Contains(missingError!.Message, "was not found or has expired");
+        StringAssert.Contains(badLimit!.Message, "whole number of minutes");
+    }
+
+    [TestMethod]
+    [DataRow("from_memory")]
+    [DataRow("fromWm")]
+    [DataRow("from_working_memory")]
+    public async Task FromWm_Misspelled_IsRefused_NotTakenAsAnObject(string name)
+    {
+        var definition = Wisp(Step("search")) with { Inputs = Json("{\"found\":{\"" + name + "\":\"shared/x\"}}") };
+
+        var (_, error) = await WispMemory.ResolveInputsAsync(definition, new RecordingWorkingMemory());
+
+        Assert.AreEqual(FailureCategory.Structural, error!.Category);
+        StringAssert.Contains(error.Message, $"has '{name}'");
+        StringAssert.Contains(error.Message, "\"from_wm\"");
+    }
+
+    [TestMethod]
     public async Task ChainedBatches_TheSecondReadsWhatTheFirstSaved_AndTheLogDoesNotHoldIt()
     {
         var memory = new RecordingWorkingMemory();
@@ -448,6 +493,19 @@ internal sealed class RecordingWorkingMemory : IWorkingMemory
     public Task<string?> GetAsync(string key)
     {
         lock (Store) { return Task.FromResult(Store.TryGetValue(key, out var v) ? v : null); }
+    }
+
+    /// <summary>When each key was stored, for entries a test gives an age. Others have none.</summary>
+    public Dictionary<string, DateTimeOffset> StoredAt { get; } = new(StringComparer.Ordinal);
+
+    public Task<WorkingMemoryEntry?> GetEntryAsync(string key)
+    {
+        lock (Store)
+        {
+            return Task.FromResult(Store.TryGetValue(key, out var v)
+                ? new WorkingMemoryEntry(key, v, StoredAt.GetValueOrDefault(key), DateTimeOffset.MaxValue)
+                : null);
+        }
     }
 
     public Task<IReadOnlyList<WorkingMemoryEntry>> ListAsync(string? prefix = null) =>

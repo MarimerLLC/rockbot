@@ -533,6 +533,12 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
   with the entry: its JSON value when it parses as JSON, its text otherwise. From there it is
   an ordinary input (`{{inputs.unread.messages}}`).
 - A key that isn't there or has expired fails the wisp before any step runs (Structural).
+- An entry can outlive the run that saved it: when the step that should rewrite it is skipped
+  or fails, the old one is still there. `{ "from_wm": "<key>", "max_age_minutes": 30 }` refuses
+  an entry stored longer ago than that, before any step runs. Use it whenever the reader needs
+  this run's result.
+- A single member that all but says `from_wm` (`from_memory`, `fromWm`) is refused rather than
+  taken as an ordinary input object.
 - It can read any key, including an earlier wisp's `wisp/{wispId}/{stepId}/output` while it
   lasts, which is how one batch feeds the next without the LLM carrying the data.
 - The definition hash and the execution log keep `{ "from_wm": ... }` as written, not the

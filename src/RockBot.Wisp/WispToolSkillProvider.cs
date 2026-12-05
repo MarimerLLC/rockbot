@@ -592,6 +592,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           without you copying the data.
         - A key that isn't there fails the wisp before any step runs. The batch result lists
           every key a step saved.
+        - A saved entry can be left over from an earlier run. When you need this run's
+          result, add a limit: `{ "from_wm": "<key>", "max_age_minutes": 30 }`.
 
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume

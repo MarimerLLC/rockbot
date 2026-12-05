@@ -116,33 +116,67 @@ internal static class WispMemory
 
     /// <summary>
     /// Replaces every input given as <c>{ "from_wm": "&lt;key&gt;" }</c> with that working-memory
-    /// entry: its JSON value when it parses as JSON, its text otherwise. Returns
-    /// <paramref name="definition"/> itself when it has none.
+    /// entry: its JSON value when it parses as JSON, its text otherwise. With
+    /// <c>"max_age_minutes"</c> beside it, an entry stored longer ago than that is refused: a
+    /// saved entry can outlive the run that wrote it, and a reader that needs this run's result
+    /// has no other way to tell. Returns <paramref name="definition"/> itself when it has none.
     /// </summary>
     /// <returns>The definition to run, or the Structural error that stops it before any step.</returns>
     public static async Task<(WispDefinition Definition, WispStepError? Error)> ResolveInputsAsync(
-        WispDefinition definition, IWorkingMemory workingMemory)
+        WispDefinition definition, IWorkingMemory workingMemory, TimeProvider? timeProvider = null)
     {
-        if (definition.Inputs is not { ValueKind: JsonValueKind.Object } inputs
-            || !inputs.EnumerateObject().Any(p => IsFromMemory(p.Value, out _)))
+        if (definition.Inputs is not { ValueKind: JsonValueKind.Object } inputs)
             return (definition, null);
 
+        var reads = new Dictionary<string, MemoryRead>(StringComparer.Ordinal);
+        foreach (var input in inputs.EnumerateObject())
+        {
+            if (TryReadMemoryInput(input.Value, out var read, out var problem))
+                reads[input.Name] = read!;
+            else if (problem is not null)
+                return (definition, Error($"Input '{input.Name}' {problem}"));
+        }
+        if (reads.Count == 0)
+            return (definition, null);
+
+        var now = (timeProvider ?? TimeProvider.System).GetUtcNow();
         var resolved = new JsonObject();
         foreach (var input in inputs.EnumerateObject())
         {
-            if (!IsFromMemory(input.Value, out var key))
+            if (!reads.TryGetValue(input.Name, out var read))
             {
                 resolved[input.Name] = JsonNode.Parse(input.Value.GetRawText());
                 continue;
             }
 
-            if (KeyProblem(key, saving: false) is { } keyProblem)
+            if (KeyProblem(read.Key, saving: false) is { } keyProblem)
                 return (definition, Error($"Input '{input.Name}' has an invalid 'from_wm': {keyProblem}"));
 
+            var key = read.Key!.Trim();
             string? value;
             try
             {
-                value = await workingMemory.GetAsync(key!.Trim());
+                if (read.MaxAgeMinutes is { } maxAge)
+                {
+                    var entry = await workingMemory.GetEntryAsync(key);
+                    value = entry?.Value;
+                    if (entry is not null)
+                    {
+                        if (!entry.HasStoredAt)
+                            return (definition, Error(
+                                $"Input '{input.Name}' reads working memory key '{key}' with max_age_minutes, but when that entry was stored is not known. Nothing was run."));
+
+                        var age = now - entry.StoredAt;
+                        if (age > TimeSpan.FromMinutes(maxAge))
+                            return (definition, Error(
+                                $"Input '{input.Name}' reads working memory key '{key}', which was stored {Math.Floor(age.TotalMinutes):0} minutes ago, " +
+                                $"more than the {maxAge} allowed (max_age_minutes). It is left over from an earlier run. Nothing was run."));
+                    }
+                }
+                else
+                {
+                    value = await workingMemory.GetAsync(key);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -151,7 +185,7 @@ internal static class WispMemory
 
             if (value is null)
                 return (definition, Error(
-                    $"Input '{input.Name}' reads working memory key '{key!.Trim()}', which was not found or has expired. " +
+                    $"Input '{input.Name}' reads working memory key '{key}', which was not found or has expired. " +
                     "Nothing was run. Save it again (a step's \"save_as\", or save_to_working_memory), or pass the value itself."));
 
             resolved[input.Name] = ParseOrText(value);
@@ -160,23 +194,54 @@ internal static class WispMemory
         return (definition with { Inputs = JsonSerializer.SerializeToElement(resolved) }, null);
     }
 
-    // { "from_wm": "<key>" } and nothing else.
-    private static bool IsFromMemory(JsonElement value, out string? key)
+    private sealed record MemoryRead(string? Key, int? MaxAgeMinutes);
+
+    // { "from_wm": "<key>" }, optionally with "max_age_minutes", and nothing else. False with a
+    // problem when it is clearly meant to be one but isn't written right; false with none when it
+    // is just an input.
+    private static bool TryReadMemoryInput(JsonElement value, out MemoryRead? read, out string? problem)
     {
-        key = null;
+        read = null;
+        problem = null;
         if (value.ValueKind != JsonValueKind.Object)
             return false;
 
-        using var members = value.EnumerateObject();
-        if (!members.MoveNext() || members.Current.Name != FromMemory)
+        var members = value.EnumerateObject().ToList();
+        var from = members.FirstOrDefault(m => m.Name == FromMemory);
+        if (from.Value.ValueKind == JsonValueKind.Undefined)
+        {
+            // One member that all but says from_wm: taken as an ordinary object it would be used
+            // as data, and nothing would be read.
+            if (members.Count == 1 && NearMisses.Contains(new string(members[0].Name.Where(char.IsLetter).ToArray()).ToLowerInvariant()))
+                problem = $"has '{members[0].Name}', which is not how an input is read from working memory. Write {{ \"{FromMemory}\": \"<key>\" }}.";
             return false;
-        var only = members.Current;
-        if (members.MoveNext())
-            return false;
+        }
 
-        key = only.Value.ValueKind == JsonValueKind.String ? only.Value.GetString() : null;
+        int? maxAge = null;
+        foreach (var member in members)
+        {
+            if (member.Name == FromMemory)
+                continue;
+            if (member.Name != MaxAge)
+                return false; // an object that merely has a from_wm member: an ordinary input
+            if (member.Value.ValueKind != JsonValueKind.Number || !member.Value.TryGetInt32(out var minutes) || minutes < 1)
+            {
+                problem = $"has '{MaxAge}' of {member.Value.GetRawText()}; it must be a whole number of minutes, 1 or more.";
+                return false;
+            }
+            maxAge = minutes;
+        }
+
+        read = new MemoryRead(from.Value.ValueKind == JsonValueKind.String ? from.Value.GetString() : null, maxAge);
         return true;
     }
+
+    private const string MaxAge = "max_age_minutes";
+
+    private static readonly HashSet<string> NearMisses = new(StringComparer.Ordinal)
+    {
+        "fromwm", "frommemory", "fromworkingmemory", "fromwmkey", "workingmemory", "wm", "wmkey"
+    };
 
     private static JsonNode? ParseOrText(string value)
     {
