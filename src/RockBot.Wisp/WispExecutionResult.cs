@@ -28,9 +28,15 @@ public sealed record WispExecutionResult
     public required TimeSpan Duration { get; init; }
 
     /// <summary>
-    /// The step that caused failure, if any.
+    /// The step the wisp aborted at: the first failure that <c>on_failure</c> did not handle. A
+    /// failure that <c>skip_to</c> carried the wisp past is not where it stopped. In a parallel
+    /// group (#901) this is the first failed member in definition order, as members are recorded
+    /// in that order. When no failure went unhandled (the wisp succeeded), the first handled
+    /// failure, if any.
     /// </summary>
-    public WispStepResult? FailedStep => StepResults.FirstOrDefault(s => !s.IsSuccess);
+    public WispStepResult? FailedStep =>
+        StepResults.FirstOrDefault(s => !s.IsSuccess && !s.FailureHandled)
+        ?? StepResults.FirstOrDefault(s => !s.IsSuccess);
 
     /// <summary>Every tool call the wisp's steps made, in order (#686).</summary>
     public IReadOnlyList<LoopToolCall> ToolCalls =>

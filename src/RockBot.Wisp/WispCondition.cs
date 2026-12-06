@@ -656,7 +656,7 @@ internal static partial class WispCondition
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Regex> AliasPatterns = new(StringComparer.Ordinal);
 
     [GeneratedRegex(@"\{\{steps\.(?<step>[a-zA-Z0-9_\-]+)\.(?:result|output_to)")]
-    private static partial Regex StepReferencePattern();
+    internal static partial Regex StepReferencePattern();
 
     [GeneratedRegex(@"\{\{(?:item|item_index)(?:\.[a-zA-Z0-9_\-.]+)?\}\}")]
     private static partial Regex ItemPattern();
