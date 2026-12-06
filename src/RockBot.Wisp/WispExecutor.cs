@@ -72,7 +72,8 @@ internal sealed class WispExecutor(
         """;
 
     /// <summary>
-    /// Executes all steps in the wisp definition sequentially, returning a structured result.
+    /// Executes the steps in the wisp definition in order, returning a structured result. The
+    /// members of a <c>parallel</c> group (#901) run at the same time.
     /// </summary>
     /// <param name="parentSessionId">Session id of the agent that spawned this wisp.
     /// Used as the <c>SessionId</c> on tool invocations so post-flight recovery enrichment
@@ -103,6 +104,10 @@ internal sealed class WispExecutor(
         // Nor can it take a result in a later turn: a step needs its tool's result now.
         using var noBackgroundTasks = McpTaskContext.Suppress();
 
+        // The A2A tasks this run dispatches, by id: they are tracked under the spawning session,
+        // shared with the parent's own calls and sibling wisps, so an abort cancels these alone.
+        using var a2aDispatches = A2ADispatchScope.Begin();
+
         var overallSw = Stopwatch.StartNew();
         var stepResults = new List<WispStepResult>();
         var resultsByStepId = new Dictionary<string, WispStepResult>(StringComparer.OrdinalIgnoreCase);
@@ -118,6 +123,9 @@ internal sealed class WispExecutor(
         var (withMemoryInputs, notStarted) = await WispMemory.ResolveInputsAsync(definition, workingMemory);
         definition = withMemoryInputs;
         notStarted ??= WispInputs.TryExpand(definition, out definition, out notStartedAt);
+        // #901: before the condition check, so a member reading a sibling hears about the group
+        // rather than "not an earlier step".
+        notStarted ??= WispParallel.Validate(definition, out notStartedAt);
         notStarted ??= WispCondition.Validate(definition, out notStartedAt);
         notStarted ??= WispValue.Validate(definition, out notStartedAt);
         notStarted ??= WispMemory.Validate(definition, options, out notStartedAt);
@@ -160,24 +168,63 @@ internal sealed class WispExecutor(
             sessionWorkRegistry?.LinkSession(wispNamespace, parentSessionId);
         }
 
+        // #901: parallel groups, by the position of their first step.
+        var groupsByStart = WispParallel.Groups(definition).ToDictionary(g => g.Start);
+
         for (var i = 0; i < definition.Steps.Count; i++)
         {
             var step = definition.Steps[i];
+
+            // #901: a parallel group runs as one unit, and the step after it starts when every
+            // member has finished.
+            if (groupsByStart.TryGetValue(i, out var group))
+            {
+                // A skip_to can only target a group's first step (checked before the run), so a
+                // group is either jumped over whole or resumed at.
+                if (skipToStepId is not null && !string.Equals(step.Id, skipToStepId, StringComparison.OrdinalIgnoreCase))
+                {
+                    for (var m = group.Start; m < group.End; m++)
+                    {
+                        var skippedMember = SkippedByOnFailure(definition.Steps[m], m);
+                        stepResults.Add(skippedMember);
+                        resultsByStepId[skippedMember.StepId] = skippedMember;
+                    }
+                    i = group.End - 1;
+                    continue;
+                }
+                skipToStepId = null;
+
+                // Members read only steps before the group, so resultsByStepId is not written
+                // until every member has finished and needs no copy.
+                var memberResults = await RunGroupAsync(group, definition, wispId, parentSessionId, wispNamespace, resultsByStepId, ct);
+                foreach (var memberResult in memberResults)
+                {
+                    stepResults.Add(memberResult);
+                    resultsByStepId[memberResult.StepId] = memberResult;
+                }
+                i = group.End - 1;
+
+                // Members have no on_failure (checked before the run): a failed member fails the
+                // wisp. The first failure in definition order is the one reported.
+                if (memberResults.FirstOrDefault(r => !r.IsSuccess) is { } failedMember)
+                {
+                    logger.LogWarning("Wisp {WispId} aborting at step {StepId} in parallel group {Group}: {Error}",
+                        wispId, failedMember.StepId, group.Name, failedMember.Error?.Message);
+                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId, a2aDispatches.TaskIds);
+                    break;
+                }
+
+                logger.LogInformation("Wisp {WispId} parallel group {Group} completed ({Count} steps)",
+                    wispId, group.Name, group.Count);
+                continue;
+            }
 
             // Handle skip_to from a prior step's on_failure
             if (skipToStepId is not null)
             {
                 if (!string.Equals(step.Id, skipToStepId, StringComparison.OrdinalIgnoreCase))
                 {
-                    var skippedResult = new WispStepResult
-                    {
-                        StepId = step.Id,
-                        StepIndex = i,
-                        IsSuccess = true,
-                        WasSkipped = true,
-                        SkipReason = WispCondition.SkippedByOnFailure,
-                        Duration = TimeSpan.Zero
-                    };
+                    var skippedResult = SkippedByOnFailure(step, i);
                     stepResults.Add(skippedResult);
                     resultsByStepId[step.Id] = skippedResult;
                     continue;
@@ -185,147 +232,14 @@ internal sealed class WispExecutor(
                 skipToStepId = null; // Reached the target step, resume normal execution
             }
 
-            // #899: a step-level guard. One that reads the for_each element is evaluated per
-            // element instead, inside the step. An operand that doesn't resolve fails the step:
-            // it is never taken as false, which would skip the step's work unnoticed.
-            WispStepError? guardError = null;
-            if (step.When is { } when)
-            {
-                // A guard that reads the element can still be false for every element (its source
-                // step didn't run, say): then the step is skipped like any other.
-                var readsElement = step.IsIterated && WispCondition.ReadsElement(when, step.As);
-                string? whenProblem = null;
-                bool? verdict = readsElement
-                    ? (WispCondition.IsFalseForEveryElement(when, resultsByStepId, step.As) ? false : true)
-                    : WispCondition.Evaluate(when, resultsByStepId, item: null, out whenProblem);
-                if (verdict == false)
-                {
-                    logger.LogInformation("Wisp {WispId} step {StepId} skipped: its 'when' was false", wispId, step.Id);
-                    var guarded = new WispStepResult
-                    {
-                        StepId = step.Id,
-                        StepIndex = i,
-                        IsSuccess = true,
-                        WasSkipped = true,
-                        SkipReason = WispCondition.SkippedByWhen,
-                        Duration = TimeSpan.Zero
-                    };
-                    stepResults.Add(guarded);
-                    resultsByStepId[step.Id] = guarded;
-                    continue;
-                }
-                if (verdict is null)
-                    guardError = new WispStepError
-                    {
-                        Category = FailureCategory.Data,
-                        Message = $"Step '{step.Id}' could not evaluate its 'when': {whenProblem}"
-                    };
-            }
-
-            // A step that runs must not read the result of one its guard skipped.
-            guardError ??= WispCondition.SkippedDependency(step, definition, resultsByStepId);
-
-            logger.LogInformation("Wisp {WispId} step {StepIndex}/{StepCount}: {StepId} (mode={Mode})",
-                wispId, i + 1, definition.Steps.Count, step.Id, step.Mode);
-
-            var stepSw = Stopwatch.StartNew();
-            WispStepResult stepResult;
-
-            try
-            {
-                // A guard that couldn't be evaluated, or a dependency on a skipped step. (for_each
-                // itself was checked for every step before the first one ran: see the pre-flight.)
-                if (guardError is { } forEachError)
-                {
-                    stepResult = new WispStepResult
-                    {
-                        StepId = step.Id,
-                        StepIndex = i,
-                        IsSuccess = false,
-                        Error = forEachError,
-                        Duration = stepSw.Elapsed
-                    };
-                }
-                else
-                {
-                    stepResult = step.Mode switch
-                    {
-                        StepMode.Direct => await ExecuteDirectStepAsync(step, i, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
-                        StepMode.Llm => await ExecuteLlmStepAsync(step, i, definition, wispId, parentSessionId, wispNamespace, resultsByStepId, ct),
-                        StepMode.Set => await ExecuteSetStepAsync(step, i, wispId, wispNamespace, resultsByStepId, stepSw, ct),
-                        _ => new WispStepResult
-                        {
-                            StepId = step.Id,
-                            StepIndex = i,
-                            IsSuccess = false,
-                            Error = new WispStepError
-                            {
-                                Category = FailureCategory.Structural,
-                                Message = $"Unknown step mode: {step.Mode}"
-                            },
-                            Duration = stepSw.Elapsed
-                        }
-                    };
-                }
-            }
-            catch (OperationCanceledException)
-            {
-                stepResult = new WispStepResult
-                {
-                    StepId = step.Id,
-                    StepIndex = i,
-                    IsSuccess = false,
-                    Error = new WispStepError
-                    {
-                        Category = FailureCategory.External,
-                        Message = "Step was cancelled"
-                    },
-                    Duration = stepSw.Elapsed
-                };
-            }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "Wisp {WispId} step {StepId} threw unexpected exception", wispId, step.Id);
-                stepResult = new WispStepResult
-                {
-                    StepId = step.Id,
-                    StepIndex = i,
-                    IsSuccess = false,
-                    Error = new WispStepError
-                    {
-                        Category = FailureCategory.External,
-                        Message = ex.Message
-                    },
-                    Duration = stepSw.Elapsed
-                };
-            }
-
-            // #899: a step that did its work hands its output on under the name it gave. A save
-            // that fails makes the step fail, with its output and calls kept: the work happened.
-            if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false })
-            {
-                try
-                {
-                    // A step with no content still ran: its (empty) output is saved, as it is
-                    // under the wisp's own key, so a reader of the key finds it.
-                    var (saveError, evicted) = await WispMemory.SaveAsync(
-                        step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct);
-                    stepResult = saveError is not null
-                        ? stepResult with { IsSuccess = false, Error = saveError }
-                        : stepResult with { SavedAs = step.SaveAs.Trim(), SaveEvicted = evicted };
-                }
-                catch (OperationCanceledException)
-                {
-                    stepResult = stepResult with
-                    {
-                        IsSuccess = false,
-                        Error = new WispStepError { Category = FailureCategory.External, Message = "Step was cancelled" }
-                    };
-                }
-            }
+            var stepResult = await RunStepAsync(step, i, definition, wispId, parentSessionId, wispNamespace,
+                resultsByStepId, llmSessionId: null, ct);
 
             stepResults.Add(stepResult);
             resultsByStepId[step.Id] = stepResult;
+
+            if (stepResult.WasSkipped)
+                continue;
 
             if (!stepResult.IsSuccess)
             {
@@ -345,32 +259,10 @@ internal sealed class WispExecutor(
                     }
                 }
 
-                // Default: abort on failure. Cancel any in-flight A2A tasks this
-                // wisp dispatched so the remote agent doesn't keep running work
-                // whose result has nowhere to go — the LLM's wisp retry would
-                // otherwise cause duplicate remote execution.
+                // Default: abort on failure.
                 logger.LogWarning("Wisp {WispId} aborting at step {StepId}: {Error}",
                     wispId, step.Id, stepResult.Error?.Message);
-                if (a2aCanceller is not null)
-                {
-                    try
-                    {
-                        var cancelled = await a2aCanceller.CancelForSessionAsync(
-                            wispId, $"wisp aborted at step '{step.Id}'", ct);
-                        if (cancelled > 0)
-                        {
-                            logger.LogInformation(
-                                "Wisp {WispId} cancelled {Count} in-flight A2A task(s) on abort",
-                                wispId, cancelled);
-                        }
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        logger.LogWarning(ex,
-                            "Wisp {WispId}: failure-driven A2A cancellation threw — continuing abort",
-                            wispId);
-                    }
-                }
+                await CancelA2AOnAbortAsync(wispId, step.Id, a2aDispatches.TaskIds);
                 break;
             }
 
@@ -408,6 +300,310 @@ internal sealed class WispExecutor(
             Duration = overallSw.Elapsed,
             Definition = authored
         };
+    }
+
+    private static WispStepResult SkippedByOnFailure(WispStep step, int index) => new()
+    {
+        StepId = step.Id,
+        StepIndex = index,
+        IsSuccess = true,
+        WasSkipped = true,
+        SkipReason = WispCondition.SkippedByOnFailure,
+        Duration = TimeSpan.Zero
+    };
+
+    /// <summary>
+    /// Cancels the in-flight A2A tasks this wisp dispatched when it aborts, so the remote agent
+    /// doesn't keep running work whose result has nowhere to go — the LLM's wisp retry would
+    /// otherwise cause duplicate remote execution.
+    /// </summary>
+    /// <remarks>
+    /// Runs on its own short timeout rather than the wisp's token: an abort is often caused by
+    /// that token being cancelled, and the remote tasks still need cancelling then. Never throws,
+    /// so the wisp's result is always returned.
+    /// <para>
+    /// Tasks are cancelled by the ids this run recorded (<see cref="A2ADispatchScope"/>), not by
+    /// session: <c>invoke_agent</c> tracks them under the spawning session, which also holds the
+    /// parent's own tasks and sibling wisps'. Ids whose results already arrived are passed over.
+    /// </para>
+    /// </remarks>
+    private async Task CancelA2AOnAbortAsync(string wispId, string stepId, IReadOnlyList<string> dispatchedTaskIds)
+    {
+        if (a2aCanceller is null || dispatchedTaskIds.Count == 0)
+            return;
+        using var timeout = new CancellationTokenSource(A2ACancelOnAbortTimeout);
+        try
+        {
+            var cancelled = await a2aCanceller.CancelTasksAsync(
+                dispatchedTaskIds, $"wisp {wispId} aborted at step '{stepId}'", timeout.Token);
+            if (cancelled > 0)
+            {
+                logger.LogInformation(
+                    "Wisp {WispId} cancelled {Count} in-flight A2A task(s) on abort",
+                    wispId, cancelled);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Wisp {WispId}: failure-driven A2A cancellation failed — continuing abort",
+                wispId);
+        }
+    }
+
+    private static readonly TimeSpan A2ACancelOnAbortTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// Runs the members of a parallel group (#901) at the same time, at most
+    /// <see cref="WispOptions.ParallelMaxConcurrency"/> at once, and returns their results in
+    /// definition order. A member that fails doesn't cancel its siblings: each runs to the end.
+    /// Cancellation stops new launches; a member that never started reports "Step was cancelled".
+    /// </summary>
+    private async Task<WispStepResult[]> RunGroupAsync(
+        WispParallel.Group group,
+        WispDefinition definition,
+        string wispId,
+        string? parentSessionId,
+        string wispNamespace,
+        IReadOnlyDictionary<string, WispStepResult> prior,
+        CancellationToken ct)
+    {
+        var concurrency = Math.Max(1, options.ParallelMaxConcurrency);
+        logger.LogInformation("Wisp {WispId} parallel group {Group}: steps {First}-{Last} of {StepCount}, up to {Concurrency} at once",
+            wispId, group.Name, group.Start + 1, group.End, definition.Steps.Count, concurrency);
+
+        var results = new WispStepResult?[group.Count];
+        using var slots = new SemaphoreSlim(concurrency);
+        var running = new List<Task>(group.Count);
+        try
+        {
+            for (var m = 0; m < group.Count; m++)
+            {
+                await slots.WaitAsync(ct);
+                running.Add(RunMemberAsync(m));
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Stop launching; members already running finish below.
+        }
+        finally
+        {
+            // They use the semaphore disposed when this method returns. RunMemberAsync catches everything.
+            await Task.WhenAll(running);
+        }
+
+        var ordered = new WispStepResult[group.Count];
+        for (var m = 0; m < group.Count; m++)
+        {
+            var index = group.Start + m;
+            ordered[m] = results[m] ?? new WispStepResult
+            {
+                StepId = definition.Steps[index].Id,
+                StepIndex = index,
+                IsSuccess = false,
+                Error = new WispStepError { Category = FailureCategory.External, Message = "Step was cancelled" },
+                Duration = TimeSpan.Zero
+            };
+        }
+        return ordered;
+
+        async Task RunMemberAsync(int m)
+        {
+            var index = group.Start + m;
+            var step = definition.Steps[index];
+            try
+            {
+                // Each LLM member runs its loop under its own session, so concurrent loops don't
+                // share stash keys, typed-tool activations or fetch-registry origin.
+                string? llmSessionId = null;
+                if (step.Mode == StepMode.Llm)
+                {
+                    llmSessionId = $"{wispId}/{step.Id}";
+                    if (!string.IsNullOrEmpty(parentSessionId))
+                        sessionWorkRegistry?.LinkSession(llmSessionId, parentSessionId);
+                }
+                results[m] = await RunStepAsync(step, index, definition, wispId, parentSessionId, wispNamespace,
+                    prior, llmSessionId, ct);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Wisp {WispId} step {StepId} threw unexpected exception", wispId, step.Id);
+                results[m] = new WispStepResult
+                {
+                    StepId = step.Id,
+                    StepIndex = index,
+                    IsSuccess = false,
+                    Error = new WispStepError
+                    {
+                        Category = FailureCategory.External,
+                        Message = ex is OperationCanceledException ? "Step was cancelled" : ex.Message
+                    },
+                    Duration = TimeSpan.Zero
+                };
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs one step: its <c>when</c> guard, its work and its <c>save_as</c>. A step whose guard
+    /// is false comes back skipped. Never throws for a step's own failure.
+    /// </summary>
+    /// <param name="prior">Results of the steps this one may read. Only read, never written.</param>
+    /// <param name="llmSessionId">Session id an LLM step's loop runs under; null for
+    /// <paramref name="wispId"/>.</param>
+    private async Task<WispStepResult> RunStepAsync(
+        WispStep step,
+        int index,
+        WispDefinition definition,
+        string wispId,
+        string? parentSessionId,
+        string wispNamespace,
+        IReadOnlyDictionary<string, WispStepResult> prior,
+        string? llmSessionId,
+        CancellationToken ct)
+    {
+        // #899: a step-level guard. One that reads the for_each element is evaluated per
+        // element instead, inside the step. An operand that doesn't resolve fails the step:
+        // it is never taken as false, which would skip the step's work unnoticed.
+        WispStepError? guardError = null;
+        if (step.When is { } when)
+        {
+            // A guard that reads the element can still be false for every element (its source
+            // step didn't run, say): then the step is skipped like any other.
+            var readsElement = step.IsIterated && WispCondition.ReadsElement(when, step.As);
+            string? whenProblem = null;
+            bool? verdict = readsElement
+                ? (WispCondition.IsFalseForEveryElement(when, prior, step.As) ? false : true)
+                : WispCondition.Evaluate(when, prior, item: null, out whenProblem);
+            if (verdict == false)
+            {
+                logger.LogInformation("Wisp {WispId} step {StepId} skipped: its 'when' was false", wispId, step.Id);
+                return new WispStepResult
+                {
+                    StepId = step.Id,
+                    StepIndex = index,
+                    IsSuccess = true,
+                    WasSkipped = true,
+                    SkipReason = WispCondition.SkippedByWhen,
+                    Duration = TimeSpan.Zero
+                };
+            }
+            if (verdict is null)
+                guardError = new WispStepError
+                {
+                    Category = FailureCategory.Data,
+                    Message = $"Step '{step.Id}' could not evaluate its 'when': {whenProblem}"
+                };
+        }
+
+        // A step that runs must not read the result of one its guard skipped.
+        guardError ??= WispCondition.SkippedDependency(step, definition, prior);
+
+        logger.LogInformation("Wisp {WispId} step {StepIndex}/{StepCount}: {StepId} (mode={Mode})",
+            wispId, index + 1, definition.Steps.Count, step.Id, step.Mode);
+
+        var stepSw = Stopwatch.StartNew();
+        WispStepResult stepResult;
+
+        try
+        {
+            // A guard that couldn't be evaluated, or a dependency on a skipped step. (for_each
+            // itself was checked for every step before the first one ran: see the pre-flight.)
+            if (guardError is { } forEachError)
+            {
+                stepResult = new WispStepResult
+                {
+                    StepId = step.Id,
+                    StepIndex = index,
+                    IsSuccess = false,
+                    Error = forEachError,
+                    Duration = stepSw.Elapsed
+                };
+            }
+            else
+            {
+                stepResult = step.Mode switch
+                {
+                    StepMode.Direct => await ExecuteDirectStepAsync(step, index, wispId, parentSessionId, wispNamespace, prior, ct),
+                    StepMode.Llm => await ExecuteLlmStepAsync(step, index, definition, wispId, parentSessionId, wispNamespace, prior, ct, llmSessionId),
+                    StepMode.Set => await ExecuteSetStepAsync(step, index, wispId, wispNamespace, prior, stepSw, ct),
+                    _ => new WispStepResult
+                    {
+                        StepId = step.Id,
+                        StepIndex = index,
+                        IsSuccess = false,
+                        Error = new WispStepError
+                        {
+                            Category = FailureCategory.Structural,
+                            Message = $"Unknown step mode: {step.Mode}"
+                        },
+                        Duration = stepSw.Elapsed
+                    }
+                };
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            stepResult = new WispStepResult
+            {
+                StepId = step.Id,
+                StepIndex = index,
+                IsSuccess = false,
+                Error = new WispStepError
+                {
+                    Category = FailureCategory.External,
+                    Message = "Step was cancelled"
+                },
+                Duration = stepSw.Elapsed
+            };
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Wisp {WispId} step {StepId} threw unexpected exception", wispId, step.Id);
+            stepResult = new WispStepResult
+            {
+                StepId = step.Id,
+                StepIndex = index,
+                IsSuccess = false,
+                Error = new WispStepError
+                {
+                    Category = FailureCategory.External,
+                    Message = ex.Message
+                },
+                Duration = stepSw.Elapsed
+            };
+        }
+
+        // #899: a step that did its work hands its output on under the name it gave. A save
+        // that fails makes the step fail, with its output and calls kept: the work happened.
+        if (step.SaveAs is not null && stepResult is { IsSuccess: true, WasSkipped: false })
+        {
+            try
+            {
+                // A step with no content still ran: its (empty) output is saved, as it is
+                // under the wisp's own key, so a reader of the key finds it.
+                var (saveError, evicted) = await WispMemory.SaveAsync(
+                    step, stepResult.Content ?? "", wispNamespace, parentSessionId, workingMemory, ct);
+                stepResult = saveError is not null
+                    ? stepResult with { IsSuccess = false, Error = saveError }
+                    : stepResult with { SavedAs = step.SaveAs.Trim(), SaveEvicted = evicted };
+            }
+            catch (OperationCanceledException)
+            {
+                stepResult = stepResult with
+                {
+                    IsSuccess = false,
+                    Error = new WispStepError { Category = FailureCategory.External, Message = "Step was cancelled" }
+                };
+            }
+        }
+
+        return stepResult;
     }
 
     /// <summary>
@@ -1287,7 +1483,8 @@ internal sealed class WispExecutor(
         string? parentSessionId,
         string wispNamespace,
         IReadOnlyDictionary<string, WispStepResult> priorResults,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? sessionId = null)
     {
         var stepSw = Stopwatch.StartNew();
 
@@ -1377,7 +1574,9 @@ internal sealed class WispExecutor(
         try
         {
             llmOutput = await agentLoopRunner.RunAsync(
-                chatMessages, chatOptions, wispId,
+                // #901: a member of a parallel group has its own session id, so concurrent loops
+                // of one wisp don't share run-scoped state.
+                chatMessages, chatOptions, sessionId ?? wispId,
                 tier: ModelTier.Low,
                 enableFollowUp: false,
                 enableCompletionEval: false,

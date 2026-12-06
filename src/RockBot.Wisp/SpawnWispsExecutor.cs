@@ -677,7 +677,9 @@ internal sealed class SpawnWispsExecutor(
                 When = s.When is { } when ? JsonSerializer.Serialize(when) : null,
                 Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null,
                 HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true,
-                Carry = s.Carry is { } carry ? JsonSerializer.Serialize(carry) : null
+                Carry = s.Carry is { } carry ? JsonSerializer.Serialize(carry) : null,
+                // Group names match without case (WispParallel), so they hash without case too.
+                Parallel = string.IsNullOrWhiteSpace(s.Parallel) ? null : s.Parallel.Trim().ToLowerInvariant()
             }).ToList()
         };
 
@@ -754,6 +756,10 @@ internal sealed class SpawnWispsExecutor(
         // What a for_each step keeps of each element (#899): it shapes the step's output.
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? Carry { get; init; }
+
+        // A parallel group (#901) changes how the steps run, so it is structural.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? Parallel { get; init; }
     }
 
     private static IReadOnlyList<string> ExtractParamKeys(JsonElement? element)
@@ -829,9 +835,15 @@ internal sealed class SpawnWispsExecutor(
         return (handled, total);
     }
 
-    // The step a failed wisp aborted at: the last failure that on_failure did not handle.
-    private static WispStepResult? AbortStep(WispExecutionResult result) =>
-        result.StepResults.LastOrDefault(s => !s.IsSuccess && !s.FailureHandled) ?? result.FailedStep;
+    // The step a failed wisp aborted at (see WispExecutionResult.FailedStep).
+    private static WispStepResult? AbortStep(WispExecutionResult result) => result.FailedStep;
+
+    // The parallel group a step result belongs to, found by its position in the definition.
+    private static WispParallel.Group? ParallelGroupOf(WispExecutionResult result, WispStepResult step) =>
+        step.StepIndex < result.Definition.Steps.Count
+        && string.Equals(result.Definition.Steps[step.StepIndex].Id, step.StepId, StringComparison.OrdinalIgnoreCase)
+            ? WispParallel.GroupAt(result.Definition, step.StepIndex)
+            : null;
 
     internal static string FormatBatchResult(WispBatchResult batch, ToolEffectClassifier? effects = null)
     {
@@ -867,14 +879,23 @@ internal sealed class SpawnWispsExecutor(
                     sb.AppendLine($"  Tool: {err.ToolName}");
 
                 // #686: steps that ran before the failure did take effect. Name them, so the
-                // model neither redoes them nor counts the whole wisp as done.
+                // model neither redoes them nor counts the whole wisp as done. Every successful
+                // step counts: in a parallel group (#901) members after the failed one ran too.
                 var completed = result.StepResults
-                    .Where(s => s.StepIndex < abortStep.StepIndex && s.IsSuccess && !s.WasSkipped)
+                    .Where(s => !ReferenceEquals(s, abortStep) && s.IsSuccess && !s.WasSkipped)
                     .Select(s => s.StepId)
                     .ToList();
                 sb.AppendLine(completed.Count > 0
                     ? $"  Steps completed before the failure: {string.Join(", ", completed)}; failed at: {abortStep.StepId}"
                     : $"  Failed at the first step run ({abortStep.StepId}); nothing in this wisp completed");
+
+                // #901: the other members of the group that failed too.
+                if (ParallelGroupOf(result, abortStep) is { } failedGroup)
+                {
+                    foreach (var sibling in result.StepResults.Where(s => !ReferenceEquals(s, abortStep)
+                                 && failedGroup.Contains(s.StepIndex) && !s.IsSuccess && !s.FailureHandled))
+                        sb.AppendLine($"  Step {sibling.StepId} also FAILED in parallel group '{failedGroup.Name}': {sibling.Error?.Message ?? "no error message"}");
+                }
             }
 
             // #686: a failure on_failure handled leaves the wisp [ok], but that step's work did not

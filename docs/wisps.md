@@ -47,9 +47,11 @@ Calling agent (primary or subagent)
 │     │                                                   │
 │     ▼                                                   │
 │  WispExecutor.ExecuteAsync()                            │
-│     │  For each step:                                   │
+│     │  For each step (a parallel group's members run    │
+│     │  together, then the next step starts):            │
 │     │    ├── Direct: GatewayRouter → IToolExecutor      │
 │     │    │   (zero LLM tokens)                          │
+│     │    ├── Set: computes 'value' (no tool, no LLM)    │
 │     │    └── Llm: AgentLoopRunner.RunAsync()            │
 │     │        (minimal context, Low tier)                │
 │     │                                                   │
@@ -609,6 +611,62 @@ That is how a loop body of several steps is written: stage by stage, with no nes
 - It is one level deep. A loop inside a loop is still iterated by the parent agent across
   `spawn_wisps` batches.
 
+### Parallel steps (`parallel`)
+
+Consecutive steps with the same `"parallel"` name form a group (#901). The members run at the
+same time and the step after the group starts when every member has finished ("when all"), so it
+can read all of their results:
+
+```json
+{ "id": "mail", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search",
+  "params": { "query": "is:unread" }, "parallel": "gather" },
+{ "id": "cal", "mode": "Direct", "gateway": "Mcp", "tool": "calendar__events",
+  "params": { "day": "today" }, "parallel": "gather" },
+{ "id": "brief", "mode": "Set",
+  "value": { "unread": "{{steps.mail.result.messages}}", "events": "{{steps.cal.result}}" } }
+```
+
+`WispParallel.Validate` runs in the pre-flight, before the condition check, and refuses as
+Structural, with no step run:
+
+- a blank name, a group of one, or a name used by two runs of steps with other steps between;
+- a member with `for_each` (it has its own `concurrency`), with `on_failure`, or an A2A step
+  (`invoke_agent` allows one pending agent task per session);
+- a member that reads another member: a `{{steps.<id>.result|output_to...}}` template in its
+  params, metadata, message, `input_from`, prompt, `value` or `when`; a `ran` naming it; or an
+  `input_from` equal to its `output_to`;
+- two members with the same `output_to` or the same `save_as` (compared without case): which
+  one's output survived would depend on timing;
+- two or more Llm members when the wisp gives Llm steps `invoke_agent` (it has an A2A step or
+  lists the tool in `tools`): their calls share the wisp's session, which allows one pending
+  agent task;
+- an `on_failure.skip_to` (on any step) that names a member other than its group's first.
+
+Running a group:
+
+- Members run at most `WispOptions.ParallelMaxConcurrency` (4) at once. Each reads only the
+  results of steps before the group; results are recorded in definition order after all finish.
+  An LLM member without `input_from` gets those same earlier results as its "Prior Step Results".
+- Each member's `when` is evaluated as usual: false skips that member only.
+- A failed member doesn't cancel its siblings. Once all have finished, the wisp aborts at the first
+  failed member in definition order; the steps after the group don't run. The batch result lists
+  every member that completed (including those defined after the failed one) under "Steps completed
+  before the failure", and each other failed member as `Step <id> also FAILED in parallel group
+  '<name>': …`.
+- Cancellation stops members that haven't started; they report `Step was cancelled`.
+- An LLM member runs its agent loop under its own session id, `<wispId>/<stepId>` (linked to the
+  parent session like the wisp itself), so concurrent loops don't share stash keys, tool
+  activations or the fetch registry's origin. A sequential LLM step keeps `wispId`.
+- A group may hold several state-changing steps. Their order is unspecified; each call is still
+  checked by the consequential-action gate on its own, so several approvals can be queued at once.
+- `parallel` is part of the shape hash, and is left out of the serialized step when unset, so
+  existing definition and shape hashes are unchanged.
+- One batch has at most `MaxConcurrentWisps × ParallelMaxConcurrency` member steps in flight.
+
+Use a group when one wisp needs several independent results and then combines them. Independent
+work whose results nothing combines belongs in separate definitions of one batch; the same call
+per element of a list is `for_each`.
+
 ### Running a saved wisp by reference
 
 A `spawn_wisps` definition can name a skill's `Wisp` resource instead of carrying steps (#899):
@@ -677,6 +735,9 @@ A `for_each` step that fails (an element failed under `on_item_failure: abort`, 
 failed under `continue`, a source that isn't an array, or too many elements) is a failed step
 like any other, so `on_failure` applies to it. Its error names the first failed element:
 `Item 3 of 10 failed (on_item_failure: abort; 3 succeeded, 6 not run): …`.
+
+A member of a [parallel group](#parallel-steps-parallel) can't have `on_failure`, and `skip_to`
+can name a group's first step but not another member.
 
 ### Failure classification
 
@@ -777,7 +838,8 @@ that made it, since another loop (a worker, the spawner) cannot see that result.
 Split independent work into separate wisp definitions. For example, searching 5
 email accounts should be 5 wisps (one per account), not 5 sequential steps in one
 wisp. Each wisp can still have its own multi-step pipeline internally (e.g.,
-Direct fetch → LLM summarize).
+Direct fetch → LLM summarize). When a later step of the same wisp needs several independent
+results, run those steps as a [parallel group](#parallel-steps-parallel) instead.
 
 ### Per-wisp logging
 
@@ -935,6 +997,7 @@ src/RockBot.Wisp/
 ├── WispCondition.cs           # 'when' guards: validation and evaluation
 ├── WispValue.cs               # Set steps: validation and evaluation of 'value'
 ├── WispMemory.cs              # save_as and from_wm: hand-off through working memory
+├── WispParallel.cs            # 'parallel' groups: finding and validating them
 ├── SavedWispReferences.cs     # Loads a saved wisp named by a spawn_wisps definition
 ├── WispRegistryToolFunction.cs # AIFunction wrapper for scoped LLM step tools
 ├── SpawnWispsExecutor.cs      # IToolExecutor for spawn_wisps tool
@@ -964,6 +1027,7 @@ tests/RockBot.Wisp.Tests/      # Unit tests, one file per area (inputs, conditio
 | `WispOptions.ForEachDefaultMaxItems` | `25` | Elements a `for_each` step may iterate when it sets no `max_items` |
 | `WispOptions.ForEachMaxItemsCeiling` | `100` | Hard ceiling on `max_items` |
 | `WispOptions.ForEachMaxConcurrency` | `4` | Hard ceiling on a `for_each` step's `concurrency` (default 1) |
+| `WispOptions.ParallelMaxConcurrency` | `4` | Members of one `parallel` group running at once |
 | `WispOptions.SaveAsMaxTtlMinutes` | `1440` | Longest a step's `save_as` entry may be kept (`save_ttl_minutes`) |
 | `DreamOptions.WispFailureAnalysisEnabled` | `true` | Enable wisp failure analysis dream pass |
 | `DreamOptions.WispFailureDirectivePath` | `wisp-failure-dream.md` | Custom directive for the dream pass |

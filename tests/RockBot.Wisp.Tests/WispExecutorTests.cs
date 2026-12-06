@@ -1119,18 +1119,36 @@ public class WispExecutorTests
     }
 
     [TestMethod]
-    public async Task ExecuteAsync_WispAborts_CancelsInFlightA2ATasksForThisWisp()
+    [DataRow(null, DisplayName = "no parent session")]
+    [DataRow("session/parent", DisplayName = "spawned from a session")]
+    public async Task ExecuteAsync_WispAborts_CancelsTheA2ATasksThisWispDispatched(string? parentSessionId)
     {
         var (_, registry) = CreateExecutor();
         var canceller = new RecordingA2ACanceller();
         var executor = CreateExecutorWithCanceller(registry, canceller);
 
+        // As InvokeAgentExecutor does: the task is tracked under the request's session (the
+        // parent's, when there is one) and recorded in the current dispatch scope.
+        string? trackedUnder = null;
         registry.Register(
             new ToolRegistration { Name = "invoke_agent", Description = "A2A", Source = "a2a" },
-            new FakeToolExecutor(content: "Task dispatched to agent 'foragent' with task_id: abc123."));
+            new DelegateToolExecutor(request =>
+            {
+                trackedUnder = request.SessionId;
+                A2ADispatchScope.Record("abc123");
+                return Task.FromResult(new ToolInvokeResponse
+                {
+                    ToolCallId = "c", ToolName = "invoke_agent",
+                    Content = "Task dispatched to agent 'foragent' with task_id: abc123."
+                });
+            }));
         registry.Register(
             new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
             new FakeToolExecutor(error: "boom"));
+
+        // A task the parent dispatched itself, outside the wisp: it must not be recorded.
+        using (A2ADispatchScope.Begin())
+            A2ADispatchScope.Record("parent-task");
 
         var definition = new WispDefinition
         {
@@ -1157,12 +1175,41 @@ public class WispExecutorTests
             ]
         };
 
-        var result = await executor.ExecuteAsync(definition, "wisp-cancel-1", CancellationToken.None);
+        var result = await executor.ExecuteAsync(definition, "wisp-cancel-1", parentSessionId, CancellationToken.None);
 
         Assert.IsFalse(result.IsSuccess);
-        Assert.AreEqual(1, canceller.Calls.Count,
+        Assert.AreEqual(parentSessionId ?? "wisp-cancel-1", trackedUnder);
+        Assert.AreEqual(0, canceller.Calls.Count, "never by session: the parent's session holds other tasks");
+        Assert.AreEqual(1, canceller.TaskCalls.Count,
             "The wisp abort should trigger exactly one cancellation pass");
-        Assert.AreEqual("wisp-cancel-1", canceller.Calls[0].SessionId);
+        CollectionAssert.AreEqual(new[] { "abc123" }, canceller.TaskCalls[0].TaskIds.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_WispAbortsWithoutDispatchingA2A_CancelsNothing()
+    {
+        var (_, registry) = CreateExecutor();
+        var canceller = new RecordingA2ACanceller();
+        var executor = CreateExecutorWithCanceller(registry, canceller);
+        registry.Register(
+            new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor(error: "boom"));
+
+        var result = await executor.ExecuteAsync(new WispDefinition
+        {
+            Description = "d",
+            Steps =
+            [
+                new WispStep
+                {
+                    Id = "boom", Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search",
+                    Params = JsonDocument.Parse("""{"query":"x"}""").RootElement
+                }
+            ]
+        }, "wisp-cancel-2", "session/parent", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(0, canceller.Calls.Count + canceller.TaskCalls.Count);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -1227,11 +1274,18 @@ public class WispExecutorTests
 internal sealed class RecordingA2ACanceller : ISessionA2ACanceller
 {
     public List<(string SessionId, string Reason)> Calls { get; } = [];
+    public List<(IReadOnlyList<string> TaskIds, string Reason)> TaskCalls { get; } = [];
 
     public Task<int> CancelForSessionAsync(string sessionId, string reason, CancellationToken ct)
     {
         Calls.Add((sessionId, reason));
         return Task.FromResult(1);
+    }
+
+    public Task<int> CancelTasksAsync(IReadOnlyCollection<string> taskIds, string reason, CancellationToken ct)
+    {
+        TaskCalls.Add((taskIds.ToList(), reason));
+        return Task.FromResult(taskIds.Count);
     }
 }
 

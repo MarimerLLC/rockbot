@@ -110,6 +110,13 @@ public sealed class WispOptions
     public int ForEachMaxConcurrency { get; set; } = 4;
 
     /// <summary>
+    /// How many members of one <c>parallel</c> group (#901) run at once. Members past this wait
+    /// for a slot. The members run inside one wisp, so a batch has at most
+    /// <see cref="MaxConcurrentWisps"/> × this many member steps in flight.
+    /// </summary>
+    public int ParallelMaxConcurrency { get; set; } = 4;
+
+    /// <summary>
     /// The longest a step's <c>save_as</c> entry may be kept in working memory, in minutes
     /// (<c>save_ttl_minutes</c>, #899). The default is a day.
     /// </summary>
