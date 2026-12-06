@@ -116,19 +116,21 @@ internal sealed class A2ATaskErrorHandler(
         AgentTaskError error, PendingA2ATask pending, string rawSessionId, string sessionNamespace,
         string syntheticUserTurn, CancellationToken ct)
     {
-        await conversationMemory.AddTurnAsync(
-            rawSessionId,
-            new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
-            {
-                AgentName = pending.TargetAgent,
-                Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
-                Origin = originStore.Get(rawSessionId).ToTurnOrigin(),
-            },
-            ct);
-
         string finalContent;
         try
         {
+            // Inside the try: a conversation store that fails here must still let the error
+            // reach the user as the fallback reply.
+            await conversationMemory.AddTurnAsync(
+                rawSessionId,
+                new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
+                {
+                    AgentName = pending.TargetAgent,
+                    Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
+                    Origin = originStore.Get(rawSessionId).ToTurnOrigin(),
+                },
+                ct);
+
             var chatMessages = await agentContextBuilder.BuildAsync(
                 rawSessionId, syntheticUserTurn, ct,
                 clientCapabilities: clientCapabilityStore.Get(rawSessionId));
@@ -176,10 +178,9 @@ internal sealed class A2ATaskErrorHandler(
             Origin = originStore.Get(rawSessionId),
             MessageId = ConversationTurn.NewId(),
         };
-        await conversationMemory.AddTurnAsync(
-            rawSessionId,
+        await A2AResultTurn.RecordReplyTurnAsync(conversationMemory, rawSessionId,
             new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = agent.Name }.Matching(reply),
-            ct);
+            error.TaskId, logger, ct);
         var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
         await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
     }

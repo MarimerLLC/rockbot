@@ -114,10 +114,12 @@ public static class ToolProfiles
     /// presents the current result instead of dispatching a fresh agent interaction.
     /// Mirrors the inline HashSet previously used only in <c>A2ATaskResultHandler</c>;
     /// now applied to all A2A receive-side handlers and the late-reply fold-back handler.
+    /// <c>spawn_wisps</c> is denied too: a wisp's A2A step calls <c>invoke_agent</c> itself, which
+    /// is how a synthesis turn dispatched the same task a second time on 2026-12-06.
     /// </summary>
     public static ToolProfile A2ASynthesis { get; } = ToolProfile.All
         .Named("A2ASynthesis")
         .DenyingToolNames(
             "invoke_agent", "register_agent", "unregister_agent",
-            "list_known_agents", "get_agent_details");
+            "list_known_agents", "get_agent_details", "spawn_wisps");
 }

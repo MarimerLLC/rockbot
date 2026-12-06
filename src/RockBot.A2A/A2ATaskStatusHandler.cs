@@ -100,6 +100,15 @@ internal sealed class A2ATaskStatusHandler(
             lifetime?.ApplicationStopping ?? CancellationToken.None,
             async ct =>
         {
+            // The wait for the slot isn't ordered with the result's: if the task's result or
+            // error arrived meanwhile (it is no longer tracked), this status is stale. Drop it
+            // rather than tell the user about it after the final answer.
+            if (!tracker.TryGet(correlationId, out _))
+            {
+                logger.LogInformation("Dropping status update for A2A task {TaskId}: the task has finished", update.TaskId);
+                return;
+            }
+
             await conversationMemory.AddTurnAsync(
                 rawSessionId,
                 new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
@@ -158,7 +167,8 @@ internal sealed class A2ATaskStatusHandler(
                 var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
                 await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // An HTTP timeout surfaces as TaskCanceledException with ct not cancelled: a failure, not shutdown.
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 logger.LogError(ex, "Failed to handle A2A status update for task {TaskId}", update.TaskId);
             }

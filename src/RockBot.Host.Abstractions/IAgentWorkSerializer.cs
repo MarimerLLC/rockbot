@@ -50,6 +50,16 @@ public interface IAgentWorkSerializer
         AcquireForUserAsync(ct);
 
     /// <summary>
+    /// Waits for the execution slot like <see cref="AcquireForUserAsync(string, CancellationToken)"/>,
+    /// but without preempting a scheduled task that holds it: the caller waits for that task to
+    /// finish. For background deliveries (an A2A result or status) that must come after a user
+    /// turn's reply but are not urgent enough to cut scheduled work short. Implementations
+    /// without the distinction preempt.
+    /// </summary>
+    Task<IAsyncDisposable> AcquireWithoutPreemptingAsync(string holder, CancellationToken ct) =>
+        AcquireForUserAsync(holder, ct);
+
+    /// <summary>
     /// <see cref="TryAcquireForScheduledAsync(CancellationToken)"/>, recording
     /// <paramref name="holder"/> as the work that holds the slot (see <see cref="CurrentHolder"/>).
     /// </summary>
