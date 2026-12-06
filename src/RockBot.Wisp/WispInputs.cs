@@ -236,7 +236,8 @@ internal static partial class WispInputs
     private static IEnumerable<(string Field, string? Text)> ShapeFields(WispStep step) =>
     [
         ("for_each", step.ForEach), ("tool", step.Tool), ("server", step.Server), ("agent", step.Agent),
-        ("skill", step.Skill), ("language", step.Language), ("as", step.As), ("on_failure.skip_to", step.OnFailure?.SkipTo)
+        ("skill", step.Skill), ("language", step.Language), ("as", step.As), ("on_failure.skip_to", step.OnFailure?.SkipTo),
+        ("parallel", step.Parallel)
     ];
 
     // Every template in text that the step resolver would act on in this wisp.

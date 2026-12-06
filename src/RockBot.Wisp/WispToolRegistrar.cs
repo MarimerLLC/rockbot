@@ -52,7 +52,7 @@ internal sealed class WispToolRegistrar(
                   },
                   "steps": {
                     "type": "array",
-                    "description": "Ordered steps to execute. Each step runs sequentially within this wisp. Required unless 'wisp' is given.",
+                    "description": "Ordered steps to execute. Steps run in order, one at a time, except that consecutive steps with the same 'parallel' name run at the same time. Required unless 'wisp' is given.",
                     "minItems": 1,
                     "items": {
                       "type": "object",
@@ -80,6 +80,7 @@ internal sealed class WispToolRegistrar(
                           }
                         },
                         "when": { "type": "object", "description": "Optional guard: the step runs only if this condition is true, else it is skipped. One operator per object: eq, ne, gt, gte, lt, lte, in, contains ([a, b]); exists, empty (one operand); ran (an earlier step id); and, or ([conditions]); not (condition). Operands are literals or templates. On a for_each step, a condition that reads {{item...}} filters the elements." },
+                        "parallel": { "type": "string", "description": "A group name. Two or more consecutive steps with the same name run at the same time; the next step starts when all have finished and can read every member's result. A member can't read another member of its group, and can't use for_each, on_failure or gateway A2A." },
                         "save_as": { "type": "string", "description": "Save this step's output to working memory under a full key, e.g. \"shared/mail/unread\", so it outlives the wisp. Not on A2A steps." },
                         "save_ttl_minutes": { "type": "integer", "minimum": 1, "description": "save_as only: how long the entry is kept (default 60)." },
                         "for_each": { "type": "string", "description": "Direct steps only, not A2A. Run this step once per element of a JSON array from an earlier step: a single {{steps.<id>.result}} or {{steps.<id>.result.<path>}} template that resolves to an array. Reference the element in params as {{item}} / {{item.<field>}}, its position as {{item_index}}. Zero LLM tokens. Result: a JSON array in input order of {index, ok, result} or {index, ok:false, error}." },
@@ -146,6 +147,8 @@ internal sealed class WispToolRegistrar(
                   first element, a default or a test for later steps, with no tool call.
                 - Working memory: `"save_as": "shared/<path>"` on a step keeps its output past the
                   wisp; an input of `{ "from_wm": "<key>" }` reads an entry in.
+                - Parallel steps: give consecutive independent steps the same `"parallel": "<group>"`
+                  and they run at the same time; the step after them reads all their results.
 
                 Fan-out: a Direct step with `"for_each": "{{steps.<id>.result.<path>}}"` runs once
                 per element of that array, with zero LLM tokens. Its params use `{{item}}`,

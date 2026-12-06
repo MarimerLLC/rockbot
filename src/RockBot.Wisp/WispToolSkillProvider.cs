@@ -17,7 +17,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         A wisp is a **deterministic pipeline** — a static step graph the harness executes
         top-down. It has exactly one loop: a Direct step can run once per element of a list
         an earlier step returned (`for_each`, below). A step can carry a condition that skips
-        it (`when`, below), which is how if/else and switch are written. No other loops, no
+        it (`when`, below), which is how if/else and switch are written. Consecutive
+        independent steps can run at the same time (`parallel`, below). No other loops, no
         steps decided at run time, no cross-wisp state. Iteration that needs more than that —
         nested discovery, judgment between stages — happens in the *parent agent*, by
         calling `spawn_wisps` more than once.
@@ -34,6 +35,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         | `search_mail → for_each message: get_message` | Step count depends on runtime data |
         | Every step's inputs are known (or come from a prior step) | A loop nested inside another loop |
         | Fan-out is one Direct call per element of one list, or a chain of them | A loop whose body needs judgment between its steps |
+        | Independent fetches side by side (`parallel`), then a step that uses both | A parallel step that needs its sibling's result |
 
         If the shape on the right is what you need, the iteration lives in the parent agent
         (see "When a single wisp is not enough" below).
@@ -273,6 +275,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - Failures in one wisp do NOT abort others
         - All wisps complete before results are returned
         - Concurrency is gated by the system (callers don't need to worry about limits)
+        - To run steps of one wisp at the same time and combine their results, use a
+          `parallel` group (see Data flow between steps)
 
         ### Batch result format
 
@@ -598,7 +602,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           "{{steps.else.result}}"] }` takes whichever branch ran. `coalesce` is the only
           place a template that doesn't resolve is passed over; anywhere else it fails the
           step.
-        - A Set step takes `id`, `value`, and optionally `when` and `output_to`. No gateway,
+        - A Set step takes `id`, `value`, and optionally `when`, `output_to`, `save_as` and
+          `parallel`. No gateway,
           tool, params or `for_each`.
 
         **Working memory hand-off** — a step's output normally lives under
@@ -627,6 +632,38 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           every key a step saved.
         - A saved entry can be left over from an earlier run. When you need this run's
           result, add a limit: `{ "from_wm": "<key>", "max_age_minutes": 30 }`.
+
+        **Parallel steps (`parallel`)** — consecutive steps with the same `"parallel"` name
+        run at the same time, and the step after them starts when all of them have finished.
+        Use it when one wisp needs two independent results, then works with both:
+        ```json
+        { "id": "mail", "mode": "Direct", "gateway": "Mcp", "tool": "mail__search", "params": { "query": "is:unread" }, "parallel": "gather" },
+        { "id": "cal",  "mode": "Direct", "gateway": "Mcp", "tool": "calendar__events", "params": { "day": "today" }, "parallel": "gather" },
+        { "id": "brief", "mode": "Set", "value": { "unread": "{{steps.mail.result.messages}}", "events": "{{steps.cal.result}}" } }
+        ```
+
+        - **A group is two or more consecutive steps.** A name used again further down, or a
+          group of one, is refused before any step runs.
+        - **A member can't read another member of its group** (a template, `ran`, or
+          `input_from` naming its `output_to`): that step is still running. Move the reader
+          after the group.
+        - **Not on members:** `for_each` (it has its own `concurrency`), `on_failure`, and A2A
+          steps. `when`, `save_as` and Set, Direct and Llm steps work as usual.
+        - **Each member writes its own place:** two members with the same `output_to` or
+          `save_as` are refused.
+        - **At most one Llm member** when the wisp has an A2A step or lists `invoke_agent`:
+          agent calls share one session, which allows one pending agent task.
+        - **Failures:** a member that fails doesn't stop its siblings. When the group has
+          finished, the wisp fails at the first failed member; the batch result names the
+          members that completed and every other member that failed. Steps after the group
+          don't run.
+        - **Writes:** a group can hold several state-changing steps. They run in no fixed
+          order, and each is still checked (and may ask for approval) on its own. Only group
+          writes that don't depend on each other.
+        - `on_failure: skip_to` may jump to a group's first step, not into the middle of one.
+        - **Which to use:** independent work whose results nothing combines → separate
+          definitions of one batch. Independent fetches a later step of the same wisp uses →
+          a `parallel` group. The same call for each element of a list → `for_each`.
 
         **Transition patterns:**
         - `Direct → Direct`: Data passes via files on the shared volume

@@ -81,6 +81,40 @@ public class A2ATaskCancellerTests
     }
 
     [TestMethod]
+    public async Task CancelTasksAsync_CancelsOnlyTheGivenTasks_InASharedSession()
+    {
+        var tracker = new A2ATaskTracker();
+        var publisher = new TrackingPublisher();
+        // A wisp's task and the parent's own task, both tracked under the parent session.
+        var wispTask = MakeTask("t-wisp", "foragent", "session/parent");
+        var parentTask = MakeTask("t-parent", "otheragent", "session/parent");
+        tracker.Track(wispTask);
+        tracker.Track(parentTask);
+
+        var canceller = Build(tracker, publisher);
+        var count = await canceller.CancelTasksAsync(["t-wisp", "t-finished", "t-wisp"], "wisp aborted", CancellationToken.None);
+
+        Assert.AreEqual(1, count, "an id no longer tracked is passed over, a repeated id counted once");
+        Assert.IsTrue(wispTask.Cts.IsCancellationRequested);
+        Assert.IsFalse(parentTask.Cts.IsCancellationRequested);
+        Assert.AreEqual("t-parent", tracker.ListActive().Single().TaskId);
+        Assert.AreEqual("agent.task.cancel.foragent", publisher.Published.Single().Topic);
+    }
+
+    [TestMethod]
+    public async Task CancelTasksAsync_NoIds_ReturnsZero()
+    {
+        var tracker = new A2ATaskTracker();
+        var publisher = new TrackingPublisher();
+        tracker.Track(MakeTask("t1", "foragent", "session/parent"));
+
+        var count = await Build(tracker, publisher).CancelTasksAsync([], "test", CancellationToken.None);
+
+        Assert.AreEqual(0, count);
+        Assert.AreEqual(0, publisher.Published.Count);
+    }
+
+    [TestMethod]
     public async Task CancelForSessionAsync_EmptySessionId_ReturnsZero()
     {
         var tracker = new A2ATaskTracker();

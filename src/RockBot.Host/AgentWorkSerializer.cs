@@ -52,6 +52,15 @@ internal sealed class AgentWorkSerializer : IAgentWorkSerializer, IDisposable
         return new SlotHandle(this);
     }
 
+    public async Task<IAsyncDisposable> AcquireWithoutPreemptingAsync(string holder, CancellationToken ct)
+    {
+        // No preempt signal: a scheduled task holding the slot runs to its end first.
+        await _slot.WaitAsync(ct);
+        _holder = holder;
+
+        return new SlotHandle(this);
+    }
+
     // ── Scheduled task ────────────────────────────────────────────────────────
 
     public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
