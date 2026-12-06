@@ -42,10 +42,6 @@ builder.Services.AddRockBotHost(agent =>
 {
     agent.WithIdentity("SampleAgent");
 
-    // The chat client and the host's loop services resolve IWorkingMemory; without it every
-    // task request failed in DI before reaching the handler.
-    agent.WithWorkingMemory();
-
     agent.AddA2A(opts =>
     {
         opts.Card = new AgentCard

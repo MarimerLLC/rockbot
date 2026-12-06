@@ -168,7 +168,9 @@ public static class ServiceCollectionExtensions
                 sp.GetService<IToolCallLog>(),
                 behavior,
                 sp.GetRequiredService<LlmCostEstimator>(),
-                sp.GetRequiredService<IWorkingMemory>(),
+                // Optional: only stashes oversized tool results. An agent that registers no
+                // working memory (e.g. one that never offers tools) still gets a client.
+                sp.GetService<IWorkingMemory>(),
                 sp.GetRequiredService<IOptions<AgentHostOptions>>(),
                 sp.GetRequiredService<ILogger<RockBotFunctionInvokingChatClient>>(),
                 sp.GetService<IncompleteReplyCheck>());
