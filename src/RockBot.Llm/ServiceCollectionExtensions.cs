@@ -87,7 +87,8 @@ public static class LlmServiceCollectionExtensions
             var progressNotifier = sp.GetService<IToolProgressNotifier>();
             var toolCallLog = sp.GetService<IToolCallLog>();
             var costEstimator = sp.GetRequiredService<LlmCostEstimator>();
-            var workingMemory = sp.GetRequiredService<IWorkingMemory>();
+            // Optional, as in AddRockBotChatClient: it only stashes oversized tool results.
+            var workingMemory = sp.GetService<IWorkingMemory>();
 
             IChatClient Wrap(IChatClient raw, string tierLabel, IChatClient? escalateTo = null)
             {
@@ -136,6 +137,7 @@ public static class LlmServiceCollectionExtensions
         // inject IChatClient directly (e.g. the research server's fallback synthesis).
         services.AddSingleton<IChatClient>(sp =>
             sp.GetRequiredService<TieredChatClientRegistry>().GetClient(ModelTier.Balanced));
+        services.AddRockBotLlmClient();
 
         return services;
     }

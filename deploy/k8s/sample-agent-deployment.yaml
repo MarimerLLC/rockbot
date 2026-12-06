@@ -24,7 +24,7 @@ spec:
         - name: sample-agent
           # Pinned like the other agents: ':latest' was a 25-day-old image that failed every
           # task, and Always re-pulled whatever that tag pointed at. Bump with each build.
-          image: rockylhotka/rockbot-sample-agent:0.20.0-pr903
+          image: rockylhotka/rockbot-sample-agent:0.20.0-pr902-905
           imagePullPolicy: IfNotPresent
           envFrom:
             # RabbitMq__HostName, RabbitMq__Port, RabbitMq__UserName, RabbitMq__VirtualHost

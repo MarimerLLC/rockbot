@@ -12,7 +12,8 @@ builder.Services.AddRockBotRabbitMq(opts =>
 
 var provider = builder.Configuration.GetValue<string>("Scripts:Provider") ?? "Container";
 
-builder.Services.AddRockBotHost(agent =>
+// The message host only: this service runs scripts on request and never calls a model.
+builder.Services.AddRockBotCoreHost(agent =>
 {
     agent.WithIdentity("scripts-manager");
 
