@@ -104,6 +104,12 @@ internal static class WispParallel
                     return Error(problem);
                 }
             }
+
+            if (GroupProblem(definition, group, out var at) is { } groupProblem)
+            {
+                failedStepIndex = at;
+                return Error(groupProblem);
+            }
         }
 
         // A jump into the middle of a group would run some members and not others.
@@ -176,6 +182,58 @@ internal static class WispParallel
 
         return null;
     }
+
+    /// <summary>Problems between members: what two of them would do to each other running at once.</summary>
+    private static string? GroupProblem(WispDefinition definition, Group group, out int failedStepIndex)
+    {
+        var steps = definition.Steps;
+        failedStepIndex = group.Start;
+
+        // Two members writing the same place: run one after the other the later always won; at
+        // the same time the survivor depends on timing, and a file can be torn.
+        var outputs = new Dictionary<string, WispStep>(StringComparer.OrdinalIgnoreCase);
+        var saves = new Dictionary<string, WispStep>(StringComparer.OrdinalIgnoreCase);
+        for (var m = group.Start; m < group.End; m++)
+        {
+            var step = steps[m];
+            if (!string.IsNullOrWhiteSpace(step.OutputTo) && !outputs.TryAdd(step.OutputTo.Trim(), step))
+            {
+                failedStepIndex = m;
+                return SharedDestination(outputs[step.OutputTo.Trim()], step, "'output_to'", step.OutputTo.Trim(), group);
+            }
+            if (!string.IsNullOrWhiteSpace(step.SaveAs) && !saves.TryAdd(step.SaveAs.Trim(), step))
+            {
+                failedStepIndex = m;
+                return SharedDestination(saves[step.SaveAs.Trim()], step, "'save_as'", step.SaveAs.Trim(), group);
+            }
+        }
+
+        // An LLM step gets invoke_agent when the wisp has an A2A step or lists the tool, and its
+        // calls go out under the wisp's session. invoke_agent allows one pending agent task per
+        // session, so two LLM members could refuse each other's dispatch.
+        var llmMembers = steps.Skip(group.Start).Take(group.Count).Where(s => s.Mode == StepMode.Llm).ToList();
+        if (llmMembers.Count >= 2 && OffersInvokeAgent(definition))
+        {
+            failedStepIndex = IndexOf(steps, llmMembers[1].Id);
+            return $"Steps '{llmMembers[0].Id}' and '{llmMembers[1].Id}' in parallel group '{group.Name}' are Llm steps, and this wisp " +
+                   $"gives Llm steps '{InvokeAgentTool}' (it has an A2A step or lists the tool). invoke_agent allows one pending agent " +
+                   "task per session, so two Llm steps running at once could refuse each other. Keep at most one Llm step in the group, " +
+                   "or move the agent call to its own step.";
+        }
+
+        return null;
+    }
+
+    private const string InvokeAgentTool = "invoke_agent";
+
+    // Whether BuildLlmStepTools would give an Llm step invoke_agent.
+    private static bool OffersInvokeAgent(WispDefinition definition) =>
+        definition.Steps.Any(s => s.Mode == StepMode.Direct && s.Gateway == GatewayType.A2A)
+        || (definition.Tools ?? []).Any(t => string.Equals(t?.Trim(), InvokeAgentTool, StringComparison.OrdinalIgnoreCase));
+
+    private static string SharedDestination(WispStep first, WispStep second, string field, string value, Group group) =>
+        $"Steps '{first.Id}' and '{second.Id}' in parallel group '{group.Name}' both have {field} \"{value}\". They run at the same " +
+        "time, so which one's output is kept would depend on timing. Give each its own, or take one out of the group.";
 
     private static bool IsSibling(string id, WispStep step, HashSet<string> memberIds) =>
         memberIds.Contains(id) && !string.Equals(id, step.Id, StringComparison.OrdinalIgnoreCase);

@@ -678,7 +678,8 @@ internal sealed class SpawnWispsExecutor(
                 Value = s.Value is { } value ? JsonSerializer.Serialize(value) : null,
                 HasSaveAs = string.IsNullOrEmpty(s.SaveAs) ? null : true,
                 Carry = s.Carry is { } carry ? JsonSerializer.Serialize(carry) : null,
-                Parallel = string.IsNullOrWhiteSpace(s.Parallel) ? null : s.Parallel.Trim()
+                // Group names match without case (WispParallel), so they hash without case too.
+                Parallel = string.IsNullOrWhiteSpace(s.Parallel) ? null : s.Parallel.Trim().ToLowerInvariant()
             }).ToList()
         };
 
@@ -834,19 +835,8 @@ internal sealed class SpawnWispsExecutor(
         return (handled, total);
     }
 
-    // The step a failed wisp aborted at: the last failure that on_failure did not handle. When it
-    // is in a parallel group (#901), the group's first failed member in definition order, which
-    // is the one the executor aborted at.
-    private static WispStepResult? AbortStep(WispExecutionResult result)
-    {
-        var abort = result.StepResults.LastOrDefault(s => !s.IsSuccess && !s.FailureHandled) ?? result.FailedStep;
-        if (abort is null || ParallelGroupOf(result, abort) is not { } group)
-            return abort;
-        return result.StepResults
-            .Where(s => group.Contains(s.StepIndex) && !s.IsSuccess && !s.FailureHandled)
-            .OrderBy(s => s.StepIndex)
-            .FirstOrDefault() ?? abort;
-    }
+    // The step a failed wisp aborted at (see WispExecutionResult.FailedStep).
+    private static WispStepResult? AbortStep(WispExecutionResult result) => result.FailedStep;
 
     // The parallel group a step result belongs to, found by its position in the definition.
     private static WispParallel.Group? ParallelGroupOf(WispExecutionResult result, WispStepResult step) =>

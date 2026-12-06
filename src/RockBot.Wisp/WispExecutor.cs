@@ -206,7 +206,7 @@ internal sealed class WispExecutor(
                 {
                     logger.LogWarning("Wisp {WispId} aborting at step {StepId} in parallel group {Group}: {Error}",
                         wispId, failedMember.StepId, group.Name, failedMember.Error?.Message);
-                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId, ct);
+                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId);
                     break;
                 }
 
@@ -258,7 +258,7 @@ internal sealed class WispExecutor(
                 // Default: abort on failure.
                 logger.LogWarning("Wisp {WispId} aborting at step {StepId}: {Error}",
                     wispId, step.Id, stepResult.Error?.Message);
-                await CancelA2AOnAbortAsync(wispId, step.Id, ct);
+                await CancelA2AOnAbortAsync(wispId, step.Id);
                 break;
             }
 
@@ -313,14 +313,20 @@ internal sealed class WispExecutor(
     /// doesn't keep running work whose result has nowhere to go — the LLM's wisp retry would
     /// otherwise cause duplicate remote execution.
     /// </summary>
-    private async Task CancelA2AOnAbortAsync(string wispId, string stepId, CancellationToken ct)
+    /// <remarks>
+    /// Runs on its own short timeout rather than the wisp's token: an abort is often caused by
+    /// that token being cancelled, and the remote tasks still need cancelling then. Never throws,
+    /// so the wisp's result is always returned.
+    /// </remarks>
+    private async Task CancelA2AOnAbortAsync(string wispId, string stepId)
     {
         if (a2aCanceller is null)
             return;
+        using var timeout = new CancellationTokenSource(A2ACancelOnAbortTimeout);
         try
         {
             var cancelled = await a2aCanceller.CancelForSessionAsync(
-                wispId, $"wisp aborted at step '{stepId}'", ct);
+                wispId, $"wisp aborted at step '{stepId}'", timeout.Token);
             if (cancelled > 0)
             {
                 logger.LogInformation(
@@ -328,13 +334,15 @@ internal sealed class WispExecutor(
                     wispId, cancelled);
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
             logger.LogWarning(ex,
-                "Wisp {WispId}: failure-driven A2A cancellation threw — continuing abort",
+                "Wisp {WispId}: failure-driven A2A cancellation failed — continuing abort",
                 wispId);
         }
     }
+
+    private static readonly TimeSpan A2ACancelOnAbortTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Runs the members of a parallel group (#901) at the same time, at most

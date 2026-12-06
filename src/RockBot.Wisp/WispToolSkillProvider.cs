@@ -649,6 +649,10 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           after the group.
         - **Not on members:** `for_each` (it has its own `concurrency`), `on_failure`, and A2A
           steps. `when`, `save_as` and Set, Direct and Llm steps work as usual.
+        - **Each member writes its own place:** two members with the same `output_to` or
+          `save_as` are refused.
+        - **At most one Llm member** when the wisp has an A2A step or lists `invoke_agent`:
+          agent calls share one session, which allows one pending agent task.
         - **Failures:** a member that fails doesn't stop its siblings. When the group has
           finished, the wisp fails at the first failed member; the batch result names the
           members that completed and every other member that failed. Steps after the group

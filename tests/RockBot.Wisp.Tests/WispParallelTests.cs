@@ -220,6 +220,17 @@ public class WispParallelTests
             "is an A2A step"];
         yield return ["on_failure", new[] { Browse("a", "g") with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "c" } },
                 Browse("b", "g"), Browse("c") }, "has 'on_failure'"];
+        yield return ["shared output_to", new[] { Browse("a", "g") with { OutputTo = "data/today.json" },
+                Browse("b", "g") with { OutputTo = "Data/Today.json " } },
+            "Steps 'a' and 'b' in parallel group 'g' both have 'output_to'"];
+        yield return ["shared save_as", new[] { Browse("a", "g") with { SaveAs = "shared/x/today" },
+                Browse("b", "g") with { SaveAs = "SHARED/x/today" } },
+            "Steps 'a' and 'b' in parallel group 'g' both have 'save_as'"];
+        yield return ["llm members with an A2A step", new[] {
+                new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
+                new WispStep { Id = "two", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
+                new WispStep { Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "x", Message = "hi" } },
+            "Steps 'one' and 'two' in parallel group 'g' are Llm steps"];
         yield return ["skip_to a non-first member", new[] {
                 Browse("x") with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "b" } },
                 Browse("a", "g"), Browse("b", "g") },
@@ -240,6 +251,88 @@ public class WispParallelTests
         var error = result.StepResults.Single().Error!;
         Assert.AreEqual(FailureCategory.Structural, error.Category, name);
         StringAssert.Contains(error.Message, expected, name);
+    }
+
+    [TestMethod]
+    public async Task TwoLlmMembers_AreRefused_WhenTheWispListsInvokeAgent()
+    {
+        var (executor, _, _) = Create();
+
+        var result = await executor.ExecuteAsync(new WispDefinition
+        {
+            Description = "d",
+            Tools = ["Invoke_Agent"],
+            Steps =
+            [
+                new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
+                new WispStep { Id = "two", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" }
+            ]
+        }, "wisp-p", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual("two", result.FailedStep!.StepId);
+        StringAssert.Contains(result.FailedStep.Error!.Message, "invoke_agent allows one pending agent task");
+    }
+
+    [TestMethod]
+    public void OneLlmMember_BesideADirectMember_IsAllowed_WithAnA2AStepLater()
+    {
+        // One loop can't race itself for the session's pending agent task.
+        var definition = new WispDefinition
+        {
+            Description = "d",
+            Steps =
+            [
+                Browse("a", "g"),
+                new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
+                new WispStep { Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "x", Message = "hi" }
+            ]
+        };
+
+        Assert.IsNull(WispParallel.Validate(definition, out _));
+    }
+
+    // ── Abort ────────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task CancelledInsideAGroup_ReturnsAResult_EvenWhenA2ACancellationThrows()
+    {
+        using var cts = new CancellationTokenSource();
+        var canceller = new ThrowingA2ACanceller();
+        var registry = new FakeToolRegistry();
+        var executor = new WispExecutor(registry, new ConcurrentWorkingMemory(), agentLoopRunner: null!,
+            new WispOptions { ParallelMaxConcurrency = 1 }, NullLogger<WispExecutor>.Instance, a2aCanceller: canceller);
+        Register(registry, "web_browse", r =>
+        {
+            cts.Cancel(); // the wisp is cancelled while the first member runs
+            return Ok("x");
+        });
+
+        var result = await executor.ExecuteAsync(Wisp(Browse("a", "g"), Browse("b", "g"), Browse("after")),
+            "wisp-p", cts.Token);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual(2, result.StepResults.Count, "the step after the group did not run");
+        Assert.AreEqual("Step was cancelled", result.StepResults[1].Error!.Message, "b never started");
+        Assert.AreEqual(1, canceller.Calls, "the remote tasks were still asked to cancel");
+        Assert.IsFalse(canceller.SawCancelledToken, "cancellation ran on its own token, not the wisp's");
+    }
+
+    [TestMethod]
+    public async Task FailedStep_IsTheStepTheWispAbortedAt_NotAFailureOnFailureHandled()
+    {
+        var (executor, registry, _) = Create();
+        Register(registry, "web_browse", r => Arg(r, "url") is "first" or "last" ? Fail($"{Arg(r, "url")} broke") : Ok("x"));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            Browse("first") with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "last" } },
+            Browse("skipped"),
+            Browse("last")), "wisp-p", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual("last", result.FailedStep!.StepId);
+        StringAssert.Contains(Format(result), "last broke");
+        StringAssert.Contains(Format(result), "Failed at the first step run (last)");
     }
 
     [TestMethod]
@@ -323,6 +416,15 @@ public class WispParallelTests
         Assert.AreNotEqual(SpawnWispsExecutor.ComputeShapeHash(grouped), SpawnWispsExecutor.ComputeShapeHash(renamed));
     }
 
+    [TestMethod]
+    public void ShapeHash_IgnoresTheCaseOfTheGroupName_AsGroupingDoes()
+    {
+        var lower = new WispDefinition { Description = "d", Steps = [Browse("a", "gather"), Browse("b", "gather")] };
+        var mixed = new WispDefinition { Description = "d", Steps = [Browse("a", "Gather"), Browse("b", "GATHER ")] };
+
+        Assert.AreEqual(SpawnWispsExecutor.ComputeShapeHash(lower), SpawnWispsExecutor.ComputeShapeHash(mixed));
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static string Format(WispExecutionResult result) => SpawnWispsExecutor.FormatBatchResult(new WispBatchResult
@@ -372,6 +474,20 @@ public class WispParallelTests
     };
 
     private static WispDefinition Wisp(params WispStep[] steps) => new() { Description = "parallel test", Steps = steps };
+
+    /// <summary>Throws as a canceller does when its token is cancelled, and records what it was given.</summary>
+    private sealed class ThrowingA2ACanceller : ISessionA2ACanceller
+    {
+        public int Calls;
+        public bool SawCancelledToken;
+
+        public Task<int> CancelForSessionAsync(string sessionId, string reason, CancellationToken ct)
+        {
+            Calls++;
+            SawCancelledToken |= ct.IsCancellationRequested;
+            throw new OperationCanceledException(ct);
+        }
+    }
 
     /// <summary>Counts how many callers are inside at once.</summary>
     private sealed class InFlight

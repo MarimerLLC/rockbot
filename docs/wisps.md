@@ -635,6 +635,11 @@ Structural, with no step run:
 - a member that reads another member: a `{{steps.<id>.result|output_to...}}` template in its
   params, metadata, message, `input_from`, prompt, `value` or `when`; a `ran` naming it; or an
   `input_from` equal to its `output_to`;
+- two members with the same `output_to` or the same `save_as` (compared without case): which
+  one's output survived would depend on timing;
+- two or more Llm members when the wisp gives Llm steps `invoke_agent` (it has an A2A step or
+  lists the tool in `tools`): their calls share the wisp's session, which allows one pending
+  agent task;
 - an `on_failure.skip_to` (on any step) that names a member other than its group's first.
 
 Running a group:
