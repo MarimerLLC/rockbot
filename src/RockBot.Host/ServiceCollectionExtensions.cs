@@ -48,6 +48,7 @@ public static class ServiceCollectionExtensions
         Action<AgentHostBuilder> configure)
     {
         var builder = new AgentHostBuilder(services);
+        services.AddSingleton<CoreHostRegisteredMarker>();
 
         // Registered before anything the caller configures so it is the first IHostedService in
         // the collection, and therefore the first to start: no store gets to read its data until
@@ -110,7 +111,7 @@ public static class ServiceCollectionExtensions
     {
         if (services.Any(d => d.ServiceType == typeof(AgentLoopRegisteredMarker)))
             return services;
-        if (!services.Any(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(AgentHost)))
+        if (!services.Any(d => d.ServiceType == typeof(CoreHostRegisteredMarker)))
             throw new InvalidOperationException(
                 "Call AddRockBotCoreHost before AddRockBotAgentLoop (or use AddRockBotHost): the loop's defaults " +
                 "are TryAdd registrations, so overrides registered while configuring the host must come first.");
@@ -183,6 +184,10 @@ public static class ServiceCollectionExtensions
     // Marks that AddRockBotAgentLoop ran, so a second call (AddRockBotHost plus an explicit
     // AddRockBotAgentLoop) doesn't register the loop's services twice.
     private sealed class AgentLoopRegisteredMarker;
+
+    // Marks that AddRockBotCoreHost ran, for AddRockBotAgentLoop's call-order check. A marker,
+    // not the AgentHost registration, so a host that replaces or removes AgentHost still counts.
+    private sealed class CoreHostRegisteredMarker;
 
     /// <summary>
     /// Registers <see cref="ILlmClient"/> over the <see cref="TieredChatClientRegistry"/>. Called by

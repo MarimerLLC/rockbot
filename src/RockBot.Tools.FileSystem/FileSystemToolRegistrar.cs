@@ -247,7 +247,7 @@ internal sealed class FileSystemToolRegistrar(
     private void TryRegisterAnalyzeFile()
     {
         var tierOptions = services.GetService<LlmTierOptions>();
-        var llmClient = services.GetService<ILlmClient>();
+        var llmClient = services.GetLlmClientIfConfigured();
 
         if (tierOptions is null || llmClient is null)
         {

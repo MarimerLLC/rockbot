@@ -1,6 +1,7 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using RockBot.Host;
 using RockBot.Llm;
@@ -105,6 +106,30 @@ public class HostSplitTests
     }
 
     [TestMethod]
+    public void AgentLoop_AfterTheCoreHost_IsAllowed_EvenWithItsHostedServicesRemoved()
+    {
+        // e.g. a tool host built only to resolve services, which doesn't consume topics.
+        var services = Messaging();
+        services.AddRockBotCoreHost(agent => agent.WithIdentity("no-consumer"));
+        services.RemoveAll(typeof(IHostedService));
+
+        services.AddRockBotAgentLoop();
+
+        Assert.IsTrue(services.Any(d => d.ServiceType == typeof(AgentLoopRunner)));
+    }
+
+    [TestMethod]
+    public async Task FullHost_WithNoModel_OptionalLlmClientProbe_IsNull()
+    {
+        var services = Messaging();
+        services.AddRockBotHost(agent => agent.WithIdentity("no-model"));
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.IsNull(provider.GetLlmClientIfConfigured(), "no registry: the no-LLM path, not an exception");
+    }
+
+    [TestMethod]
     public async Task FullHost_WithItsOwnRegistry_StillResolvesTheLlmClient()
     {
         // An app that builds the registry itself rather than through the chat-client helpers.
@@ -145,7 +170,6 @@ public class HostSplitTests
 
         Assert.AreEqual(1, services.Count(d => d.ServiceType == typeof(ILlmClient)));
     }
-
 
     private static ServiceCollection Messaging()
     {
