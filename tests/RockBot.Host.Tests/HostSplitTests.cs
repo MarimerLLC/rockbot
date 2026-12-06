@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using RockBot.Host;
+using RockBot.Llm;
 using RockBot.Messaging;
 
 namespace RockBot.Host.Tests;
@@ -46,21 +47,81 @@ public class HostSplitTests
         Assert.IsNotNull(provider.GetRequiredService<ILlmClient>());
     }
 
+    // Pinned from AddRockBotHost before the split (80b395c): which half each service went to.
+    // A service moved between halves, or dropped, fails one of the tests below.
+    private static readonly Type[] CoreServices =
+    [
+        typeof(SchemaMigrationRunner), typeof(LlmCostEstimator), typeof(LlmUsageLedger), typeof(ILlmGateway),
+        typeof(IToolProgressNotifier), typeof(IUserActivityMonitor), typeof(ISessionTracker),
+        typeof(IAgentWorkSerializer), typeof(IMessagePipeline), typeof(IWipTracker), typeof(IInboundNotificationQueue),
+    ];
+
+    private static readonly Type[] LoopServices =
+    [
+        typeof(ScheduledTaskRunCosts), typeof(IAgentEventPublisher), typeof(IConsequentialActionGate),
+        typeof(ToolEffectClassifier), typeof(ActionRuleStore), typeof(IActionRuleSource), typeof(ActionRuleSuggestionStore),
+        typeof(ActionRuleTools), typeof(IDecisionService), typeof(CorrectionDetector), typeof(TrailingOfferStripper),
+        typeof(CompletionCheckClassifier), typeof(TierRoutingRefiner), typeof(IncompleteReplyCheck), typeof(FollowUpGate),
+        typeof(SkillRecallPicker), typeof(AgentLoopRunner), typeof(TaskListHandOffs), typeof(DeferredToolActivations),
+        typeof(AgentContextBuilder), typeof(SessionStartTracker), typeof(SessionClientCapabilityStore),
+        typeof(ReplyAttachmentBuffer), typeof(SessionOriginStore), typeof(SessionClearTimes), typeof(SessionTierHistory),
+        typeof(ISessionWorkRegistry), typeof(ILlmClient),
+    ];
+
+    // The pre-split start order of the host's own hosted services (configure's come in between).
+    private static readonly Type[] HostedServiceOrder =
+        [typeof(SchemaMigrationService), typeof(LlmUsageLedgerFlusher), typeof(InboundNotificationService), typeof(AgentHost)];
+
     [TestMethod]
-    public void FullHost_IsTheCoreHostPlusTheAgentLoop()
+    public void FullHost_RegistersEveryServiceThePreSplitHostDid_InTheSameStartOrder()
     {
         var full = Messaging();
         full.AddRockBotHost(agent => agent.WithIdentity("a"));
 
-        var split = Messaging();
-        split.AddRockBotCoreHost(agent => agent.WithIdentity("a"));
-        split.AddRockBotAgentLoop();
-
-        CollectionAssert.AreEqual(Shape(split), Shape(full));
-        Assert.IsTrue(full.Any(d => d.ServiceType == typeof(AgentLoopRunner)));
-        Assert.IsTrue(full.Any(d => d.ServiceType == typeof(AgentContextBuilder)));
-        Assert.IsTrue(full.Any(d => d.ServiceType == typeof(IConsequentialActionGate)));
+        foreach (var type in CoreServices.Concat(LoopServices))
+            Assert.AreEqual(1, full.Count(d => d.ServiceType == type), $"{type.Name} registered once");
+        CollectionAssert.AreEqual(HostedServiceOrder, HostedImplementations(full));
     }
+
+    [TestMethod]
+    public void CoreHost_RegistersTheCoreServices_AndNoneOfTheLoops()
+    {
+        var core = Messaging();
+        core.AddRockBotCoreHost(agent => agent.WithIdentity("a"));
+
+        foreach (var type in CoreServices)
+            Assert.IsTrue(core.Any(d => d.ServiceType == type), $"{type.Name} is in the core");
+        foreach (var type in LoopServices)
+            Assert.IsFalse(core.Any(d => d.ServiceType == type), $"{type.Name} is not in the core");
+        CollectionAssert.AreEqual(HostedServiceOrder, HostedImplementations(core));
+    }
+
+    [TestMethod]
+    public void AgentLoop_BeforeTheCoreHost_Throws()
+    {
+        var services = Messaging();
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => services.AddRockBotAgentLoop());
+    }
+
+    [TestMethod]
+    public async Task FullHost_WithItsOwnRegistry_StillResolvesTheLlmClient()
+    {
+        // An app that builds the registry itself rather than through the chat-client helpers.
+        var services = Messaging();
+        var model = new FixedReplyChatClient();
+        services.AddSingleton(new TieredChatClientRegistry(model, model, model));
+        services.AddRockBotHost(agent => agent.WithIdentity("own-registry"));
+
+        await using var provider = services.BuildServiceProvider();
+
+        Assert.IsNotNull(provider.GetRequiredService<ILlmClient>());
+    }
+
+    private static Type?[] HostedImplementations(IServiceCollection services) => services
+        .Where(d => d.ServiceType == typeof(IHostedService) && HostedServiceOrder.Contains(d.ImplementationType))
+        .Select(d => d.ImplementationType)
+        .ToArray();
 
     [TestMethod]
     public void AgentLoop_AddedTwice_RegistersItsServicesOnce()
@@ -85,10 +146,6 @@ public class HostSplitTests
         Assert.AreEqual(1, services.Count(d => d.ServiceType == typeof(ILlmClient)));
     }
 
-    // Each registration as "service <- implementation", in order: what a provider would build.
-    private static string[] Shape(IServiceCollection services) => services
-        .Select(d => $"{d.ServiceType.FullName} <- {d.ImplementationType?.FullName ?? (d.ImplementationFactory is not null ? "factory" : "instance")} ({d.Lifetime})")
-        .ToArray();
 
     private static ServiceCollection Messaging()
     {
