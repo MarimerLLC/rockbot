@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RockBot.Host;
 using RockBot.Llm;
@@ -44,7 +45,9 @@ internal sealed class A2ATaskResultHandler(
     A2ALateReplyFolder lateReplyFolder,
     ILogger<A2ATaskResultHandler> logger,
     IMcpSkillSurface? mcpSkillSurface = null,
-    ResultArchive? resultArchive = null) : IMessageHandler<AgentTaskResult>
+    ResultArchive? resultArchive = null,
+    IAgentWorkSerializer? workSerializer = null,
+    IHostApplicationLifetime? lifetime = null) : IMessageHandler<AgentTaskResult>
 {
     private string DisplayName => agentNameHolder.DisplayName ?? agent.Name;
 
@@ -310,6 +313,34 @@ internal sealed class A2ATaskResultHandler(
         // user-facing message. Publishing a preview AND a synthesis creates
         // duplicate confirmation messages in the UI.
 
+        // After the turn in progress has replied (it may be the one that dispatched this task),
+        // and off this topic's consumer. The host's stopping token, not the message's: the
+        // delivery outlives the handler call.
+        Delivery = A2AResultTurn.StartAfterTurnInProgress(
+            workSerializer, "A2A task result", result.TaskId, logger,
+            lifetime?.ApplicationStopping ?? CancellationToken.None,
+            deliveryCt => DeliverResultTurnAsync(
+                result, pending, rawSessionId, sessionNamespace, syntheticUserTurn, resultText, memoryKey, deliveryCt));
+    }
+
+    /// <summary>
+    /// The background delivery of the last result handled, for tests: the reply is written when it
+    /// completes. Already complete when nothing was started.
+    /// </summary>
+    internal Task Delivery { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Longest raw result put in a fallback reply; the rest stays in working memory.</summary>
+    internal const int FallbackResultMaxChars = 4000;
+
+    /// <summary>
+    /// Adds the result turn, runs the agent over it, and replies. Runs holding the work slot. A
+    /// result removed from the tracker can't be delivered twice, so when the agent can't compose a
+    /// reply the user still gets one: the result as received.
+    /// </summary>
+    private async Task DeliverResultTurnAsync(
+        AgentTaskResult result, PendingA2ATask pending, string rawSessionId, string sessionNamespace,
+        string syntheticUserTurn, string resultText, string memoryKey, CancellationToken ct)
+    {
         await conversationMemory.AddTurnAsync(
             rawSessionId,
             new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
@@ -320,27 +351,29 @@ internal sealed class A2ATaskResultHandler(
             },
             ct);
 
-        var chatMessages = await agentContextBuilder.BuildAsync(
-            rawSessionId, syntheticUserTurn, ct,
-            clientCapabilities: clientCapabilityStore.Get(rawSessionId));
-
-        var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
-        var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
-            mcpSkillSurface: mcpSkillSurface);
-        // Exclude A2A caller tools (invoke_agent, register_agent, etc.) from the result
-        // synthesis — the LLM should present the result, not start new agent interactions.
-        var batchId = Guid.NewGuid().ToString("N")[..12];
-        var registryTools = toolRegistry.BuildAgentToolFunctions(
-            sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
-
-        var chatOptions = new ChatOptions
-        {
-            Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
-                     ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
-        };
-
+        string finalContent;
+        var composed = false;
         try
         {
+            var chatMessages = await agentContextBuilder.BuildAsync(
+                rawSessionId, syntheticUserTurn, ct,
+                clientCapabilities: clientCapabilityStore.Get(rawSessionId));
+
+            var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
+            var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
+                mcpSkillSurface: mcpSkillSurface);
+            // Exclude A2A caller tools (invoke_agent, register_agent, etc.) from the result
+            // synthesis — the LLM should present the result, not start new agent interactions.
+            var batchId = Guid.NewGuid().ToString("N")[..12];
+            var registryTools = toolRegistry.BuildAgentToolFunctions(
+                sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
+
+            var chatOptions = new ChatOptions
+            {
+                Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
+                         ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
+            };
+
             using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
             {
                 Source = UserProxy.ReplySource.A2A,
@@ -349,38 +382,51 @@ internal sealed class A2ATaskResultHandler(
                 ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
             });
 
-            var finalContent = await agentLoopRunner.RunAsync(
+            finalContent = await agentLoopRunner.RunAsync(
                 chatMessages, chatOptions, rawSessionId,
                 enableFollowUp: false, cancellationToken: ct);
-
-            var reply = new AgentReply
-            {
-                Source = UserProxy.ReplySource.A2A,
-                Content = finalContent,
-                SessionId = rawSessionId,
-                AgentName = DisplayName,
-                IsFinal = true,
-                Origin = originStore.Get(rawSessionId),
-                MessageId = ConversationTurn.NewId(),
-            };
-            await conversationMemory.AddTurnAsync(
-                rawSessionId,
-                new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = DisplayName }.Matching(reply),
-                ct);
-            var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
-            await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
-
-            // #418: keep the result after conversation history expires.
-            if (resultArchive is not null)
-                await resultArchive.ArchiveAsync(
-                    SavedResponseSources.A2A,
-                    $"{pending.TargetAgent}: {pending.Skill}",
-                    finalContent, DisplayName, rawSessionId, ct);
+            composed = true;
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        // An HTTP timeout surfaces as TaskCanceledException with ct not cancelled: still a failure
+        // to answer, not a shutdown.
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError(ex, "Failed to handle A2A task result for task {TaskId}", result.TaskId);
+            logger.LogError(ex, "Could not compose a reply to A2A task result {TaskId}; sending the result as received",
+                result.TaskId);
+            finalContent = FallbackReply(pending.TargetAgent, result.TaskId, resultText, memoryKey);
         }
+
+        var reply = new AgentReply
+        {
+            Source = UserProxy.ReplySource.A2A,
+            Content = finalContent,
+            SessionId = rawSessionId,
+            AgentName = DisplayName,
+            IsFinal = true,
+            Origin = originStore.Get(rawSessionId),
+            MessageId = ConversationTurn.NewId(),
+        };
+        await conversationMemory.AddTurnAsync(
+            rawSessionId,
+            new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = DisplayName }.Matching(reply),
+            ct);
+        var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
+        await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
+
+        // #418: keep the result after conversation history expires (only the agent's own reply).
+        if (composed && resultArchive is not null)
+            await resultArchive.ArchiveAsync(
+                SavedResponseSources.A2A,
+                $"{pending.TargetAgent}: {pending.Skill}",
+                finalContent, DisplayName, rawSessionId, ct);
+    }
+
+    internal static string FallbackReply(string targetAgent, string taskId, string resultText, string memoryKey)
+    {
+        var shown = resultText.Length > FallbackResultMaxChars
+            ? resultText[..FallbackResultMaxChars] + $"\n\n… ({resultText.Length:N0} chars in all; the full result is in working memory at `{memoryKey}`)"
+            : resultText;
+        return $"{targetAgent} finished task {taskId}, but I couldn't write a reply about it. Its result, as received:\n\n{shown}";
     }
 
     private async Task PublishErrorToUserAsync(

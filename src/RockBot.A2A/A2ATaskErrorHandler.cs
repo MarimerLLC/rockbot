@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RockBot.Host;
 using RockBot.Llm;
@@ -33,7 +34,9 @@ internal sealed class A2ATaskErrorHandler(
     SessionOriginStore originStore,
     A2ALateReplyFolder lateReplyFolder,
     ILogger<A2ATaskErrorHandler> logger,
-    IMcpSkillSurface? mcpSkillSurface = null) : IMessageHandler<AgentTaskError>
+    IMcpSkillSurface? mcpSkillSurface = null,
+    IAgentWorkSerializer? workSerializer = null,
+    IHostApplicationLifetime? lifetime = null) : IMessageHandler<AgentTaskError>
 {
     private string DisplayName => agentNameHolder.DisplayName ?? agent.Name;
 
@@ -99,6 +102,20 @@ internal sealed class A2ATaskErrorHandler(
 
         var syntheticUserTurn = $"[Agent '{pending.TargetAgent}' failed task {error.TaskId} (code={error.Code})]: {error.Message}";
 
+        // After the turn in progress has replied, and off this topic's consumer (see A2AResultTurn).
+        Delivery = A2AResultTurn.StartAfterTurnInProgress(
+            workSerializer, "A2A task error", error.TaskId, logger,
+            lifetime?.ApplicationStopping ?? CancellationToken.None,
+            deliveryCt => DeliverErrorTurnAsync(error, pending, rawSessionId, sessionNamespace, syntheticUserTurn, deliveryCt));
+    }
+
+    /// <summary>The background delivery of the last error handled, for tests.</summary>
+    internal Task Delivery { get; private set; } = Task.CompletedTask;
+
+    private async Task DeliverErrorTurnAsync(
+        AgentTaskError error, PendingA2ATask pending, string rawSessionId, string sessionNamespace,
+        string syntheticUserTurn, CancellationToken ct)
+    {
         await conversationMemory.AddTurnAsync(
             rawSessionId,
             new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
@@ -109,25 +126,26 @@ internal sealed class A2ATaskErrorHandler(
             },
             ct);
 
-        var chatMessages = await agentContextBuilder.BuildAsync(
-            rawSessionId, syntheticUserTurn, ct,
-            clientCapabilities: clientCapabilityStore.Get(rawSessionId));
-
-        var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
-        var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
-            mcpSkillSurface: mcpSkillSurface);
-        var batchId = Guid.NewGuid().ToString("N")[..12];
-        var registryTools = toolRegistry.BuildAgentToolFunctions(
-            sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
-
-        var chatOptions = new ChatOptions
-        {
-            Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
-                     ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
-        };
-
+        string finalContent;
         try
         {
+            var chatMessages = await agentContextBuilder.BuildAsync(
+                rawSessionId, syntheticUserTurn, ct,
+                clientCapabilities: clientCapabilityStore.Get(rawSessionId));
+
+            var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
+            var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
+                mcpSkillSurface: mcpSkillSurface);
+            var batchId = Guid.NewGuid().ToString("N")[..12];
+            var registryTools = toolRegistry.BuildAgentToolFunctions(
+                sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
+
+            var chatOptions = new ChatOptions
+            {
+                Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
+                         ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
+            };
+
             using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
             {
                 Source = UserProxy.ReplySource.A2A,
@@ -136,30 +154,33 @@ internal sealed class A2ATaskErrorHandler(
                 ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
             });
 
-            var finalContent = await agentLoopRunner.RunAsync(
+            finalContent = await agentLoopRunner.RunAsync(
                 chatMessages, chatOptions, rawSessionId,
                 enableFollowUp: false, cancellationToken: ct);
-
-            var reply = new AgentReply
-            {
-                Source = UserProxy.ReplySource.A2A,
-                Content = finalContent,
-                SessionId = rawSessionId,
-                AgentName = DisplayName,
-                IsFinal = true,
-                Origin = originStore.Get(rawSessionId),
-                MessageId = ConversationTurn.NewId(),
-            };
-            await conversationMemory.AddTurnAsync(
-                rawSessionId,
-                new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = agent.Name }.Matching(reply),
-                ct);
-            var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
-            await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            logger.LogError(ex, "Failed to handle A2A task error for task {TaskId}", error.TaskId);
+            // The task is gone from the tracker, so this is the only report the user can get.
+            logger.LogError(ex, "Could not compose a reply to A2A task error for task {TaskId}; sending the error as received",
+                error.TaskId);
+            finalContent = $"{pending.TargetAgent} failed task {error.TaskId} ({error.Code}): {error.Message}";
         }
+
+        var reply = new AgentReply
+        {
+            Source = UserProxy.ReplySource.A2A,
+            Content = finalContent,
+            SessionId = rawSessionId,
+            AgentName = DisplayName,
+            IsFinal = true,
+            Origin = originStore.Get(rawSessionId),
+            MessageId = ConversationTurn.NewId(),
+        };
+        await conversationMemory.AddTurnAsync(
+            rawSessionId,
+            new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = agent.Name }.Matching(reply),
+            ct);
+        var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
+        await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
     }
 }
