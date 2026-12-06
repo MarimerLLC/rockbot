@@ -67,7 +67,7 @@ internal static class ToolResultTrimmer
         int maxTokens,
         string? sessionId,
         AgentLoopStashContext.State? stashState,
-        IWorkingMemory workingMemory,
+        IWorkingMemory? workingMemory,
         double headTailRatio,
         int stashTtlMinutes,
         ILogger logger,
@@ -192,7 +192,7 @@ internal static class ToolResultTrimmer
     /// pre-invoke hook it is the batch before the assistant turn now being executed.
     /// </summary>
     private static async Task<List<Candidate>> CollectCandidatesAsync(
-        List<ChatMessage> messages, IWorkingMemory workingMemory, ILogger logger)
+        List<ChatMessage> messages, IWorkingMemory? workingMemory, ILogger logger)
     {
         var lastTool = messages.FindLastIndex(m => m.Role == ChatRole.Tool);
         var latestBatchStart = lastTool < 0
@@ -236,7 +236,7 @@ internal static class ToolResultTrimmer
     /// know, so it is assumed to still exist. Null for any other tool or a call with no key.
     /// </summary>
     private static async Task<RetrievalInfo?> ResolveRetrievalAsync(
-        List<ChatMessage> messages, string callId, string toolName, IWorkingMemory workingMemory, ILogger logger)
+        List<ChatMessage> messages, string callId, string toolName, IWorkingMemory? workingMemory, ILogger logger)
     {
         if (!StashExemptTools.IsKeyedRetrieval(toolName))
             return null;
@@ -254,7 +254,8 @@ internal static class ToolResultTrimmer
         };
         if (string.IsNullOrWhiteSpace(key))
             return null;
-        if (!key.Contains('/'))
+        // Without working memory nothing can be checked; assume it still exists, as for a plain key.
+        if (!key.Contains('/') || workingMemory is null)
             return new RetrievalInfo(key, Gone: false);
 
         try
@@ -280,7 +281,7 @@ internal static class ToolResultTrimmer
         int floor,
         string? sessionId,
         AgentLoopStashContext.State? stashState,
-        IWorkingMemory workingMemory,
+        IWorkingMemory? workingMemory,
         double headRatio,
         TimeSpan ttl,
         ILogger logger)
@@ -294,9 +295,9 @@ internal static class ToolResultTrimmer
         if (candidate.Retrieval is { } retrieval)
             return TrimRetrieval(messages, candidate, oldStr, desiredLen, retrieval, headRatio, logger);
 
-        // No callId or no stash state → legacy head-only truncation. The model has no way to
-        // retrieve elided content (nothing registered), so the elision marker would only mislead.
-        if (stashState is null || string.IsNullOrEmpty(old.CallId))
+        // No callId, no stash state or no working memory → legacy head-only truncation. The model has
+        // no way to retrieve elided content (nothing registered), so the elision marker would only mislead.
+        if (stashState is null || workingMemory is null || string.IsNullOrEmpty(old.CallId))
         {
             var keep = desiredLen - LegacySuffix.Length;
             if (keep <= 0)

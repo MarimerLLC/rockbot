@@ -2333,7 +2333,7 @@ public sealed partial class AgentLoopRunner(
         string resultStr,
         string? callId,
         string toolName,
-        IWorkingMemory workingMemory,
+        IWorkingMemory? workingMemory,
         AgentLoopStashContext.State? stashState,
         int maxChars,
         double headRatio,
@@ -2357,9 +2357,9 @@ public sealed partial class AgentLoopRunner(
         if (SelfPagingTools.Contains(toolName))
             return resultStr;
 
-        // No callId or no stash state → head-only truncation. The model can't recover
-        // the elided content (nothing to register), so we don't promise it can.
-        if (string.IsNullOrEmpty(callId) || stashState is null)
+        // No callId, no stash state or no working memory to stash into → head-only truncation.
+        // The model can't recover the elided content (nothing to register), so we don't promise it can.
+        if (string.IsNullOrEmpty(callId) || stashState is null || workingMemory is null)
         {
             var legacyHead = Math.Max(200, maxChars - 40);
             if (legacyHead >= resultStr.Length) legacyHead = resultStr.Length - 1;

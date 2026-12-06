@@ -26,7 +26,9 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
     private readonly IToolCallLog? _toolCallLog;
     private readonly ModelBehavior _modelBehavior;
     private readonly LlmCostEstimator _costEstimator;
-    private readonly IWorkingMemory _workingMemory;
+    // Null when the host registers no working memory: oversized tool results are then cut
+    // head-only, with no stash to recover them from.
+    private readonly IWorkingMemory? _workingMemory;
     private readonly IOptions<AgentHostOptions> _hostOptions;
     private readonly ILogger _logger;
     private readonly IncompleteReplyCheck _incompleteCheck;
@@ -104,7 +106,7 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         IToolCallLog? toolCallLog,
         ModelBehavior modelBehavior,
         LlmCostEstimator costEstimator,
-        IWorkingMemory workingMemory,
+        IWorkingMemory? workingMemory,
         IOptions<AgentHostOptions> hostOptions,
         ILogger logger,
         IncompleteReplyCheck? incompleteCheck = null) : base(WrapInner(innerClient, logger, out var callState))
