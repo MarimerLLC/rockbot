@@ -104,6 +104,10 @@ internal sealed class WispExecutor(
         // Nor can it take a result in a later turn: a step needs its tool's result now.
         using var noBackgroundTasks = McpTaskContext.Suppress();
 
+        // The A2A tasks this run dispatches, by id: they are tracked under the spawning session,
+        // shared with the parent's own calls and sibling wisps, so an abort cancels these alone.
+        using var a2aDispatches = A2ADispatchScope.Begin();
+
         var overallSw = Stopwatch.StartNew();
         var stepResults = new List<WispStepResult>();
         var resultsByStepId = new Dictionary<string, WispStepResult>(StringComparer.OrdinalIgnoreCase);
@@ -206,7 +210,7 @@ internal sealed class WispExecutor(
                 {
                     logger.LogWarning("Wisp {WispId} aborting at step {StepId} in parallel group {Group}: {Error}",
                         wispId, failedMember.StepId, group.Name, failedMember.Error?.Message);
-                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId);
+                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId, a2aDispatches.TaskIds);
                     break;
                 }
 
@@ -258,7 +262,7 @@ internal sealed class WispExecutor(
                 // Default: abort on failure.
                 logger.LogWarning("Wisp {WispId} aborting at step {StepId}: {Error}",
                     wispId, step.Id, stepResult.Error?.Message);
-                await CancelA2AOnAbortAsync(wispId, step.Id);
+                await CancelA2AOnAbortAsync(wispId, step.Id, a2aDispatches.TaskIds);
                 break;
             }
 
@@ -317,16 +321,21 @@ internal sealed class WispExecutor(
     /// Runs on its own short timeout rather than the wisp's token: an abort is often caused by
     /// that token being cancelled, and the remote tasks still need cancelling then. Never throws,
     /// so the wisp's result is always returned.
+    /// <para>
+    /// Tasks are cancelled by the ids this run recorded (<see cref="A2ADispatchScope"/>), not by
+    /// session: <c>invoke_agent</c> tracks them under the spawning session, which also holds the
+    /// parent's own tasks and sibling wisps'. Ids whose results already arrived are passed over.
+    /// </para>
     /// </remarks>
-    private async Task CancelA2AOnAbortAsync(string wispId, string stepId)
+    private async Task CancelA2AOnAbortAsync(string wispId, string stepId, IReadOnlyList<string> dispatchedTaskIds)
     {
-        if (a2aCanceller is null)
+        if (a2aCanceller is null || dispatchedTaskIds.Count == 0)
             return;
         using var timeout = new CancellationTokenSource(A2ACancelOnAbortTimeout);
         try
         {
-            var cancelled = await a2aCanceller.CancelForSessionAsync(
-                wispId, $"wisp aborted at step '{stepId}'", timeout.Token);
+            var cancelled = await a2aCanceller.CancelTasksAsync(
+                dispatchedTaskIds, $"wisp {wispId} aborted at step '{stepId}'", timeout.Token);
             if (cancelled > 0)
             {
                 logger.LogInformation(

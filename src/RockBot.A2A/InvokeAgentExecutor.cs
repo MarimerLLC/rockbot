@@ -179,6 +179,9 @@ internal sealed class InvokeAgentExecutor(
         };
         tracker.Track(pending);
 
+        // A wisp's abort cancels the tasks it dispatched by id: its session is the spawner's.
+        A2ADispatchScope.Record(taskId);
+
         // Prefer HTTP transport when the agent has a URL registered.
         var agentCard = directory.GetAgent(agentName);
         var protocol = !string.IsNullOrEmpty(agentCard?.Url) ? "http" : "queue";

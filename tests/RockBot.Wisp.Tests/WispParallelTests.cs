@@ -304,6 +304,7 @@ public class WispParallelTests
             new WispOptions { ParallelMaxConcurrency = 1 }, NullLogger<WispExecutor>.Instance, a2aCanceller: canceller);
         Register(registry, "web_browse", r =>
         {
+            A2ADispatchScope.Record("t1"); // as if this member had dispatched an agent task
             cts.Cancel(); // the wisp is cancelled while the first member runs
             return Ok("x");
         });
@@ -481,7 +482,10 @@ public class WispParallelTests
         public int Calls;
         public bool SawCancelledToken;
 
-        public Task<int> CancelForSessionAsync(string sessionId, string reason, CancellationToken ct)
+        public Task<int> CancelForSessionAsync(string sessionId, string reason, CancellationToken ct) =>
+            throw new AssertFailedException("a wisp cancels by task id, not by session");
+
+        public Task<int> CancelTasksAsync(IReadOnlyCollection<string> taskIds, string reason, CancellationToken ct)
         {
             Calls++;
             SawCancelledToken |= ct.IsCancellationRequested;

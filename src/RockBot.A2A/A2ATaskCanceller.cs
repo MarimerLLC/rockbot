@@ -5,7 +5,7 @@ using RockBot.Messaging;
 namespace RockBot.A2A;
 
 /// <summary>
-/// Cancels in-flight A2A tasks by <c>PrimarySessionId</c>. Invoked by wisp
+/// Cancels in-flight A2A tasks by <c>PrimarySessionId</c> or by task id. Invoked by wisp
 /// failure handling (via the <see cref="ISessionA2ACanceller"/> seam) so that
 /// a dispatched agent call doesn't keep running — and producing a duplicate
 /// result — after the wisp that dispatched it aborts.
@@ -43,6 +43,28 @@ internal sealed class A2ATaskCanceller(
             "Cancelling {Count} in-flight A2A task(s) for session {SessionId}: {Reason}",
             matches.Count, sessionId, reason);
 
+        return await CancelAsync(matches, ct);
+    }
+
+    public async Task<int> CancelTasksAsync(IReadOnlyCollection<string> taskIds, string reason, CancellationToken ct)
+    {
+        var matches = taskIds
+            .Distinct(StringComparer.Ordinal)
+            .Select(id => tracker.TryGet(id, out var pending) ? pending : null)
+            .OfType<PendingA2ATask>()
+            .ToList();
+        if (matches.Count == 0)
+            return 0;
+
+        logger.LogWarning(
+            "Cancelling {Count} in-flight A2A task(s) ({TaskIds}): {Reason}",
+            matches.Count, string.Join(", ", matches.Select(m => m.TaskId)), reason);
+
+        return await CancelAsync(matches, ct);
+    }
+
+    private async Task<int> CancelAsync(IReadOnlyList<PendingA2ATask> matches, CancellationToken ct)
+    {
         var cancelled = 0;
         foreach (var pending in matches)
         {

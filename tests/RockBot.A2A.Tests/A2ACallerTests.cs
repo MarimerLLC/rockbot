@@ -87,6 +87,22 @@ public class A2ACallerTests
     }
 
     [TestMethod]
+    public async Task InvokeAgentExecutor_RecordsTheTaskInTheCurrentDispatchScope()
+    {
+        var tracker = new A2ATaskTracker();
+        var executor = BuildExecutor(new TrackingPublisher(), tracker);
+
+        using var scope = A2ADispatchScope.Begin();
+        await executor.ExecuteAsync(BuildToolRequest("""
+            { "agent_name": "TargetAgent", "skill": "chat", "message": "Hello." }
+            """, sessionId: "session/parent"), CancellationToken.None);
+
+        var tracked = tracker.ListActive().Single();
+        Assert.AreEqual("session/parent", tracked.PrimarySessionId);
+        CollectionAssert.AreEqual(new[] { tracked.TaskId }, scope.TaskIds.ToArray());
+    }
+
+    [TestMethod]
     public async Task InvokeAgentExecutor_SetsReplyTo_ToCallerResultTopic()
     {
         var publisher = new TrackingPublisher();
