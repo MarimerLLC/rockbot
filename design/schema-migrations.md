@@ -56,7 +56,7 @@ marker or the new one, never a truncated file.
 
 ## Startup policy
 
-`SchemaMigrationService` is registered as the first `IHostedService` in `AddRockBotHost`, so its
+`SchemaMigrationService` is registered as the first `IHostedService` in `AddRockBotCoreHost` (which `AddRockBotHost` calls), so its
 `StartAsync` runs before any store that has one. For each registered `StoreSchemaDescriptor`:
 
 | On disk | Action |

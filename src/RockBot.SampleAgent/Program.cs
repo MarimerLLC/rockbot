@@ -38,7 +38,9 @@ else
     Console.WriteLine("Set LLM:Endpoint, LLM:ApiKey, and LLM:ModelId to configure.");
 }
 
-builder.Services.AddRockBotHost(agent =>
+// The message host only: this agent answers each A2A task with one model call, so it needs no
+// agent loop (profile, feedback, working memory, gate). See AddRockBotHost for a full agent.
+builder.Services.AddRockBotCoreHost(agent =>
 {
     agent.WithIdentity("SampleAgent");
 

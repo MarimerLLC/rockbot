@@ -15,9 +15,33 @@ namespace RockBot.Host;
 public static class ServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the RockBot agent host runtime.
+    /// Registers the full RockBot agent host: the message host (<see cref="AddRockBotCoreHost"/>)
+    /// and the agent loop (<see cref="AddRockBotAgentLoop"/>). Use it for an agent that runs
+    /// <see cref="AgentLoopRunner"/> turns: the primary agent, research, the council.
+    /// An agent that only serves messages (for example A2A tasks it answers with one model call)
+    /// can call <see cref="AddRockBotCoreHost"/> alone.
     /// </summary>
     public static IServiceCollection AddRockBotHost(
+        this IServiceCollection services,
+        Action<AgentHostBuilder> configure)
+    {
+        services.AddRockBotCoreHost(configure);
+        services.AddRockBotAgentLoop();
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the RockBot message host without the agent loop: the hosted <see cref="AgentHost"/>
+    /// that consumes the agent's topics, the message pipeline and its middleware, work-in-progress
+    /// tracking, inbound notifications, store schema migrations, and the LLM plumbing a model call
+    /// needs (cost estimation, usage ledger, gateway, <see cref="ILlmClient"/>). Nothing here needs
+    /// an agent profile, feedback store or working memory.
+    /// <para>
+    /// Add <see cref="AddRockBotAgentLoop"/> (or call <see cref="AddRockBotHost"/>) to run
+    /// <see cref="AgentLoopRunner"/> turns.
+    /// </para>
+    /// </summary>
+    public static IServiceCollection AddRockBotCoreHost(
         this IServiceCollection services,
         Action<AgentHostBuilder> configure)
     {
@@ -45,13 +69,46 @@ public static class ServiceCollectionExtensions
         services.Configure<LlmUsageOptions>(_ => { });
         services.TryAddSingleton<LlmUsageLedger>();
         services.AddHostedService<LlmUsageLedgerFlusher>();
+        services.Configure<LlmGatewayOptions>(_ => { });
+        services.AddSingleton<ILlmGateway, LlmGateway>();
+        // ILlmClient is registered with the chat clients (AddRockBotLlmClient), not here: it needs
+        // their TieredChatClientRegistry, and a host with no model must answer GetService<ILlmClient>()
+        // with null rather than a client that can't be built.
+        services.AddSingleton<IToolProgressNotifier, ToolProgressNotifier>();
+        services.AddSingleton<IUserActivityMonitor, UserActivityMonitor>();
+        services.AddSingleton<ISessionTracker, SessionBackgroundTaskTracker>();
+        services.AddSingleton<IAgentWorkSerializer, AgentWorkSerializer>();
+        services.AddSingleton<IMessagePipeline, MessagePipeline>();
+        services.Configure<WipOptions>(_ => { });
+        services.Configure<KnowledgeGraphOptions>(_ => { });
+        services.AddSingleton<IWipTracker, FileWipTracker>();
+        services.AddSingleton<IInboundNotificationQueue, InboundNotificationQueue>();
+        services.AddSingleton<IHostedService, InboundNotificationService>();
+        services.AddSingleton<IHostedService, AgentHost>();
+
+        return services;
+    }
+
+    /// <summary>
+    /// Registers the agent loop on top of <see cref="AddRockBotCoreHost"/>: <see cref="AgentLoopRunner"/>,
+    /// <see cref="AgentContextBuilder"/>, the consequential-action gate and the user's autonomy
+    /// rules, the decision model, the per-session stores the loop keeps (origins, tiers, client
+    /// capabilities, work registry), and scheduled-task run costs.
+    /// <para>
+    /// The loop also needs what the agent registers through its builder: a profile
+    /// (<c>WithProfile</c>), working memory, conversation memory, feedback, skills and a chat
+    /// client. Registering it twice is a no-op.
+    /// </para>
+    /// </summary>
+    public static IServiceCollection AddRockBotAgentLoop(this IServiceCollection services)
+    {
+        if (services.Any(d => d.ServiceType == typeof(AgentLoopRegisteredMarker)))
+            return services;
+        services.AddSingleton<AgentLoopRegisteredMarker>();
+
         // #846: per-run cost of scheduled tasks — the cost guard and the dream's tier-ceiling pass.
         services.Configure<ScheduledTaskCostOptions>(_ => { });
         services.TryAddSingleton<ScheduledTaskRunCosts>();
-        services.Configure<LlmGatewayOptions>(_ => { });
-        services.AddSingleton<ILlmGateway, LlmGateway>();
-        services.AddTransient<ILlmClient, LlmClient>();
-        services.AddSingleton<IToolProgressNotifier, ToolProgressNotifier>();
         // #795: structured run, task-list and subagent events for user proxies.
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.
@@ -105,17 +162,22 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<ISessionWorkRegistry>(sp => new SessionWorkRegistry(
             sp.GetService<IOptions<SessionWorkRegistryOptions>>()?.Value,
             toolEffects: sp.GetService<ToolEffectClassifier>()));
-        services.AddSingleton<IUserActivityMonitor, UserActivityMonitor>();
-        services.AddSingleton<ISessionTracker, SessionBackgroundTaskTracker>();
-        services.AddSingleton<IAgentWorkSerializer, AgentWorkSerializer>();
-        services.AddSingleton<IMessagePipeline, MessagePipeline>();
-        services.Configure<WipOptions>(_ => { });
-        services.Configure<KnowledgeGraphOptions>(_ => { });
-        services.AddSingleton<IWipTracker, FileWipTracker>();
-        services.AddSingleton<IInboundNotificationQueue, InboundNotificationQueue>();
-        services.AddSingleton<IHostedService, InboundNotificationService>();
-        services.AddSingleton<IHostedService, AgentHost>();
 
+        return services;
+    }
+
+    // Marks that AddRockBotAgentLoop ran, so a second call (AddRockBotHost plus an explicit
+    // AddRockBotAgentLoop) doesn't register the loop's services twice.
+    private sealed class AgentLoopRegisteredMarker;
+
+    /// <summary>
+    /// Registers <see cref="ILlmClient"/> over the <see cref="TieredChatClientRegistry"/>. Called by
+    /// <see cref="AddRockBotChatClient"/> and the tiered chat-client registration, which are what
+    /// make a registry; an earlier <see cref="ILlmClient"/> registration is kept.
+    /// </summary>
+    public static IServiceCollection AddRockBotLlmClient(this IServiceCollection services)
+    {
+        services.TryAddTransient<ILlmClient, LlmClient>();
         return services;
     }
 
@@ -183,6 +245,7 @@ public static class ServiceCollectionExtensions
             var client = sp.GetRequiredService<IChatClient>();
             return new TieredChatClientRegistry(client, client, client);
         });
+        services.AddRockBotLlmClient();
 
         return services;
     }

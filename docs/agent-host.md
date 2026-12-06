@@ -790,6 +790,29 @@ services.AddRockBotHost(agent =>
 });
 ```
 
+### Core host and agent loop
+
+`AddRockBotHost` is two registrations, and an agent can take the first alone:
+
+| Method | Registers | For |
+|--------|-----------|-----|
+| `AddRockBotCoreHost(configure)` | The builder (`configure`), the hosted `AgentHost` that consumes the agent's topics, the message pipeline and its middleware (tracing, work in progress), inbound notifications, store schema migrations, and the LLM plumbing a model call needs (cost estimator, usage ledger, gateway) | Every agent |
+| `AddRockBotAgentLoop()` | `AgentLoopRunner`, `AgentContextBuilder`, the consequential-action gate and autonomy rules, the decision model, the per-session stores the loop keeps (origins, tiers, client capabilities, work registry), scheduled-task run costs | Agents that run loop turns: the primary agent, research, the council |
+| `AddRockBotHost(configure)` | Both | The usual choice |
+
+An agent that only serves messages, such as the SampleAgent (one model call per A2A task) or the
+Scripts Manager (no model), uses `AddRockBotCoreHost`. It then registers nothing it doesn't use,
+and its whole graph passes `ValidateOnBuild`: a service that can't be built fails at startup in
+Development instead of on the first message. The agent loop needs what the builder registers for a
+full agent (`WithProfile`, memory, feedback, skills) and a chat client; `AddRockBotAgentLoop` is a
+no-op the second time.
+
+`ILlmClient` is registered by the chat-client registrations (`AddRockBotChatClient`,
+`AddRockBotTieredChatClients`), which build the `TieredChatClientRegistry` it needs, not by the host:
+a host with no model answers `GetService<ILlmClient>()` with null. The chat client takes working
+memory if one is registered; without it, an oversized tool result is cut head-only and can't be
+fetched back.
+
 ### Extension method reference
 
 | Method | Registers |
