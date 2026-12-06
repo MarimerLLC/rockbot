@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using RockBot.Host;
 using RockBot.Llm;
@@ -33,7 +34,9 @@ internal sealed class A2ATaskStatusHandler(
     SessionClientCapabilityStore clientCapabilityStore,
     SessionOriginStore originStore,
     ILogger<A2ATaskStatusHandler> logger,
-    IMcpSkillSurface? mcpSkillSurface = null) : IMessageHandler<AgentTaskStatusUpdate>
+    IMcpSkillSurface? mcpSkillSurface = null,
+    IAgentWorkSerializer? workSerializer = null,
+    IHostApplicationLifetime? lifetime = null) : IMessageHandler<AgentTaskStatusUpdate>
 {
     private string DisplayName => agentNameHolder.DisplayName ?? agent.Name;
     public async Task HandleAsync(AgentTaskStatusUpdate update, MessageHandlerContext context)
@@ -91,69 +94,89 @@ internal sealed class A2ATaskStatusHandler(
             ? $"[Agent '{pending.TargetAgent}' task {update.TaskId} status={update.State}]: {statusText}"
             : $"[Agent '{pending.TargetAgent}' task {update.TaskId} status={update.State}]";
 
-        await conversationMemory.AddTurnAsync(
-            rawSessionId,
-            new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
-            {
-                AgentName = pending.TargetAgent,
-                Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
-                Origin = originStore.Get(rawSessionId).ToTurnOrigin(),
-            },
-            ct);
-
-        var chatMessages = await agentContextBuilder.BuildAsync(
-            rawSessionId, syntheticUserTurn, ct,
-            clientCapabilities: clientCapabilityStore.Get(rawSessionId));
-
-        var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
-        var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
-            mcpSkillSurface: mcpSkillSurface);
-        var batchId = Guid.NewGuid().ToString("N")[..12];
-        var registryTools = toolRegistry.BuildAgentToolFunctions(
-            sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
-
-        var chatOptions = new ChatOptions
+        // After the turn in progress has replied, and off this topic's consumer (see A2AResultTurn).
+        Delivery = A2AResultTurn.StartAfterTurnInProgress(
+            workSerializer, "A2A status update", update.TaskId, logger,
+            lifetime?.ApplicationStopping ?? CancellationToken.None,
+            async ct =>
         {
-            Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
-                     ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
-        };
-
-        try
-        {
-            using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
+            // The wait for the slot isn't ordered with the result's: if the task's result or
+            // error arrived meanwhile (it is no longer tracked), this status is stale. Drop it
+            // rather than tell the user about it after the final answer.
+            if (!tracker.TryGet(correlationId, out _))
             {
-                Source = UserProxy.ReplySource.A2A,
-                SessionId = rawSessionId,
-                AgentName = DisplayName,
-                ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
-            });
+                logger.LogInformation("Dropping status update for A2A task {TaskId}: the task has finished", update.TaskId);
+                return;
+            }
 
-            var finalContent = await agentLoopRunner.RunAsync(
-                chatMessages, chatOptions, rawSessionId,
-                enableFollowUp: false, cancellationToken: ct);
-
-            var reply = new AgentReply
-            {
-                Source = UserProxy.ReplySource.A2A,
-                Content = finalContent,
-                SessionId = rawSessionId,
-                AgentName = DisplayName,
-                IsFinal = false,
-                Origin = originStore.Get(rawSessionId),
-                MessageId = ConversationTurn.NewId(),
-            };
             await conversationMemory.AddTurnAsync(
                 rawSessionId,
-                new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = agent.Name }.Matching(reply),
+                new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
+                {
+                    AgentName = pending.TargetAgent,
+                    Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
+                    Origin = originStore.Get(rawSessionId).ToTurnOrigin(),
+                },
                 ct);
-            var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
-            await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "Failed to handle A2A status update for task {TaskId}", update.TaskId);
-        }
+
+            var chatMessages = await agentContextBuilder.BuildAsync(
+                rawSessionId, syntheticUserTurn, ct,
+                clientCapabilities: clientCapabilityStore.Get(rawSessionId));
+
+            var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
+            var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
+                mcpSkillSurface: mcpSkillSurface);
+            var batchId = Guid.NewGuid().ToString("N")[..12];
+            var registryTools = toolRegistry.BuildAgentToolFunctions(
+                sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
+
+            var chatOptions = new ChatOptions
+            {
+                Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
+                         ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
+            };
+
+            try
+            {
+                using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
+                {
+                    Source = UserProxy.ReplySource.A2A,
+                    SessionId = rawSessionId,
+                    AgentName = DisplayName,
+                    ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
+                });
+
+                var finalContent = await agentLoopRunner.RunAsync(
+                    chatMessages, chatOptions, rawSessionId,
+                    enableFollowUp: false, cancellationToken: ct);
+
+                var reply = new AgentReply
+                {
+                    Source = UserProxy.ReplySource.A2A,
+                    Content = finalContent,
+                    SessionId = rawSessionId,
+                    AgentName = DisplayName,
+                    IsFinal = false,
+                    Origin = originStore.Get(rawSessionId),
+                    MessageId = ConversationTurn.NewId(),
+                };
+                await conversationMemory.AddTurnAsync(
+                    rawSessionId,
+                    new ConversationTurn("assistant", finalContent, DateTimeOffset.UtcNow) { AgentName = agent.Name }.Matching(reply),
+                    ct);
+                var envelope = reply.ToEnvelope<AgentReply>(source: agent.Name);
+                await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
+            }
+            // An HTTP timeout surfaces as TaskCanceledException with ct not cancelled: a failure, not shutdown.
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                logger.LogError(ex, "Failed to handle A2A status update for task {TaskId}", update.TaskId);
+            }
+        });
     }
+
+    /// <summary>The background delivery of the last status update folded in, for tests.</summary>
+    internal Task Delivery { get; private set; } = Task.CompletedTask;
 
     private static string StripSessionPrefix(string sessionId)
     {
