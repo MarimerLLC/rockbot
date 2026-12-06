@@ -22,9 +22,10 @@ spec:
     spec:
       containers:
         - name: sample-agent
-          # Pinned like the other agents: ':latest' was a 25-day-old image that failed every
-          # task, and Always re-pulled whatever that tag pointed at. Bump with each build.
-          image: rockylhotka/rockbot-sample-agent:0.20.0-pr902-905
+          # Pinned like the other agents, to an image built from a main commit (0.20.0-<sha>), so
+          # its source can be found. ":latest" was a 25-day-old image that failed every task, and
+          # Always re-pulled whatever that tag pointed at. Bump with each build.
+          image: rockylhotka/rockbot-sample-agent:0.20.0-53a819e
           imagePullPolicy: IfNotPresent
           envFrom:
             # RabbitMq__HostName, RabbitMq__Port, RabbitMq__UserName, RabbitMq__VirtualHost

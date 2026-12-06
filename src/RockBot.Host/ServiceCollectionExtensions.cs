@@ -34,8 +34,10 @@ public static class ServiceCollectionExtensions
     /// Registers the RockBot message host without the agent loop: the hosted <see cref="AgentHost"/>
     /// that consumes the agent's topics, the message pipeline and its middleware, work-in-progress
     /// tracking, inbound notifications, store schema migrations, and the LLM plumbing a model call
-    /// needs (cost estimation, usage ledger, gateway, <see cref="ILlmClient"/>). Nothing here needs
-    /// an agent profile, feedback store or working memory.
+    /// needs (cost estimation, usage ledger, gateway). Nothing here needs an agent profile, feedback
+    /// store or working memory. <see cref="ILlmClient"/> is not registered here: it comes with the
+    /// chat-client registration (<see cref="AddRockBotChatClient"/>, or the tiered one), so a core
+    /// host with no model answers <c>GetService&lt;ILlmClient&gt;()</c> with null.
     /// <para>
     /// Add <see cref="AddRockBotAgentLoop"/> (or call <see cref="AddRockBotHost"/>) to run
     /// <see cref="AgentLoopRunner"/> turns.
@@ -46,6 +48,7 @@ public static class ServiceCollectionExtensions
         Action<AgentHostBuilder> configure)
     {
         var builder = new AgentHostBuilder(services);
+        services.AddSingleton<CoreHostRegisteredMarker>();
 
         // Registered before anything the caller configures so it is the first IHostedService in
         // the collection, and therefore the first to start: no store gets to read its data until
@@ -99,12 +102,24 @@ public static class ServiceCollectionExtensions
     /// (<c>WithProfile</c>), working memory, conversation memory, feedback, skills and a chat
     /// client. Registering it twice is a no-op.
     /// </para>
+    /// <para>
+    /// Call it after <see cref="AddRockBotCoreHost"/>: its defaults are <c>TryAdd</c>, so an
+    /// override the builder registers must already be in place. Called first, it throws.
+    /// </para>
     /// </summary>
     public static IServiceCollection AddRockBotAgentLoop(this IServiceCollection services)
     {
         if (services.Any(d => d.ServiceType == typeof(AgentLoopRegisteredMarker)))
             return services;
+        if (!services.Any(d => d.ServiceType == typeof(CoreHostRegisteredMarker)))
+            throw new InvalidOperationException(
+                "Call AddRockBotCoreHost before AddRockBotAgentLoop (or use AddRockBotHost): the loop's defaults " +
+                "are TryAdd registrations, so overrides registered while configuring the host must come first.");
         services.AddSingleton<AgentLoopRegisteredMarker>();
+
+        // The loop's runner needs ILlmClient. The chat-client registrations add it; this keeps it for
+        // an agent that builds its own TieredChatClientRegistry, as AddRockBotHost always did.
+        services.AddRockBotLlmClient();
 
         // #846: per-run cost of scheduled tasks — the cost guard and the dream's tier-ceiling pass.
         services.Configure<ScheduledTaskCostOptions>(_ => { });
@@ -169,6 +184,10 @@ public static class ServiceCollectionExtensions
     // Marks that AddRockBotAgentLoop ran, so a second call (AddRockBotHost plus an explicit
     // AddRockBotAgentLoop) doesn't register the loop's services twice.
     private sealed class AgentLoopRegisteredMarker;
+
+    // Marks that AddRockBotCoreHost ran, for AddRockBotAgentLoop's call-order check. A marker,
+    // not the AgentHost registration, so a host that replaces or removes AgentHost still counts.
+    private sealed class CoreHostRegisteredMarker;
 
     /// <summary>
     /// Registers <see cref="ILlmClient"/> over the <see cref="TieredChatClientRegistry"/>. Called by

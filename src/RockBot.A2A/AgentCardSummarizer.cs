@@ -23,7 +23,7 @@ internal sealed class AgentCardSummarizer(
                 ? $"Agent with skill(s): {string.Join(", ", skillIds)}"
                 : "Agent with no advertised skills.";
 
-        var llmClient = services.GetService<ILlmClient>();
+        var llmClient = services.GetLlmClientIfConfigured();
         if (llmClient is null) return fallback;
 
         try

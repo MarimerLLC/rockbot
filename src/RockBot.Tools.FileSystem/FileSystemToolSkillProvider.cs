@@ -15,7 +15,7 @@ namespace RockBot.Tools.FileSystem;
 internal sealed class FileSystemToolSkillProvider(IServiceProvider services) : IToolSkillProvider
 {
     private bool HasVision => VisionTiers.From(services.GetService<LlmTierOptions>()).Length > 0
-                              && services.GetService<ILlmClient>() is not null;
+                              && services.GetLlmClientIfConfigured() is not null;
 
     public string Name => "files";
 
