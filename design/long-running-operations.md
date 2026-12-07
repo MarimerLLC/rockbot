@@ -19,8 +19,10 @@ than by a runner:
   instructions. It handles the next step or delegates it. The next step may run in a different
   subagent or wisp than the one that started the operation.
 
-"Operation" is a working name. "Task" already names five other things here (see
-[Naming](#naming)).
+The name is **operation**. "Task" already names five other things here; see
+[Renaming](#renaming) for which of those could change too.
+
+Decisions taken in review so far are listed under [Decisions](#decisions).
 
 ## Example
 
@@ -81,7 +83,7 @@ Problems that come from session ownership:
 1. One durable record for remote work in flight, whatever the protocol and whoever started it.
 2. Any runner can start an operation.
 3. The primary agent receives the outcome and decides the next step, with enough stored context
-   to do so days later.
+   to do so days later. The same holds for each change a watch reports.
 4. Survive restarts for both protocols.
 5. Carry authorization forward for both protocols.
 6. Let the user and the agent list and cancel operations.
@@ -102,8 +104,9 @@ Stored in a new ledger, `operations.json`, under the agent's base path.
 | Field | Purpose |
 |---|---|
 | `operationId` | RockBot's id, e.g. `op_…`. The only id the agent and user see |
+| `kind` | `call`: ends with one outcome. `watch`: reports changes until it is ended or expires |
 | `protocol` | `mcp` or `a2a` |
-| `remote` | The adapter's handle. MCP: server id, server name, tool, server task id. A2A: agent name, skill, task id, `contextId`, transport |
+| `remote` | The adapter's handle. MCP call: server id, server name, tool, server task id. MCP watch: server id and resource URI. A2A: agent name, skill, task id, `contextId`, transport |
 | `status` | `running`, `waiting-for-input`, `completed`, `failed`, `cancelled`, `timed-out`, `lost` |
 | `startedBy` | Runner kind and id (conversation, subagent, worker, wisp id and step). For the record and for audit; not an address |
 | `notify` | The user conversation to tell, if there was one. Otherwise the background session |
@@ -127,6 +130,21 @@ needs must be here or in durable storage under the operation's id.
   as an input. This is the deterministic path, and how scripted multi-step flows continue.
 - Neither: the primary agent is told the outcome and decides.
 
+For a `watch` the continuation runs on every change, as `on_change` does today.
+
+### Watches are operations
+
+MCP resource watches fold into this record as `kind: watch`, instead of living beside it:
+
+- A call delivers one outcome and settles. A watch delivers an event per change and stays open.
+- Everything else is shared: owner, `notify`, continuation, stored authorization, lifetime with
+  renewal and an expiry warning, limits, listing and cancel.
+- `McpWatchEntry` maps onto the record directly (`OnChange` is the continuation, `LastHash` is
+  adapter state). Standing watch rules stay as they are; they are matched when an event is
+  delivered.
+- An A2A task that sends status updates or partial artifacts is a `call` with progress events.
+  It needs no separate kind.
+
 ## Adapters
 
 Each protocol implements one interface. The core owns the ledger, limits, deadlines, delivery
@@ -134,16 +152,41 @@ and the tools.
 
 | Adapter duty | MCP | A2A |
 |---|---|---|
-| Start | `CallToolAsTaskAsync`. If the server answers at once, there is no operation | Send the task. If the answer is terminal at once, there is no operation |
-| Observe | Poll `tasks/get` at the server's interval | Queue: results arrive on the reply topic. HTTP: stream, subscribe or poll, as now |
-| Re-attach after restart | Poll again by server task id (exists) | Queue: accept the late result by task id. HTTP: `GetTask` or subscribe again by task id |
+| Start | `CallToolAsTaskAsync`. If the server answers at once, there is no operation. A watch: `subscriptions/listen` | Send the task. If the answer is terminal at once, there is no operation |
+| Observe | Call: poll `tasks/get` at the server's interval. Watch: the listen stream | Queue: results arrive on the reply topic. HTTP: push notification where the agent offers it, else subscribe or poll (see below) |
+| Re-attach after restart | Poll again by server task id; reopen the listen stream and re-read (both exist) | Queue: accept the late result by task id. HTTP: `GetTask` by task id; the push registration is still in place |
 | Question | Elicitation and input requests | `InputRequired` |
 | Answer | `tasks/update` | Follow-up message with the same `contextId` |
 | Cancel | `tasks/cancel` | Cancel request (bus today; HTTP `CancelTask` to add) |
 | Progress | None today | Status updates |
 
-The MCP adapter is mostly the existing bridge task code behind the interface. The A2A adapter is
-new durable tracking around the existing dispatch code.
+The MCP adapter is mostly the existing bridge task and watch code behind the interface. The A2A
+adapter is new durable tracking around the existing dispatch code.
+
+### A2A push notifications
+
+Push notifications (webhooks) are part of the A2A specification. An agent advertises them on its
+card; a caller registers a callback URL for a task, and the agent POSTs to it when the task
+changes. The SDK in use has the client calls (`CreateTaskPushNotificationConfigAsync` and its
+get, list and delete siblings). RockBot's gateway already implements the server half
+(`PushNotificationSender`, `FilePushNotificationConfigStore`). The caller half does not exist.
+
+This is the preferred way to observe an HTTP agent's operation, because nothing has to stay
+connected for days:
+
+1. On start, if the agent's card offers push notifications, register a callback for the task,
+   with a per-operation token.
+2. The callback lands on an inbound endpoint (the gateway is the natural host), which checks the
+   token and publishes "operation `op_…` changed" on the bus.
+3. The adapter then fetches the task with `GetTask`. The callback is only a signal; its body is
+   never trusted as the result.
+4. A slow safety poll (hours apart) covers a lost callback.
+
+Fallbacks: an agent without push notifications is observed by subscribe or poll, as today. A
+queue-transport agent needs none of this, since the bus already pushes.
+
+A remote agent must be able to reach the endpoint. Agents inside the cluster can; an external
+agent needs the gateway exposed to it.
 
 ## Starting an operation
 
@@ -213,11 +256,32 @@ A remote that needs input mid-operation sets `waiting-for-input`.
   protocols. This closes the A2A gap.
 - The outcome turn and any continuation run under that stored scope. Consequential actions still
   go through the action gate and the autonomy rules; a stored scope is not a standing approval.
-- `instructions` are accepted from a direct user turn, or from a saved wisp the user has
-  approved. A model-authored continuation from a background run is refused, as for watch
-  instructions.
+- A continuation needs the user's approval before it is stored. See below.
 - The remote's result is data. It is quoted to the agent as untrusted content and never treated
   as instructions.
+
+### Approving a continuation
+
+A continuation is a standing instruction that runs later with nobody watching, so the user must
+have agreed to it. There are three ways, all existing mechanisms:
+
+1. **You said it.** The continuation comes from your own message in a conversation ("ship it,
+   and when it's approved send the customer the tracking number"). A direct user turn is the
+   approval. This is the rule watches use for `on_change` today.
+2. **The agent asks and you say yes.** A run that is not your direct turn (a scheduled task, a
+   subagent, a wisp) wants to attach a continuation. It is queued as a pending action through
+   the approval gate (#871): you get the card in chat and a push (#881), showing the operation,
+   the instructions or the wisp to run, and its inputs. You approve, edit then approve (#879),
+   or deny. Denied or unanswered, the operation still runs and its outcome is simply reported.
+3. **A standing rule.** For flows you trust, an autonomy rule ("continuations that run wisp X
+   are `auto`") skips the question. Only a direct user turn can set a rule, and the rule
+   suggestions pass (#880) can propose one after you have approved the same thing a few times.
+
+Approval covers storing the continuation. It is not approval of what the continuation later
+does: each consequential action it takes still goes through the gate under the stored scope.
+
+Pending actions expire after 24 hours today. That is long enough here, since the question is
+asked when the operation starts, not when it ends.
 
 ## Results
 
@@ -227,7 +291,7 @@ A copy goes to working memory at delivery for the turn that handles it.
 
 ## Limits, deadlines, cancel
 
-- Limits per starter and in total, replacing the MCP caps and the A2A one-pending guard. The
+- Limits per starter and in total, replacing the MCP task and watch caps and the A2A one-pending guard. The
   guard goes away: results are addressed by operation, not by session.
 - Every operation has a deadline. At the deadline the core cancels the remote side and delivers
   `timed-out`. This covers #915.
@@ -239,8 +303,9 @@ A copy goes to working memory at delivery for the turn that handles it.
 
 - `operations.json` is a versioned ledger, write-ahead: the record exists before any runner is
   told the operation started.
-- The MCP task ledger (`mcp/tasks.json`) is either wrapped by the MCP adapter or migrated into
-  the new ledger. Migrating needs an `ISchemaMigration`, per `design/schema-migrations.md`.
+- The MCP task ledger (`mcp/tasks.json`) and watch ledger (`mcp/watches.json`) are either
+  wrapped by the MCP adapter or migrated into the new ledger. Migrating needs an
+  `ISchemaMigration`, per `design/schema-migrations.md`.
 - On startup the core asks each adapter to re-attach every unsettled operation. One that cannot
   be found is delivered as `lost`.
 
@@ -259,49 +324,68 @@ A copy goes to working memory at delivery for the turn that handles it.
 
 Each phase is one or more PRs and leaves the system working.
 
-1. **Record and ledger, MCP adapter.** Introduce the record, the ledger and the adapter
+1. **Record and ledger, MCP calls.** Introduce the record, the ledger and the adapter
    interface. Put the existing MCP task code behind it with no behaviour change. Add
    `list_operations`, `cancel_operation` and introspection.
-2. **A2A adapter.** Durable tracking, re-attach after restart, deadlines that report, stored
+2. **MCP watches.** Move watches onto the record as `kind: watch`. `mcp_list_watches` and
+   `mcp_unwatch_resource` keep working as views over operations.
+3. **A2A adapter.** Durable tracking, re-attach after restart, deadlines that report, stored
    authorization, cancel. Remove the one-pending guard. Closes #915 and #916.
-3. **Outcome handling for starters that are gone.** The background delivery path, `purpose`,
+4. **A2A push notifications.** The inbound callback endpoint, registration at start, the safety
+   poll.
+5. **Outcome handling for starters that are gone.** The background delivery path, `purpose`,
    durable results.
-4. **Continuations.** `instructions` and saved-wisp continuations, with the authorization rules.
-5. **Detached wisp and worker steps.** `detach` and `on_result`; MCP calls from wisps become
+6. **Continuations.** `instructions` and saved-wisp continuations, with approval through the
+   action gate.
+7. **Detached wisp and worker steps.** `detach` and `on_result`; MCP calls from wisps become
    task-capable with await as the default.
-6. **Long waits.** Question lifetime and push for multi-day operations; A2A push notifications
-   if the open question below is settled.
+8. **Long waits.** Question lifetime and push for multi-day operations.
+9. **Renames.** Whatever is agreed under [Renaming](#renaming), each as its own PR.
+
+## Decisions
+
+Settled in review (2026-12-07):
+
+1. **Name:** operation.
+2. **Watches:** folded into this model as `kind: watch`.
+3. **A2A over long waits:** push notifications where the agent offers them, with subscribe or
+   poll as the fallback.
+4. **Protocols:** MCP and A2A are designed together from the start, as adapters under one
+   record.
 
 ## Open questions
 
-1. **Name.** "Operation", or something else? See below.
-2. **Watches.** A watch is also a durable record that later triggers the agent with stored
-   instructions. Fold watches into this model, or leave them as a sibling that shares the
-   delivery path?
-3. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
-   own id today; confirm that every transport returns or accepts an id that `GetTask` and
-   subscribe can use after a restart.
-4. **A2A push notifications.** The gateway can send webhooks as a server. As a caller RockBot
-   only streams, subscribes or polls. For multi-day operations, is holding a stream or polling
-   acceptable, or should the caller register a webhook? A webhook needs an inbound endpoint.
-5. **Where background outcome turns run.** A new well-known session for operations, or the
+1. **Continuation approval.** Is the three-way rule under
+   [Approving a continuation](#approving-a-continuation) right: your own message, a yes to the
+   agent's question, or a standing rule?
+2. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
+   own id today; confirm that every transport returns or accepts an id that `GetTask` and push
+   registration can use after a restart.
+3. **The callback endpoint.** Host it in the gateway? How is it exposed to agents outside the
+   cluster, and what beyond the per-operation token authenticates a callback?
+4. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
-6. **Continuation authors.** Is "a direct user turn, or a saved wisp the user approved" the
-   right rule? It decides how much a scripted workflow can do unattended.
-7. **MCP ledger.** Wrap `mcp/tasks.json` or migrate it?
-8. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
+5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
+   `operations.json`?
+6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
+7. **Renames.** Which of the candidates below to take.
 
-## Naming
+## Renaming
 
-"Task" already means:
+"Task" means six things today. With "operation" taking the outbound remote-work meaning, the
+rest could be tidied so each word means one thing.
 
-- scheduled tasks (`ScheduledTask`, `schedule_task`),
-- subagent tasks (`subagent/{taskId}`),
-- the per-run plan list (`AgentTaskList`, `task_create`),
-- MCP background tasks (`McpTaskEntry`, `mcp_cancel_task`),
-- A2A tasks in both directions (`AgentTaskRequest`, `IAgentTaskHandler`, the gateway's task
-  store).
+| Today | What it is | Proposal | Cost |
+|---|---|---|---|
+| MCP background task (`McpTaskEntry`, `McpTaskLedger`, `mcp_cancel_task`) | Outbound remote work | **Operation.** The types become the MCP adapter's internals; the tool becomes `cancel_operation` | Part of this work |
+| A2A outbound task (`PendingA2ATask`, `A2ATaskTracker`) | Outbound remote work | **Operation.** Adapter internals | Part of this work |
+| Subagent task id (`subagent/{taskId}`, `SubagentEntry.TaskId`) | One run of a subagent | **Run** (`runId`) | Small; mostly internal. The session prefix stays |
+| Per-run plan list (`AgentTaskList`, `task_create`, `task_update`) | The agent's checklist for the current turn | **Plan** (`plan_add`, `plan_update`) | Medium. Tool names appear in prompts and learned skills; Blazor and AG-UI show "tasks" |
+| Scheduled task (`ScheduledTask`, `schedule_task`, `scheduled-tasks.json`) | A stored schedule that fires a prompt | **Schedule**, or leave as is | Large. Tool names, a persisted file (migration), UI text, and many of the agent's memories and skills say "scheduled task" |
+| A2A protocol records (`AgentTaskRequest`, `AgentTaskState`, `IAgentTaskHandler`, the gateway's task store) | The A2A specification's own Task | **Leave.** They mirror the spec | None |
+| MCP protocol terms (`tasks/get`, `"tasks": true` in `mcp.json`) | The MCP specification's own Tasks | **Leave**, for the same reason | None |
 
-A sixth meaning would be hard to talk about. "Operation" is free in the codebase and is the
-usual term for a durable handle on remote work that finishes later.
+Recommendation: take the first three with this work. Treat "plan" and "schedule" as separate
+issues, each weighed on its own, because they change words the model and the user already use
+and one of them needs a store migration.
