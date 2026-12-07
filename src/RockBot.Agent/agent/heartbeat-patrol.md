@@ -31,23 +31,55 @@ You are an autonomous agent. Act like one.
 
 ---
 
-## Prefer workers for gather steps
+## Fetch with saved wisps, interpret with workers
 
 Patrol checklists are gather-heavy — calendar scan, email scan, active-plans review,
-deadlines sweep. Default to one `spawn_workers` call with one definition per slice so
-they execute in parallel; assemble the patrol summary from the returned
-`result_key` values.
+deadlines sweep. Most of that gathering is the same calls on every fire, so it belongs
+in saved wisps, which cost no LLM tokens to run. Split each slice in two:
+
+1. **Fetch.** A slice whose calls you know before it starts (events for the next 7 days
+   on each account, mail since the last patrol, due and overdue todos) runs as a saved
+   wisp by reference. Put every fetch wisp in **one** `spawn_wisps` call so they run at
+   the same time:
+   `{ "wisp": "<skill>/<file>", "inputs": { ... } }`. Pass what changes per fire (the
+   date window, the time of the last patrol) as `inputs`.
+2. **Interpret.** When the fetched data needs judgment (what needs attention, what is a
+   prep gap), make one `spawn_workers` call with one definition per slice, and give each
+   worker the wisp's output as `input_keys: ["wisp:<wisp-id>/<step-id>"]`. The worker
+   reads what was fetched; it does not fetch again. A light filter or summary can be an
+   `Llm` step at the end of the wisp instead, with no worker.
+
+A slice that must decide its next call from what it just read (the active-plans review)
+stays a worker on its own.
 
 **Patrol trick:** pass `result_key: "shared/patrol/<slice>-latest"` on a worker
 definition when you want the worker to overwrite the shared key directly. Otherwise
 the worker writes to its auto-assigned key and you copy the consolidated result over.
+Only the interpreted result goes under `shared/`. Leave raw wisp output under its
+`wisp/...` key: every `shared/` entry is listed in every context, and a raw dump
+listed there reads like a finding.
 
-(The three-rung selection ladder and the post-batch `converged_patterns` /
-`promote_skill_asset` review live in `common-directives` — they apply here too.)
+### When the checklist has no saved wisp for a slice
+
+Your checklist may still describe a fetch slice as a worker task or as a list of calls.
+Convert it, one slice per fire so a mistake stays small:
+
+1. Author the wisp for the slice, with the per-fire values in `inputs`, and run it.
+2. When it succeeds, save it with `promote_skill_asset` as a `Wisp` resource on the
+   skill that covers that data source (the calendar or mail skill, not a `patrol/*`
+   skill). Create the skill with `save_skill` first if none fits.
+3. Call `update_task_directive` so the slice names the saved wisp
+   (`<skill>/<file>`) and the inputs to pass. The next fire then runs it by reference.
+
+If a saved wisp fails or is gone, do the slice the old way for this fire, then fix the
+wisp and save it again under the same filename. A patrol is never blocked on one.
+
+Workers return `converged_patterns`. Save the ones worth keeping the same way, with
+`promote_skill_asset`. The three-rung ladder and "Wisps first" in `common-directives` apply here
+too.
 
 `update_task_directive` updates the live checklist; the static markdown here is only
-the seed for fresh deployments. A future phase will rewrite the live directive on the
-cluster to match.
+the seed for fresh deployments.
 
 ---
 
@@ -96,6 +128,10 @@ If the skill index or BM25 recall surfaces a `patrol/*` skill, treat it as optio
 reference material, not a precondition. If you find yourself codifying a useful
 recurring pattern, the right home is `update_task_directive`, which the next run
 will see. Saving a skill is fine but is documentation, not setup.
+
+Saved wisps are the one thing the checklist keeps outside itself: the checklist names
+them, and the definitions live as resources on the skills for their data sources. Run
+the ones your checklist names without loading the skill first.
 
 ---
 

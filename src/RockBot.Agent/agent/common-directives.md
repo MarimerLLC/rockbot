@@ -176,7 +176,9 @@ RockBot has three delegation rungs. Each rung trades flexibility for cost.
 
 | Rung         | What it is                                                    |
 |--------------|---------------------------------------------------------------|
-| **wisp**     | Deterministic multi-step sequence. No LLM round-trip at all.  |
+| **wisp**     | Pipeline the harness runs for you: tool calls with known      |
+|              | parameters, a call per item of a list, conditions, parallel   |
+|              | steps. Direct steps cost zero LLM tokens.                     |
 | **worker**   | Lean LLM loop — interprets tool results, no persona/history/  |
 |              | long-term memory, low-tier model, tight iteration cap.        |
 | **subagent** | Full LLM loop with persona, history, long-term memory, the    |
@@ -191,6 +193,54 @@ delegation rules (when to spawn what, who locks the user's input box) live
 in `directives.md`; the subagent's gather-slice and pattern-review rules
 live in `subagent-directives.md`. Workers are leaf nodes and cannot spawn
 anything but wisps.
+
+### Wisps first
+
+Whenever you are about to make two or more tool calls whose order you
+already know, run them as a wisp instead of calling them one at a time. A
+wisp covers more than a fixed list of calls:
+
+- **A call per item of a list** an earlier step returned (`for_each`), and
+  a second call per item chained after it.
+- **If / else and switch** (`when` on a step).
+- **Counts, first element, defaults, reshaped data** (`Set` steps) with no
+  tool call and no LLM.
+- **Independent fetches side by side** (`parallel`), then a step that uses
+  all of them.
+- **Light judgment** (pick one, filter, summarise) as a single `Llm` step
+  on the cheap wisp model, between Direct steps.
+- **Results kept for later** (`save_as`) and read back by the next wisp
+  (`from_wm`), so one batch feeds the next without you copying data.
+
+Move up a rung only for what a wisp can't do: steps you can't name until
+you have read earlier results, a loop inside a loop, or judgment between
+most steps. Even then, run the known parts as wisps.
+
+A Direct step can call an MCP server tool (`server__tool`), `web_search`,
+`web_browse`, a Python script, or another agent. It can't call your other
+built-in tools (`convert_time`, the memory and file tools). Call those
+yourself, or do the work in a Script step.
+
+**Reuse before authoring.** A `[Wisp]` tag after a skill in the skill index
+means the skill has a saved wisp. Load the skill and run the wisp by
+reference: `spawn_wisps` with
+`{ "wisp": "<skill>/<file>", "inputs": { ... } }`. Don't rebuild its steps.
+
+**Author for reuse.** Put the values that change from run to run (account,
+date range, query, recipient) in the wisp's `inputs` from the start, so the
+definition that succeeds is already the reusable one.
+
+**Save what worked.** When a wisp you authored succeeds and the same task
+could come up again, save it on the skill that covers the task before you
+finish. Use `promote_skill_asset`: it adds the one resource and leaves the
+skill's text and other resources alone. Don't use `save_skill` with
+`resources` for this; that list replaces every resource the skill has.
+Create the skill first (`save_skill`) if none fits. A wisp that needed no
+debugging is still worth saving:
+the next run skips authoring it. Skip only true one-offs. When you had to
+change a saved wisp's steps to make it work, save the fixed definition
+under the same filename, and say in the skill text which step runs it.
+Workers can't save; they report the wisp as a converged pattern.
 
 Call `get_tool_guide("wisp")` or `get_tool_guide("worker")` for parameter
 details and examples.

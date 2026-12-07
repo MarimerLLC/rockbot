@@ -39,7 +39,8 @@ internal sealed class ScheduledTaskHandler(
     ScheduledTaskRunCosts? runCosts = null,
     ISavedWispRunner? savedWispRunner = null,
     TimeProvider? timeProvider = null,
-    ToolEffectClassifier? toolEffects = null) : IMessageHandler<ScheduledTaskMessage>
+    ToolEffectClassifier? toolEffects = null,
+    IMcpToolDirectory? mcpToolDirectory = null) : IMessageHandler<ScheduledTaskMessage>
 {
     /// <summary>How much of a gate wisp's output is put in the patrol turn's context.</summary>
     internal const int MaxGateOutputChars = 12_000;
@@ -137,7 +138,7 @@ internal sealed class ScheduledTaskHandler(
         var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionId, logger,
             options: workingMemoryOptions?.Value);
         var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, sessionId, skillUsageStore,
-            mcpSkillSurface: mcpSkillSurface);
+            enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory);
         var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger);
 
         var batchId = Guid.NewGuid().ToString("N")[..12];
@@ -193,7 +194,8 @@ internal sealed class ScheduledTaskHandler(
                 diagnostics: diagnostics,
                 // #685: user-configured automation keeps acting without a fresh request.
                 actionGate: ActionGateScope.ForScheduledTask,
-                fetchRegistry: fetchRegistry);
+                fetchRegistry: fetchRegistry,
+                wispNudge: true);
             succeeded = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

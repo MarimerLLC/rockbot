@@ -443,6 +443,14 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
             resultStr = (string?)result;
         }
 
+        // #908: a run making several direct calls a wisp could have made is told so, once.
+        if (WispNudgeContext.ObserveLoopCall(callContent.Name) is { } wispNote)
+        {
+            _logger.LogInformation("Tool {Name}: appending the wisp nudge (direct calls a wisp could make)", callContent.Name);
+            result = (resultStr ?? string.Empty) + wispNote;
+            resultStr = (string?)result;
+        }
+
         // Track consecutive identical (tool, args, result) triples to detect stuck loops.
         if (callState.RepetitiveCallDetector.Track(callContent.Name, argsSummary ?? string.Empty, resultStr ?? string.Empty))
         {
