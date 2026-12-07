@@ -176,8 +176,8 @@ connected for days:
 
 1. On start, if the agent's card offers push notifications, register a callback for the task,
    with a per-operation token.
-2. The callback lands on an inbound endpoint (the gateway is the natural host), which checks the
-   token and publishes "operation `op_…` changed" on the bus.
+2. The callback lands on the gateway (see below), which checks the token and publishes
+   "operation `op_…` changed" on the bus.
 3. The adapter then fetches the task with `GetTask`. The callback is only a signal; its body is
    never trusted as the result.
 4. A slow safety poll (hours apart) covers a lost callback.
@@ -185,8 +185,41 @@ connected for days:
 Fallbacks: an agent without push notifications is observed by subscribe or poll, as today. A
 queue-transport agent needs none of this, since the bus already pushes.
 
-A remote agent must be able to reach the endpoint. Agents inside the cluster can; an external
-agent needs the gateway exposed to it.
+### Callbacks never reach the agent's pod
+
+Inbound callbacks terminate in a separate container, and only a message on RabbitMQ crosses to
+the agent. The agent's pod exposes nothing new.
+
+The container already exists: `RockBot.A2A.Gateway.Host` (`deploy/Dockerfile.a2a-gateway`). It
+accepts inbound A2A over HTTP, authenticates callers by API key or JWT, and bridges to the agent
+over RabbitMQ. It has no agent code, no model access and no tools. Today it is used through the
+docker-compose files only: it is not in the Helm chart and is not deployed on the cluster.
+
+What this adds to it:
+
+- A callback route, `POST /callbacks/operations/{token}`.
+- Stateless verification. The token is signed with a key the agent and the gateway share, and
+  carries the operation id and an expiry. The gateway checks the signature and expiry and drops
+  anything invalid before it touches the bus. The gateway keeps no list of operations.
+- A relay. A valid callback becomes one small bus message: the operation id and the time. The
+  request body is not forwarded.
+- Rate limiting per token and per source.
+- A chart entry for the gateway, with its own ingress, so it can be exposed without exposing
+  anything else.
+
+What the agent does on the message:
+
+- Looks the operation up in its ledger. Unknown, settled or expired: ignored.
+- Fetches the task itself, outbound, with `GetTask`.
+
+So a forged or replayed callback can at most cause one extra outbound status check for an
+operation that is really in flight.
+
+The route is protocol-neutral. MCP has no webhook today (tasks are polled, watches hold a
+stream), but a server that could call back would use the same route.
+
+Reachability: an agent inside the cluster reaches the gateway's service directly. An external
+agent needs the gateway's ingress published to it.
 
 ## Starting an operation
 
@@ -331,8 +364,8 @@ Each phase is one or more PRs and leaves the system working.
    `mcp_unwatch_resource` keep working as views over operations.
 3. **A2A adapter.** Durable tracking, re-attach after restart, deadlines that report, stored
    authorization, cancel. Remove the one-pending guard. Closes #915 and #916.
-4. **A2A push notifications.** The inbound callback endpoint, registration at start, the safety
-   poll.
+4. **A2A push notifications.** The gateway in the Helm chart with its own ingress, the callback
+   route and relay, registration at start, the safety poll.
 5. **Outcome handling for starters that are gone.** The background delivery path, `purpose`,
    durable results.
 6. **Continuations.** `instructions` and saved-wisp continuations, with approval through the
@@ -352,6 +385,8 @@ Settled in review (2026-12-07):
    poll as the fallback.
 4. **Protocols:** MCP and A2A are designed together from the start, as adapters under one
    record.
+5. **Callbacks:** they terminate in the gateway container, never the agent's pod, and are
+   relayed to the agent over RabbitMQ.
 
 ## Open questions
 
@@ -361,8 +396,9 @@ Settled in review (2026-12-07):
 2. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
    own id today; confirm that every transport returns or accepts an id that `GetTask` and push
    registration can use after a restart.
-3. **The callback endpoint.** Host it in the gateway? How is it exposed to agents outside the
-   cluster, and what beyond the per-operation token authenticates a callback?
+3. **Exposing the gateway.** How is its ingress published to agents outside the cluster
+   (a public ingress, or a Tailscale Funnel as other services here use)? Where does the signing
+   key live, and how is it rotated without dropping operations in flight?
 4. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
 5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
