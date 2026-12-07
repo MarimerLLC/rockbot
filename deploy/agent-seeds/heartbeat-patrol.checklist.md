@@ -6,7 +6,8 @@ playbook delivered as the next system message after `heartbeat-patrol.md` on
 every fire.
 
 Refine it via `update_task_directive` when you find a recurring check worth
-keeping. The static framing (mindset, output rule, "prefer workers" guidance,
+keeping. The static framing (mindset, output rule, "fetch with saved wisps,
+interpret with workers" guidance,
 working-memory key rules) lives in `heartbeat-patrol.md` — do not duplicate it
 here.
 
@@ -45,66 +46,92 @@ For each fire:
    agent — are the only rung with long-term-memory search; workers don't have
    it. Pass the resulting plan list to the active-plans worker as `context`.
 
-2. **Parallel gather via `spawn_workers`** — one call, three definitions, each
-   with `timeout_minutes: 5`. Workers reach MCP servers through typed
-   `{server}__{tool}` tools, or `mcp_invoke_tool` when a tool isn't typed;
-   each description lists the servers it should call. Cross-namespace working
-   memory is accessible by passing the full key path (e.g.
+2. **Fetch via `spawn_wisps`** — one call, one definition per fetch slice, so
+   they run at the same time. Each slice is a saved wisp run by reference.
+   Until a slice has one, follow "When the checklist has no saved wisp for a
+   slice" in `heartbeat-patrol.md`: author it, save it, then replace the
+   slice's "shape" line below with `wisp: <skill>/<file>` and its inputs.
+
+   - **`calendar-fetch`**
+     - shape: list the accounts on the `calendar-mcp` server, then fetch
+       events for each account (`for_each`) for the next 7 days.
+     - inputs: start date, end date, time zone.
+
+   - **`email-fetch`**
+     - shape: list the accounts on the `calendar-mcp` server (it also serves
+       the email tools, `search_emails` etc.), then search each account
+       (`for_each`) for mail received since the last patrol.
+     - inputs: the time of the last patrol, from the timestamp inside
+       `shared/patrol/heartbeat-latest`; the last 24 hours when there is none.
+
+   - **`todo-fetch`**
+     - shape: overdue and due-today items from the `todo` server.
+
+3. **Interpret via `spawn_workers`** — one call, three definitions, each with
+   `timeout_minutes: 5`. Give the first two the matching wisp's output as
+   `input_keys: ["wisp:<wisp-id>/<step-id>"]`, taken from the step 2 result.
+   They work from that data and do not fetch it again. Cross-namespace
+   working memory is accessible by passing the full key path (e.g.
    `shared/pending/deadlines`).
 
    - **`calendar-scan`**
      - `result_key`: `shared/patrol/calendar-latest`
-     - description: "Scan all calendar accounts via the `calendar-mcp` MCP
-       server for events in the next 7 days. Call its typed
-       `calendar-mcp__*` tools, or load schemas with `mcp_get_service_details`
-       before using `mcp_invoke_tool`. Record events plus actionable next-24h
-       items (prep gaps, back-to-back stretches, focus windows) to the result
-       key."
+     - `input_keys`: the `calendar-fetch` output.
+     - description: "From the supplied calendar events, record the events
+       plus actionable next-24h items (prep gaps, back-to-back stretches,
+       focus windows) to the result key."
 
    - **`email-scan`**
      - `result_key`: `shared/patrol/email-latest`
-     - description: "Pull recent email across accounts via the `calendar-mcp`
-       MCP server (which also serves email tools — `get_email_details`,
-       `search_emails`, etc.) and `onedrive-personal` for Teams/OneDrive
-       artefacts if relevant. Surface items requiring Rocky's attention
-       (replies pending, deadlines mentioned, external-thread silence). Do not
-       draft replies — just surface."
+     - `input_keys`: the `email-fetch` output.
+     - description: "From the supplied messages, surface items requiring
+       Rocky's attention (replies pending, deadlines mentioned,
+       external-thread silence). Read a message's full details with the
+       `calendar-mcp` email tools only when its summary isn't enough to
+       decide. Do not draft replies — just surface."
 
    - **`active-plans-review`**
      - `result_key`: `shared/patrol/active-plans-latest`
      - `context`: the active-plans list from Step 1, plus a verbatim quote of
        any existing `shared/pending/*` entries you can read directly.
+     - `input_keys`: the `todo-fetch` output.
      - description: "For each active plan in `context`, identify the next
-       useful evidence-gathering step and pull only data the plan needs. Use
-       the `todo` MCP server (its `todo__*` tools) to cross-check
-       overdue/due-today items. Record what was checked and what remains
-       blocked. Do not infer from expectations."
+       useful evidence-gathering step and pull only data the plan needs.
+       Cross-check against the supplied overdue/due-today todo items. Record
+       what was checked and what remains blocked. Do not infer from
+       expectations."
 
-3. **Synthesise** — read each `result_key` from the batch receipt via
+   If a fetch wisp failed, drop that worker's `input_keys` for this fire and
+   tell it in the description which server to fetch from itself.
+
+4. **Synthesise** — read each `result_key` from the batch receipt via
    `get_from_working_memory` (pass the absolute key path), plus any existing
    `shared/pending/*` entries, and decide what to act on this fire.
 
-4. **Act** — drafts written, deadlines surfaced, plans nudged, escalations
-   queued. Re-use `spawn_wisps` for any multi-step write workflows you spot.
-   Take low-risk actions only when supported by confirmed data; for risky
-   actions, queue an escalation entry instead.
+5. **Act** — drafts written, deadlines surfaced, plans nudged, escalations
+   queued. Run a multi-step action whose calls you know as one wisp, by
+   reference when a skill has it saved. Take low-risk actions only when
+   supported by confirmed data; for risky actions, queue an escalation entry
+   instead.
 
-5. **Pattern promotion** — walk each worker's `convergedPatterns` from the
-   batch receipt. For each candidate worth keeping (genuinely reusable, not a
-   one-off), call `promote_skill_asset` against an existing skill — creating
-   one with `save_skill` first if none fits. Skip patterns that are obviously
-   single-use or already covered by an existing asset.
+6. **Save what worked** — save each wisp you authored this fire that worked
+   and will be needed again, and each worker `convergedPatterns` candidate
+   worth keeping (genuinely reusable, not a one-off), as a resource on the
+   skill for its data source. Use `save_skill` with `resources`, including
+   the resources the skill already has; create the skill first if none fits.
+   Then name the saved wisp in this checklist with `update_task_directive`.
+   Skip what is single-use or already covered by an existing asset.
 
-6. **Consolidate `shared/patrol/*-latest`** — if a worker did not directly
+7. **Consolidate `shared/patrol/*-latest`** — if a worker did not directly
    overwrite its `shared/patrol/<slice>-latest` key (e.g. because the worker
    failed or returned partial data), write the consolidated value yourself so
    the next patrol's auto-injection is current. Stable keys only — never
    timestamped.
 
-7. **Stale-entry cleanup** — apply the common-directives "Invalidate Stale
+8. **Stale-entry cleanup** — apply the common-directives "Invalidate Stale
    Shared/Patrol Memory" rule for anything that closed this fire.
 
-8. **Empty response.** Produce no text output. End the response.
+9. **Empty response.** Produce no text output. End the response.
 
 ## Notes for phase-4 tightening
 
