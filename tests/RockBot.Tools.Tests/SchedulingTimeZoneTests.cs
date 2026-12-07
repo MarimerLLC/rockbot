@@ -112,6 +112,12 @@ public sealed class SchedulingTimeZoneTests
         await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 8 * * *","description":"d"}"""), CancellationToken.None);
         Assert.IsNull(scheduler.Saved!.Skills);
+
+        // Seen live: the model sent the array JSON-encoded inside a string.
+        await executor.ExecuteAsync(
+            Request("""{"name":"t","cron":"0 8 * * *","description":"d","skills":"[\"email-handling\", \"tone\"]"}"""),
+            CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { "email-handling", "tone" }, scheduler.Saved!.Skills!.ToArray());
     }
 
     [TestMethod]

@@ -151,8 +151,8 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
     }
 
     /// <summary>
-    /// An optional list of names: a JSON array of strings, or one comma-separated string. Empty when
-    /// absent.
+    /// An optional list of names: a JSON array of strings, the same array sent as a JSON-encoded string
+    /// (models do this, #782), or one comma-separated string. Empty when absent.
     /// </summary>
     internal static IReadOnlyList<string> GetOptionalStringList(Dictionary<string, JsonElement> args, string key)
     {
@@ -162,10 +162,32 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
             JsonValueKind.Array => el.EnumerateArray()
                 .Where(e => e.ValueKind == JsonValueKind.String)
                 .Select(e => e.GetString()),
-            JsonValueKind.String => (el.GetString() ?? string.Empty).Split(','),
+            JsonValueKind.String => FromString(el.GetString()),
             _ => [],
         };
         return SkillRequires.Clean(raw.OfType<string>());
+
+        static IEnumerable<string?> FromString(string? text)
+        {
+            text = text?.Trim() ?? string.Empty;
+            if (text.StartsWith('['))
+            {
+                try
+                {
+                    using var doc = JsonDocument.Parse(text);
+                    if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                        return doc.RootElement.EnumerateArray()
+                            .Where(e => e.ValueKind == JsonValueKind.String)
+                            .Select(e => e.GetString())
+                            .ToList();
+                }
+                catch (JsonException)
+                {
+                    // Not JSON after all: fall through to the comma-separated reading.
+                }
+            }
+            return text.Split(',');
+        }
     }
 
     /// <summary>
