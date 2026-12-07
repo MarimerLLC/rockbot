@@ -89,6 +89,11 @@ internal sealed class ScheduledTaskHandler(
         // Capabilities come from the task definition, not the live-session stash: scheduled
         // tasks fire at unpredictable times when the user may be on any client (or none), so
         // author-time intent is the only meaningful signal.
+        //
+        // Every fire reuses sessionId and starts from an empty context, so forget what earlier
+        // fires injected; otherwise the skill index, recalled skills and recalled memories are
+        // only ever injected on the first fire after a restart (#909).
+        agentContextBuilder.ResetInjectionState(sessionId);
         var chatMessages = await agentContextBuilder.BuildAsync(
             sessionId, message.Description, ct,
             workingMemoryNamespace: sessionId,

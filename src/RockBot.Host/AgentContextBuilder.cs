@@ -64,6 +64,20 @@ public sealed class AgentContextBuilder(
     private readonly IEmbeddingGenerator<string, Embedding<float>>? _embeddingGenerator = embeddingGenerators.FirstOrDefault();
 
     /// <summary>
+    /// Forgets which skills, the skill index and which memories have been injected for
+    /// <paramref name="sessionId"/>. Call it when that session's context starts empty again
+    /// (each fire of a scheduled task, which reuses its <c>patrol/{name}</c> session id):
+    /// otherwise anything injected on an earlier run is suppressed, though the model no longer
+    /// has it in context (#909).
+    /// </summary>
+    public void ResetInjectionState(string sessionId)
+    {
+        skillIndexTracker.Clear(sessionId);
+        skillRecallTracker.Clear(sessionId);
+        injectedMemoryTracker.Clear(sessionId);
+    }
+
+    /// <summary>
     /// The auto-recall text for <paramref name="skill"/>. A code-owned tool guide carries the
     /// lessons of its companion skill (#699), unless the companion was already injected earlier in
     /// the session. Returns the companion's name when its lessons were appended; the companion is

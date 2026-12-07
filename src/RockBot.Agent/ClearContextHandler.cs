@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 using RockBot.Host;
 using RockBot.Memory;
 using RockBot.Messaging;
+using RockBot.Skills;
 using RockBot.UserProxy;
 
 namespace RockBot.Agent;
@@ -21,7 +22,9 @@ internal sealed class ClearContextHandler(
     AgentIdentity agent,
     ILogger<ClearContextHandler> logger,
     SessionTierHistory? tierHistory = null,
-    SessionClearTimes? clearTimes = null) : IMessageHandler<ClearContextRequest>
+    SessionClearTimes? clearTimes = null,
+    SkillIndexTracker? skillIndexTracker = null,
+    SkillRecallTracker? skillRecallTracker = null) : IMessageHandler<ClearContextRequest>
 {
     public async Task HandleAsync(ClearContextRequest message, MessageHandlerContext context)
     {
@@ -43,6 +46,11 @@ internal sealed class ClearContextHandler(
         // start the fresh session with no history AND every previously-recalled memory
         // suppressed — the agent would be unable to recall anything it had already seen.
         injectedMemoryTracker.Clear(message.SessionId);
+
+        // The same holds for skills: the index and recalled skill bodies were in the history just
+        // wiped, so the fresh session must be able to receive them again (#909).
+        skillIndexTracker?.Clear(message.SessionId);
+        skillRecallTracker?.Clear(message.SessionId);
 
         // Drop the cached client capabilities so the next inbound UserMessage re-establishes
         // them from scratch — important if the user returns on a different client.
