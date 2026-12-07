@@ -56,7 +56,8 @@ stays a worker on its own.
 definition when you want the worker to overwrite the shared key directly. Otherwise
 the worker writes to its auto-assigned key and you copy the consolidated result over.
 Only the interpreted result goes under `shared/`. Leave raw wisp output under its
-`wisp/...` key: everything under `shared/` is injected into every context.
+`wisp/...` key: every `shared/` entry is listed in every context, and a raw dump
+listed there reads like a finding.
 
 ### When the checklist has no saved wisp for a slice
 
