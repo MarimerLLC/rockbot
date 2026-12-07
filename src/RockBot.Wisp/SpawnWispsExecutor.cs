@@ -896,7 +896,17 @@ internal sealed class SpawnWispsExecutor(
                                  && failedGroup.Contains(s.StepIndex) && !s.IsSuccess && !s.FailureHandled))
                         sb.AppendLine($"  Step {sibling.StepId} also FAILED in parallel group '{failedGroup.Name}': {sibling.Error?.Message ?? "no error message"}");
                 }
+
+                // #912: name what never ran, so nothing after the failure is waited for or
+                // reported as attempted.
+                if (result.StepsNotRun is { Count: > 0 } notRun)
+                    sb.AppendLine($"  Steps not run (the wisp stopped before them): {string.Join(", ", notRun)}");
             }
+
+            // #912: a call RockBot cancelled is not a call that failed or is still pending.
+            if (result.CancelledAgentTasks > 0)
+                sb.AppendLine($"  RockBot cancelled {result.CancelledAgentTasks} agent call(s) this wisp had dispatched when it stopped. " +
+                              "They did not complete and no result will arrive; this was RockBot's action, not a failure of the agent.");
 
             // #686: a failure on_failure handled leaves the wisp [ok], but that step's work did not
             // happen. Before this, only the last step's output was shown, so a failed create

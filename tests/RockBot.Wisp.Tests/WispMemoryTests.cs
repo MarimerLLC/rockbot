@@ -232,12 +232,13 @@ public class WispMemoryTests
     }
 
     [TestMethod]
-    public void Validate_RefusesSaveAsOnA2A_AStrayTtl_AndATtlOutOfRange()
+    public void Validate_AllowsSaveAsOnA2A_RefusesAStrayTtl_AndATtlOutOfRange()
     {
         var a2a = new WispStep { Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "a", Skill = "s", Message = "m", SaveAs = "shared/x" };
         var options = new WispOptions();
 
-        StringAssert.Contains(WispMemory.Validate(Wisp(a2a), options, out _)!.Message, "is an A2A step");
+        // #912: an A2A step returns the agent's answer, so there is a result to save.
+        Assert.IsNull(WispMemory.Validate(Wisp(a2a), options, out _));
         StringAssert.Contains(WispMemory.Validate(Wisp(Step("s") with { SaveTtlMinutes = 5 }), options, out _)!.Message, "has no 'save_as'");
         StringAssert.Contains(WispMemory.Validate(Wisp(Step("s") with { SaveAs = "shared/x", SaveTtlMinutes = 0 }), options, out _)!.Message, "between 1 and 1440");
         StringAssert.Contains(WispMemory.Validate(Wisp(Step("s") with { SaveAs = "shared/x", SaveTtlMinutes = 5000 }), options, out _)!.Message, "between 1 and 1440");

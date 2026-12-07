@@ -7,7 +7,7 @@ namespace RockBot.Wisp;
 /// Structural checks for <c>for_each</c> steps (#779) that the JSON schema in
 /// <see cref="WispToolRegistrar"/> can't express. Every failure is
 /// <see cref="FailureCategory.Structural"/>: an authoring mistake that no amount of retrying the
-/// same definition fixes. Runs before the step does any work, like <see cref="A2AStepValidator"/>.
+/// same definition fixes. Runs before the step does any work.
 /// </summary>
 internal static partial class ForEachStepValidator
 {
@@ -32,14 +32,12 @@ internal static partial class ForEachStepValidator
                 : "'for_each' is only supported on Direct steps. An LLM step can't be fanned out; " +
                   "make the per-item call a Direct step, or let one LLM step handle the whole list.");
 
-        // invoke_agent refuses a dispatch while the session already has an agent task pending, and
-        // a dispatch returns before the remote task finishes, so every item after the first would
-        // be refused. Each item can't take its own session: the result is routed back by it.
+        // Not supported yet. An A2A step now waits for the agent's answer (#912), so nothing in
+        // invoke_agent stands in the way any more; fanning calls out to one agent is untested.
         if (step.Gateway == GatewayType.A2A)
-            return Error("'for_each' isn't supported on A2A steps: invoke_agent allows one pending agent task " +
-                         "per session, so every item after the first would be refused while the first is still " +
-                         "running. Send the agent the whole list in one message, or have the parent agent " +
-                         "invoke it once per item, waiting for each result.");
+            return Error("'for_each' isn't supported on A2A steps yet. Send the agent the whole list in one " +
+                         "message, or write one A2A step per item: each waits for the agent's answer before " +
+                         "the next starts.");
 
         if (!GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceId, out var sourcePath))
             return Error($"'for_each' must be a single {{{{steps.<id>.result}}}} or {{{{steps.<id>.result.<path>}}}} " +

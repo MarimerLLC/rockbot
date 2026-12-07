@@ -16,6 +16,21 @@ internal sealed record PendingA2ATask
     public required DateTimeOffset StartedAt { get; init; }
     public required CancellationTokenSource Cts { get; init; }
 
+    /// <summary>
+    /// True when the <c>invoke_agent</c> call that dispatched this task is waiting on
+    /// <see cref="Completion"/> and returns the outcome as its tool result
+    /// (<see cref="RockBot.Host.A2AInlineResultContext"/>). The terminal paths then complete
+    /// <see cref="Completion"/> and deliver nothing else: no working-memory entry, no later turn.
+    /// </summary>
+    public bool Inline { get; init; }
+
+    /// <summary>
+    /// How the task ended. Completed once, by whichever terminal path removed the task from the
+    /// tracker. Only an <see cref="Inline"/> caller reads it.
+    /// </summary>
+    public TaskCompletionSource<A2ATaskOutcome> Completion { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Context ID for multi-turn follow-up (set from first non-terminal response).</summary>
     public string? ContextId { get; set; }
 

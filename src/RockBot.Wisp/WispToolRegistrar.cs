@@ -69,7 +69,7 @@ internal sealed class WispToolRegistrar(
                         "skill": { "type": "string", "description": "A2A skill ID (gateway=A2A)." },
                         "message": { "type": "string", "description": "A2A message content (gateway=A2A)." },
                         "metadata": { "type": "object", "description": "Optional A2A message metadata (gateway=A2A): per-skill control parameters the target agent advertises in its skill description (e.g. providerId, count, since). Values must be primitives (string/number/boolean). Use this for filter/control hints, not the message text." },
-                        "timeout_minutes": { "type": "integer", "description": "A2A task timeout in minutes (gateway=A2A, default 5)." },
+                        "timeout_minutes": { "type": "integer", "description": "How long an A2A step waits for the agent's answer, in minutes (gateway=A2A, default 5). The answer is the step's result." },
                         "input_from": { "type": "string", "description": "File path or {{steps.id.result}} template for step input." },
                         "output_to": { "type": "string", "description": "File path to write step output." },
                         "on_failure": {
@@ -81,7 +81,7 @@ internal sealed class WispToolRegistrar(
                         },
                         "when": { "type": "object", "description": "Optional guard: the step runs only if this condition is true, else it is skipped. One operator per object: eq, ne, gt, gte, lt, lte, in, contains ([a, b]); exists, empty (one operand); ran (an earlier step id); and, or ([conditions]); not (condition). Operands are literals or templates. On a for_each step, a condition that reads {{item...}} filters the elements." },
                         "parallel": { "type": "string", "description": "A group name. Two or more consecutive steps with the same name run at the same time; the next step starts when all have finished and can read every member's result. A member can't read another member of its group, and can't use for_each, on_failure or gateway A2A." },
-                        "save_as": { "type": "string", "description": "Save this step's output to working memory under a full key, e.g. \"shared/mail/unread\", so it outlives the wisp. Not on A2A steps." },
+                        "save_as": { "type": "string", "description": "Save this step's output to working memory under a full key, e.g. \"shared/mail/unread\", so it outlives the wisp." },
                         "save_ttl_minutes": { "type": "integer", "minimum": 1, "description": "save_as only: how long the entry is kept (default 60)." },
                         "for_each": { "type": "string", "description": "Direct steps only, not A2A. Run this step once per element of a JSON array from an earlier step: a single {{steps.<id>.result}} or {{steps.<id>.result.<path>}} template that resolves to an array. Reference the element in params as {{item}} / {{item.<field>}}, its position as {{item_index}}. Zero LLM tokens. Result: a JSON array in input order of {index, ok, result} or {index, ok:false, error}." },
                         "carry": { "description": "for_each only: keep each source element in its result entry as \"source\", so a later for_each over this step's result can read it. true keeps the whole element; a list of field names keeps those." },

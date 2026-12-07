@@ -141,8 +141,8 @@ internal static class WispParallel
                    "at the same time ('concurrency'); take it out of the group.";
 
         if (step.Mode == StepMode.Direct && step.Gateway == GatewayType.A2A)
-            return $"Step '{step.Id}' in parallel group '{group.Name}' is an A2A step. invoke_agent allows one pending agent task " +
-                   "per session, so A2A steps can't run beside other steps. Take it out of the group.";
+            return $"Step '{step.Id}' in parallel group '{group.Name}' is an A2A step. A2A steps can't be in a parallel group " +
+                   "yet. Take it out of the group: it waits for the agent's answer, then the next step starts.";
 
         if (step.OnFailure is not null)
             return $"Step '{step.Id}' in parallel group '{group.Name}' has 'on_failure'. A failed member fails the wisp once the " +
@@ -208,17 +208,16 @@ internal static class WispParallel
             }
         }
 
-        // An LLM step gets invoke_agent when the wisp has an A2A step or lists the tool, and its
-        // calls go out under the wisp's session. invoke_agent allows one pending agent task per
-        // session, so two LLM members could refuse each other's dispatch.
+        // An LLM step gets invoke_agent when the wisp has an A2A step or lists the tool. Agent
+        // calls made at the same time aren't supported in a group yet, as for an A2A member; an
+        // agent call in a wisp no longer refuses another (#912), so this is untested, not unsafe.
         var llmMembers = steps.Skip(group.Start).Take(group.Count).Where(s => s.Mode == StepMode.Llm).ToList();
         if (llmMembers.Count >= 2 && OffersInvokeAgent(definition))
         {
             failedStepIndex = IndexOf(steps, llmMembers[1].Id);
             return $"Steps '{llmMembers[0].Id}' and '{llmMembers[1].Id}' in parallel group '{group.Name}' are Llm steps, and this wisp " +
-                   $"gives Llm steps '{InvokeAgentTool}' (it has an A2A step or lists the tool). invoke_agent allows one pending agent " +
-                   "task per session, so two Llm steps running at once could refuse each other. Keep at most one Llm step in the group, " +
-                   "or move the agent call to its own step.";
+                   $"gives Llm steps '{InvokeAgentTool}' (it has an A2A step or lists the tool). Agent calls can't run at the same time " +
+                   "in a parallel group yet. Keep at most one Llm step in the group, or move the agent call to its own step.";
         }
 
         return null;

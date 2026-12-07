@@ -46,13 +46,6 @@ internal static class WispMemory
                 if (step.SaveTtlMinutes is not null)
                     problem = "sets 'save_ttl_minutes' but has no 'save_as'. Add the key to save under, or remove it.";
             }
-            else if (step.Gateway == GatewayType.A2A)
-            {
-                // The same reason output_to is refused there: the step returns a dispatch
-                // acknowledgement, and the agent's result arrives later.
-                problem = "is an A2A step, which can't use 'save_as': it returns before the agent has answered, " +
-                          "so there is no result to save yet.";
-            }
             else if (KeyProblem(step.SaveAs, saving: true) is { } keyProblem)
             {
                 problem = $"has an invalid 'save_as': {keyProblem}";

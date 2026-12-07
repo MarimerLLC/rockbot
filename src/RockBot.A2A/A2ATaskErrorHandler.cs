@@ -74,6 +74,14 @@ internal sealed class A2ATaskErrorHandler(
             "A2A task error for task {TaskId} from agent '{TargetAgent}' in session {SessionId}: [{Code}] {Message}",
             error.TaskId, pending.TargetAgent, pending.PrimarySessionId, error.Code, error.Message);
 
+        // The invoke_agent call is waiting for this and returns it as its tool result.
+        if (pending.Inline)
+        {
+            pending.Completion.TrySetResult(
+                new A2ATaskOutcome(A2ATaskOutcomeKind.Error, error.Message, ErrorCode: error.Code));
+            return;
+        }
+
         // Only the primary agent talks to the user. When the failed A2A invocation came
         // from a subagent or wisp, the calling loop will surface the failure in its own
         // output — emitting a separate user-facing bubble here would bypass the primary

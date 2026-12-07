@@ -206,8 +206,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
 
         **Limits.** `for_each` works on Direct steps only (Mcp, Script, Web). An `Llm` step
         cannot iterate — make the per-item call a Direct step, or give one `Llm` step the
-        whole list. A2A steps cannot iterate either: `invoke_agent` allows one pending agent
-        task per session. Send the agent the whole list in one message instead. `{{item}}` in a step without `for_each` is an error, not a literal.
+        whole list. A2A steps cannot iterate yet. Send the agent the whole list in one
+        message, or write one A2A step per item. `{{item}}` in a step without `for_each` is an error, not a literal.
         One `for_each` step is one tool call per item. For more calls per item, chain a
         second `for_each` over the first one's result (below). A loop inside a loop belongs in
         the parent agent (see above).
@@ -403,6 +403,18 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           "timeout_minutes": 5
         }
         ```
+
+        An A2A step waits for the agent's answer, up to `timeout_minutes` (default 5), and
+        that answer is the step's result: later steps read it with `{{steps.analyze.result}}`,
+        and `output_to` and `save_as` work as on any Direct step. Nothing arrives later, so
+        don't wait or search working memory for it afterwards. Several A2A steps in one wisp
+        are fine, to the same agent or different ones: each starts when the one before it has
+        answered.
+
+        A failed A2A step says which of three things happened: the agent answered with a
+        failure or an error of its own; nobody answered within the timeout; or RockBot
+        cancelled the call. Only the first is the agent's failure. A step listed under
+        "Steps not run" was never sent at all.
 
         Use `metadata` to pass per-skill filter/control parameters the target agent
         advertises in its skill description (e.g. `providerId`, `count`, `since`).
@@ -623,7 +635,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
           context; you can also use your own namespace as `save_to_working_memory` reports
           it. A bare key is refused, because a wisp can't tell whose namespace it means.
         - `save_as` works on Direct (a `for_each` step saves its whole result), Set and Llm
-          steps, not on A2A steps. Default lifetime 60 minutes. `{{inputs.<name>}}` may be
+          steps, and on A2A steps. Default lifetime 60 minutes. `{{inputs.<name>}}` may be
           used in the key.
         - `from_wm` can read any key, including the `Output key` of an earlier wisp
           (`wisp/<id>/<step>/output`) while it lasts. That is how one batch feeds the next
@@ -652,7 +664,7 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - **Each member writes its own place:** two members with the same `output_to` or
           `save_as` are refused.
         - **At most one Llm member** when the wisp has an A2A step or lists `invoke_agent`:
-          agent calls share one session, which allows one pending agent task.
+          agent calls can't run at the same time in a group yet.
         - **Failures:** a member that fails doesn't stop its siblings. When the group has
           finished, the wisp fails at the first failed member; the batch result names the
           members that completed and every other member that failed. Steps after the group

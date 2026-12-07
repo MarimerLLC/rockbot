@@ -43,7 +43,7 @@ internal sealed class A2ATaskCanceller(
             "Cancelling {Count} in-flight A2A task(s) for session {SessionId}: {Reason}",
             matches.Count, sessionId, reason);
 
-        return await CancelAsync(matches, ct);
+        return await CancelAsync(matches, reason, ct);
     }
 
     public async Task<int> CancelTasksAsync(IReadOnlyCollection<string> taskIds, string reason, CancellationToken ct)
@@ -60,10 +60,10 @@ internal sealed class A2ATaskCanceller(
             "Cancelling {Count} in-flight A2A task(s) ({TaskIds}): {Reason}",
             matches.Count, string.Join(", ", matches.Select(m => m.TaskId)), reason);
 
-        return await CancelAsync(matches, ct);
+        return await CancelAsync(matches, reason, ct);
     }
 
-    private async Task<int> CancelAsync(IReadOnlyList<PendingA2ATask> matches, CancellationToken ct)
+    private async Task<int> CancelAsync(IReadOnlyList<PendingA2ATask> matches, string reason, CancellationToken ct)
     {
         var cancelled = 0;
         foreach (var pending in matches)
@@ -71,6 +71,10 @@ internal sealed class A2ATaskCanceller(
             // Drop from tracker first so a result arriving mid-cancel is treated
             // as an unknown-correlationId and ignored.
             tracker.TryRemove(pending.TaskId, out _);
+
+            // An inline invoke_agent call waiting on this task is told RockBot cancelled it, so
+            // it doesn't report the agent as failed or silent.
+            pending.Completion.TrySetResult(new A2ATaskOutcome(A2ATaskOutcomeKind.CancelledLocally, reason));
 
             try
             {
