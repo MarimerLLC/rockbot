@@ -124,6 +124,14 @@ internal sealed class ScheduledTaskHandler(
                 message.TaskName, taskRecord.Directive.Length);
         }
 
+        // #910: skills the task names explicitly (and the skills they require), on every fire.
+        if (taskRecord is { Skills.Count: > 0 })
+        {
+            var skillMessages = await TaskSkillInjection.BuildAsync(skillStore, taskRecord, chatMessages, logger);
+            chatMessages.InsertRange(nextSystemInsertIndex, skillMessages);
+            nextSystemInsertIndex += skillMessages.Count;
+        }
+
         // #848: what the gate wisp found, so the turn starts from it instead of fetching it again.
         // The framing is ours and goes in a system message; the data is fetched from outside (mail,
         // calendars, web pages), so it goes in a user-role block, quoted, never with system authority.
@@ -143,8 +151,9 @@ internal sealed class ScheduledTaskHandler(
         var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionId, logger,
             options: workingMemoryOptions?.Value);
         var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, sessionId, skillUsageStore,
-            enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory);
-        var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger);
+            enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory,
+            scheduledTaskStore: scheduledTaskStore);
+        var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger, skillStore);
 
         var batchId = Guid.NewGuid().ToString("N")[..12];
         var spawnedSubagent = false;

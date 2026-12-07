@@ -250,6 +250,30 @@ public class FileSkillStoreTests
         CollectionAssert.Contains(result!.SeeAlso!.ToList(), "mcp/guide");
     }
 
+    [TestMethod]
+    public async Task Requires_PersistedAcrossInstances_AndAbsentWhenUnset()
+    {
+        // #910: an additive property; skills saved before it existed read back with none.
+        var store1 = CreateStore();
+        await store1.SaveAsync(MakeSkill("mcp/adjutant", "Adjutant", "content") with { Requires = ["email-handling"] });
+        await store1.SaveAsync(MakeSkill("plain", "Plain", "content"));
+
+        var store2 = CreateStore();
+        CollectionAssert.AreEqual(new[] { "email-handling" }, (await store2.GetAsync("mcp/adjutant"))!.Requires!.ToArray());
+        Assert.IsNull((await store2.GetAsync("plain"))!.Requires);
+    }
+
+    [TestMethod]
+    public async Task EditContent_KeepsRequires()
+    {
+        var store = CreateStore();
+        await store.SaveAsync(MakeSkill("mcp/adjutant", "Adjutant", "old step") with { Requires = ["email-handling"] });
+
+        await store.EditContentAsync("mcp/adjutant", "old step", "new step");
+
+        CollectionAssert.AreEqual(new[] { "email-handling" }, (await store.GetAsync("mcp/adjutant"))!.Requires!.ToArray());
+    }
+
     // ── Resources ─────────────────────────────────────────────────────────────
 
     [TestMethod]

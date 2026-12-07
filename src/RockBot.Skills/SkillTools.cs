@@ -34,6 +34,7 @@ public sealed class SkillTools
     private readonly ISkillResourceUsageStore? _resourceUsageStore;
     private readonly IMcpSkillSurface? _mcpSkillSurface;
     private readonly IMcpToolDirectory? _mcpToolDirectory;
+    private readonly IScheduledTaskStore? _scheduledTaskStore;
 
     public SkillTools(
         ISkillStore skillStore,
@@ -44,8 +45,10 @@ public sealed class SkillTools
         bool enablePromote = false,
         ISkillResourceUsageStore? resourceUsageStore = null,
         IMcpSkillSurface? mcpSkillSurface = null,
-        IMcpToolDirectory? mcpToolDirectory = null)
+        IMcpToolDirectory? mcpToolDirectory = null,
+        IScheduledTaskStore? scheduledTaskStore = null)
     {
+        _scheduledTaskStore = scheduledTaskStore;
         _skillStore = skillStore;
         _llmClient = llmClient;
         _logger = logger;
@@ -72,6 +75,8 @@ public sealed class SkillTools
                 new AIFunctionFactoryOptions { Name = "edit_skill" }),
             AIFunctionFactory.Create(DeleteSkill,
                 new AIFunctionFactoryOptions { Name = "delete_skill" }),
+            AIFunctionFactory.Create(SetSkillRequires,
+                new AIFunctionFactoryOptions { Name = "set_skill_requires" }),
         };
 
         // Promotion is for the runs that author wisps and scripts: the primary agent,
@@ -112,6 +117,9 @@ public sealed class SkillTools
         }
 
         var response = skill.Content;
+        // #910: the required skills' bodies are loaded into context alongside this result.
+        if (SkillRequires.Clean(skill.Requires) is { Count: > 0 } requires)
+            response += $"\n---\nRequires (loaded with this skill): {string.Join(", ", requires)}";
         var manifestBlock = FormatManifestBlock(name, skill.Manifest);
         if (manifestBlock.Length > 0)
             response += "\n" + manifestBlock;
@@ -213,9 +221,12 @@ public sealed class SkillTools
         // New content for an mcp/{server} skill is written against the server as it is now.
         var capture = CaptureMcpBaseline(name);
 
-        // Save immediately with empty summary; LLM generates it in the background
+        // Save immediately with empty summary; LLM generates it in the background.
+        // Links to and from other skills (see-also, #910 requires) are not part of the body and
+        // survive a rewrite of it.
         var skill = new Skill(name, "", content, existing?.CreatedAt ?? now, now, LastUsedAt: now,
-            Manifest: preservedManifest, SurfaceBaseline: capture?.Baseline);
+            SeeAlso: existing?.SeeAlso, Manifest: preservedManifest, SurfaceBaseline: capture?.Baseline,
+            Requires: existing?.Requires);
         await _skillStore.SaveAsync(skill, resources);
 
         _ = Task.Run(() => GenerateSummaryAsync(name, content));
@@ -355,8 +366,73 @@ public sealed class SkillTools
 
         await _skillStore.DeleteAsync(name);
 
+        // #910: a link to a deleted skill would dangle; take it out and say where.
+        var unlinked = await SkillRequires.RewriteReferencesAsync(_skillStore, existing.Name, newName: null);
+        var unlinkedTasks = _scheduledTaskStore is not null
+            ? await ScheduledTaskSkills.RewriteReferencesAsync(_scheduledTaskStore, existing.Name, newName: null)
+            : [];
+        var unlinkedNote = unlinked.Count + unlinkedTasks.Count > 0
+            ? $" Removed it from the requires list of: {string.Join(", ", unlinked.Concat(unlinkedTasks.Select(t => $"task {t}")))}. " +
+              "If its rules moved to another skill, link that one with set_skill_requires (or set_task_skills)."
+            : string.Empty;
+
         var index = await _skillStore.ListAsync();
-        return $"Skill '{name}' deleted.\n\n{FormatIndex(index)}";
+        return $"Skill '{name}' deleted.{unlinkedNote}\n\n{FormatIndex(index)}";
+    }
+
+    [Description("Set the skills a skill requires. Whenever this skill's full body is loaded — by recall, " +
+                 "get_skill, or the first call to the tools it guides — the required skills' bodies are " +
+                 "loaded with it. Use it to link a tool guide to the shared rules for that kind of work " +
+                 "(e.g. 'mcp/adjutant' requires 'email-handling'), so those rules reach every task, patrol, " +
+                 "subagent and conversation that uses the tools. Works on built-in tool guides too, since it " +
+                 "changes links, not content. Replaces the whole list; pass an empty list to clear it.")]
+    public async Task<string> SetSkillRequires(
+        [Description("The skill that requires others (e.g. 'mcp/adjutant')")] string name,
+        [Description("Names of existing skills to load with it (e.g. ['email-handling']). Empty clears the list.")] IReadOnlyList<string>? requires = null)
+    {
+        _logger.LogInformation("Tool call: SetSkillRequires(name={Name}, requires={Requires})",
+            name, requires is null ? "" : string.Join(",", requires));
+
+        var skill = await _skillStore.GetAsync(name);
+        if (skill is null)
+            return $"Skill '{name}' not found. Call list_skills to see available skills.";
+
+        var names = SkillRequires.Clean(requires);
+        if (names.Any(n => n.Equals(skill.Name, StringComparison.OrdinalIgnoreCase)))
+            return $"A skill can't require itself. Leave '{skill.Name}' out of the list.";
+
+        var resolved = new List<string>();
+        var unknown = new List<string>();
+        var all = await _skillStore.ListAsync();
+        foreach (var n in names)
+        {
+            var target = all.FirstOrDefault(s => s.Name.Equals(n, StringComparison.OrdinalIgnoreCase));
+            if (target is null)
+                unknown.Add(n);
+            else
+                resolved.Add(target.Name);
+        }
+        if (unknown.Count > 0)
+            return $"No skill named {string.Join(", ", unknown.Select(n => $"'{n}'"))}. Create it first " +
+                   "(save_skill) or use the exact name from list_skills. Nothing was changed.";
+
+        await _skillStore.SaveAsync(skill with { Requires = resolved.Count > 0 ? resolved : null });
+
+        if (resolved.Count == 0)
+            return $"Skill '{skill.Name}' no longer requires other skills.";
+
+        // A cycle is harmless (expansion stops at a skill it has seen) but usually a mistake.
+        var cycles = resolved
+            .Where(r => all.First(s => s.Name.Equals(r, StringComparison.OrdinalIgnoreCase)).Requires?
+                .Contains(skill.Name, StringComparer.OrdinalIgnoreCase) == true)
+            .ToList();
+        var cycleNote = cycles.Count > 0
+            ? $" Note: {string.Join(", ", cycles)} also require{(cycles.Count == 1 ? "s" : "")} '{skill.Name}'; " +
+              "each loads the other once, which is usually not what you want."
+            : string.Empty;
+        return $"Skill '{skill.Name}' now requires: {string.Join(", ", resolved)}. Their bodies load whenever " +
+               $"'{skill.Name}' does (at most {SkillRequires.MaxSkillsPerTrigger} at a time, " +
+               $"{SkillRequires.MaxDepth} links deep).{cycleNote}";
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────

@@ -255,3 +255,22 @@ declares its policy in the same PR that introduces the field.
   provider's flow, the dream still sees it as `mcp/*` and applies the
   declared policy. This is the correct outcome — the policy travels
   with the prefix, not with the creation path.
+
+## Addendum: hard links between skills (#910)
+
+The "index + BM25 is enough" argument above covers *discovery*. #910 adds two
+hard references by name, which BM25 cannot repair: `Skill.Requires` (a tool
+guide such as `mcp/adjutant` requires the `email-handling` domain skill) and
+`ScheduledTask.Skills`. A dangling one silently drops the rules it was meant to
+load, so these names are kept in step with the skill store:
+
+- **Rename** (the `mcp/` name migration): links follow the skill to its new name.
+- **Merge** (dream consolidation, optimization): the merged skill requires what
+  its sources did, and links to a merged-away name point at the merged skill.
+- **Delete** (`delete_skill`, a merge with no replacement): the name is removed
+  from every requires list and task skills list, and `delete_skill` says where.
+- **Prune**: the stale-skill prune keeps any skill something requires.
+- Whatever still dangles is reported, never skipped: the injection paths log it
+  and tell the model, and the dream's task domain-rules check lists it for the user.
+
+Still no aliases or redirects: a link is rewritten in place when its target moves.

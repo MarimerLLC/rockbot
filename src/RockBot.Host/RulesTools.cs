@@ -61,7 +61,9 @@ public sealed class RulesTools
     [Description("Add a hard behavioral rule that will always be enforced, regardless of context or " +
                  "conversation history. Use this when the user wants to permanently shape how you respond — " +
                  "for example, 'only respond in French' or 'never use bullet points'. " +
-                 "Rules persist across sessions and cannot be overridden by other instructions.")]
+                 "Rules persist across sessions and cannot be overridden by other instructions. " +
+                 "Not for how to handle one kind of work (email, calendar, files): put that in the domain's " +
+                 "skill with edit_skill, which loads whenever that work is done.")]
     public async Task<string> AddRule(
         [Description("The rule to enforce, stated as a clear behavioral constraint")] string rule)
     {

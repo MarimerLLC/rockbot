@@ -40,8 +40,12 @@ public sealed partial class AgentLoopRunner(
     IToolProgressNotifier? toolProgressNotifier = null,
     IAgentEventPublisher? eventPublisher = null,
     ToolEffectClassifier? toolEffects = null,
-    TaskListHandOffs? taskListHandOffs = null)
+    TaskListHandOffs? taskListHandOffs = null,
+    IEnumerable<IToolSkillProvider>? toolSkillProviders = null)
 {
+    // #910: which guide skill covers a tool call, so the skills it requires load on first use.
+    private readonly ToolGuideResolver _toolGuides = new(toolSkillProviders ?? []);
+
     // #884: what counts as a change, following MCP tool annotations where the host has them.
     private readonly ToolEffectClassifier _toolEffects = toolEffects ?? ToolEffectClassifier.Heuristic;
 
@@ -622,6 +626,12 @@ public sealed partial class AgentLoopRunner(
         var loadedSkillsState = new LoadedSkillsContext.State();
         using var _____ = LoadedSkillsContext.Set(loadedSkillsState);
 
+        // #910: the first call to a guide's tools loads the skills the guide requires. Always a
+        // fresh state, so a nested run (subagent, worker) never shares its parent's.
+        var requiredSkillsState = new RequiredSkillsContext.State(skillStore, _toolGuides, logger, sessionId);
+        requiredSkillsState.Seed(chatMessages);
+        using var requiredSkillsScope = RequiredSkillsContext.Set(requiredSkillsState);
+
         // Typed MCP tools: the run's tier picks the mode (#613), which fits the registry's tools
         // to it. Lazily, tools this session activated on earlier turns join the list now; ones
         // it activates during the run join before the next LLM request (#612).
@@ -1116,6 +1126,9 @@ public sealed partial class AgentLoopRunner(
         // task_update tool results as it goes. Appended, never rewritten (#710).
         AppendNote(chatMessages, ContextNotes.TakeTaskListUpdate(taskList));
 
+        // #910: required skills loaded since the last request (e.g. by a pre-fetched first call).
+        AppendRequiredSkillNotes(chatMessages);
+
         // Stash-registry entries from an earlier pass that no note lists yet. Entries the
         // inner loop adds are rendered by ContextNoteChatClient before its next request.
         var stashStateNative = AgentLoopStashContext.Value;
@@ -1166,6 +1179,10 @@ public sealed partial class AgentLoopRunner(
         // a re-prompt or follow-up pass sends a prefix the provider has already cached (#710).
         if (stashStateNative is not null)
             SplicePlacedNotes(chatMessages, stashStateNative);
+
+        // #910: required skills a call in the last iteration loaded, which no request has carried
+        // yet, go in for a re-prompt or follow-up pass.
+        AppendRequiredSkillNotes(chatMessages);
 
         LogContextBreakdown(chatMessages, "native-exit", sessionId, logger, hostOptions.Value.ImageCost);
         // native-exit size approximates the largest in-loop context: it includes the
@@ -1510,6 +1527,9 @@ public sealed partial class AgentLoopRunner(
                 // their working-memory keys before this LLM call. Appended after the tool
                 // results, never rewritten (#710).
                 AppendStashRegistryDelta(chatMessages, stashState);
+
+                // #910: skills required by the guides of tools the last iteration called.
+                AppendRequiredSkillNotes(chatMessages);
 
                 LogContextBreakdown(chatMessages, $"text-iter-{iteration + 2}", sessionId, logger);
 
@@ -1966,6 +1986,9 @@ public sealed partial class AgentLoopRunner(
                     rawArguments: fc.Arguments, outcome: nativeOutcome);
                 // #847: a repeat of a fetch this run already made gets a note saying where that data is.
                 var nativeDuplicateNote = RunFetchRegistryContext.ObserveLoopCall(fc.Name, fc.Arguments, nativeSucceeded);
+                // #910: the skills this call's guide requires join before the next LLM call.
+                if (toolStatus != ConsequentialActionGatedStatus && RequiredSkillsContext.Value is { } textRequiredSkills)
+                    await textRequiredSkills.ObserveAsync(fc.Name, fc.Arguments, nativeOutcome.NestedSnapshot());
                 if (toolStatus != ConsequentialActionGatedStatus)
                     await NotifyToolCallFinishedAsync(nativeCallId, fc.Name, toolStatus, nativeResultStr,
                         nativeOutcome, toolSw.ElapsedMilliseconds, cancellationToken);
@@ -2261,16 +2284,20 @@ public sealed partial class AgentLoopRunner(
         string toolName,
         IDictionary<string, object?>? toolArgs,
         int unloadAfter,
-        ILogger logger)
+        ILogger logger,
+        IReadOnlyCollection<string>? refresh = null,
+        List<ContextNotes.Placed>? placedNotes = null,
+        RequiredSkillsContext.State? requiredSkills = null)
     {
         state.CurrentIteration++;
 
         // Discover bodies present in context but not yet tracked. We don't know the
         // exact iteration they were injected at — be lenient and start their clock
         // at the current iteration (i.e. give them a fresh budget on first sight).
-        for (var i = 0; i < messages.Count; i++)
+        // #910: required-skill bodies loaded mid-loop live in placed notes, not in this list.
+        foreach (var message in messages.Concat(PlacedNoteMessages(placedNotes)))
         {
-            if (TryExtractLoadedSkillName(messages[i], out var loadedName)
+            if (TryExtractLoadedSkillName(message, out var loadedName)
                 && !state.LastUseIteration.ContainsKey(loadedName))
             {
                 state.LastUseIteration[loadedName] = state.CurrentIteration;
@@ -2284,6 +2311,16 @@ public sealed partial class AgentLoopRunner(
             if (!string.IsNullOrEmpty(refreshedName))
             {
                 state.LastUseIteration[refreshedName] = state.CurrentIteration;
+            }
+        }
+
+        // #910: a call to a guide's tools keeps the guide and the skills it requires loaded.
+        if (refresh is not null)
+        {
+            foreach (var name in refresh)
+            {
+                if (state.LastUseIteration.ContainsKey(name))
+                    state.LastUseIteration[name] = state.CurrentIteration;
             }
         }
 
@@ -2306,10 +2343,12 @@ public sealed partial class AgentLoopRunner(
         {
             var ageAtUnload = state.CurrentIteration - state.LastUseIteration[skill];
             state.LastUseIteration.Remove(skill);
+            requiredSkills?.MarkUnloaded(skill);
 
             // Walk back-to-front because the skill body is typically near the top
             // (system messages cluster early) but removing back-to-front keeps the
             // loop indices stable either way.
+            var found = false;
             for (var i = messages.Count - 1; i >= 0; i--)
             {
                 if (TryExtractLoadedSkillName(messages[i], out var msgSkill)
@@ -2317,14 +2356,41 @@ public sealed partial class AgentLoopRunner(
                 {
                     messages.RemoveAt(i);
                     removed++;
+                    found = true;
                     logger.LogInformation(
                         "Unloaded skill body for '{Skill}' after {Age} iteration(s) of non-use",
                         skill, ageAtUnload);
                     break;
                 }
             }
+
+            if (!found && placedNotes is not null)
+            {
+                lock (placedNotes)
+                {
+                    var at = placedNotes.FindIndex(p =>
+                        TryExtractLoadedSkillName(p.Note, out var noteSkill)
+                        && string.Equals(noteSkill, skill, StringComparison.Ordinal));
+                    if (at >= 0)
+                    {
+                        placedNotes.RemoveAt(at);
+                        removed++;
+                        logger.LogInformation(
+                            "Unloaded required skill body for '{Skill}' after {Age} iteration(s) of non-use",
+                            skill, ageAtUnload);
+                    }
+                }
+            }
         }
         return removed;
+    }
+
+    private static IEnumerable<ChatMessage> PlacedNoteMessages(List<ContextNotes.Placed>? placedNotes)
+    {
+        if (placedNotes is null)
+            return [];
+        lock (placedNotes)
+            return placedNotes.Select(p => p.Note).ToList();
     }
 
     /// <summary>
@@ -2435,6 +2501,18 @@ public sealed partial class AgentLoopRunner(
     /// </summary>
     internal static void AppendStashRegistryDelta(List<ChatMessage> chatMessages, AgentLoopStashContext.State state) =>
         AppendNote(chatMessages, ContextNotes.TakeStashRegistryDelta(state));
+
+    /// <summary>
+    /// Appends the required-skill notes (#910) queued since the last request. Between passes and on
+    /// the text-based path, where adding a message can't split an assistant turn from its results.
+    /// </summary>
+    internal static void AppendRequiredSkillNotes(List<ChatMessage> chatMessages)
+    {
+        if (RequiredSkillsContext.Value is not { } state)
+            return;
+        foreach (var note in state.TakePending())
+            chatMessages.Add(note);
+    }
 
     /// <summary>
     /// Copies the notes the native loop placed in its own history into
@@ -3709,6 +3787,25 @@ public sealed partial class AgentLoopRunner(
             {
                 chatMessages.Add(new ChatMessage(ChatRole.System, SkillRecallFraming.Wrap(skills[0]))
                     .Tag(ContextCategory.SkillBody));
+                loaded.Add(skills[0].Name);
+                // #910: its required skills come with it.
+                var expansion = await SkillRequires.ExpandAsync(skillStore, [skills[0]], loaded);
+                foreach (var required in expansion.Skills)
+                {
+                    chatMessages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(required))
+                        .Tag(ContextCategory.SkillBody));
+                    loaded.Add(required.Skill.Name);
+                }
+                if (expansion.Missing.Count > 0)
+                {
+                    chatMessages.Add(new ChatMessage(ChatRole.System, SkillRequires.MissingNote(expansion.Missing))
+                        .Tag(ContextCategory.SkillSummaries));
+                    logger.LogWarning("Completion re-prompt: required skill(s) missing: {Missing}",
+                        string.Join(", ", expansion.Missing.Select(m => $"{m.RequiredBy}→{m.Name}")));
+                }
+                var top = skills[0];
+                skills = skills.Where(s => ReferenceEquals(s, top) || !loaded.Contains(s.Name)).ToList();
+                RequiredSkillsContext.Value?.Seed(chatMessages);
                 if (skills.Count > 1)
                 {
                     var others = skills.Skip(1).Select(s =>

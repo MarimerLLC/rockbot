@@ -573,6 +573,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         }
 
         LoadScheduledTaskEfficiencyDirective();
+        LoadTaskDomainRulesDirective();
 
         if (_options.ToolSuccessLearningEnabled && _toolCallLog is not null)
         {
@@ -846,6 +847,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             ct.ThrowIfCancellationRequested(); await RunScheduledTaskTierPassAsync(ct);
             ct.ThrowIfCancellationRequested(); await RunScheduledTaskEfficiencyPassAsync(ct);
             ct.ThrowIfCancellationRequested(); await RunActionRuleSuggestionPassAsync(ct);
+            ct.ThrowIfCancellationRequested(); await RunTaskDomainRulesPassAsync(ct);
 
             ct.ThrowIfCancellationRequested(); await RunDlqReviewPassAsync(ct);
 
@@ -2232,9 +2234,14 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         // Prune skills that have not been used in 18 months
         var threshold = DateTimeOffset.UtcNow.AddMonths(-18);
         var pruned = 0;
+        var requiredSomewhere = await RequiredSkillNamesAsync(all);
         foreach (var skill in all)
         {
             if (protectedNames.Contains(skill.Name))
+                continue;
+
+            // #910: a skill another skill or a scheduled task requires is in use as shared rules.
+            if (requiredSomewhere.Contains(skill.Name))
                 continue;
 
             var lastActivity = skill.LastUsedAt ?? skill.UpdatedAt ?? skill.CreatedAt;
@@ -2373,6 +2380,13 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             s => s.Name, s => s.SurfaceBaseline,
             StringComparer.OrdinalIgnoreCase);
 
+        // #910: requires links are kept through a merge (the merged skill requires what its
+        // sources did), and links to a merged-away name are pointed at the merged skill.
+        var requiresByName = all.ToDictionary(
+            s => s.Name, s => s.Requires,
+            StringComparer.OrdinalIgnoreCase);
+        var mergedInto = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var dto in toSave)
         {
             if (string.IsNullOrWhiteSpace(dto.Name) || string.IsNullOrWhiteSpace(dto.Content))
@@ -2400,15 +2414,24 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                 .Select(n => n.Trim())
                 .ToList();
 
+            var mergedName = dto.Name.Trim();
+            var requires = MergedRequires(mergedName, dto.Requires, sourceNames, requiresByName);
+            foreach (var source in sourceNames)
+            {
+                if (!string.IsNullOrWhiteSpace(source))
+                    mergedInto[source.Trim()] = mergedName;
+            }
+
             var skill = new Skill(
-                Name: dto.Name.Trim(),
+                Name: mergedName,
                 Summary: dto.Summary?.Trim() ?? string.Empty,
                 Content: dto.Content.Trim(),
                 CreatedAt: minCreatedAt,
                 UpdatedAt: DateTimeOffset.UtcNow,
                 LastUsedAt: maxLastUsedAt,
                 SeeAlso: seeAlso is { Count: > 0 } ? seeAlso : null,
-                SurfaceBaseline: CarriedSurfaceBaseline(dto.Name.Trim(), sourceNames, baselineByName));
+                SurfaceBaseline: CarriedSurfaceBaseline(dto.Name.Trim(), sourceNames, baselineByName),
+                Requires: requires.Count > 0 ? requires : null);
 
             if (capturedResourcesByDto.TryGetValue(skill.Name, out var carriedResources))
             {
@@ -2426,11 +2449,87 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             saved++;
         }
 
+        // #910: links to a deleted name follow it into the skill it was merged into, or go away.
+        foreach (var name in allToDelete)
+        {
+            var newName = mergedInto.GetValueOrDefault(name);
+            if (newName is not null && newName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            await RewriteSkillReferencesAsync(name, newName);
+        }
+
         await OptimizeSkillsAsync(ct);
 
         _logger.LogInformation(
             "DreamService: skill consolidation complete — {Deleted} deleted, {Saved} saved",
             deleted, saved);
+    }
+
+    /// <summary>
+    /// The requires list of merged skill <paramref name="mergedName"/>: what the LLM proposed plus
+    /// what each source and the skill itself required before (#910), without the merged names.
+    /// </summary>
+    internal static IReadOnlyList<string> MergedRequires(
+        string mergedName,
+        IReadOnlyList<string>? proposed,
+        IReadOnlyList<string> sourceNames,
+        IReadOnlyDictionary<string, IReadOnlyList<string>?> requiresByName)
+    {
+        var merged = new HashSet<string>(sourceNames.Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase) { mergedName };
+        var carried = sourceNames.Append(mergedName)
+            .SelectMany(n => requiresByName.GetValueOrDefault(n.Trim()) ?? []);
+        return SkillRequires.Clean((proposed ?? []).Concat(carried))
+            .Where(n => !merged.Contains(n))
+            .ToList();
+    }
+
+    /// <summary>
+    /// Points stored requires links (skills and scheduled tasks, #910) at <paramref name="newName"/>,
+    /// or removes them when it is null, and logs what changed. Never throws.
+    /// </summary>
+    private async Task RewriteSkillReferencesAsync(string oldName, string? newName)
+    {
+        try
+        {
+            var skills = await SkillRequires.RewriteReferencesAsync(_skillStore!, oldName, newName);
+            var tasks = _scheduledTaskStore is not null
+                ? await ScheduledTaskSkills.RewriteReferencesAsync(_scheduledTaskStore, oldName, newName)
+                : [];
+            if (skills.Count + tasks.Count > 0)
+            {
+                _logger.LogInformation(
+                    "DreamService: links to skill '{Old}' {Action} in skills [{Skills}] and tasks [{Tasks}]",
+                    oldName, newName is null ? "removed (skill deleted)" : $"now point at '{newName}'",
+                    string.Join(", ", skills), string.Join(", ", tasks));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "DreamService: updating links to skill '{Old}' failed", oldName);
+        }
+    }
+
+    /// <summary>
+    /// Names some skill's <see cref="Skill.Requires"/> or some scheduled task's skills list (#910)
+    /// links to. The stale prune keeps them.
+    /// </summary>
+    private async Task<HashSet<string>> RequiredSkillNamesAsync(IReadOnlyList<Skill> all)
+    {
+        var names = new HashSet<string>(
+            all.SelectMany(s => s.Requires ?? []), StringComparer.OrdinalIgnoreCase);
+        if (_scheduledTaskStore is not null)
+        {
+            try
+            {
+                foreach (var task in await _scheduledTaskStore.ListAsync())
+                    names.UnionWith(task.Skills ?? []);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "DreamService: reading scheduled tasks' skills failed");
+            }
+        }
+        return names;
     }
 
     /// <summary>
@@ -2747,8 +2846,13 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         }
 
         // Rewording a skill doesn't re-verify it against its MCP server; keep the baseline (#615).
-        var baselineByName = (await _skillStore!.ListAsync())
+        var beforeOptimize = await _skillStore!.ListAsync();
+        var baselineByName = beforeOptimize
             .ToDictionary(s => s.Name, s => s.SurfaceBaseline, StringComparer.OrdinalIgnoreCase);
+        // #910: rewording keeps the skill's requires links.
+        var requiresByName = beforeOptimize
+            .ToDictionary(s => s.Name, s => s.Requires, StringComparer.OrdinalIgnoreCase);
+        var rewrittenAs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var name in allToDelete)
         {
@@ -2774,14 +2878,23 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                     .Min()
                 : DateTimeOffset.UtcNow;
 
+            var optimizedName = dto.Name.Trim();
+            var requires = MergedRequires(optimizedName, dto.Requires, sourceNames, requiresByName);
+            foreach (var source in sourceNames)
+            {
+                if (!string.IsNullOrWhiteSpace(source))
+                    rewrittenAs[source.Trim()] = optimizedName;
+            }
+
             var skill = new Skill(
-                Name: dto.Name.Trim(),
+                Name: optimizedName,
                 Summary: dto.Summary?.Trim() ?? string.Empty,
                 Content: dto.Content.Trim(),
                 CreatedAt: minCreatedAt,
                 UpdatedAt: DateTimeOffset.UtcNow,
                 LastUsedAt: null,
-                SurfaceBaseline: CarriedSurfaceBaseline(dto.Name.Trim(), sourceNames, baselineByName));
+                SurfaceBaseline: CarriedSurfaceBaseline(dto.Name.Trim(), sourceNames, baselineByName),
+                Requires: requires.Count > 0 ? requires : null);
 
             if (capturedResourcesByDto.TryGetValue(skill.Name, out var carriedResources))
             {
@@ -2795,6 +2908,15 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                 _logger.LogDebug("DreamService: optimization saved improved skill '{Name}'", skill.Name);
             }
             saved++;
+        }
+
+        // #910: links to a renamed or dropped skill follow it, or go away.
+        foreach (var name in allToDelete)
+        {
+            var newName = rewrittenAs.GetValueOrDefault(name);
+            if (newName is not null && newName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            await RewriteSkillReferencesAsync(name, newName);
         }
 
         _logger.LogInformation(
@@ -2989,7 +3111,10 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                 CreatedAt: DateTimeOffset.UtcNow,
                 UpdatedAt: DateTimeOffset.UtcNow,
                 LastUsedAt: null,
-                SurfaceBaseline: collided?.SurfaceBaseline);
+                SurfaceBaseline: collided?.SurfaceBaseline,
+                // #910: an overwrite keeps the links set on the skill it replaces.
+                SeeAlso: collided?.SeeAlso,
+                Requires: collided?.Requires);
 
             await _skillStore.SaveAsync(skill);
             saved++;
@@ -6789,7 +6914,10 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             var isSparse = s.Content.Length < 200 && s.CreatedAt < sparseThreshold;
             var sparseAnnotation = isSparse ? " [sparse-content: may need examples or steps]" : string.Empty;
             var attachedAnnotation = FormatAttachedAnnotation(s.Manifest);
-            userMessage.AppendLine($"{i + 1}. [NAME:{s.Name}]{usageAnnotation}{coUsedAnnotation}{sparseAnnotation}{attachedAnnotation} summary: {s.Summary}");
+            var requiresAnnotation = s.Requires is { Count: > 0 }
+                ? $" [requires: {string.Join(", ", s.Requires)}]"
+                : string.Empty;
+            userMessage.AppendLine($"{i + 1}. [NAME:{s.Name}]{usageAnnotation}{coUsedAnnotation}{sparseAnnotation}{attachedAnnotation}{requiresAnnotation} summary: {s.Summary}");
             // Cap content at 800 chars so the LLM doesn't reproduce long markdown verbatim
             // (long content with inline double-quotes breaks JSON encoding in the response).
             const int ContentCap = 800;
@@ -7015,8 +7143,13 @@ internal sealed partial class DreamService : IHostedService, IDisposable
 
         Return structured JSON:
         { "toDelete": [...names to remove...], "toSave": [...new/merged skills...] }
-        Each skill in toSave: { "name", "summary", "content", "sourceNames", "seeAlso" }
+        Each skill in toSave: { "name", "summary", "content", "sourceNames", "seeAlso", "requires" }
         - seeAlso: optional list of related skill names (omit or use [] if none)
+        - requires: optional list of skills whose full bodies load with this one (shown as
+          "requires" on a skill). The sources' requires lists are kept automatically; add a name only
+          when the merged skill needs rules from another skill, and never list a skill you merge.
+        Keep domain rules (how to handle email, calendar, files) in their domain skill; do not copy
+        them into a tool guide that requires it.
         The summary must be one sentence of 15 words or fewer.
         Every name in any sourceNames list must also appear in toDelete.
         If nothing needs consolidation, return: { "toDelete": [], "toSave": [] }
@@ -7210,7 +7343,9 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         // When null/omitted, the applier preserves all attachments from the source skills
         // (union for merges, identity for optimize). When provided, only filenames listed
         // here are kept — the LLM uses this to drop near-duplicate attachments when merging.
-        IReadOnlyList<string>? Resources = null);
+        IReadOnlyList<string>? Resources = null,
+        // #910: skills whose bodies load with this one. Unioned with what the sources required.
+        IReadOnlyList<string>? Requires = null);
 
     private sealed record PrefDreamResultDto(List<PrefEntryDto>? ToSave);
 

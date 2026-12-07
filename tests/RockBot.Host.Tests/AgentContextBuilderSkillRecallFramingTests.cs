@@ -189,6 +189,69 @@ public class AgentContextBuilderSkillRecallFramingTests
         Assert.IsNull(FindSystemMessageContaining(messages, "Skill: mcp-learned"));
     }
 
+    // ── Requires links (#910) ────────────────────────────────────────────────
+
+    private static Skill AdjutantGuide() =>
+        new("mcp/adjutant", "Adjutant email and calendar server", "# Adjutant\nUse search_emails.",
+            DateTimeOffset.UtcNow, Requires: ["email-handling"]);
+
+    private static Skill EmailHandling() =>
+        new("email-handling", "How to handle email", "# Email handling\nNever delete mail from the boss.",
+            DateTimeOffset.UtcNow);
+
+    [TestMethod]
+    public async Task RecalledPick_BringsItsRequiredSkillInFull()
+    {
+        var (builder, _) = BuildBuilder(skillStore: new StubSkillStore([AdjutantGuide()], EmailHandling()));
+
+        var messages = await builder.BuildAsync("session-requires", LongMessage, CancellationToken.None);
+
+        StringAssert.Contains(FindSystemMessageContaining(messages, "Skill: mcp/adjutant\n"), "Use search_emails.");
+        var required = FindSystemMessageContaining(messages, "Skill: email-handling\n");
+        Assert.IsNotNull(required, "The required skill's body comes with the pick.");
+        StringAssert.Contains(required, "Never delete mail from the boss.");
+        StringAssert.Contains(required, "'mcp/adjutant' requires it");
+        Assert.IsFalse(required.StartsWith(SkillRecallFraming.Preamble, StringComparison.Ordinal),
+            "A required skill is standing rules, not keyword-recalled reference material.");
+    }
+
+    [TestMethod]
+    public async Task RequiredSkillAlsoRecalled_IsInFullOnce_AndNotListedAsASummary()
+    {
+        var email = EmailHandling();
+        var (builder, _) = BuildBuilder(skillStore: new StubSkillStore([AdjutantGuide(), email], email));
+
+        var messages = await builder.BuildAsync("session-requires-dup", LongMessage, CancellationToken.None);
+
+        Assert.AreEqual(1, messages.Count(m => m.Text?.StartsWith("Skill: email-handling\n", StringComparison.Ordinal) == true));
+        Assert.IsNull(FindSystemMessageContaining(messages, "- email-handling: How to handle email"),
+            "a skill whose body came in as a requirement is not offered again as a summary");
+    }
+
+    [TestMethod]
+    public async Task MissingRequiredSkill_IsReportedToTheModel()
+    {
+        var (builder, _) = BuildBuilder(skillStore: new StubSkillStore([AdjutantGuide()]));
+
+        var messages = await builder.BuildAsync("session-requires-missing", LongMessage, CancellationToken.None);
+
+        StringAssert.Contains(FindSystemMessageContaining(messages, "could not be loaded"),
+            "'mcp/adjutant' requires 'email-handling', which does not exist");
+    }
+
+    [TestMethod]
+    public async Task WorkerContext_RecalledSkillsBringTheirRequiredSkills()
+    {
+        var (builder, _) = BuildBuilder(skillStore: new StubSkillStore([AdjutantGuide()], EmailHandling()));
+
+        var messages = await builder.BuildForWorkerAsync(
+            "worker/requires-1", LongMessage, CancellationToken.None,
+            workingMemoryNamespace: "worker/requires-1", systemPromptOverride: "You are a worker.");
+
+        StringAssert.Contains(FindSystemMessageContaining(messages, "Skill: email-handling\n"),
+            "Never delete mail from the boss.");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static string? FindSystemMessageContaining(IEnumerable<ChatMessage> messages, string fragment)

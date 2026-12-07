@@ -249,6 +249,106 @@ public class DreamCodeOwnedSkillTests
     private static Skill Guide(string name, string? content = null) =>
         new(name, $"{name} guide", content ?? $"# {name} guide\n\n" + new string('x', 300), Old, Old, CodeOwned: true);
 
+    // ── Requires links through dream passes (#910) ─────────────────────────────
+
+    [TestMethod]
+    public async Task Consolidation_MergedSkillKeepsItsSourcesRequires_AndLinksFollowTheMerge()
+    {
+        var store = await StoreWith(
+            Guide("mcp") with { Requires = ["plan-meeting"] },
+            Plain("plan-meeting", "Plan a meeting.") with { Requires = ["calendar-rules"] },
+            Plain("schedule-meeting", "Schedule a meeting."),
+            Plain("calendar-rules", "Calendar rules."),
+            Plain("other", "Other.") with { Requires = ["schedule-meeting"] });
+        var llm = new ScriptedLlmClient("""
+            {
+              "toDelete": ["plan-meeting", "schedule-meeting"],
+              "toSave": [
+                { "name": "meeting", "summary": "Meetings", "content": "# Meetings",
+                  "sourceNames": ["plan-meeting", "schedule-meeting"], "requires": ["extra-rules"] }
+              ]
+            }
+            """, """{ "toDelete": [], "toSave": [] }""");
+
+        await CreateService(store, llm, providers: ["mcp"]).ConsolidateSkillsAsync(CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "extra-rules", "calendar-rules" },
+            (await store.GetAsync("meeting"))!.Requires!.ToArray());
+        CollectionAssert.AreEqual(new[] { "meeting" }, (await store.GetAsync("other"))!.Requires!.ToArray());
+        CollectionAssert.AreEqual(new[] { "meeting" }, (await store.GetAsync("mcp"))!.Requires!.ToArray(),
+            "a code-owned guide's links are metadata and follow the merge too");
+        StringAssert.Contains(llm.Calls[0], "[requires: calendar-rules]", "the model sees existing links");
+    }
+
+    [TestMethod]
+    public async Task Consolidation_StalePrune_KeepsASkillAnotherSkillRequires()
+    {
+        var ancient = DateTimeOffset.UtcNow.AddMonths(-20);
+        var store = await StoreWith(
+            Plain("mcp/adjutant", "Adjutant.") with { Requires = ["email-handling"] },
+            new Skill("email-handling", "rules", "Email rules.", ancient, ancient),
+            new Skill("forgotten", "old", "Old.", ancient, ancient));
+        var llm = new ScriptedLlmClient("""{ "toDelete": [], "toSave": [] }""");
+
+        await CreateService(store, llm, providers: []).ConsolidateSkillsAsync(CancellationToken.None);
+
+        Assert.IsNotNull(await store.GetAsync("email-handling"));
+        Assert.IsNull(await store.GetAsync("forgotten"));
+    }
+
+    [TestMethod]
+    public void TaskDomainRules_KeepsOnlyFindingsQuotingTheTaskAndNamingARealTarget()
+    {
+        var sources = new List<DreamService.TaskDomainRulesSource>
+        {
+            new("heartbeat-patrol", "Patrol.", null, "- Check mail.\n- Never   archive mail from Kelly.\n- Report at 9."),
+        };
+        var skills = new List<Skill> { Plain("email-handling", "Email rules.") };
+        var result = new DreamService.TaskDomainRulesResultDto([
+            new("heartbeat-patrol", "Never archive mail from Kelly.", "Email-Handling", false, "domain rule"),
+            new("heartbeat-patrol", "Never delete anything.", "email-handling", false, "not in the task"),
+            new("nope", "Check mail.", "email-handling", false, "unknown task"),
+            new("heartbeat-patrol", "Report at 9.", "briefing-rules", false, "unknown skill, not new"),
+            new("heartbeat-patrol", "Check mail.", "mail-triage", true, "new skill"),
+        ]);
+
+        var findings = DreamService.ValidTaskDomainRuleFindings(result, sources, skills).ToList();
+
+        Assert.AreEqual(2, findings.Count);
+        Assert.AreEqual("email-handling", findings[0].TargetSkill, "the stored skill's spelling is used");
+        Assert.IsFalse(findings[0].NewSkill);
+        Assert.AreEqual("mail-triage", findings[1].TargetSkill);
+        Assert.IsTrue(findings[1].NewSkill);
+    }
+
+    [TestMethod]
+    public void TaskDomainRules_ListsBrokenLinks_AndTheMessageSaysNothingChanged()
+    {
+        var skills = new List<Skill>
+        {
+            Plain("mcp/adjutant", "x") with { Requires = ["email-handling", "gone"] },
+            Plain("email-handling", "x"),
+        };
+        var tasks = new List<ScheduledTask>
+        {
+            new("brief", "0 8 * * *", "brief", Old, Skills: ["briefing-format"]),
+        };
+
+        var broken = DreamService.BrokenSkillLinks(skills, tasks);
+        CollectionAssert.AreEqual(new[]
+        {
+            "skill 'mcp/adjutant' requires 'gone'",
+            "scheduled task 'brief' loads 'briefing-format'",
+        }, broken.ToArray());
+
+        var message = DreamService.BuildTaskDomainRulesMessage(
+            [new DreamService.TaskDomainRuleFinding("heartbeat-patrol", "Never archive mail from Kelly.", "email-handling", false, "domain rule")],
+            broken);
+        StringAssert.Contains(message, "nothing has been changed");
+        StringAssert.Contains(message, "Task 'heartbeat-patrol' → 'email-handling'");
+        StringAssert.Contains(message, "skill 'mcp/adjutant' requires 'gone'");
+    }
+
     private static Skill Plain(string name, string content) => new(name, "summary", content, Old, Old);
 
     private static async Task<SkillBodyApplierTests.InMemorySkillStore> StoreWith(params Skill[] skills)

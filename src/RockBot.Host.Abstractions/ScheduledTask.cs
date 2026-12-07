@@ -49,6 +49,11 @@ namespace RockBot.Host;
 /// A saved wisp run before the LLM on every fire (#848). When it finds nothing new the LLM turn
 /// is skipped, so a recurring "nothing new" sweep costs almost nothing. Null runs the task as usual.
 /// </param>
+/// <param name="Skills">
+/// Skills whose full bodies are injected on every fire (#910), with the skills they require — for
+/// rules no tool call would bring in (a briefing format, say). Domain rules normally arrive on their
+/// own through the requires links of the tools' guides. Null or empty injects none.
+/// </param>
 public sealed record ScheduledTask(
     string Name,
     string CronExpression,
@@ -62,7 +67,8 @@ public sealed record ScheduledTask(
     string? TimeZone = null,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] ModelTier? MaxTier = null,
     string? MaxTierReason = null,
-    TaskGate? Gate = null)
+    TaskGate? Gate = null,
+    IReadOnlyList<string>? Skills = null)
 {
     /// <summary><paramref name="tier"/>, lowered to <see cref="MaxTier"/> when this task sets one.</summary>
     public ModelTier Cap(ModelTier tier) =>

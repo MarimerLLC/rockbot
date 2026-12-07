@@ -35,6 +35,13 @@ namespace RockBot.Host;
 /// re-synced from it at startup. Nothing else may change its content, summary, name or
 /// existence; resource attachments are still allowed. See <see cref="CodeOwnedSkills"/>.
 /// </param>
+/// <param name="Requires">
+/// Names of skills whose full bodies are loaded whenever this skill's body is (#910): a tool
+/// guide such as <c>mcp/adjutant</c> requiring the shared <c>email-handling</c> rules. Unlike
+/// <see cref="SeeAlso"/> (names only), required skills arrive in full, on top of the one-body
+/// recall pick, and when a run first calls the tools the skill guides. Metadata, not content:
+/// it may be set on a code-owned guide too. See <see cref="SkillRequires"/>.
+/// </param>
 public sealed record Skill(
     string Name,
     string Summary,
@@ -45,4 +52,5 @@ public sealed record Skill(
     IReadOnlyList<string>? SeeAlso = null,
     IReadOnlyList<SkillResource>? Manifest = null,
     SkillSurfaceBaseline? SurfaceBaseline = null,
-    bool CodeOwned = false);
+    bool CodeOwned = false,
+    IReadOnlyList<string>? Requires = null);

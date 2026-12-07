@@ -649,6 +649,16 @@ If the file can't be read in full (bad JSON, an entry missing a field, an I/O er
 
 Requires `IActionRuleSource`, `ActionRuleSuggestionStore`, `IMessagePublisher` and `AgentIdentity`; skipped when any is missing. Enabled/disabled by `DreamOptions.ActionRuleSuggestionsEnabled`. In Kubernetes, set the knobs with `agent.extraEnv`, e.g. `Dream__ActionRuleSuggestionsEnabled=false` or `Dream__ActionRuleSuggestionMinApprovals=8`.
 
+### Task domain-rules check
+
+Issue #910. Runs right after action-rule suggestions. A rule given during a scheduled task tends to land in that task's directive, where no other task, patrol or conversation sees it. This pass reads every recurring task's description, static `{TaskName}.md` file and stored directive, plus the skill index, and asks the model which lines are rules about a kind of work (which mail matters, how to file it, calendar conventions) rather than about this task's timing, order or report. Each finding names the task, quotes the text and names the skill it belongs in (an existing domain skill, or a new one).
+
+Findings are checked in code: the task must exist, the quoted text must really be in it (whitespace aside), and the target must be an existing skill unless the model marks it new. The pass also lists, without an LLM, every `Requires` link and task `Skills` entry that names no skill.
+
+**It only proposes.** New findings go out in one message on the `scheduled` session (channel `task-domain-rules`), saying nothing was changed; the user asks for the move. Each finding and broken link is posted once (`task-domain-rules-offered.json` in the profile directory). The change gate fingerprints the tasks' text and the skill names, so an unchanged agent costs no LLM call. **Directive file:** `task-domain-rules.md`, built-in fallback if not present. Requires the scheduled-task store, the skill store, `IMessagePublisher` and `AgentIdentity`. Enabled/disabled by `DreamOptions.TaskDomainRulesCheckEnabled`.
+
+Skill consolidation, optimization and skill gap keep `Requires` links (see [skills.md](skills.md)): a merged skill requires what its sources did, links to a merged-away name are pointed at the merged skill, and the stale-skill prune keeps any skill something requires.
+
 ---
 
 ## Directive files
@@ -666,6 +676,7 @@ entirely — write a complete replacement, not a diff.
 | `pref-dream.md` | Preference inference | How to infer and record preferences |
 | `mcp-skill-refresh-dream.md` | MCP skill refresh | How to reconcile a stale `mcp/{server}` skill with the live schemas |
 | `scheduled-task-efficiency.md` | Scheduled-task efficiency | How to make a costly recurring task's runs cheaper |
+| `task-domain-rules.md` | Task domain-rules check | Which rules in a scheduled task belong in a domain skill |
 
 ---
 
@@ -701,6 +712,8 @@ public sealed class DreamOptions
     public TimeSpan ScheduledWispSuccessLookback { get; set; } = TimeSpan.FromDays(35);
     public bool ScheduledTaskEfficiencyEnabled { get; set; } = true;
     public string ScheduledTaskEfficiencyDirectivePath { get; set; } = "scheduled-task-efficiency.md";
+    public bool TaskDomainRulesCheckEnabled { get; set; } = true;          // #910
+    public string TaskDomainRulesDirectivePath { get; set; } = "task-domain-rules.md";
     public double EfficiencyMinMedianCostUsd { get; set; } = 0.10;
     public int EfficiencyMinToolCalls { get; set; } = 15;
     public int EfficiencyMinRuns { get; set; } = 3;

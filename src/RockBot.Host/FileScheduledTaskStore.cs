@@ -170,6 +170,28 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         }
     }
 
+    public async Task<bool> UpdateSkillsAsync(string name, IReadOnlyList<string>? skills)
+    {
+        await _lock.WaitAsync();
+        try
+        {
+            var tasks = await ReadAllAsync();
+            if (!tasks.TryGetValue(name, out var existing))
+                return false;
+
+            var cleaned = SkillRequires.Clean(skills);
+            tasks[name] = existing with { Skills = cleaned.Count > 0 ? cleaned : null };
+            await WriteAllAsync(tasks);
+            _logger.LogInformation("Scheduled task '{Name}' skills set to [{Skills}]",
+                name, string.Join(", ", cleaned));
+            return true;
+        }
+        finally
+        {
+            _lock.Release();
+        }
+    }
+
     public async Task<bool> RecordGateResultAsync(string name, string? lastResultHash, int consecutiveSkips)
     {
         await _lock.WaitAsync();

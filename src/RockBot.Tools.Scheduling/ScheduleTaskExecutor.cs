@@ -25,6 +25,7 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
         bool runOnce;
         ClientCapabilities capabilities;
         string? timeZone = null;
+        IReadOnlyList<string> skills;
         try
         {
             var args = ParseArgs(request.Arguments);
@@ -33,6 +34,7 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
             description = GetRequired(args, "description");
             runOnce = GetOptionalBool(args, "runOnce");
             capabilities = ParseOutputFormat(GetOptionalString(args, "outputFormat"));
+            skills = GetOptionalStringList(args, "skills");
             if (locationEnabled)
                 timeZone = ParseTimeZone(GetOptionalString(args, "timeZone"), runOnce);
         }
@@ -50,7 +52,8 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
                 CreatedAt: DateTimeOffset.UtcNow,
                 RunOnce: runOnce,
                 ClientCapabilities: capabilities,
-                TimeZone: timeZone);
+                TimeZone: timeZone,
+                Skills: skills.Count > 0 ? skills : null);
 
             await scheduler.ScheduleAsync(task, ct);
 
@@ -145,6 +148,24 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
     {
         if (!args.TryGetValue(key, out var el)) return null;
         return el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+    }
+
+    /// <summary>
+    /// An optional list of names: a JSON array of strings, or one comma-separated string. Empty when
+    /// absent.
+    /// </summary>
+    internal static IReadOnlyList<string> GetOptionalStringList(Dictionary<string, JsonElement> args, string key)
+    {
+        if (!args.TryGetValue(key, out var el)) return [];
+        IEnumerable<string?> raw = el.ValueKind switch
+        {
+            JsonValueKind.Array => el.EnumerateArray()
+                .Where(e => e.ValueKind == JsonValueKind.String)
+                .Select(e => e.GetString()),
+            JsonValueKind.String => (el.GetString() ?? string.Empty).Split(','),
+            _ => [],
+        };
+        return SkillRequires.Clean(raw.OfType<string>());
     }
 
     /// <summary>

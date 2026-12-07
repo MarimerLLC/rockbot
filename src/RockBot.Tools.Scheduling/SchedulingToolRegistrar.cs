@@ -43,6 +43,11 @@ internal sealed class SchedulingToolRegistrar(
               "type": "string",
               "enum": ["plain", "markdown", "rich"],
               "description": "Rendering format the task's output is authored for. 'plain' (default) emits plain text. 'markdown' permits headings, tables, code blocks, links. 'rich' additionally permits inline HTML for color and inline SVG for charts — use only for tasks whose audience will read the output in a client that renders HTML (e.g. the Blazor UI). Persists with the schedule; ignored on CLI/text-only clients."
+            },
+            "skills": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Optional: names of existing skills loaded in full on every fire (with the skills they require), for rules no tool call brings in, such as a briefing format. Domain rules (email, calendar, files) need no entry: they load when the task uses that domain's tools."
             }
           },
           "required": ["name", "cron", "description"]
@@ -66,7 +71,7 @@ internal sealed class SchedulingToolRegistrar(
         context shows both their current zone and their home zone.
         To change only an existing task's zone, use set_task_time_zone. Calling schedule_task with
         the same name replaces the whole task: pass its current outputFormat (shown by
-        list_scheduled_tasks) or it falls back to plain, and its directive and gate are dropped.
+        list_scheduled_tasks) or it falls back to plain, and its directive, gate and skills are dropped.
         """;
 
     private const string SetTimeZoneSchema = """

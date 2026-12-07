@@ -19,6 +19,9 @@ internal sealed class FileSystemToolSkillProvider(IServiceProvider services) : I
 
     public string Name => "files";
 
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ToolNames => ["file_*", "analyze_file"];
+
     public string Summary => HasVision
         ? "Shared-volume file tools (file_write, file_edit, file_read, file_list, file_delete, file_get_path, analyze_file)."
         : "Shared-volume file tools (file_write, file_edit, file_read, file_list, file_delete, file_get_path).";

@@ -94,6 +94,27 @@ public sealed class SchedulingTimeZoneTests
     }
 
     [TestMethod]
+    public async Task Execute_Skills_AreStoredOnTheTask()
+    {
+        // #910: skills loaded on every fire; a list or a comma-separated string.
+        var scheduler = new FakeScheduler();
+        var executor = new ScheduleTaskExecutor(scheduler, MakeClock());
+
+        await executor.ExecuteAsync(
+            Request("""{"name":"t","cron":"0 8 * * *","description":"d","skills":["briefing-format"," tone "]}"""),
+            CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { "briefing-format", "tone" }, scheduler.Saved!.Skills!.ToArray());
+
+        await executor.ExecuteAsync(
+            Request("""{"name":"t","cron":"0 8 * * *","description":"d","skills":"a, b"}"""), CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { "a", "b" }, scheduler.Saved!.Skills!.ToArray());
+
+        await executor.ExecuteAsync(
+            Request("""{"name":"t","cron":"0 8 * * *","description":"d"}"""), CancellationToken.None);
+        Assert.IsNull(scheduler.Saved!.Skills);
+    }
+
+    [TestMethod]
     public async Task Execute_WithLocation_MissingTimeZone_IsError()
     {
         var scheduler = new FakeScheduler();

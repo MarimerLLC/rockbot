@@ -62,6 +62,8 @@ entity (e.g. `mcp/{server-name}` binds to a specific MCP server). For these:
 - **Search-keyword preservation**: When merging, the new summary must preserve search-relevant keywords from each original source — tool names, service names, and other distinguishing terms — so BM25 recall on any original query still surfaces the merged skill. A merged skill that drops the keywords its sources used is unreachable.
 - **Built-in tool guides are off limits**: Built-in tool guides are maintained in code and aren't listed here. Never create a skill with a tool guide's name.
 - **Never silently drop attached resources**: If you omit a source attachment without listing it in `resources` for a different merged skill, the asset is destroyed. The default (omit `resources`) carries everything forward — only deviate when you've decided two attachments are redundant.
+- **Requires links are kept for you**: a skill shown with `[requires: …]` loads those skills' full bodies whenever it loads. A merged skill automatically requires what its sources required, and links from other skills to a merged-away name are pointed at the merged skill. Use the optional `requires` field only to add a link the merged skill needs; never list a skill you are merging.
+- **Keep domain rules in their domain skill**: rules about how to handle a kind of work (email, calendar, files) belong in that domain's skill (e.g. `email-handling`), which tool guides such as `mcp/adjutant` require. Do not copy them into a tool guide or merge a domain skill into a tool guide.
 
 ## Output format
 
@@ -85,4 +87,5 @@ Return ONLY a valid JSON object. No markdown, no explanation, no code fences —
 - `toDelete`: Names of ALL skills being removed. Every name in any `sourceNames` list must also appear here.
 - `toSave`: New merged skills (each with `sourceNames` listing all replaced source names).
 - `resources` (optional): allowlist of attachment filenames to carry onto the merged skill. **Omit to keep everything from the sources** (the safe default). Set only when two source attachments overlap and you want to drop the worse one.
+- `requires` (optional): extra skill names whose bodies load with the merged skill. The sources' own requires links are kept without listing them.
 - If nothing needs consolidation, return: `{ "toDelete": [], "toSave": [] }`

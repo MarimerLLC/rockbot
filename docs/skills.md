@@ -22,7 +22,11 @@ public sealed record Skill(
     DateTimeOffset CreatedAt,
     DateTimeOffset? UpdatedAt = null,
     DateTimeOffset? LastUsedAt = null,
-    IReadOnlyList<string>? SeeAlso = null   // Related skill names (see below)
+    IReadOnlyList<string>? SeeAlso = null,           // Related skill names, names only (see below)
+    IReadOnlyList<SkillResource>? Manifest = null,   // Attached resources (wisps, scripts, schemas)
+    SkillSurfaceBaseline? SurfaceBaseline = null,    // mcp/{server} freshness baseline
+    bool CodeOwned = false,                          // Starter tool guide maintained in code
+    IReadOnlyList<string>? Requires = null           // Skills loaded in full with this one (#910)
 );
 ```
 
@@ -96,6 +100,46 @@ Related skills (see-also): mcp/guide, mcp/calendar
 This enables serendipitous discovery — the agent learns about `mcp/guide` when it recalls
 `mcp/email`, even if the query wouldn't have matched `mcp/guide` directly.
 
+### Requires links and domain skills (#910)
+
+Rules about how to handle a kind of work (email, calendar, files) live in one **domain skill**
+(e.g. `email-handling`). The guides of the tools that do that work link to it with
+`Requires` — set by the agent with `set_skill_requires`, allowed on code-owned guides too, since a
+link is metadata rather than content (startup re-sync keeps it). Unlike `SeeAlso`, a required skill
+arrives as a full body, framed as standing rules (`RequiredSkillFraming`), on top of the one-body
+recall pick.
+
+Required bodies are loaded in four places:
+
+| Trigger | Where |
+|---|---|
+| Up-front recall picks a skill (main path), or recalls any skill (worker path) | `AgentContextBuilder` |
+| Completion re-prompt injects a skill | `AgentLoopRunner.EnrichContextForRepromptAsync` |
+| A run's first call to a guide's tools | `RequiredSkillsContext` (native loop and text loop) |
+| A scheduled task names skills in `ScheduledTask.Skills` | `TaskSkillInjection`, every fire |
+
+Tool-triggered loading maps a call to guides with `ToolGuideResolver`: `mcp_invoke_tool` /
+`mcp_get_service_details` / the other `mcp_*` server tools and typed `{server}__{tool}` calls map to
+`mcp/{server}`, its `mcp/{server}/*` sub-skills and the `mcp` guide; `get_skill` and
+`get_tool_guide` map to the named skill; other tools map to the code-owned guide whose
+`IToolSkillProvider.ToolNames` lists them (`files`, `web`, `scheduling`, `scripts`, `a2a`).
+Nested calls a batch tool reports (`spawn_wisps`) count too. The bodies arrive as system notes
+placed after the call's result (`ContextNoteChatClient`), once per run unless already in context.
+Each further call to the guide's tools refreshes their skill-body aging clock; once the work moves
+on they age out like any recalled body, and come back if the tools are used again.
+
+Limits (`SkillRequires`): links are followed 2 deep with a cycle guard, at most 4 skills per
+trigger, and a body over 6,000 characters arrives as its summary plus a `get_skill` pointer. A
+required name that matches no skill is logged and reported to the model, never skipped silently.
+Loading a required skill counts as use (`LastUsedAt`), and the stale-skill prune keeps any skill
+something requires.
+
+Links are kept pointing at real skills: `delete_skill` removes the deleted name from every
+requires list and task skills list and says where; dream merges carry the sources' links onto the
+merged skill and point links to a merged-away name at it; the optimize and skill-gap passes keep a
+rewritten skill's links; the `mcp/` name migration rewrites links on rename. The dream's task
+domain-rules check lists any link that still dangles.
+
 ---
 
 ## Skill tools
@@ -107,7 +151,8 @@ The LLM can call these tools (registered via `SkillTools`):
 | `get_skill(name)` | Load full skill content; records usage for dream optimization |
 | `save_skill(name, content)` | Create or update a skill |
 | `list_skills()` | List all skills with summaries |
-| `delete_skill(name)` | Remove a skill |
+| `delete_skill(name)` | Remove a skill; unlinks it from requires lists and task skills |
+| `set_skill_requires(name, requires)` | Set the skills loaded in full with this one (allowed on code-owned guides) |
 | `promote_skill_asset(skillName, filename, type, description, content)` | Add one working asset (wisp, script, schema) to a skill as a provisional resource. Offered to the primary agent, scheduled tasks and subagents |
 
 When `save_skill` is called, a background task immediately generates a one-sentence summary (≤15

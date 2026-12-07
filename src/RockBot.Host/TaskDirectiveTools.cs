@@ -18,12 +18,24 @@ public sealed class TaskDirectiveTools
     private readonly IScheduledTaskStore _store;
     private readonly string _taskName;
     private readonly ILogger _logger;
+    private readonly ISkillStore? _skillStore;
 
-    public TaskDirectiveTools(IScheduledTaskStore store, string taskName, ILogger logger)
+    /// <summary>
+    /// What every directive tool says about where rules go (#910): a directive is read only by its
+    /// own task, so a rule about a kind of work belongs in that work's skill.
+    /// </summary>
+    internal const string RoutingGuidance =
+        "Keep only what is specific to this task here: when it runs, what it does in what order, and what " +
+        "it reports. A rule about how to handle a kind of work (email, calendar, files, …) belongs in that " +
+        "domain's skill (edit_skill, or save_skill for a new one) — this directive is read by this task " +
+        "alone, while the domain skill reaches every task, patrol, subagent and conversation doing that work.";
+
+    public TaskDirectiveTools(IScheduledTaskStore store, string taskName, ILogger logger, ISkillStore? skillStore = null)
     {
         _store = store;
         _taskName = taskName;
         _logger = logger;
+        _skillStore = skillStore;
 
         // Tool names are pinned to snake_case rather than inherited from the method
         // names: every prompt and directive in the repo refers to them that way, and
@@ -33,7 +45,9 @@ public sealed class TaskDirectiveTools
             AIFunctionFactory.Create(UpdateTaskDirective,
                 new AIFunctionFactoryOptions { Name = "update_task_directive" }),
             AIFunctionFactory.Create(EditTaskDirective,
-                new AIFunctionFactoryOptions { Name = "edit_task_directive" })
+                new AIFunctionFactoryOptions { Name = "edit_task_directive" }),
+            AIFunctionFactory.Create(SetTaskSkills,
+                new AIFunctionFactoryOptions { Name = "set_task_skills" })
         ];
     }
 
@@ -45,7 +59,7 @@ public sealed class TaskDirectiveTools
         "becomes part of the system prompt on the next fire of this task. " +
         "Use this to write the first version of a directive, or to deliberately start over. " +
         "To change part of an existing directive, use edit_task_directive instead — this tool " +
-        "discards everything you do not restate. " +
+        "discards everything you do not restate. " + RoutingGuidance + " " +
         "This tool is only available inside a scheduled-task execution and only edits the " +
         "directive of the task that is currently running.")]
     public async Task<string> UpdateTaskDirective(
@@ -67,7 +81,7 @@ public sealed class TaskDirectiveTools
         "and what quietly loses the lines you forget. " +
         "The directive is shown to you in the system prompt on each fire; copy old_string from there " +
         "verbatim. If it appears more than once the edit is refused — include more surrounding text or " +
-        "set replace_all.")]
+        "set replace_all. " + RoutingGuidance)]
     public async Task<string> EditTaskDirective(
         [Description("Exact text to find in the current directive — copy it verbatim")] string old_string,
         [Description("Replacement text. Pass an empty string to delete the matched text.")] string new_string,
@@ -86,5 +100,46 @@ public sealed class TaskDirectiveTools
         return $"Directive for task '{_taskName}' edited — replaced {result.ReplacementCount} {plural} " +
                $"({result.OldLength} → {result.NewLength} chars). " +
                "It will be part of the system prompt on the next fire.";
+    }
+
+    [Description(
+        "Set the skills loaded in full on every fire of the current scheduled task (with the skills they " +
+        "require). Use it for rules no tool call brings in on its own, such as the format of a briefing. " +
+        "Domain rules usually need no entry: they load when the task calls that domain's tools, through " +
+        "the requires links of the tools' guide (set_skill_requires). Replaces the whole list; pass an " +
+        "empty list to clear it. Only edits the task that is currently running.")]
+    public async Task<string> SetTaskSkills(
+        [Description("Names of existing skills (e.g. ['briefing-format']). Empty clears the list.")] IReadOnlyList<string>? skills = null)
+    {
+        var names = SkillRequires.Clean(skills);
+        _logger.LogInformation("Tool call: SetTaskSkills(task={Task}, skills={Skills})",
+            _taskName, string.Join(",", names));
+
+        var resolved = new List<string>();
+        if (_skillStore is not null)
+        {
+            var unknown = new List<string>();
+            foreach (var name in names)
+            {
+                if (await _skillStore.GetAsync(name) is { } skill)
+                    resolved.Add(skill.Name);
+                else
+                    unknown.Add(name);
+            }
+            if (unknown.Count > 0)
+                return $"No skill named {string.Join(", ", unknown.Select(n => $"'{n}'"))}. Create it first " +
+                       "(save_skill) or use the exact name from list_skills. Nothing was changed.";
+        }
+        else
+        {
+            resolved.AddRange(names);
+        }
+
+        if (!await _store.UpdateSkillsAsync(_taskName, resolved))
+            return $"Could not update the skills of task '{_taskName}'.";
+
+        return resolved.Count == 0
+            ? $"Task '{_taskName}' no longer loads skills of its own."
+            : $"Task '{_taskName}' now loads {string.Join(", ", resolved)} on every fire.";
     }
 }

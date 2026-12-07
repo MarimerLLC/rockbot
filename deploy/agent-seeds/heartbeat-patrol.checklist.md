@@ -9,7 +9,9 @@ Refine it via `update_task_directive` when you find a recurring check worth
 keeping. The static framing (mindset, output rule, "fetch with saved wisps,
 interpret with workers" guidance,
 working-memory key rules) lives in `heartbeat-patrol.md` — do not duplicate it
-here.
+here. Rules about how to handle a kind of work (which mail matters, how to file
+it, calendar conventions) do not belong here either: they go in that domain's
+skill (e.g. `email-handling`), which loads whenever its tools are used.
 
 ## Scope
 
@@ -150,4 +152,5 @@ proxies such as `mcp_invoke_tool`.
 If you discovered a new recurring pattern or check that belongs in future
 patrols, call `update_task_directive` with the revised checklist body — it
 replaces the entire directive, so include the existing items plus your
-additions. Only add patterns that recur, not one-offs.
+additions. Only add patterns that recur, not one-offs. A rule about handling
+a kind of work goes to the domain's skill with `edit_skill`, not here.

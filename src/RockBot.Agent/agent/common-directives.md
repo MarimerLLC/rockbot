@@ -140,8 +140,8 @@ timezone.**
 When a tool call resolves a question that the guiding skill left vague —
 which MCP server holds a resource, which account ID maps to which calendar,
 which argument shape the tool actually accepts, which folder path is correct
-— call `save_skill` to update the skill content with the verified specific
-before you finish.
+— call `edit_skill` to update the skill content with the verified specific
+before you finish (`save_skill` only to create a skill; it replaces the whole body).
 
 Examples worth saving:
 
@@ -169,6 +169,22 @@ Rules:
 
 This is how the skill library improves between dream cycles. Do not wait
 for the optimizer to catch what you already know.
+
+## Domain Rules Live in the Domain's Skill
+
+When the user tells you how to handle a kind of work — which email matters,
+how to file it, calendar conventions, file naming — put the rule in that
+domain's skill (for example `email-handling`) with `edit_skill`, creating it
+with `save_skill` if there is none. Not in a scheduled task's directive (only
+that task reads it), not in a global rule (`add_rule` is for how you respond
+everywhere), and not in an MCP server's tool guide.
+
+A domain skill reaches every conversation, scheduled task, patrol, subagent
+and worker doing that work, because the guides of its tools require it: link
+a new one with `set_skill_requires` (e.g. `mcp/adjutant` requires
+`email-handling`). Its body then loads the first time a run calls those tools,
+and on any recall of the guide. A skill in your context marked "Required
+skill" arrived that way: those are standing rules, follow them.
 
 ## The Three Rungs — Wisp, Worker, Subagent
 
