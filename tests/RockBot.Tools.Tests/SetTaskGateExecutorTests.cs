@@ -44,6 +44,41 @@ public sealed class SetTaskGateExecutorTests
     }
 
     [TestMethod]
+    public async Task SetTaskSkills_StoresSkills_AndKeepsEverythingElse()
+    {
+        // #910: unlike schedule_task, this keeps the directive and gate.
+        var scheduler = new FakeScheduler(Sweep);
+        var executor = new SetTaskSkillsExecutor(scheduler, new FakeStore(scheduler));
+
+        var result = await executor.ExecuteAsync(
+            Request("""{"name":"SWEEP","skills":["briefing-format"]}"""), CancellationToken.None);
+
+        Assert.IsFalse(result.IsError, result.Content);
+        Assert.AreEqual("skip newsletters", scheduler.Saved!.Directive);
+        CollectionAssert.AreEqual(new[] { "briefing-format" }, scheduler.Saved.Skills!.ToArray());
+
+        await executor.ExecuteAsync(Request("""{"name":"sweep","skills":[]}"""), CancellationToken.None);
+        Assert.IsNull(scheduler.Saved!.Skills);
+    }
+
+    [TestMethod]
+    public async Task SetTaskSkills_RefusesUnknownSkillsAndTasks()
+    {
+        var scheduler = new FakeScheduler(Sweep);
+        var executor = new SetTaskSkillsExecutor(scheduler, new FakeStore(scheduler), StoreWith("mail", "x.json", "{}"));
+
+        var unknownSkill = await executor.ExecuteAsync(
+            Request("""{"name":"sweep","skills":["nope"]}"""), CancellationToken.None);
+        Assert.IsTrue(unknownSkill.IsError);
+        StringAssert.Contains(unknownSkill.Content, "'nope'");
+        Assert.IsNull(scheduler.Saved);
+
+        var unknownTask = await executor.ExecuteAsync(
+            Request("""{"name":"other","skills":[]}"""), CancellationToken.None);
+        Assert.IsTrue(unknownTask.IsError);
+    }
+
+    [TestMethod]
     public async Task Set_DefaultsToNonEmptyAndSixSkips()
     {
         var scheduler = new FakeScheduler(Sweep);
@@ -214,6 +249,15 @@ public sealed class SetTaskGateExecutorTests
             if (task is null)
                 return Task.FromResult(false);
             scheduler.Saved = task with { Gate = gate };
+            return Task.FromResult(true);
+        }
+
+        public Task<bool> UpdateSkillsAsync(string name, IReadOnlyList<string>? skills)
+        {
+            var task = scheduler.Tasks.FirstOrDefault(t => t.Name == name);
+            if (task is null)
+                return Task.FromResult(false);
+            scheduler.Saved = task with { Skills = skills is { Count: > 0 } ? skills : null };
             return Task.FromResult(true);
         }
 

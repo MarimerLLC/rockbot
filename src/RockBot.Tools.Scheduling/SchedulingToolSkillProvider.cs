@@ -17,7 +17,7 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
 
     /// <inheritdoc/>
     public IReadOnlyList<string> ToolNames =>
-        ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_gate", "set_task_time_zone"];
+        ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_gate", "set_task_time_zone", "set_task_skills"];
 
     public string Summary => userLocation is null
         ? "Schedule one-time or recurring tasks with cron expressions (schedule_task, cancel_scheduled_task, list_scheduled_tasks, set_task_gate)."
@@ -271,7 +271,8 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
         which loads whenever a run uses that work's tools, in this task and everywhere else.
 
         For rules no tool call brings in (a briefing's format, say), pass `skills` to
-        `schedule_task` (or `set_task_skills` during a fire): those skills load in full on every
+        `schedule_task` (or `set_task_skills` for an existing task, which keeps its directive and
+        gate): those skills load in full on every
         fire. `list_scheduled_tasks` shows them.
 
 

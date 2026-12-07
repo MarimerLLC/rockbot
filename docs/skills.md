@@ -135,7 +135,8 @@ Loading a required skill counts as use (`LastUsedAt`), and the stale-skill prune
 something requires.
 
 Links are kept pointing at real skills: `delete_skill` removes the deleted name from every
-requires list and task skills list and says where; dream merges carry the sources' links onto the
+requires list (and, where the run has the task store — conversations and scheduled tasks — from
+scheduled tasks' skills lists) and says where; dream merges carry the sources' links onto the
 merged skill and point links to a merged-away name at it; the optimize and skill-gap passes keep a
 rewritten skill's links; the `mcp/` name migration rewrites links on rename. The dream's task
 domain-rules check lists any link that still dangles.
@@ -151,7 +152,7 @@ The LLM can call these tools (registered via `SkillTools`):
 | `get_skill(name)` | Load full skill content; records usage for dream optimization |
 | `save_skill(name, content)` | Create or update a skill |
 | `list_skills()` | List all skills with summaries |
-| `delete_skill(name)` | Remove a skill; unlinks it from requires lists and task skills |
+| `delete_skill(name)` | Remove a skill; unlinks it from requires lists (and task skills where the run has the task store) |
 | `set_skill_requires(name, requires)` | Set the skills loaded in full with this one (allowed on code-owned guides) |
 | `promote_skill_asset(skillName, filename, type, description, content)` | Add one working asset (wisp, script, schema) to a skill as a provisional resource. Offered to the primary agent, scheduled tasks and subagents |
 

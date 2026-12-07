@@ -155,17 +155,21 @@ internal static class RequiredSkillsContext
 
             List<string> fresh;
             lock (_gate)
-                fresh = guideNames.Where(_triggered.Add).ToList();
+                fresh = guideNames.Where(g => !_triggered.Contains(g)).ToList();
             if (fresh.Count == 0)
                 return;
 
+            // Only a guide that requires something counts as triggered: one created or linked
+            // (set_skill_requires) later in this run still loads its requirements on the next call.
             var guides = new List<Skill>();
             foreach (var name in fresh)
             {
-                if (await store.GetAsync(name) is { } guide)
+                if (await store.GetAsync(name) is { } guide && SkillRequires.Clean(guide.Requires).Count > 0)
                     guides.Add(guide);
             }
-            if (guides.Count == 0 || guides.All(g => SkillRequires.Clean(g.Requires).Count == 0))
+            lock (_gate)
+                guides = guides.Where(g => _triggered.Add(g.Name)).ToList();
+            if (guides.Count == 0)
                 return;
 
             HashSet<string> loaded;

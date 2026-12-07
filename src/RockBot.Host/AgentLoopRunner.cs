@@ -1126,7 +1126,10 @@ public sealed partial class AgentLoopRunner(
         // task_update tool results as it goes. Appended, never rewritten (#710).
         AppendNote(chatMessages, ContextNotes.TakeTaskListUpdate(taskList));
 
-        // #910: required skills loaded since the last request (e.g. by a pre-fetched first call).
+        // #910: aging only unloads bodies from the inner loop's copy of the messages, so a body
+        // unloaded in an earlier pass is back in context now. Record what is here, then add the
+        // required skills loaded since the last request (e.g. by a pre-fetched first call).
+        RequiredSkillsContext.Value?.Seed(chatMessages);
         AppendRequiredSkillNotes(chatMessages);
 
         // Stash-registry entries from an earlier pass that no note lists yet. Entries the
@@ -2297,6 +2300,9 @@ public sealed partial class AgentLoopRunner(
         // #910: required-skill bodies loaded mid-loop live in placed notes, not in this list.
         foreach (var message in messages.Concat(PlacedNoteMessages(placedNotes)))
         {
+            // #910: a scheduled task's own skills stay loaded for the whole run.
+            if (RequiredSkillFraming.IsPinned(message.Text))
+                continue;
             if (TryExtractLoadedSkillName(message, out var loadedName)
                 && !state.LastUseIteration.ContainsKey(loadedName))
             {
@@ -2343,43 +2349,41 @@ public sealed partial class AgentLoopRunner(
         {
             var ageAtUnload = state.CurrentIteration - state.LastUseIteration[skill];
             state.LastUseIteration.Remove(skill);
-            requiredSkills?.MarkUnloaded(skill);
 
             // Walk back-to-front because the skill body is typically near the top
             // (system messages cluster early) but removing back-to-front keeps the
-            // loop indices stable either way.
-            var found = false;
+            // loop indices stable either way. Every copy goes (#910: a required skill can
+            // also sit in a placed note), so nothing of the body stays behind.
+            var removedThis = 0;
             for (var i = messages.Count - 1; i >= 0; i--)
             {
                 if (TryExtractLoadedSkillName(messages[i], out var msgSkill)
-                    && string.Equals(msgSkill, skill, StringComparison.Ordinal))
+                    && string.Equals(msgSkill, skill, StringComparison.Ordinal)
+                    && !RequiredSkillFraming.IsPinned(messages[i].Text))
                 {
                     messages.RemoveAt(i);
-                    removed++;
-                    found = true;
-                    logger.LogInformation(
-                        "Unloaded skill body for '{Skill}' after {Age} iteration(s) of non-use",
-                        skill, ageAtUnload);
-                    break;
+                    removedThis++;
                 }
             }
 
-            if (!found && placedNotes is not null)
+            if (placedNotes is not null)
             {
                 lock (placedNotes)
                 {
-                    var at = placedNotes.FindIndex(p =>
+                    removedThis += placedNotes.RemoveAll(p =>
                         TryExtractLoadedSkillName(p.Note, out var noteSkill)
-                        && string.Equals(noteSkill, skill, StringComparison.Ordinal));
-                    if (at >= 0)
-                    {
-                        placedNotes.RemoveAt(at);
-                        removed++;
-                        logger.LogInformation(
-                            "Unloaded required skill body for '{Skill}' after {Age} iteration(s) of non-use",
-                            skill, ageAtUnload);
-                    }
+                        && string.Equals(noteSkill, skill, StringComparison.Ordinal)
+                        && !RequiredSkillFraming.IsPinned(p.Note.Text));
                 }
+            }
+
+            if (removedThis > 0)
+            {
+                removed += removedThis;
+                requiredSkills?.MarkUnloaded(skill);
+                logger.LogInformation(
+                    "Unloaded skill body for '{Skill}' after {Age} iteration(s) of non-use",
+                    skill, ageAtUnload);
             }
         }
         return removed;
@@ -2512,6 +2516,19 @@ public sealed partial class AgentLoopRunner(
             return;
         foreach (var note in state.TakePending())
             chatMessages.Add(note);
+        DropDuplicateSkillBodies(chatMessages);
+    }
+
+    /// <summary>
+    /// Removes every skill body after the first one with the same name (#910). A body aged out of
+    /// the inner loop's copy stays in the outer list, so a required skill loaded again in that pass
+    /// would otherwise come back twice. The earliest copy is kept, so the cached prefix holds.
+    /// </summary>
+    internal static void DropDuplicateSkillBodies(List<ChatMessage> chatMessages)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        chatMessages.RemoveAll(m =>
+            TryExtractLoadedSkillName(m, out var name) && !seen.Add(name));
     }
 
     /// <summary>
@@ -2531,6 +2548,7 @@ public sealed partial class AgentLoopRunner(
         {
             chatMessages.Clear();
             chatMessages.AddRange(spliced);
+            DropDuplicateSkillBodies(chatMessages);
         }
     }
 

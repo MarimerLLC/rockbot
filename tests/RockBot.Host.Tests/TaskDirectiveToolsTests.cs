@@ -77,27 +77,6 @@ public sealed class TaskDirectiveToolsTests
     // ── #910: explicit task skills and where rules go ───────────────────────────
 
     [TestMethod]
-    public async Task SetTaskSkills_StoresExistingSkills_AndRefusesUnknownOnes()
-    {
-        var store = CreateStore();
-        await store.SaveAsync(new ScheduledTask("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow));
-        var skills = new SkillBodyApplierTests.InMemorySkillStore();
-        await skills.SaveAsync(new Skill("Briefing-Format", "format", "# format", DateTimeOffset.UtcNow));
-        var tools = new TaskDirectiveTools(store, "brief", NullLogger<TaskDirectiveTools>.Instance, skills);
-
-        var refused = await tools.SetTaskSkills(["briefing-format", "nope"]);
-        StringAssert.Contains(refused, "'nope'");
-        Assert.IsNull((await store.GetAsync("brief"))!.Skills);
-
-        await tools.SetTaskSkills(["briefing-format"]);
-        CollectionAssert.AreEqual(new[] { "Briefing-Format" }, (await store.GetAsync("brief"))!.Skills!.ToArray(),
-            "the stored skill's own spelling is kept");
-
-        await tools.SetTaskSkills([]);
-        Assert.IsNull((await store.GetAsync("brief"))!.Skills);
-    }
-
-    [TestMethod]
     public void DirectiveTools_SendDomainRulesToTheDomainSkill()
     {
         var tools = new TaskDirectiveTools(CreateStore(), "patrol", NullLogger<TaskDirectiveTools>.Instance);

@@ -153,7 +153,7 @@ internal sealed class ScheduledTaskHandler(
         var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, sessionId, skillUsageStore,
             enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory,
             scheduledTaskStore: scheduledTaskStore);
-        var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger, skillStore);
+        var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger);
 
         var batchId = Guid.NewGuid().ToString("N")[..12];
         var spawnedSubagent = false;

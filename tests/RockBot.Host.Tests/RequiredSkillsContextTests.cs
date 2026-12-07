@@ -215,6 +215,127 @@ public class RequiredSkillsContextTests
     }
 
     [TestMethod]
+    public async Task AggregatorInvokeTool_LoadsTheDownstreamServersRequirements()
+    {
+        var state = NewState(EmailStore());
+        var inner = System.Text.Json.JsonDocument.Parse("""{"serverName":"adjutant","toolName":"search_emails"}""").RootElement;
+
+        await state.ObserveAsync("mcp_invoke_tool",
+            Args(("server_name", "mcp-aggregator"), ("tool_name", "invoke_tool"), ("arguments", inner)));
+
+        CollectionAssert.AreEqual(new[] { "email-handling" }, LoadedNames(state.TakePending()));
+    }
+
+    [TestMethod]
+    public async Task AggregatorTypedTool_LoadsTheDownstreamServersRequirements()
+    {
+        var state = NewState(EmailStore());
+
+        await state.ObserveAsync("mcp-aggregator__adjutant__search_emails", null);
+
+        CollectionAssert.AreEqual(new[] { "email-handling" }, LoadedNames(state.TakePending()));
+    }
+
+    [TestMethod]
+    public async Task AggregatorCall_InANestedCallSummary_IsUnwrapped()
+    {
+        var state = NewState(EmailStore());
+
+        await state.ObserveAsync("spawn_wisps", null,
+            [new LoopToolCall("mcp_invoke_tool",
+                """{"server_name":"mcp-aggregator","tool_name":"invoke_tool","arguments":{"serverName":"adjutant"}}""", true)]);
+
+        CollectionAssert.AreEqual(new[] { "email-handling" }, LoadedNames(state.TakePending()));
+    }
+
+    [TestMethod]
+    public async Task GuideLinkedLaterInTheRun_LoadsItsRequirementsOnTheNextCall()
+    {
+        var store = Store(S("mcp/adjutant"), S("email-handling"));
+        var state = NewState(store);
+
+        await state.ObserveAsync("adjutant__search_emails", null);
+        Assert.AreEqual(0, state.TakePending().Count);
+
+        await store.SaveAsync(S("mcp/adjutant", "email-handling"));   // set_skill_requires mid-run
+        await state.ObserveAsync("adjutant__move_email", null);
+
+        CollectionAssert.AreEqual(new[] { "email-handling" }, LoadedNames(state.TakePending()));
+    }
+
+    [TestMethod]
+    public void Aging_LeavesPinnedTaskSkillsLoaded()
+    {
+        var loaded = new LoadedSkillsContext.State();
+        var pinned = new ChatMessage(ChatRole.System,
+            RequiredSkillFraming.Wrap(S("briefing-format"), "the scheduled task 'brief'", pinned: true));
+        var messages = new List<ChatMessage> { new(ChatRole.System, "prompt"), pinned };
+
+        var removed = 0;
+        for (var i = 0; i < 10; i++)
+            removed += AgentLoopRunner.RegisterAndAgeSkillBodies(messages, loaded, "web_search", null,
+                unloadAfter: 2, NullLogger.Instance);
+
+        Assert.AreEqual(0, removed);
+        Assert.IsTrue(messages.Contains(pinned));
+        Assert.IsTrue(AgentLoopRunner.TryExtractLoadedSkillName(pinned, out var name) && name == "briefing-format",
+            "still recognised as loaded, so it isn't injected a second time");
+    }
+
+    [TestMethod]
+    public void Aging_UnloadsEveryCopyOfABody()
+    {
+        var loaded = new LoadedSkillsContext.State();
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.System, "Skill: email-handling\nfirst copy"),
+            new(ChatRole.User, "go"),
+            new(ChatRole.System, "Skill: email-handling\nsecond copy"),
+        };
+
+        var removed = 0;
+        for (var i = 0; i < 5; i++)
+            removed += AgentLoopRunner.RegisterAndAgeSkillBodies(messages, loaded, "web_search", null,
+                unloadAfter: 2, NullLogger.Instance);
+
+        Assert.AreEqual(2, removed);
+        Assert.AreEqual(1, messages.Count);
+    }
+
+    [TestMethod]
+    public void DropDuplicateSkillBodies_KeepsTheFirstCopy()
+    {
+        var first = new ChatMessage(ChatRole.System, "Skill: email-handling\noriginal");
+        var messages = new List<ChatMessage>
+        {
+            first,
+            new(ChatRole.User, "go"),
+            new(ChatRole.System, "Skill: email-handling\n[Required skill]\n\nre-loaded"),
+            new(ChatRole.System, "Skill: other\nbody"),
+        };
+
+        AgentLoopRunner.DropDuplicateSkillBodies(messages);
+
+        Assert.AreEqual(3, messages.Count);
+        Assert.AreSame(first, messages[0]);
+    }
+
+    [TestMethod]
+    public async Task SeedAfterAPass_BodyBackInContext_IsNotLoadedAgain()
+    {
+        var state = NewState(EmailStore());
+        await state.ObserveAsync("adjutant__search_emails", null);
+        state.TakePending();
+        state.MarkUnloaded("email-handling");
+
+        // Next pass: the outer list still holds the body the inner loop aged out.
+        state.Seed([new ChatMessage(ChatRole.System, "Skill: email-handling\nbody")]);
+        await state.ObserveAsync("adjutant__get_email", null);
+
+        Assert.AreEqual(0, state.TakePending().Count);
+    }
+
+    [TestMethod]
     public void ContextNoteChatClient_PlacesPendingSkillsAfterTheLastMessage()
     {
         var root = new ChatMessage(ChatRole.System, "system prompt");

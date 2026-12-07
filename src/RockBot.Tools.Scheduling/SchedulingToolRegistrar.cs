@@ -156,6 +156,31 @@ internal sealed class SchedulingToolRegistrar(
         so does the run after maxConsecutiveSkips skips. Everything else about the task is kept.
         """;
 
+    private const string SetSkillsSchema = """
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Name of the existing scheduled task"
+            },
+            "skills": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Names of existing skills to load in full on every fire. Empty clears the list."
+            }
+          },
+          "required": ["name"]
+        }
+        """;
+
+    internal const string SetSkillsDescription = """
+        Set the skills an existing scheduled task loads in full on every fire (with the skills they
+        require), for rules no tool call brings in, such as a briefing's format. Domain rules (email,
+        calendar, files) need no entry: they load when the task uses that domain's tools. Replaces
+        the whole list; pass an empty list to clear it. Everything else about the task is kept.
+        """;
+
     private const string CancelSchema = """
         {
           "type": "object",
@@ -211,6 +236,16 @@ internal sealed class SchedulingToolRegistrar(
                 Source = "scheduling"
             }, new SetTaskGateExecutor(scheduler, taskStore, skillStore, wispRunner));
             logger.LogInformation("Registered scheduling tool: set_task_gate");
+
+            // #910: change a task's skills without re-scheduling it (which drops directive and gate).
+            registry.Register(new ToolRegistration
+            {
+                Name = "set_task_skills",
+                Description = SetSkillsDescription,
+                ParametersSchema = SetSkillsSchema,
+                Source = "scheduling"
+            }, new SetTaskSkillsExecutor(scheduler, taskStore, skillStore));
+            logger.LogInformation("Registered scheduling tool: set_task_skills");
         }
 
         if (locationEnabled)

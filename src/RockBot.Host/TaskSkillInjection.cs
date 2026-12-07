@@ -43,7 +43,8 @@ public static class TaskSkillInjection
                 roots.Add(skill);
                 if (!inContext.Add(skill.Name))
                     continue;
-                messages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(skill, requiredBy))
+                // Pinned: the task needs them until its report is written, not just while tools run.
+                messages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(skill, requiredBy, pinned: true))
                     .Tag(ContextCategory.SkillBody));
                 await store.TouchLastUsedAsync(skill.Name, now);
             }
@@ -51,7 +52,7 @@ public static class TaskSkillInjection
             var expansion = await SkillRequires.ExpandAsync(store, roots, inContext);
             foreach (var required in expansion.Skills)
             {
-                messages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(required))
+                messages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(required, pinned: true))
                     .Tag(ContextCategory.SkillBody));
                 await store.TouchLastUsedAsync(required.Skill.Name, now);
             }

@@ -27,6 +27,9 @@ internal sealed partial class DreamService
     private const int TaskDomainRulesMaxSourceChars = 6_000;
     private const int TaskDomainRulesMaxFindings = 10;
 
+    /// <summary>Most posted-finding ids remembered; the oldest are forgotten first.</summary>
+    internal const int TaskDomainRulesMaxRemembered = 500;
+
     private string? _taskDomainRulesDirective;
 
     private bool TaskDomainRulesAvailable =>
@@ -70,7 +73,9 @@ internal sealed partial class DreamService
     /// <summary>
     /// Reads the recurring tasks, asks the model for domain rules sitting in them, checks each finding
     /// against the task's real text, and posts the new ones together with any broken skill links.
-    /// Change-gated on the tasks' text and the skill names, so an unchanged agent costs no LLM call.
+    /// Gated on the tasks' text and the skill names, so an unchanged agent costs no LLM call. The
+    /// gate is recorded only once everything the model found has been posted, so a failed post or
+    /// findings past the per-message cap are asked for again on the next cycle.
     /// </summary>
     internal async Task RunTaskDomainRulesPassAsync(CancellationToken ct)
     {
@@ -84,9 +89,12 @@ internal sealed partial class DreamService
                 .OrderBy(t => t.Name, StringComparer.Ordinal)
                 .ToList();
             var skills = await _skillStore!.ListAsync();
+            var now = _clock.Now;
 
-            var offered = await ReadOfferedTaskDomainRulesAsync(ct);
+            var state = await ReadTaskDomainRulesStateAsync(ct);
+            var offered = new HashSet<string>(state.Offered, StringComparer.Ordinal);
             var findings = new List<TaskDomainRuleFinding>();
+            string? fingerprintToRecord = null;
 
             if (tasks.Count > 0)
             {
@@ -94,68 +102,96 @@ internal sealed partial class DreamService
                 foreach (var task in tasks)
                     sources.Add(await ReadTaskDomainRulesSourceAsync(task, ct));
 
-                var result = await InvokeDreamPassAsync<TaskDomainRulesResultDto>(
-                    "task domain-rules",
-                    _taskDomainRulesDirective ?? BuiltInTaskDomainRulesDirective,
-                    BuildTaskDomainRulesUserMessage(sources, skills),
-                    ct,
-                    TaskDomainRulesFingerprint(sources, skills));
+                var fingerprint = TaskDomainRulesFingerprint(sources, skills);
+                var unchanged = _options.DreamPassChangeGateEnabled
+                                && state.Fingerprint == fingerprint
+                                && state.CheckedAt is { } checkedAt
+                                && now - checkedAt < _options.DreamPassMaxSkipInterval;
+                if (unchanged)
+                {
+                    _logger.LogInformation(
+                        "DreamService: task domain-rules skipped — inputs unchanged since {LastRun:u}; no LLM call",
+                        state.CheckedAt);
+                }
+                else
+                {
+                    var result = await InvokeDreamPassAsync<TaskDomainRulesResultDto>(
+                        "task domain-rules",
+                        _taskDomainRulesDirective ?? BuiltInTaskDomainRulesDirective,
+                        BuildTaskDomainRulesUserMessage(sources, skills),
+                        ct);
 
-                findings = ValidTaskDomainRuleFindings(result, sources, skills)
-                    .Where(f => !offered.Contains(f.Id))
-                    .Take(TaskDomainRulesMaxFindings)
-                    .ToList();
+                    var fresh = ValidTaskDomainRuleFindings(result, sources, skills)
+                        .Where(f => !offered.Contains(f.Id))
+                        .ToList();
+                    findings = fresh.Take(TaskDomainRulesMaxFindings).ToList();
+
+                    // Settled only when the model answered and every finding fits this post.
+                    if (result is not null && fresh.Count <= TaskDomainRulesMaxFindings)
+                        fingerprintToRecord = fingerprint;
+                }
             }
 
-            var broken = BrokenSkillLinks(skills, tasks)
-                .Where(b => !offered.Contains(ContentFingerprint("broken|" + b)))
-                .ToList();
+            // A broken link that was fixed is forgotten, so it is reported again if it breaks again.
+            var brokenNow = BrokenSkillLinks(skills, tasks);
+            var brokenIds = brokenNow.ToDictionary(b => ContentFingerprint("broken|" + b), b => b, StringComparer.Ordinal);
+            var offeredBroken = state.OfferedBroken.Where(brokenIds.ContainsKey).ToList();
+            var broken = brokenIds.Where(kv => !offeredBroken.Contains(kv.Key)).Select(kv => kv.Value).ToList();
 
-            if (findings.Count == 0 && broken.Count == 0)
+            if (findings.Count > 0 || broken.Count > 0)
+            {
+                try
+                {
+                    var reply = new AgentReply
+                    {
+                        Source = ReplySource.Scheduled,
+                        Content = BuildTaskDomainRulesMessage(findings, broken),
+                        SessionId = WellKnownSessions.Scheduled,
+                        AgentName = _agentIdentity!.Name,
+                        IsFinal = true,
+                        Origin = new ReplyOrigin(
+                            Channel: TaskDomainRulesChannel,
+                            PromptSummary: $"rules to move into skills ({findings.Count + broken.Count})",
+                            StartedAt: now,
+                            SessionId: WellKnownSessions.Scheduled),
+                    };
+                    reply = await _conversationMemory.RecordBroadcastReplyAsync(reply, _logger, ct);
+                    await _publisher!.PublishAsync(
+                        $"{UserProxyTopics.UserResponse}.{_agentIdentity.Name}",
+                        reply.ToEnvelope<AgentReply>(source: _agentIdentity.Name),
+                        ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // Neither the findings nor the gate are recorded, so the next cycle asks again.
+                    _logger.LogWarning(ex, "DreamService: could not publish the task domain-rules findings");
+                    return;
+                }
+
+                state.Offered.AddRange(findings.Select(f => f.Id).Where(offered.Add));
+                offeredBroken.AddRange(broken.Select(b => ContentFingerprint("broken|" + b)));
+                _logger.LogInformation(
+                    "DreamService: task domain-rules — posted {Findings} finding(s) and {Broken} broken link(s)",
+                    findings.Count, broken.Count);
+            }
+            else
             {
                 _logger.LogDebug("DreamService: task domain-rules — nothing new to report");
-                return;
             }
 
-            var now = _clock.Now;
-            try
+            if (state.Offered.Count > TaskDomainRulesMaxRemembered)
+                state.Offered.RemoveRange(0, state.Offered.Count - TaskDomainRulesMaxRemembered);
+            state.OfferedBroken = offeredBroken;
+            if (fingerprintToRecord is not null)
             {
-                var reply = new AgentReply
-                {
-                    Source = ReplySource.Scheduled,
-                    Content = BuildTaskDomainRulesMessage(findings, broken),
-                    SessionId = WellKnownSessions.Scheduled,
-                    AgentName = _agentIdentity!.Name,
-                    IsFinal = true,
-                    Origin = new ReplyOrigin(
-                        Channel: TaskDomainRulesChannel,
-                        PromptSummary: $"rules to move into skills ({findings.Count + broken.Count})",
-                        StartedAt: now,
-                        SessionId: WellKnownSessions.Scheduled),
-                };
-                reply = await _conversationMemory.RecordBroadcastReplyAsync(reply, _logger, ct);
-                await _publisher!.PublishAsync(
-                    $"{UserProxyTopics.UserResponse}.{_agentIdentity.Name}",
-                    reply.ToEnvelope<AgentReply>(source: _agentIdentity.Name),
-                    ct);
+                state.Fingerprint = fingerprintToRecord;
+                state.CheckedAt = now;
             }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // Nothing is recorded as posted, so the next cycle tries again.
-                _logger.LogWarning(ex, "DreamService: could not publish the task domain-rules findings");
-                return;
-            }
-
-            offered.UnionWith(findings.Select(f => f.Id));
-            offered.UnionWith(broken.Select(b => ContentFingerprint("broken|" + b)));
-            await WriteOfferedTaskDomainRulesAsync(offered, ct);
-            _logger.LogInformation(
-                "DreamService: task domain-rules — posted {Findings} finding(s) and {Broken} broken link(s)",
-                findings.Count, broken.Count);
+            await WriteTaskDomainRulesStateAsync(state, ct);
         });
     }
 
@@ -300,31 +336,43 @@ internal sealed partial class DreamService
         }
     }
 
-    private async Task<HashSet<string>> ReadOfferedTaskDomainRulesAsync(CancellationToken ct)
+    /// <summary>
+    /// What the pass remembers between cycles (#910): the inputs it last settled on, the findings
+    /// already posted (oldest first, capped), and the broken links posted that are still broken.
+    /// </summary>
+    internal sealed class TaskDomainRulesState
+    {
+        public string? Fingerprint { get; set; }
+        public DateTimeOffset? CheckedAt { get; set; }
+        public List<string> Offered { get; set; } = [];
+        public List<string> OfferedBroken { get; set; } = [];
+    }
+
+    private static readonly JsonSerializerOptions TaskDomainRulesJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    private async Task<TaskDomainRulesState> ReadTaskDomainRulesStateAsync(CancellationToken ct)
     {
         var path = Path.Combine(_profileOptions.BasePath, TaskDomainRulesOfferedFile);
         try
         {
             if (File.Exists(path))
-            {
-                var ids = JsonSerializer.Deserialize<List<string>>(await File.ReadAllTextAsync(path, ct));
-                return new HashSet<string>(ids ?? [], StringComparer.Ordinal);
-            }
+                return JsonSerializer.Deserialize<TaskDomainRulesState>(await File.ReadAllTextAsync(path, ct), TaskDomainRulesJson)
+                       ?? new TaskDomainRulesState();
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogWarning(ex, "DreamService: could not read {Path}; treating every finding as new", path);
         }
-        return new HashSet<string>(StringComparer.Ordinal);
+        return new TaskDomainRulesState();
     }
 
-    private async Task WriteOfferedTaskDomainRulesAsync(HashSet<string> ids, CancellationToken ct)
+    private async Task WriteTaskDomainRulesStateAsync(TaskDomainRulesState state, CancellationToken ct)
     {
         var path = Path.Combine(_profileOptions.BasePath, TaskDomainRulesOfferedFile);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(ids.Order(StringComparer.Ordinal).ToList()), ct);
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(state, TaskDomainRulesJson), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -225,8 +225,10 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         delete_skill("old-workflow")
         ```
 
-        A deleted skill is taken out of every other skill's requires list (and every
-        scheduled task's skills); the result names them, so you can link a replacement.
+        A deleted skill is taken out of every other skill's requires list; the result names
+        them, so you can link a replacement. In conversations and scheduled tasks it is also
+        taken out of scheduled tasks' skills lists; elsewhere a task link left behind is
+        reported when the task fires and by the nightly dream check.
 
 
         ### Domain skills and set_skill_requires

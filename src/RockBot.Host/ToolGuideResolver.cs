@@ -57,11 +57,13 @@ internal sealed class ToolGuideResolver
 
     /// <summary>A call's guides, from structured arguments (the native tool loop).</summary>
     public Resolved Resolve(string toolName, IEnumerable<KeyValuePair<string, object?>>? arguments) =>
-        Resolve(toolName, key => StringArgument(arguments, key));
+        Resolve(toolName,
+            key => StringArgument(arguments, key),
+            key => StringArgument(arguments, key) ?? NestedArgument(arguments, key));
 
     /// <summary>A call's guides, from a <c>key=value</c> or JSON argument summary (nested calls).</summary>
     public Resolved Resolve(string toolName, string? argumentsText) =>
-        Resolve(toolName, key => TextArgument(argumentsText, key));
+        Resolve(toolName, key => TextArgument(argumentsText, key), key => TextArgument(argumentsText, key));
 
     /// <summary>
     /// The guides for one call. <see cref="Resolved.McpServer"/> is set for an MCP call, so the
@@ -72,7 +74,12 @@ internal sealed class ToolGuideResolver
         public static readonly Resolved None = new([], null);
     }
 
-    private Resolved Resolve(string toolName, Func<string, string?> argument)
+    /// <param name="argument">A top-level argument of the call.</param>
+    /// <param name="anyArgument">
+    /// An argument at the top level or inside the call's <c>arguments</c> object, for the
+    /// <c>serverName</c> an aggregator's <c>invoke_tool</c> takes.
+    /// </param>
+    private Resolved Resolve(string toolName, Func<string, string?> argument, Func<string, string?> anyArgument)
     {
         if (string.IsNullOrWhiteSpace(toolName))
             return Resolved.None;
@@ -80,7 +87,9 @@ internal sealed class ToolGuideResolver
         if (McpServerTools.Contains(toolName))
         {
             var server = argument("server_name") ?? argument("serverName");
-            return string.IsNullOrWhiteSpace(server) ? Resolved.None : Mcp(server);
+            return string.IsNullOrWhiteSpace(server)
+                ? Resolved.None
+                : Mcp(server, Downstream(server, argument("tool_name") ?? argument("toolName"), anyArgument));
         }
 
         if (toolName.Equals("get_skill", StringComparison.OrdinalIgnoreCase)
@@ -92,7 +101,10 @@ internal sealed class ToolGuideResolver
 
         var sep = toolName.IndexOf(TypedToolSeparator, StringComparison.Ordinal);
         if (sep > 0 && sep + TypedToolSeparator.Length < toolName.Length)
-            return Mcp(toolName[..sep]);
+        {
+            var server = toolName[..sep];
+            return Mcp(server, Downstream(server, toolName[(sep + TypedToolSeparator.Length)..], anyArgument));
+        }
 
         if (_exact.TryGetValue(toolName, out var guide))
             return new Resolved([guide], null);
@@ -104,10 +116,39 @@ internal sealed class ToolGuideResolver
         return Resolved.None;
     }
 
-    private static Resolved Mcp(string server)
+    /// <summary>
+    /// The server behind an aggregator call, as <c>McpBridgeService.RoutedCallOf</c> unwraps it: the
+    /// <c>serverName</c> argument of its <c>invoke_tool</c>, or the server part of a
+    /// <c>{downstream}__{tool}</c> tool name. Null for a server that isn't an aggregator.
+    /// </summary>
+    private static string? Downstream(string server, string? innerTool, Func<string, string?> anyArgument)
+    {
+        if (!server.Contains("aggregator", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(innerTool))
+            return null;
+
+        var downstream = innerTool.Equals("invoke_tool", StringComparison.OrdinalIgnoreCase)
+            ? anyArgument("serverName") ?? anyArgument("server_name")
+            : innerTool.IndexOf(TypedToolSeparator, StringComparison.Ordinal) is var sep and > 0
+                ? innerTool[..sep]
+                : null;
+        return string.IsNullOrWhiteSpace(downstream)
+               || downstream.Equals(server, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : downstream;
+    }
+
+    /// <summary>
+    /// The guides of an MCP call: the server's, the downstream server's behind an aggregator, and the
+    /// <c>mcp</c> guide. Sub-skills are looked up for the server that does the work.
+    /// </summary>
+    private static Resolved Mcp(string server, string? downstream = null)
     {
         var name = server.Trim().ToLowerInvariant();
-        return new Resolved([$"mcp/{name}", McpGuideName], name);
+        if (downstream is null)
+            return new Resolved([$"mcp/{name}", McpGuideName], name);
+
+        var inner = downstream.Trim().ToLowerInvariant();
+        return new Resolved([$"mcp/{name}", $"mcp/{inner}", McpGuideName], inner);
     }
 
     private static string? StringArgument(IEnumerable<KeyValuePair<string, object?>>? arguments, string key)
@@ -127,6 +168,31 @@ internal sealed class ToolGuideResolver
             };
         }
         return null;
+    }
+
+    /// <summary>A string property of the call's <c>arguments</c> object (JSON or a dictionary).</summary>
+    private static string? NestedArgument(IEnumerable<KeyValuePair<string, object?>>? arguments, string key)
+    {
+        var inner = arguments?.FirstOrDefault(a => string.Equals(a.Key, "arguments", StringComparison.OrdinalIgnoreCase)).Value;
+        switch (inner)
+        {
+            case IEnumerable<KeyValuePair<string, object?>> dictionary:
+                return StringArgument(dictionary, key);
+            case JsonElement { ValueKind: JsonValueKind.Object } element:
+                foreach (var property in element.EnumerateObject())
+                {
+                    if (string.Equals(property.Name, key, StringComparison.OrdinalIgnoreCase)
+                        && property.Value.ValueKind == JsonValueKind.String)
+                        return property.Value.GetString();
+                }
+                return null;
+            case JsonElement { ValueKind: JsonValueKind.String } text:
+                return TextArgument(text.GetString(), key);
+            case string text:
+                return TextArgument(text, key);
+            default:
+                return null;
+        }
     }
 
     private static string? TextArgument(string? text, string key)
