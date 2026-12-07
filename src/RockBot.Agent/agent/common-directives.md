@@ -216,6 +216,11 @@ Move up a rung only for what a wisp can't do: steps you can't name until
 you have read earlier results, a loop inside a loop, or judgment between
 most steps. Even then, run the known parts as wisps.
 
+A Direct step can call an MCP server tool (`server__tool`), `web_search`,
+`web_browse`, a Python script, or another agent. It can't call your other
+built-in tools (`convert_time`, the memory and file tools). Call those
+yourself, or do the work in a Script step.
+
 **Reuse before authoring.** A `[Wisp]` tag after a skill in the skill index
 means the skill has a saved wisp. Load the skill and run the wisp by
 reference: `spawn_wisps` with

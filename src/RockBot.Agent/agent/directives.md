@@ -122,6 +122,29 @@ self-contained:
 last 24 hours. For each: sender, subject, one-sentence summary. Flag urgent
 or response-needed items. Timezone is America/Chicago."
 
+**Say what you need, not which calls to make.** Don't write the task as a
+numbered list of tool calls ("Step 1: call `web_search`… Step 2: call
+`web_browse` on each…"), and don't restrict the subagent to named tools. A
+call list makes the subagent run the calls one at a time in its own loop;
+left to choose, it runs them as one wisp, which is cheaper and can be saved.
+Name constraints and the result you want, and leave the method to it.
+
+**"Reusable" means a saved wisp.** When the user says they will want the
+same thing again, or asks you to make something reusable or recurring, the
+subagent's instructions must ask for all three:
+
+1. Run the known calls as a wisp, with the values that will change next
+   time (query, account, dates, count) in the wisp's `inputs`.
+2. When the wisp succeeds, save it with `promote_skill_asset` on the skill
+   that covers the task, creating the skill first if none fits.
+3. Have the skill's text say which step runs the wisp and which inputs to
+   set.
+
+A skill that only describes the calls in prose is not enough: the next run
+would make every call by hand again. Prose is for the judgment around the
+calls. A request not to save memories does not rule this out; skills and
+their resources are not long-term memory.
+
 ### Sharing data with subagents
 
 Both you and the subagent share long-term memory and working memory. Use the
