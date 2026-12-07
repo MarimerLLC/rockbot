@@ -51,6 +51,22 @@ public class StarterSkillServiceTests
     }
 
     [TestMethod]
+    public async Task Resync_KeepsRequiresLinksTheAgentSet()
+    {
+        // #910: requires links are metadata the agent may set on a code-owned guide.
+        var store = new CountingSkillStore();
+        await store.SaveAsync(new Skill("files", "File tools", "# Old files guide", Created,
+            CodeOwned: true, Requires: ["file-naming"]));
+
+        await CreateService(store, new StubProvider("files", "File tools", "# New files guide"))
+            .StartAsync(CancellationToken.None);
+
+        var resynced = (await store.GetAsync("files"))!;
+        Assert.AreEqual("# New files guide", resynced.Content);
+        CollectionAssert.AreEqual(new[] { "file-naming" }, resynced.Requires!.ToArray());
+    }
+
+    [TestMethod]
     public async Task ProviderDocumentChanged_IsOverwritten()
     {
         var store = new CountingSkillStore();

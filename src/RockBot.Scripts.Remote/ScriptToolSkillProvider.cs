@@ -9,6 +9,9 @@ namespace RockBot.Scripts.Remote;
 internal sealed class ScriptToolSkillProvider : IToolSkillProvider
 {
     public string Name => "scripts";
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ToolNames => ["execute_python_script"];
     public string Summary => "Execute Python scripts in isolated containers (execute_python_script).";
 
     public string GetDocument() =>

@@ -635,6 +635,22 @@ public sealed class DreamOptions
     /// </summary>
     public string ScheduledTaskEfficiencyDirectivePath { get; set; } = "scheduled-task-efficiency.md";
 
+    /// <summary>
+    /// Whether the task domain-rules check is enabled (#910). It reads each recurring scheduled
+    /// task's description, static directive file and stored directive, and tells the user about
+    /// rules for a kind of work (email, calendar, files) that belong in that domain's skill, where
+    /// every task, patrol and conversation would see them. It also lists requires links and task
+    /// skills that name no skill. It only proposes; nothing is moved. Requires the scheduled-task
+    /// store and the skill store.
+    /// </summary>
+    public bool TaskDomainRulesCheckEnabled { get; set; } = true;
+
+    /// <summary>
+    /// Path to the task domain-rules directive, relative to <see cref="AgentProfileOptions.BasePath"/>.
+    /// When the file does not exist, a built-in fallback directive is used.
+    /// </summary>
+    public string TaskDomainRulesDirectivePath { get; set; } = "task-domain-rules.md";
+
     /// <summary>Median cost per run below which the efficiency pass leaves a task alone.</summary>
     public double EfficiencyMinMedianCostUsd { get; set; } = 0.10;
 

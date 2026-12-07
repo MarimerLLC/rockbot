@@ -39,6 +39,19 @@ public class McpSkillNameMigrationServiceTests
     }
 
     [TestMethod]
+    public async Task MigrateAsync_RequiresLinksFollowTheRename()
+    {
+        // #910: a link to the old name would dangle once it is gone.
+        var store = new InMemorySkillStore();
+        await store.SaveAsync(MakeSkill("calendar-mcp", "calendar content"));
+        await store.SaveAsync(MakeSkill("briefing", "brief") with { Requires = ["calendar-mcp"] });
+
+        await CreateService(store).MigrateAsync(new[] { Server("calendar-mcp") }, CancellationToken.None);
+
+        CollectionAssert.AreEqual(new[] { "mcp/calendar-mcp" }, (await store.GetAsync("briefing"))!.Requires!.ToArray());
+    }
+
+    [TestMethod]
     public async Task MigrateAsync_LowercasesNewName()
     {
         var store = new InMemorySkillStore();

@@ -22,10 +22,10 @@ public static class DeferredToolFamilies
     [
         ("a2a", ["invoke_agent", "list_known_agents", "get_agent_details", "register_agent", "unregister_agent", "refresh_agent_card"]),
         // set_task_time_zone is registered only on agents that follow the user's location (#740).
-        ("scheduling", ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_time_zone", "set_task_gate"]),
+        ("scheduling", ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_time_zone", "set_task_gate", "set_task_skills"]),
         ("wisp", ["spawn_wisps"]),
         ("worker", ["spawn_workers"]),
-        ("skills", ["save_skill", "edit_skill", "delete_skill", "promote_skill_asset"]),
+        ("skills", ["save_skill", "edit_skill", "delete_skill", "promote_skill_asset", "set_skill_requires"]),
         ("memory", ["edit_memory", "edit_memory_tags", "delete_memory", "update_memory_importance"]),
         ("mcp", ["mcp_register_server", "mcp_unregister_server", "mcp_get_prompt", "mcp_list_resources", "mcp_read_resource"]),
     ];

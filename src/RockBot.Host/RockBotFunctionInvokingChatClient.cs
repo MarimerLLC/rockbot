@@ -246,13 +246,17 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
             && _hostOptions.Value.SkillBodyUnloadAfterIterations is int unloadAfter
             and > 0)
         {
+            var requiredSkills = RequiredSkillsContext.Value;
             AgentLoopRunner.RegisterAndAgeSkillBodies(
                 skillAgingList,
                 loadedSkillsState,
                 callContent.Name,
                 callContent.Arguments,
                 unloadAfter,
-                _logger);
+                _logger,
+                refresh: requiredSkills?.RefreshNamesFor(callContent.Name, callContent.Arguments),
+                placedNotes: AgentLoopStashContext.Value?.PlacedNotes,
+                requiredSkills: requiredSkills);
         }
 
         // Soft watermark trim inside FICC's inner loop. Without this, long tool-heavy
@@ -434,6 +438,11 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         }
 
         TierEscalationContext.Value?.ObserveToolResult(callContent.Name, isError: status != "ok");
+
+        // #910: the first call to a guide's tools (or a batch tool's nested calls to them) loads
+        // the skills the guide requires. ContextNoteChatClient places them before the next request.
+        if (RequiredSkillsContext.Value is { } requiredSkillsState)
+            await requiredSkillsState.ObserveAsync(callContent.Name, callContent.Arguments, outcome.NestedSnapshot());
 
         // #847: a repeat of a fetch this run already made gets a note saying where that data is.
         if (RunFetchRegistryContext.ObserveLoopCall(callContent.Name, callContent.Arguments, status == "ok") is { } duplicateNote)

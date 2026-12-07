@@ -62,4 +62,13 @@ public interface IToolSkillProvider
     /// </code>
     /// </example>
     (string Prefix, ConsolidationPolicy Policy)? ConsolidationPolicy => null;
+
+    /// <summary>
+    /// The tools this guide covers, so a run's first call to one of them loads the skills the
+    /// guide's stored copy requires (#910). Each entry is an exact tool name or a prefix ending in
+    /// <c>*</c> (e.g. <c>"web_*"</c>). Empty (the default) for guides whose tools are the agent's own
+    /// bookkeeping, which no domain rules hang off. MCP calls are mapped to <c>mcp/{server}</c>
+    /// skills separately and need no entry here.
+    /// </summary>
+    IReadOnlyList<string> ToolNames => [];
 }

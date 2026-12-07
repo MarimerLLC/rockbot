@@ -760,6 +760,81 @@ public class SkillToolsTests
 
     // ── Stubs ─────────────────────────────────────────────────────────────────
 
+    // ── Requires links (#910) ────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task SetSkillRequires_LinksExistingSkills_EvenOnACodeOwnedGuide()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("files", "File tools", "# files guide", DateTimeOffset.UtcNow, CodeOwned: true));
+        store.Add(new Skill("File-Naming", "naming", "# naming", DateTimeOffset.UtcNow));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.SetSkillRequires("files", ["file-naming"]);
+
+        StringAssert.Contains(result, "now requires: File-Naming");
+        var guide = (await store.GetAsync("files"))!;
+        CollectionAssert.AreEqual(new[] { "File-Naming" }, guide.Requires!.ToArray());
+        Assert.AreEqual("# files guide", guide.Content, "content is untouched");
+        Assert.IsTrue(guide.CodeOwned);
+    }
+
+    [TestMethod]
+    public async Task SetSkillRequires_RefusesUnknownNamesAndSelf_ChangingNothing()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("mcp/adjutant", "s", "# a", DateTimeOffset.UtcNow, Requires: ["email-handling"]));
+        store.Add(new Skill("email-handling", "s", "# e", DateTimeOffset.UtcNow));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        StringAssert.Contains(await tools.SetSkillRequires("mcp/adjutant", ["email-handling", "nope"]), "'nope'");
+        StringAssert.Contains(await tools.SetSkillRequires("mcp/adjutant", ["mcp/adjutant"]), "can't require itself");
+        CollectionAssert.AreEqual(new[] { "email-handling" }, (await store.GetAsync("mcp/adjutant"))!.Requires!.ToArray());
+
+        await tools.SetSkillRequires("mcp/adjutant", []);
+        Assert.IsNull((await store.GetAsync("mcp/adjutant"))!.Requires);
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_Overwrite_KeepsRequiresAndSeeAlso()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("mcp/adjutant", "s", "# old", DateTimeOffset.UtcNow,
+            SeeAlso: ["mcp/calendar"], Requires: ["email-handling"]));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        await tools.SaveSkill("mcp/adjutant", "# new");
+
+        var saved = (await store.GetAsync("mcp/adjutant"))!;
+        Assert.AreEqual("# new", saved.Content);
+        CollectionAssert.AreEqual(new[] { "email-handling" }, saved.Requires!.ToArray());
+        CollectionAssert.AreEqual(new[] { "mcp/calendar" }, saved.SeeAlso!.ToArray());
+    }
+
+    [TestMethod]
+    public async Task DeleteSkill_RemovesItFromRequiresLists_AndSaysWhere()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("mcp/adjutant", "s", "# a", DateTimeOffset.UtcNow, Requires: ["email-handling"]));
+        store.Add(new Skill("email-handling", "s", "# e", DateTimeOffset.UtcNow));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.DeleteSkill("email-handling");
+
+        StringAssert.Contains(result, "Removed it from the requires list of: mcp/adjutant");
+        Assert.IsNull((await store.GetAsync("mcp/adjutant"))!.Requires);
+    }
+
+    [TestMethod]
+    public async Task GetSkill_ShowsItsRequires()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("mcp/adjutant", "s", "# a", DateTimeOffset.UtcNow, Requires: ["email-handling"]));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        StringAssert.Contains(await tools.GetSkill("mcp/adjutant"), "Requires (loaded with this skill): email-handling");
+    }
+
     private sealed class StubSkillStore : ISkillStore
     {
         private readonly Dictionary<string, Skill> _skills = new(StringComparer.OrdinalIgnoreCase);

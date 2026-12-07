@@ -39,6 +39,7 @@ Respond with JSON only:
 Rules:
 - Every field except `task` is optional; omit what you would not change.
 - `skillRewrite.content` and `directive` replace the whole text, so restate everything you keep.
+- The directive holds only what is specific to this task: timing, order, skip-lists, what to report. Never add a rule about how to handle a kind of work (email, calendar, files) to it; such rules live in that domain's skill, which every task doing that work loads.
 - A gate may name the new wisp or one the skill already has.
 - Gate `mode` is `nonEmpty` (run when the wisp returns any results) or `changed` (run only when its results differ from the last run's). Use `changed` only when the wisp's output repeats the same items until something new arrives.
 - Never rewrite a skill marked code-owned.

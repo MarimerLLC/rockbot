@@ -71,4 +71,12 @@ public interface IScheduledTaskStore
     /// </summary>
     Task<bool> RecordGateResultAsync(string name, string? lastResultHash, int consecutiveSkips)
         => Task.FromResult(false);
+
+    /// <summary>
+    /// Sets (or, with null or empty, clears) an existing task's <see cref="ScheduledTask.Skills"/>,
+    /// leaving every other field untouched (#910). Returns false when the task does not exist or the
+    /// store does not support it.
+    /// </summary>
+    Task<bool> UpdateSkillsAsync(string name, IReadOnlyList<string>? skills)
+        => Task.FromResult(false);
 }

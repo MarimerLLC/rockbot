@@ -19,6 +19,16 @@ public sealed class TaskDirectiveTools
     private readonly string _taskName;
     private readonly ILogger _logger;
 
+    /// <summary>
+    /// What every directive tool says about where rules go (#910): a directive is read only by its
+    /// own task, so a rule about a kind of work belongs in that work's skill.
+    /// </summary>
+    internal const string RoutingGuidance =
+        "Keep only what is specific to this task here: when it runs, what it does in what order, and what " +
+        "it reports. A rule about how to handle a kind of work (email, calendar, files, …) belongs in that " +
+        "domain's skill (edit_skill, or save_skill for a new one) — this directive is read by this task " +
+        "alone, while the domain skill reaches every task, patrol, subagent and conversation doing that work.";
+
     public TaskDirectiveTools(IScheduledTaskStore store, string taskName, ILogger logger)
     {
         _store = store;
@@ -45,7 +55,7 @@ public sealed class TaskDirectiveTools
         "becomes part of the system prompt on the next fire of this task. " +
         "Use this to write the first version of a directive, or to deliberately start over. " +
         "To change part of an existing directive, use edit_task_directive instead — this tool " +
-        "discards everything you do not restate. " +
+        "discards everything you do not restate. " + RoutingGuidance + " " +
         "This tool is only available inside a scheduled-task execution and only edits the " +
         "directive of the task that is currently running.")]
     public async Task<string> UpdateTaskDirective(
@@ -67,7 +77,7 @@ public sealed class TaskDirectiveTools
         "and what quietly loses the lines you forget. " +
         "The directive is shown to you in the system prompt on each fire; copy old_string from there " +
         "verbatim. If it appears more than once the edit is refused — include more surrounding text or " +
-        "set replace_all.")]
+        "set replace_all. " + RoutingGuidance)]
     public async Task<string> EditTaskDirective(
         [Description("Exact text to find in the current directive — copy it verbatim")] string old_string,
         [Description("Replacement text. Pass an empty string to delete the matched text.")] string new_string,

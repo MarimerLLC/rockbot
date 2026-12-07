@@ -126,8 +126,16 @@ nothing is gated on it.
 
 If the skill index or BM25 recall surfaces a `patrol/*` skill, treat it as optional
 reference material, not a precondition. If you find yourself codifying a useful
-recurring pattern, the right home is `update_task_directive`, which the next run
-will see. Saving a skill is fine but is documentation, not setup.
+recurring **patrol step** (what to check, in what order, what to report), the right home
+is `update_task_directive`, which the next run will see. Saving a skill is fine but is
+documentation, not setup.
+
+A rule about **how to handle a kind of work** — which mail matters, how to file it,
+calendar conventions — is different: it belongs in that domain's skill (for example
+`email-handling`, updated with `edit_skill`), not in this checklist. The checklist is
+read by this patrol alone; the domain skill loads in every task, patrol, subagent and
+conversation that uses those tools. Rules marked "Required skill" in your context came
+in that way; follow them.
 
 Saved wisps are the one thing the checklist keeps outside itself: the checklist names
 them, and the definitions live as resources on the skills for their data sources. Run
@@ -140,6 +148,7 @@ the ones your checklist names without loading the skill first.
 If you discovered a new recurring pattern or check that belongs in future patrols,
 call `update_task_directive` with the revised checklist body — it replaces the entire
 directive, so include the existing items plus your additions. Only add patterns that
-recur — not one-offs.
+recur — not one-offs. Rules about handling a kind of work go to the domain's skill
+instead (see above).
 
 **Produce no text output. End the response.**

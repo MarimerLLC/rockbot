@@ -56,6 +56,8 @@ internal sealed class ListScheduledTasksExecutor(ISchedulerService scheduler, Ag
                     sb.AppendLine($"  Description: {task.Description}");
                     if (task.Gate is { } gate)
                         sb.AppendLine($"  Gate: {DescribeGate(gate)}");
+                    if (task.Skills is { Count: > 0 } taskSkills)
+                        sb.AppendLine($"  Skills: {string.Join(", ", taskSkills)}");
                     var createdLocal = TimeZoneInfo.ConvertTime(task.CreatedAt, clock.Zone);
                     sb.AppendLine($"  Created: {createdLocal:yyyy-MM-dd HH:mm:ss} ({clock.Zone.Id})");
                     if (task.LastFiredAt.HasValue)

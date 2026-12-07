@@ -225,6 +225,43 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         delete_skill("old-workflow")
         ```
 
+        A deleted skill is taken out of every other skill's requires list; the result names
+        them, so you can link a replacement. In conversations and scheduled tasks it is also
+        taken out of scheduled tasks' skills lists; elsewhere a task link left behind is
+        reported when the task fires and by the nightly dream check.
+
+
+        ### Domain skills and set_skill_requires
+
+        Rules about how to handle a kind of work — which email matters, how to file it,
+        calendar conventions, file naming — go in **one domain skill** for that work
+        (e.g. `email-handling`), not in a tool guide, a scheduled task's directive, or a
+        global rule. Link it from the guide of every tool that does that work:
+
+        ```
+        set_skill_requires(name: "mcp/adjutant", requires: ["email-handling"])
+        ```
+
+        Whenever a skill's full body is loaded, the skills it requires load with it, in
+        full: on recall, on `get_skill`, and the first time a run calls the tools the
+        guide covers (an MCP server's tools for `mcp/{server}`, the web tools for `web`,
+        and so on). So the rules reach every conversation, scheduled task, patrol,
+        subagent and worker that does the work, even one whose request never mentioned it.
+        They load once per run and stay while those tools are in use.
+
+        **Parameters**
+        - `name` (string, required) — the skill that requires others; built-in tool guides
+          are allowed, since this changes links, not content
+        - `requires` (array, optional) — existing skill names; empty clears the list
+
+        Links are followed 2 deep, at most 4 skills at a time; a required skill longer
+        than 6,000 characters arrives as its summary and a `get_skill` pointer.
+
+        When the user gives you a rule about a kind of work — in a conversation or during a
+        scheduled task — add it to that domain's skill with `edit_skill` (create the skill
+        with `save_skill` if there is none, then link it with `set_skill_requires`). Keep a
+        task's directive for what only that task does: when, in what order, what to report.
+
 
         ---
 
@@ -246,6 +283,8 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         - The user wants a preference for just this session (honor it conversationally)
         - The constraint is task-specific and shouldn't apply globally
         - It duplicates something already in the agent's directives
+        - It is about how to handle one kind of work (email, calendar, files) — that goes in
+          the domain's skill, which loads whenever that work is done
 
 
         ### add_rule

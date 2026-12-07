@@ -183,6 +183,18 @@ internal sealed class ContextNoteChatClient(IChatClient innerClient) : Delegatin
                 state.PlacedNotes.Add(new ContextNotes.Placed(anchor, delta));
         }
 
+        // #910: required skills a tool call loaded, placed after the message ending this request
+        // (the call's result), like the stash delta.
+        if (RequiredSkillsContext.Value is { } required && required.TakePending() is { Count: > 0 } skillNotes)
+        {
+            var anchor = list[^1];
+            lock (state.PlacedNotes)
+            {
+                foreach (var note in skillNotes)
+                    state.PlacedNotes.Add(new ContextNotes.Placed(anchor, note));
+            }
+        }
+
         List<ContextNotes.Placed> placed;
         lock (state.PlacedNotes)
             placed = [.. state.PlacedNotes];

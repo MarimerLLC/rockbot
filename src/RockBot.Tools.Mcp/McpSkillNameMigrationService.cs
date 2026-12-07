@@ -125,6 +125,7 @@ internal sealed class McpSkillNameMigrationService : IHostedService
             if (existing is not null)
             {
                 await _skillStore.DeleteAsync(skill.Name);
+                await SkillRequires.RewriteReferencesAsync(_skillStore, skill.Name, existing.Name);
                 removedDuplicate++;
                 _logger.LogInformation(
                     "Removed duplicate top-level skill '{Old}' (already migrated to '{New}')",
@@ -139,6 +140,8 @@ internal sealed class McpSkillNameMigrationService : IHostedService
             };
             await _skillStore.SaveAsync(migrated);
             await _skillStore.DeleteAsync(skill.Name);
+            // #910: requires links follow the skill to its new name.
+            await SkillRequires.RewriteReferencesAsync(_skillStore, skill.Name, newName);
             renamed++;
             _logger.LogInformation(
                 "Migrated MCP server skill '{Old}' to '{New}'",

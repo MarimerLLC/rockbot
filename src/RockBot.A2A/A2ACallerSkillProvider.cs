@@ -8,6 +8,10 @@ namespace RockBot.A2A;
 public sealed class A2ACallerSkillProvider : IToolSkillProvider
 {
     public string Name => "a2a";
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ToolNames =>
+        ["invoke_agent", "list_known_agents", "get_agent_details", "register_agent", "unregister_agent", "refresh_agent_card"];
     public string Summary => "Register, invoke, and manage external A2A agents (register_agent, unregister_agent, invoke_agent, list_known_agents, get_agent_details).";
 
     public string GetDocument() =>

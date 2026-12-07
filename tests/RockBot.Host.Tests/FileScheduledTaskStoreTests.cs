@@ -83,6 +83,24 @@ public sealed class FileScheduledTaskStoreTests
     }
 
     [TestMethod]
+    public async Task UpdateSkillsAsync_SetsAndClears_KeepingOtherFields()
+    {
+        // #910: explicit skills loaded on every fire.
+        var store = CreateStore();
+        var original = MakeTask("brief") with { Directive = "checklist", TimeZone = "home" };
+        await store.SaveAsync(original);
+
+        Assert.IsTrue(await store.UpdateSkillsAsync("brief", ["briefing-format", " ", "Briefing-Format"]));
+        var reloaded = (await CreateStore().GetAsync("brief"))!;
+        CollectionAssert.AreEqual(new[] { "briefing-format" }, reloaded.Skills!.ToArray());
+        Assert.AreEqual("checklist", reloaded.Directive);
+
+        Assert.IsTrue(await store.UpdateSkillsAsync("brief", []));
+        Assert.IsNull((await store.GetAsync("brief"))!.Skills);
+        Assert.IsFalse(await store.UpdateSkillsAsync("nope", ["x"]));
+    }
+
+    [TestMethod]
     public async Task RecordGateResultAsync_UpdatesOnlyTheGateState()
     {
         var store = CreateStore();

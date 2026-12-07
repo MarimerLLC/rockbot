@@ -114,6 +114,66 @@ public sealed class AgentContextBuilder(
         }
     }
 
+    /// <summary>
+    /// Injects the skills <paramref name="roots"/> require (#910) as full bodies after them, on top
+    /// of the one-body recall pick, skipping bodies already in <paramref name="chatMessages"/>. Each
+    /// is marked recalled for the session, so it isn't listed again as a summary or see-also name.
+    /// A required name matching no skill is logged and reported to the model. Returns the names
+    /// injected.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> AppendRequiredSkillsAsync(
+        IReadOnlyCollection<Skill> roots, string sessionId, List<ChatMessage> chatMessages)
+    {
+        if (roots.Count == 0 || roots.All(r => SkillRequires.Clean(r.Requires).Count == 0))
+            return [];
+
+        try
+        {
+            var inContext = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var message in chatMessages)
+            {
+                if (AgentLoopRunner.TryExtractLoadedSkillName(message, out var name))
+                    inContext.Add(name);
+            }
+
+            var expansion = await SkillRequires.ExpandAsync(skillStore, roots, inContext);
+            var now = DateTimeOffset.UtcNow;
+            foreach (var required in expansion.Skills)
+            {
+                chatMessages.Add(new ChatMessage(ChatRole.System, RequiredSkillFraming.Wrap(required))
+                    .Tag(ContextCategory.SkillBody));
+                skillRecallTracker.TryMarkAsRecalled(sessionId, required.Skill.Name);
+                await skillStore.TouchLastUsedAsync(required.Skill.Name, now);
+            }
+
+            if (expansion.Missing.Count > 0)
+            {
+                chatMessages.Add(new ChatMessage(ChatRole.System, SkillRequires.MissingNote(expansion.Missing))
+                    .Tag(ContextCategory.SkillSummaries));
+                foreach (var m in expansion.Missing)
+                {
+                    logger.LogWarning("Skill {Owner} requires {Missing}, which does not exist (session {SessionId})",
+                        m.RequiredBy, m.Name, sessionId);
+                }
+            }
+
+            if (expansion.Skills.Count > 0)
+            {
+                logger.LogInformation(
+                    "Injected required skill(s) {Skills} with recalled {Roots} for session {SessionId}",
+                    string.Join(", ", expansion.Skills.Select(s => s.Skill.Name)),
+                    string.Join(", ", roots.Select(r => r.Name)), sessionId);
+            }
+            return expansion.Skills.Select(s => s.Skill.Name).ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Loading the skills required by {Roots} failed",
+                string.Join(", ", roots.Select(r => r.Name)));
+            return [];
+        }
+    }
+
     /// <summary>How many prior turns are folded into the enriched search query.</summary>
     private const int RecentWindowTurns = 2;
 
@@ -707,10 +767,17 @@ public sealed class AgentContextBuilder(
                     chatMessages.Add(new ChatMessage(ChatRole.System, topText).Tag(ContextCategory.SkillBody));
                 }
 
-                // A companion whose lessons rode along with its guide isn't listed again.
+                // #910: the skills the pick requires come in full, on top of the one-body slot.
+                IReadOnlyList<string> requiredNames = topSkill is not null
+                    ? await AppendRequiredSkillsAsync([topSkill], sessionId, chatMessages)
+                    : [];
+
+                // A companion whose lessons rode along with its guide isn't listed again, nor is a
+                // skill whose body came in as a requirement.
                 var otherSkills = newSkills
                     .Where(s => !ReferenceEquals(s, topSkill))
                     .Where(s => !s.Name.Equals(appendedCompanion, StringComparison.OrdinalIgnoreCase))
+                    .Where(s => !requiredNames.Contains(s.Name, StringComparer.OrdinalIgnoreCase))
                     .ToList();
                 if (otherSkills.Count > 0)
                 {
@@ -1404,8 +1471,12 @@ public sealed class AgentContextBuilder(
                     .Select(w => w.Companion)
                     .OfType<string>()
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var w in wrapped.Where(w => !appended.Contains(w.Skill.Name)))
+                var injected = wrapped.Where(w => !appended.Contains(w.Skill.Name)).ToList();
+                foreach (var w in injected)
                     chatMessages.Add(new ChatMessage(ChatRole.System, w.Text).Tag(ContextCategory.SkillBody));
+
+                // #910: the skills they require come in full too (one shared cap).
+                await AppendRequiredSkillsAsync(injected.Select(w => w.Skill).ToList(), sessionId, chatMessages);
                 logger.LogInformation(
                     "Worker {SessionId}: injected {Count} skill(s) via BM25 recall",
                     sessionId, newSkills.Count);

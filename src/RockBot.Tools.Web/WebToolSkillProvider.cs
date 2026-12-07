@@ -9,6 +9,9 @@ namespace RockBot.Tools.Web;
 internal sealed class WebToolSkillProvider : IToolSkillProvider
 {
     public string Name => "web";
+
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ToolNames => ["web_search", "web_browse", "render_screenshot"];
     public string Summary =>
         "Web search and page browsing tools (web_search, web_browse), and render_screenshot for checking HTML you wrote.";
 

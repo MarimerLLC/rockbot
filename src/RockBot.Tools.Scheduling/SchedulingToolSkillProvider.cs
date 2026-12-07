@@ -15,6 +15,10 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
 {
     public string Name => "scheduling";
 
+    /// <inheritdoc/>
+    public IReadOnlyList<string> ToolNames =>
+        ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_gate", "set_task_time_zone", "set_task_skills"];
+
     public string Summary => userLocation is null
         ? "Schedule one-time or recurring tasks with cron expressions (schedule_task, cancel_scheduled_task, list_scheduled_tasks, set_task_gate)."
         : "Schedule one-time or recurring tasks with cron expressions, each in the user's local or home time zone (schedule_task, cancel_scheduled_task, list_scheduled_tasks, set_task_gate, set_task_time_zone).";
@@ -66,7 +70,7 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
         **Changing a task:** use `set_task_time_zone` to change only its zone. Calling
         `schedule_task` with the same name replaces the whole task, so pass everything again:
         `list_scheduled_tasks` shows each task's output format and whether it runs once. A
-        replaced task loses its directive and gate.
+        replaced task loses its directive, gate and skills.
 
 
         """;
@@ -257,6 +261,19 @@ internal sealed class SchedulingToolSkillProvider(UserLocationState? userLocatio
         rest of the result stays in the session.
 
         **Good:** "Check last night's build; if it failed, alert me with the failing step."
+
+
+        ## Rules for the Work vs. Rules for the Task
+
+        Keep the description (and the directive a task builds up) about this task: when it
+        runs, what it does in what order, what it reports. How to handle a kind of work — which
+        email matters, how to file it — belongs in that domain's skill (e.g. `email-handling`),
+        which loads whenever a run uses that work's tools, in this task and everywhere else.
+
+        For rules no tool call brings in (a briefing's format, say), pass `skills` to
+        `schedule_task` (or `set_task_skills` for an existing task, which keeps its directive and
+        gate): those skills load in full on every
+        fire. `list_scheduled_tasks` shows them.
 
 
         ## Persistence
