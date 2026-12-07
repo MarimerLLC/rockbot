@@ -809,6 +809,45 @@ public class SpawnWispsExecutorTests
 
         StringAssert.StartsWith(text, "ALL 1 WISPS FAILED.");
         StringAssert.Contains(text, "Steps completed before the failure: create; failed at: verify");
+        Assert.IsFalse(text.Contains("Steps not run"), "nothing was left to run");
+        Assert.IsFalse(text.Contains("RockBot cancelled"), "nothing was cancelled");
+    }
+
+    [TestMethod]
+    public void FormatBatchResult_FailedWisp_NamesTheStepsNotRun_AndTheAgentCallsRockBotCancelled()
+    {
+        // #912: a caller read "step 1 completed" for an agent call the abort had cancelled, and
+        // waited for its result. Steps the wisp never reached were not mentioned at all.
+        static WispStep Step(string id) => new() { Id = id, Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search" };
+        var batch = new WispBatchResult
+        {
+            BatchId = "b",
+            TotalDuration = TimeSpan.Zero,
+            Results =
+            [
+                new WispExecutionResult
+                {
+                    WispId = "wisp-1", IsSuccess = false, Duration = TimeSpan.Zero,
+                    Definition = new WispDefinition { Description = "Four steps", Steps = [Step("a"), Step("b"), Step("c"), Step("d")] },
+                    CancelledAgentTasks = 1,
+                    StepResults =
+                    [
+                        new WispStepResult { StepId = "a", StepIndex = 0, IsSuccess = true, Duration = TimeSpan.Zero },
+                        new WispStepResult
+                        {
+                            StepId = "b", StepIndex = 1, IsSuccess = false, Duration = TimeSpan.Zero,
+                            Error = new WispStepError { Category = FailureCategory.External, Message = "boom" },
+                        },
+                    ],
+                },
+            ],
+        };
+
+        var text = SpawnWispsExecutor.FormatBatchResult(batch);
+
+        StringAssert.Contains(text, "Steps not run (the wisp stopped before them): c, d");
+        StringAssert.Contains(text, "RockBot cancelled 1 agent call(s)");
+        StringAssert.Contains(text, "not a failure of the agent");
     }
 
     private sealed class CalendarExecutor : IToolExecutor

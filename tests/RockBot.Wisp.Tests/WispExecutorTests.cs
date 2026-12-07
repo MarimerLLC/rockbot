@@ -1079,22 +1079,88 @@ public class WispExecutorTests
     // ── A2A step guardrails ──────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task ExecuteAsync_A2AStepWithOutputTo_FailsStructurallyAndDoesNotInvokeAgent()
+    public async Task ExecuteAsync_TwoSequentialA2ASteps_RunInlineAndEachReturnsItsAnswer()
     {
-        // Regression: an A2A step with output_to used to dispatch invoke_agent, fail
-        // downstream on the dispatch-stub file content, and leave the remote task
-        // running — duplicating work when the LLM retried. The validator now rejects
-        // the combo up front so no dispatch happens.
+        // #912: an A2A step returned once dispatched, so the second was refused while the first
+        // was pending and the abort cancelled the first. A wisp now runs agent calls inline:
+        // invoke_agent waits for the answer and returns it, as this fake does.
+        var (executor, registry) = CreateExecutor();
+        var inlineFlags = new List<bool>();
+        registry.Register(
+            new ToolRegistration { Name = "invoke_agent", Description = "A2A", Source = "a2a" },
+            new DelegateToolExecutor(request =>
+            {
+                inlineFlags.Add(A2AInlineResultContext.IsActive);
+                var provider = JsonDocument.Parse(request.Arguments!).RootElement
+                    .GetProperty("metadata").GetProperty("providerId").GetString();
+                return Task.FromResult(new ToolInvokeResponse
+                {
+                    ToolCallId = request.ToolCallId, ToolName = "invoke_agent",
+                    Content = $"mentions from {provider}"
+                });
+            }));
+
+        WispStep Mentions(string provider) => new()
+        {
+            Id = provider,
+            Mode = StepMode.Direct,
+            Gateway = GatewayType.A2A,
+            Agent = "SocialAgent",
+            Skill = "recent-mentions",
+            Message = "recent mentions",
+            Metadata = JsonDocument.Parse($$"""{"providerId":"{{provider}}"}""").RootElement
+        };
+
+        var result = await executor.ExecuteAsync(
+            new WispDefinition { Description = "Both providers", Steps = [Mentions("mastodon"), Mentions("bluesky")] },
+            "wisp-a2a-seq", "session/parent", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        CollectionAssert.AreEqual(new[] { true, true }, inlineFlags, "each agent call runs inline");
+        Assert.AreEqual("mentions from mastodon", result.StepResults[0].Content);
+        Assert.AreEqual("mentions from bluesky", result.StepResults[1].Content);
+        Assert.AreEqual(0, result.StepsNotRun.Count);
+        Assert.IsFalse(A2AInlineResultContext.IsActive, "the flag ends with the wisp");
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_WispAborts_ListsTheStepsItNeverReached()
+    {
+        var (executor, registry) = CreateExecutor();
+        registry.Register(
+            new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor(error: "boom"));
+
+        WispStep Search(string id) => new()
+        {
+            Id = id, Mode = StepMode.Direct, Gateway = GatewayType.Web, Tool = "web_search",
+            Params = JsonDocument.Parse("""{"query":"x"}""").RootElement
+        };
+
+        var result = await executor.ExecuteAsync(
+            new WispDefinition { Description = "d", Steps = [Search("first"), Search("second"), Search("third")] },
+            "wisp-not-run", CancellationToken.None);
+
+        Assert.IsFalse(result.IsSuccess);
+        Assert.AreEqual("first", result.FailedStep!.StepId);
+        CollectionAssert.AreEqual(new[] { "second", "third" }, result.StepsNotRun.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ExecuteAsync_A2AStepWithOutputTo_IsAllowed_NowThatTheStepReturnsTheAnswer()
+    {
+        // output_to on an A2A step was refused while the step returned a dispatch
+        // acknowledgement: the file would have held that, not the agent's answer.
         var (executor, registry) = CreateExecutor();
 
         var invoked = false;
         registry.Register(
             new ToolRegistration { Name = "invoke_agent", Description = "A2A", Source = "a2a" },
-            new CapturingToolExecutor(_ => invoked = true, "should not be called"));
+            new CapturingToolExecutor(_ => invoked = true, "the agent's answer"));
 
         var definition = new WispDefinition
         {
-            Description = "Illegal A2A + output_to",
+            Description = "A2A + output_to",
             Steps =
             [
                 new WispStep
@@ -1112,10 +1178,9 @@ public class WispExecutorTests
 
         var result = await executor.ExecuteAsync(definition, "wisp-a2a-output-to", CancellationToken.None);
 
-        Assert.IsFalse(result.IsSuccess);
-        Assert.IsFalse(invoked, "invoke_agent must not be called when the A2A step is invalid");
-        Assert.AreEqual(FailureCategory.Structural, result.StepResults[0].Error?.Category);
-        StringAssert.Contains(result.StepResults[0].Error?.Message ?? "", "output_to");
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.IsTrue(invoked);
+        Assert.AreEqual("the agent's answer", result.StepResults[0].Content);
     }
 
     [TestMethod]
@@ -1183,6 +1248,7 @@ public class WispExecutorTests
         Assert.AreEqual(1, canceller.TaskCalls.Count,
             "The wisp abort should trigger exactly one cancellation pass");
         CollectionAssert.AreEqual(new[] { "abc123" }, canceller.TaskCalls[0].TaskIds.ToArray());
+        Assert.AreEqual(1, result.CancelledAgentTasks, "the result says a call was cancelled, not only the log");
     }
 
     [TestMethod]

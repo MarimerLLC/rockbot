@@ -46,4 +46,23 @@ public sealed record WispExecutionResult
     /// The original wisp definition for provenance tracking.
     /// </summary>
     public required WispDefinition Definition { get; init; }
+
+    /// <summary>
+    /// How many agent calls this wisp had dispatched and RockBot cancelled when the wisp aborted
+    /// (#912). Those calls did not complete, and that is RockBot's doing, not the agent's.
+    /// </summary>
+    public int CancelledAgentTasks { get; init; }
+
+    /// <summary>
+    /// The ids of the definition's steps the run never reached, in order: it aborted before them.
+    /// A skipped step was reached and has a result, so it is not one of these.
+    /// </summary>
+    public IReadOnlyList<string> StepsNotRun
+    {
+        get
+        {
+            var reached = StepResults.Select(s => s.StepId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return Definition.Steps.Select(s => s.Id).Where(id => !reached.Contains(id)).ToList();
+        }
+    }
 }

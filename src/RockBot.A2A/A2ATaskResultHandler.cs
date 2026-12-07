@@ -133,9 +133,16 @@ internal sealed class A2ATaskResultHandler(
             pending.Cts.Cancel();
             pending.Cts.Dispose();
 
-            await PublishErrorToUserAsync(pending, result.TaskId,
+            var terminated =
                 $"The multi-turn conversation with '{pending.TargetAgent}' was terminated after " +
-                $"{a2aOptions.MaxInputRequiredRounds} rounds. Consider breaking the request into smaller parts.", ct);
+                $"{a2aOptions.MaxInputRequiredRounds} rounds. Consider breaking the request into smaller parts.";
+            if (pending.Inline)
+            {
+                pending.Completion.TrySetResult(new A2ATaskOutcome(A2ATaskOutcomeKind.Error, terminated));
+                return;
+            }
+
+            await PublishErrorToUserAsync(pending, result.TaskId, terminated, ct);
             return;
         }
 
@@ -209,7 +216,15 @@ internal sealed class A2ATaskResultHandler(
             "A2A task result for task {TaskId} from agent '{TargetAgent}' in session {SessionId} (state={State})",
             result.TaskId, pending.TargetAgent, pending.PrimarySessionId, result.State);
 
-        var resultText = result.Message?.Parts.FirstOrDefault(p => p.Kind == "text")?.Text ?? "(no text output)";
+        // The invoke_agent call is waiting for this and returns it as its tool result, so there
+        // is nothing to store for a later read and no later turn to start.
+        if (pending.Inline)
+        {
+            pending.Completion.TrySetResult(A2ATaskOutcome.FromResult(result));
+            return;
+        }
+
+        var resultText =result.Message?.Parts.FirstOrDefault(p => p.Kind == "text")?.Text ?? "(no text output)";
         var dataPart = result.Message?.Parts.FirstOrDefault(p => p.Kind == "data");
         var dataJson = dataPart?.Data;
         var dataMimeType = dataPart?.MimeType;

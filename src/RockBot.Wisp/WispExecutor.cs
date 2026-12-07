@@ -108,6 +108,12 @@ internal sealed class WispExecutor(
         // shared with the parent's own calls and sibling wisps, so an abort cancels these alone.
         using var a2aDispatches = A2ADispatchScope.Begin();
 
+        // An agent call made by this run waits for the agent's answer and returns it, as any other
+        // tool does (#912). A dispatch that returned at once left the step "done" with no result,
+        // and the next agent call was refused while the first was still pending.
+        using var inlineA2AResults = A2AInlineResultContext.Begin();
+        var cancelledAgentTasks = 0;
+
         var overallSw = Stopwatch.StartNew();
         var stepResults = new List<WispStepResult>();
         var resultsByStepId = new Dictionary<string, WispStepResult>(StringComparer.OrdinalIgnoreCase);
@@ -210,7 +216,7 @@ internal sealed class WispExecutor(
                 {
                     logger.LogWarning("Wisp {WispId} aborting at step {StepId} in parallel group {Group}: {Error}",
                         wispId, failedMember.StepId, group.Name, failedMember.Error?.Message);
-                    await CancelA2AOnAbortAsync(wispId, failedMember.StepId, a2aDispatches.TaskIds);
+                    cancelledAgentTasks = await CancelA2AOnAbortAsync(wispId, failedMember.StepId, a2aDispatches.TaskIds);
                     break;
                 }
 
@@ -262,7 +268,7 @@ internal sealed class WispExecutor(
                 // Default: abort on failure.
                 logger.LogWarning("Wisp {WispId} aborting at step {StepId}: {Error}",
                     wispId, step.Id, stepResult.Error?.Message);
-                await CancelA2AOnAbortAsync(wispId, step.Id, a2aDispatches.TaskIds);
+                cancelledAgentTasks = await CancelA2AOnAbortAsync(wispId, step.Id, a2aDispatches.TaskIds);
                 break;
             }
 
@@ -298,7 +304,8 @@ internal sealed class WispExecutor(
             IsSuccess = isSuccess,
             StepResults = stepResults,
             Duration = overallSw.Elapsed,
-            Definition = authored
+            Definition = authored,
+            CancelledAgentTasks = cancelledAgentTasks
         };
     }
 
@@ -315,7 +322,8 @@ internal sealed class WispExecutor(
     /// <summary>
     /// Cancels the in-flight A2A tasks this wisp dispatched when it aborts, so the remote agent
     /// doesn't keep running work whose result has nowhere to go — the LLM's wisp retry would
-    /// otherwise cause duplicate remote execution.
+    /// otherwise cause duplicate remote execution. Returns how many it cancelled, which the wisp's
+    /// result reports: a cancelled call is not a call that failed.
     /// </summary>
     /// <remarks>
     /// Runs on its own short timeout rather than the wisp's token: an abort is often caused by
@@ -327,10 +335,10 @@ internal sealed class WispExecutor(
     /// parent's own tasks and sibling wisps'. Ids whose results already arrived are passed over.
     /// </para>
     /// </remarks>
-    private async Task CancelA2AOnAbortAsync(string wispId, string stepId, IReadOnlyList<string> dispatchedTaskIds)
+    private async Task<int> CancelA2AOnAbortAsync(string wispId, string stepId, IReadOnlyList<string> dispatchedTaskIds)
     {
         if (a2aCanceller is null || dispatchedTaskIds.Count == 0)
-            return;
+            return 0;
         using var timeout = new CancellationTokenSource(A2ACancelOnAbortTimeout);
         try
         {
@@ -342,12 +350,14 @@ internal sealed class WispExecutor(
                     "Wisp {WispId} cancelled {Count} in-flight A2A task(s) on abort",
                     wispId, cancelled);
             }
+            return cancelled;
         }
         catch (Exception ex)
         {
             logger.LogWarning(ex,
                 "Wisp {WispId}: failure-driven A2A cancellation failed — continuing abort",
                 wispId);
+            return 0;
         }
     }
 
@@ -763,13 +773,6 @@ internal sealed class WispExecutor(
         IReadOnlyDictionary<string, WispStepResult> priorResults,
         CancellationToken ct)
     {
-        // Structural validation that doesn't depend on the registry. Catches
-        // semantic-incompatibility authoring mistakes (e.g. output_to on an A2A
-        // step, which would silently capture a dispatch stub and cause a
-        // downstream step to fail while the remote task kept running).
-        var structuralError = A2AStepValidator.Validate(step);
-        if (structuralError is not null)
-            return PrepareFailed(step, structuralError);
 
         // Resolve an MCP step to its downstream tool and, when it has one, its typed wrapper
         // (#647). The shorthand ("tool": "server__tool") becomes server + tool here, so validation

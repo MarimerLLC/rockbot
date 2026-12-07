@@ -271,7 +271,7 @@ public class WispParallelTests
 
         Assert.IsFalse(result.IsSuccess);
         Assert.AreEqual("two", result.FailedStep!.StepId);
-        StringAssert.Contains(result.FailedStep.Error!.Message, "invoke_agent allows one pending agent task");
+        StringAssert.Contains(result.FailedStep.Error!.Message, "Agent calls can't run at the same time");
     }
 
     [TestMethod]

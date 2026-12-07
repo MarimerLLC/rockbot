@@ -69,6 +69,15 @@ Unlike subagents (which are asynchronous — they return a task ID and deliver r
 later via messaging), wisps are **synchronous**. The calling agent blocks until all
 steps complete and receives the full result in the tool response.
 
+That holds for agent calls too. Outside a wisp, `invoke_agent` returns once the task is
+dispatched and the agent's answer arrives later as a new turn. A wisp runs with
+`A2AInlineResultContext` set, so an A2A step (and an `invoke_agent` call made by one of its
+LLM steps) waits for the answer, up to the step's `timeout_minutes`, and returns it as the
+step's result. Such a call is exempt from `invoke_agent`'s one-pending-task-per-session
+guard, so a wisp can call agents in several steps, and sibling wisps can each call one. A
+failed A2A step says whether the agent reported a failure, nobody answered in time, or
+RockBot cancelled the call; a failed wisp's result also lists the steps it never reached.
+
 ---
 
 ## Step modes
@@ -122,9 +131,7 @@ a subagent.
   keys. The step is then routed, gated by the consequential-action gate, and invoked per
   element.
 - `for_each` works on Mcp, Script and Web direct steps. `ForEachStepValidator` rejects it on
-  an LLM step, and on an A2A step: `invoke_agent` refuses a dispatch while the session has an
-  agent task pending, and a dispatch returns before the remote task finishes, so every item
-  after the first would be refused. It also rejects a source that isn't an earlier step, a bad
+  an LLM step, and on an A2A step, which isn't supported yet. It also rejects a source that isn't an earlier step, a bad
   `as`, and the iteration fields or `{{item}}` (in params, message or prompt) on a step without
   `for_each`. All are Structural.
 - A call that throws counts as a failed call of that item, so a failed write is still counted
@@ -516,8 +523,7 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
   "save_as": "shared/mail/unread", "save_ttl_minutes": 240 }
 ```
 
-- It works on Direct, Set and Llm steps; a `for_each` step saves its aggregate. An A2A step
-  can't use it, for the reason it can't use `output_to`: it returns before the agent answers.
+- It works on Direct (A2A included), Set and Llm steps; a `for_each` step saves its aggregate.
 - The write happens when the step succeeds, with category `wisp-saved` and the writer recorded
   as `<spawning session> via wisp/{wispId}`. A step that failed or was skipped saves nothing; one
   that returned no content saves an empty entry.
@@ -631,15 +637,14 @@ Structural, with no step run:
 
 - a blank name, a group of one, or a name used by two runs of steps with other steps between;
 - a member with `for_each` (it has its own `concurrency`), with `on_failure`, or an A2A step
-  (`invoke_agent` allows one pending agent task per session);
+  (not supported in a group yet);
 - a member that reads another member: a `{{steps.<id>.result|output_to...}}` template in its
   params, metadata, message, `input_from`, prompt, `value` or `when`; a `ran` naming it; or an
   `input_from` equal to its `output_to`;
 - two members with the same `output_to` or the same `save_as` (compared without case): which
   one's output survived would depend on timing;
 - two or more Llm members when the wisp gives Llm steps `invoke_agent` (it has an A2A step or
-  lists the tool in `tools`): their calls share the wisp's session, which allows one pending
-  agent task;
+  lists the tool in `tools`): agent calls at the same time aren't supported in a group yet;
 - an `on_failure.skip_to` (on any step) that names a member other than its group's first.
 
 Running a group:
