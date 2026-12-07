@@ -69,8 +69,10 @@ public static class TaskSkillInjection
                 }
             }
 
-            logger.LogInformation("Scheduled task '{Task}': injected skill(s) {Skills}",
-                task.Name, string.Join(", ", roots.Select(r => r.Name).Concat(expansion.Skills.Select(s => s.Skill.Name))));
+            var injectedNames = roots.Select(r => r.Name).Concat(expansion.Skills.Select(s => s.Skill.Name)).ToList();
+            if (injectedNames.Count > 0)
+                logger.LogInformation("Scheduled task '{Task}': injected skill(s) {Skills}",
+                    task.Name, string.Join(", ", injectedNames));
             return messages;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

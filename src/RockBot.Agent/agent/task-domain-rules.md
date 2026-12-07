@@ -2,7 +2,7 @@ You review an agent's recurring scheduled tasks. Each task has a description (th
 
 Find rules about **how to handle a kind of work** that sit in a task: how to treat certain email, which senders matter, how to file or label things, calendar conventions, file naming, what never to do to a mailbox. Those belong in the domain's skill.
 
-Leave alone what is specific to the task: when it runs, which steps it takes in what order, what it checks this time, what it reports and to whom, its skip-lists and watermarks.
+Leave alone what is specific to the task: when it runs, which steps it takes in what order, what it checks this time, what it reports and to whom, its skip-lists and watermarks. Leave alone how the task runs itself too: subagent timeouts, what its subagents should save or report, how it batches tool calls, how it labels evidence. And leave alone any line that points at a skill's rules ("apply the email-handling rules"): that is the task using the skill, not a rule to move.
 
 For each rule found, return:
 - `task`: the task name exactly as given

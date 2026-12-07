@@ -265,6 +265,11 @@ internal sealed partial class DreamService
                 continue;
 
             var target = dto.TargetSkill.Trim();
+
+            // A line that names its target skill ("apply the email-handling rules") points at the
+            // rules instead of stating one: that is the task using the skill, not a rule to move.
+            if (dto.Text.Contains(target, StringComparison.OrdinalIgnoreCase))
+                continue;
             var existing = skills.FirstOrDefault(s => s.Name.Equals(target, StringComparison.OrdinalIgnoreCase));
             if (existing is null && dto.NewSkill != true)
                 continue;
@@ -401,7 +406,10 @@ internal sealed partial class DreamService
         never to do to a mailbox. Those belong in the domain's skill.
 
         Leave alone what is specific to the task: when it runs, which steps it takes in what order,
-        what it checks this time, what it reports and to whom, its skip-lists and watermarks.
+        what it checks this time, what it reports and to whom, its skip-lists and watermarks. Leave alone
+        how the task runs itself too: subagent timeouts, what its subagents should save or report, how it
+        batches tool calls, how it labels evidence. And leave alone any line that points at a skill's rules
+        ("apply the email-handling rules"): that is the task using the skill, not a rule to move.
 
         For each rule found, return:
         - task: the task name exactly as given

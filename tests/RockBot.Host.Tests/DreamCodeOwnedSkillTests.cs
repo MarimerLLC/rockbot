@@ -301,7 +301,7 @@ public class DreamCodeOwnedSkillTests
     {
         var sources = new List<DreamService.TaskDomainRulesSource>
         {
-            new("heartbeat-patrol", "Patrol.", null, "- Check mail.\n- Never   archive mail from Kelly.\n- Report at 9."),
+            new("heartbeat-patrol", "Patrol.", null, "- Check mail.\n- Never   archive mail from Kelly.\n- Report at 9.\n- Apply the email-handling rules."),
         };
         var skills = new List<Skill> { Plain("email-handling", "Email rules.") };
         var result = new DreamService.TaskDomainRulesResultDto([
@@ -310,6 +310,7 @@ public class DreamCodeOwnedSkillTests
             new("nope", "Check mail.", "email-handling", false, "unknown task"),
             new("heartbeat-patrol", "Report at 9.", "briefing-rules", false, "unknown skill, not new"),
             new("heartbeat-patrol", "Check mail.", "mail-triage", true, "new skill"),
+            new("heartbeat-patrol", "Apply the email-handling rules.", "email-handling", false, "seen live: a pointer, not a rule"),
         ]);
 
         var findings = DreamService.ValidTaskDomainRuleFindings(result, sources, skills).ToList();
