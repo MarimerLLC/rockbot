@@ -582,9 +582,15 @@ public sealed partial class AgentLoopRunner(
         IReadOnlyList<string>? laterUserMessages = null,
         // #847: the read-only fetches already made on this run's behalf. Null starts a fresh one;
         // a worker passes its spawner's, so a worker re-running a wisp's fetch is flagged.
-        RunFetchRegistry? fetchRegistry = null)
+        RunFetchRegistry? fetchRegistry = null,
+        // #908: when true (and AgentHost:NudgeDirectCallsTowardWisps is on), a run that makes
+        // several direct calls a wisp could have made is told so once. Subagents and scheduled
+        // tasks opt in; always bound, so a nested run never inherits its parent's.
+        bool wispNudge = false)
     {
         using var _ = ToolCallSessionContext.Set(sessionId);
+        using var wispNudgeScope = WispNudgeContext.Set(
+            wispNudge && hostOptions.Value.NudgeDirectCallsTowardWisps ? new WispNudge() : null);
         using var fetchScope = RunFetchRegistryContext.Set(fetchRegistry ?? new RunFetchRegistry(TimeProvider.System, _toolEffects));
         // Always bind (possibly null) so a nested run — a subagent started from a tool call —
         // never inherits the parent run's escalation state.
@@ -1786,6 +1792,8 @@ public sealed partial class AgentLoopRunner(
                     }
                     if (textDuplicateNote is not null)
                         textResultStr += textDuplicateNote;
+                    if (WispNudgeContext.ObserveLoopCall(toolName) is { } textWispNote)
+                        textResultStr += textWispNote;
                     chatMessages.Add(new ChatMessage(ChatRole.User,
                         $"[Tool result for {toolName}]: {textResultStr}"));
 
@@ -1986,6 +1994,8 @@ public sealed partial class AgentLoopRunner(
 
                 if (nativeDuplicateNote is not null)
                     nativeResultStr += nativeDuplicateNote;
+                if (WispNudgeContext.ObserveLoopCall(fc.Name) is { } nativeWispNote)
+                    nativeResultStr += nativeWispNote;
                 chatMessages.Add(new ChatMessage(ChatRole.Tool,
                     [new FunctionResultContent(fc.CallId, nativeResultStr)]));
 

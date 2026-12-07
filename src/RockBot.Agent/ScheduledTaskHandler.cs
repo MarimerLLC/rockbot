@@ -194,7 +194,8 @@ internal sealed class ScheduledTaskHandler(
                 diagnostics: diagnostics,
                 // #685: user-configured automation keeps acting without a fresh request.
                 actionGate: ActionGateScope.ForScheduledTask,
-                fetchRegistry: fetchRegistry);
+                fetchRegistry: fetchRegistry,
+                wispNudge: true);
             succeeded = true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

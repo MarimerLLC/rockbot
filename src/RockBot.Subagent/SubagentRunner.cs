@@ -129,14 +129,16 @@ internal sealed class SubagentRunner(
         // Dynamic preamble — includes runtime values (namespace, working memory keys).
         var preamble =
             "You are a subagent executing a specific background task. Execute the task directly " +
-            "using your tools — do not design frameworks, save skills, or plan methodology. " +
+            "using your tools — do not design frameworks or plan methodology. " +
             "Start calling the required tools immediately. " +
             "Call ReportProgress after each significant step so the user stays informed. " +
-            "For repetitive operations with known parameters (e.g., the same API call across " +
-            "multiple date ranges, accounts, or categories), use spawn_wisps to execute them " +
-            "in parallel rather than calling tools sequentially. Wisps don't consume your " +
+            "When you know a set of calls before you make them (a fixed sequence, the same call " +
+            "for each item of a list, several independent fetches), send them as one spawn_wisps " +
+            "call rather than calling the tools one at a time. Wisps don't consume your " +
             "iteration budget and run concurrently. Use Direct mode steps with the correct " +
             "gateway and put tool arguments in the \"params\" field. " +
+            "When a wisp you wrote succeeds and the task could come up again, save it with " +
+            "promote_skill_asset before you finish. " +
             $"For large outputs (reports, document lists, structured data): use save_to_working_memory " +
             $"to store them (set ttl_minutes to 240 or more). Your working memory namespace is " +
             $"'{subagentNamespace}' and the primary agent can retrieve them using " +
@@ -309,7 +311,8 @@ internal sealed class SubagentRunner(
                 diagnostics: diagnostics,
                 cancellationToken: ct,
                 actionGate: actionGate,
-                completionEvalTriggers: SelfCheckTriggers);
+                completionEvalTriggers: SelfCheckTriggers,
+                wispNudge: true);
             finalOutput = await (offerStripper ?? new TrailingOfferStripper()).StripAsync(finalOutput, ct);
             isSuccess = true;
             subagentActivity?.SetStatus(ActivityStatusCode.Ok);
