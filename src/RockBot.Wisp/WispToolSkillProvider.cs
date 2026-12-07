@@ -819,9 +819,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         8. **Save working wisps as skill resources.** When a wisp you authored succeeds
            and the task could come up again, save the definition that ran as a `Wisp`-type
            resource on the relevant skill. Do this whether or not it needed debugging;
-           skip only true one-offs. Use `promote_skill_asset` when you have it: it adds
-           the one resource. Otherwise use `save_skill` with `resources`, and include the
-           resources the skill already has, because that list replaces them all. Future
+           skip only true one-offs. Use `promote_skill_asset`: it adds the one resource
+           and leaves the rest of the skill alone (`save_skill` with `resources` replaces
+           them all). Workers can't save; they report the wisp as a converged pattern. Future
            sessions then run the proven pipeline by reference
            (`{ "wisp": "<skill>/<file>", "inputs": { ... } }`) instead of rebuilding it and
            repeating its schema, template and judgment mistakes.

@@ -384,7 +384,7 @@ public class SkillToolsTests
 
         var names = tools.Tools.OfType<AIFunction>().Select(f => f.Name).ToList();
         Assert.IsFalse(names.Any(n => n.Contains("promote", StringComparison.OrdinalIgnoreCase)),
-            "promote_skill_asset must not be in the main-agent tool list");
+            "promote_skill_asset is opt-in: handlers that only present a result leave it off");
     }
 
     [TestMethod]
@@ -395,7 +395,7 @@ public class SkillToolsTests
 
         var names = tools.Tools.OfType<AIFunction>().Select(f => f.Name).ToList();
         Assert.IsTrue(names.Any(n => n.Contains("promote", StringComparison.OrdinalIgnoreCase)),
-            $"promote_skill_asset should be in the subagent tool list. Got: {string.Join(", ", names)}");
+            $"promote_skill_asset should be in the tool list. Got: {string.Join(", ", names)}");
     }
 
     [TestMethod]

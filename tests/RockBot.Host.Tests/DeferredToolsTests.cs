@@ -32,6 +32,10 @@ public class DeferredToolsTests
     private static string NewSession() => "s-" + Guid.NewGuid().ToString("N");
 
     [TestMethod]
+    public void PromoteSkillAsset_LoadsWithTheSkillsFamily() =>
+        Assert.AreEqual("skills", DeferredToolFamilies.FamilyOf("promote_skill_asset"));
+
+    [TestMethod]
     public void Partition_HoldsBackDeferredFamilies_KeepsTheRest()
     {
         var options = FullOptions();

@@ -65,8 +65,8 @@ the rung in this order:
 When `spawn_workers` returns, the batch receipt includes a
 `converged_patterns` list per worker — tool-call sequences the worker
 observed converging on success after non-trivial discovery. **You** are the
-asset-promoter; workers cannot promote skills themselves, and the primary
-doesn't have `promote_skill_asset` either. The canonical flow:
+asset-promoter; workers cannot promote skills themselves, and only you see
+their batch receipt. The canonical flow:
 
 1. Primary delegates the gather task to you (`spawn_subagent`).
 2. You spawn the gather slices as workers (`spawn_workers`).

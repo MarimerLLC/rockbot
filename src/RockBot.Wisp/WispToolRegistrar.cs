@@ -126,7 +126,8 @@ internal sealed class WispToolRegistrar(
                 `{ "wisp": "<skill>/<resource file>", "inputs": { ... } }`, giving only the inputs
                 you want to change. To change its steps, fetch it with get_skill_resource and send
                 the full definition. Conversely, once a wisp you authored works and the task
-                could come up again, save it as a Wisp resource on the relevant skill so future
+                could come up again, save it as a Wisp resource on the relevant skill
+                (promote_skill_asset) so future
                 sessions run it by reference. Save it whether or not it needed debugging, with
                 its run-specific values in `inputs`.
 

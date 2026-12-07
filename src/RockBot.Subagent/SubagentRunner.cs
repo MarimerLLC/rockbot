@@ -206,9 +206,9 @@ internal sealed class SubagentRunner(
         // MemoryTools is a singleton — safe to use directly.
 
         // Skill tools (get_skill, list_skills, save_skill, promote_skill_asset). Subagents
-        // are the only path that gets promote_skill_asset — they perform the exploratory
-        // tool-call discovery whose result is worth capturing as a typed asset; the main
-        // agent reaches assets via skills the dream pass has already promoted.
+        // get promote_skill_asset, as the primary agent and scheduled tasks do — they
+        // perform the exploratory tool-call discovery whose result is worth capturing
+        // as a typed asset.
         var skillTools = new SkillTools(skillStore, llmClient, logger, subagentSessionId,
             enablePromote: true, resourceUsageStore: skillResourceUsageStore,
             mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory);

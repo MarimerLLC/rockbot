@@ -117,8 +117,8 @@ For each fire:
 6. **Save what worked** — save each wisp you authored this fire that worked
    and will be needed again, and each worker `convergedPatterns` candidate
    worth keeping (genuinely reusable, not a one-off), as a resource on the
-   skill for its data source. Use `save_skill` with `resources`, including
-   the resources the skill already has; create the skill first if none fits.
+   skill for its data source. Use `promote_skill_asset`; create the skill
+   with `save_skill` first if none fits.
    Then name the saved wisp in this checklist with `update_task_directive`.
    Skip what is single-use or already covered by an existing asset.
 

@@ -25,7 +25,7 @@ public static class DeferredToolFamilies
         ("scheduling", ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_time_zone", "set_task_gate"]),
         ("wisp", ["spawn_wisps"]),
         ("worker", ["spawn_workers"]),
-        ("skills", ["save_skill", "edit_skill", "delete_skill"]),
+        ("skills", ["save_skill", "edit_skill", "delete_skill", "promote_skill_asset"]),
         ("memory", ["edit_memory", "edit_memory_tags", "delete_memory", "update_memory_importance"]),
         ("mcp", ["mcp_register_server", "mcp_unregister_server", "mcp_get_prompt", "mcp_list_resources", "mcp_read_resource"]),
     ];

@@ -65,11 +65,9 @@ Your checklist may still describe a fetch slice as a worker task or as a list of
 Convert it, one slice per fire so a mistake stays small:
 
 1. Author the wisp for the slice, with the per-fire values in `inputs`, and run it.
-2. When it succeeds, save it as a `Wisp` resource on the skill that covers that data
-   source (the calendar or mail skill, not a `patrol/*` skill). You don't have
-   `promote_skill_asset` in a patrol; use `save_skill` with `resources`. That list
-   replaces every resource the skill has, so call `get_skill` first and include the ones
-   already there.
+2. When it succeeds, save it with `promote_skill_asset` as a `Wisp` resource on the
+   skill that covers that data source (the calendar or mail skill, not a `patrol/*`
+   skill). Create the skill with `save_skill` first if none fits.
 3. Call `update_task_directive` so the slice names the saved wisp
    (`<skill>/<file>`) and the inputs to pass. The next fire then runs it by reference.
 
@@ -77,7 +75,7 @@ If a saved wisp fails or is gone, do the slice the old way for this fire, then f
 wisp and save it again under the same filename. A patrol is never blocked on one.
 
 Workers return `converged_patterns`. Save the ones worth keeping the same way, with
-`save_skill`. The three-rung ladder and "Wisps first" in `common-directives` apply here
+`promote_skill_asset`. The three-rung ladder and "Wisps first" in `common-directives` apply here
 too.
 
 `update_task_directive` updates the live checklist; the static markdown here is only

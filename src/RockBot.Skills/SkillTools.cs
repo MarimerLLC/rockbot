@@ -74,10 +74,9 @@ public sealed class SkillTools
                 new AIFunctionFactoryOptions { Name = "delete_skill" }),
         };
 
-        // Promotion is currently a subagent-only path. Subagents are the part of the
-        // system that performs the exploratory tool-call discovery whose result is
-        // worth capturing as a typed asset; the main agent reaches assets via skills
-        // the dream pass has already promoted.
+        // Promotion is for the runs that author wisps and scripts: the primary agent,
+        // scheduled tasks and subagents. The handlers that only present a result
+        // (A2A, subagent results, approvals) leave it off.
         if (enablePromote)
             tools.Add(AIFunctionFactory.Create(PromoteSkillAsset,
                 new AIFunctionFactoryOptions { Name = "promote_skill_asset" }));

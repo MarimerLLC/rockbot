@@ -227,11 +227,11 @@ definition that succeeds is already the reusable one.
 
 **Save what worked.** When a wisp you authored succeeds and the same task
 could come up again, save it on the skill that covers the task before you
-finish. Subagents use `promote_skill_asset`, which adds one resource and
-leaves the others alone. Where that tool isn't in your list, use
-`save_skill` with `resources`; that list replaces every resource the skill
-has, so include the ones it already has. Create the skill first if none
-fits. A wisp that needed no debugging is still worth saving:
+finish. Use `promote_skill_asset`: it adds the one resource and leaves the
+skill's text and other resources alone. Don't use `save_skill` with
+`resources` for this; that list replaces every resource the skill has.
+Create the skill first (`save_skill`) if none fits. A wisp that needed no
+debugging is still worth saving:
 the next run skips authoring it. Skip only true one-offs. When you had to
 change a saved wisp's steps to make it work, save the fixed definition
 under the same filename, and say in the skill text which step runs it.

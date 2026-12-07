@@ -108,6 +108,7 @@ The LLM can call these tools (registered via `SkillTools`):
 | `save_skill(name, content)` | Create or update a skill |
 | `list_skills()` | List all skills with summaries |
 | `delete_skill(name)` | Remove a skill |
+| `promote_skill_asset(skillName, filename, type, description, content)` | Add one working asset (wisp, script, schema) to a skill as a provisional resource. Offered to the primary agent, scheduled tasks and subagents |
 
 When `save_skill` is called, a background task immediately generates a one-sentence summary (≤15
 words) for the skill index. The skill is persisted first; summary generation never blocks the

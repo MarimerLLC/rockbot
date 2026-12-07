@@ -184,6 +184,35 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
           refusal.
 
 
+        ### promote_skill_asset
+
+        Adds one working asset (a wisp definition, a script, a schema) to an existing skill
+        as a resource. The skill's text and its other resources are left alone, and a
+        resource with the same filename is replaced. This is the tool for saving a wisp
+        that just worked; `save_skill` with `resources` replaces the whole bundle.
+
+        **Parameters**
+        - `skillName` (string, required) — an existing skill; create it with `save_skill` first
+        - `filename` (string, required) — e.g. `fanout.json`, no path
+        - `type` (required) — `Wisp`, `Python`, `JsonSchema`, `Markdown`, `Text`, `Other`
+        - `description` (string, required) — one line on what the asset does
+        - `content` (string, required) — the exact body that just ran successfully
+        - `verifyHint` (string, optional) — how a later session would know it still works
+
+        ```
+        promote_skill_asset(
+          skillName: "mail/unread-triage",
+          filename: "unread.json",
+          type: "Wisp",
+          description: "Unread mail for one account, newest first",
+          content: "{ \"description\": \"...\", \"inputs\": { \"account\": \"work\" }, \"steps\": [ ... ] }",
+          verifyHint: "returns a messages array for the account")
+        ```
+
+        Promote only what actually ran and succeeded. The resource starts provisional
+        (`[Wisp*]` in the index) and is confirmed by later successful runs.
+
+
         ### delete_skill
 
         Deletes a skill by name. Use when a skill is obsolete, superseded by a better
@@ -299,8 +328,8 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
           load them on demand without bloating the context
         - **Save working wisps back to their skill** — when a wisp you authored succeeds
           and the task could come up again, save the definition that ran as a `Wisp`-type
-          resource on the relevant skill with a description, whether or not it needed
-          debugging. Keep its run-specific values in `inputs`, and say in the skill text
+          resource on the relevant skill with `promote_skill_asset`, whether or not it
+          needed debugging. Keep its run-specific values in `inputs`, and say in the skill text
           which step runs it. Future sessions that load the skill will see
           the resource in the manifest and can run it by reference, `spawn_wisps` with
           `{ "wisp": "<skill>/<file>", "inputs": { ... } }`, instead of re-authoring from scratch
