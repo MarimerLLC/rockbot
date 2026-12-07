@@ -8,7 +8,7 @@ namespace RockBot.Wisp;
 public sealed class WispToolSkillProvider : IToolSkillProvider
 {
     public string Name => "wisp";
-    public string Summary => "Lightweight pipelines for procedural multi-step tasks (spawn_wisps). Run multiple wisps concurrently. Much cheaper than subagents for structured workflows.";
+    public string Summary => "Lightweight pipelines for multi-step tasks whose calls you know up front (spawn_wisps): fixed sequences, a call per list item (for_each), conditions, parallel steps, inputs. Saved wisps run by reference. Much cheaper than workers or subagents; use first.";
 
     public string GetDocument() =>
         """
@@ -816,18 +816,28 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         7. **Use `for_each` for data-dependent fan-out.** One call per element of a list a
            step returned is a `for_each` step — not an `Llm` step making N tool calls, and
            not N hand-written steps.
-        8. **Save working wisps as skill resources.** Once a wisp has been authored,
-           debugged, and confirmed working, save the final definition as a `Wisp`-type
-           resource on the relevant skill (via `save_skill`). Future sessions can then
-           reuse the proven pipeline via `get_skill_resource` + `spawn_wisps` instead of
-           rebuilding it — and re-running schema/template/judgment mistakes in the process.
+        8. **Save working wisps as skill resources.** When a wisp you authored succeeds
+           and the task could come up again, save the definition that ran as a `Wisp`-type
+           resource on the relevant skill. Do this whether or not it needed debugging;
+           skip only true one-offs. Use `promote_skill_asset` when you have it: it adds
+           the one resource. Otherwise use `save_skill` with `resources`, and include the
+           resources the skill already has, because that list replaces them all. Future
+           sessions then run the proven pipeline by reference
+           (`{ "wisp": "<skill>/<file>", "inputs": { ... } }`) instead of rebuilding it and
+           repeating its schema, template and judgment mistakes.
+
+           **Author for reuse.** Put run-specific values (account, dates, query) in
+           `inputs` when you write the wisp, so the definition that succeeds is the one
+           you save. Then add a line to the skill saying which step runs the wisp and
+           which inputs to set.
 
            **Check before you author.** The skill index injected at session start shows a
            compact `[Wisp, ...]` tag after each skill that has saved resources. If a skill
            relevant to your task already shows `[Wisp]`, call `get_skill` to see the
-           manifest, then `get_skill_resource` to fetch the definition — adapt the saved
-           wisp rather than building a new one from scratch. No tag means no saved wisp
-           on that skill; author as normal and save the working result back.
+           manifest and run the wisp by reference with the inputs you need. Fetch it with
+           `get_skill_resource` only when its steps need changing, and save the changed
+           definition back under the same filename. No tag means no saved wisp on that
+           skill; author as normal and save the working result back.
 
         ### Example: Parallel data gathering
 

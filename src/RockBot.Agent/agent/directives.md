@@ -45,10 +45,18 @@ Worked examples:
 
 - "Fetch then transform then save" → **subagent** that spawns a **wisp**.
 - "Scan all 6 calendar accounts for next-7-day events and summarise
-  actionables" → **subagent** that fans out to **workers** (one per
-  account, parallel; the subagent assembles).
+  actionables" → **subagent** that runs one **wisp**: list the accounts,
+  fetch events for each (`for_each`), one `Llm` step to summarise. It moves
+  to **workers** only if each account's events need real interpretation.
 - "Schedule a meeting with Bob, drafting the invite from his last project
   email" → **subagent** (open-ended, needs judgment).
+
+**Point the subagent at saved wisps.** When the skill index shows a
+`[Wisp]` tag on a skill that covers the task, name that skill in the
+subagent's instructions and tell it to run the saved wisp by reference. For
+a task that is likely to come up again and has no saved wisp, tell the
+subagent to save the wisp it ends up with (see "Wisps first" in
+`common-directives.md`).
 
 ### Always delegate to subagents
 

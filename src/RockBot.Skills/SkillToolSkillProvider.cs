@@ -297,9 +297,11 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
           wisp definitions, and similar files into `resources` rather than embedding them
           in the markdown body; this keeps the markdown readable and lets `get_skill_resource`
           load them on demand without bloating the context
-        - **Save working wisps back to their skill** — once a wisp is authored, debugged,
-          and confirmed working, save the final definition as a `Wisp`-type resource on the
-          relevant skill with a description. Future sessions that load the skill will see
+        - **Save working wisps back to their skill** — when a wisp you authored succeeds
+          and the task could come up again, save the definition that ran as a `Wisp`-type
+          resource on the relevant skill with a description, whether or not it needed
+          debugging. Keep its run-specific values in `inputs`, and say in the skill text
+          which step runs it. Future sessions that load the skill will see
           the resource in the manifest and can run it by reference, `spawn_wisps` with
           `{ "wisp": "<skill>/<file>", "inputs": { ... } }`, instead of re-authoring from scratch
         - **Check for Wisp resources before authoring** — when a loaded skill's manifest

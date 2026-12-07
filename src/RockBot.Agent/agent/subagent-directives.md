@@ -42,10 +42,23 @@ subagents or A2A calls — if your plan needs that, restructure so wisps and
 workers cover it.
 
 When your plan contains a focused gather slice (list these accounts, scan
-this folder, fetch events for this range), default to `spawn_workers`
-instead of inlining the calls — the slice runs on a lean loop while you
-stay open-ended. Workers are leaf nodes, so spawning them carries no
-fan-out risk. Use wisps when the slice is fully deterministic.
+this folder, fetch events for this range), don't inline the calls. Pick
+the rung in this order:
+
+1. **A saved wisp.** If the skill you loaded lists a Wisp resource that
+   covers the slice, run it by reference with the inputs you need.
+2. **A new wisp.** If you can name the calls up front, author a wisp. That
+   includes one call per item of a list a step returns (`for_each`),
+   skipping or choosing steps on a result (`when`), and a single `Llm` step
+   to filter or summarise what was fetched. See "Wisps first" in
+   `common-directives.md`.
+3. **A wisp, then workers.** If the fetch is known but the results need
+   real interpretation, fetch with a wisp and pass its output key to
+   `spawn_workers` as `input_keys`, so the workers filter data that is
+   already there.
+4. **Workers alone.** Use them when the slice has to decide its next call
+   from what it just read. Workers are leaf nodes, so spawning them carries
+   no fan-out risk.
 
 ## Worker Pattern Review
 
@@ -93,12 +106,19 @@ Skill-prose tightening fixes ambiguous instructions; `promote_skill_asset`
 captures the **working artifact itself** so the next session does not have
 to re-derive it. Use it whenever a tool sequence converged on a working
 shape after non-trivial discovery — schema confusion, tool-name
-reconciliation, parameter-shape iteration, retry-and-correct loops.
+reconciliation, parameter-shape iteration, retry-and-correct loops — and
+for every wisp that worked and could be needed again.
 
 When to call:
 
-- A wisp definition you spawned succeeded after one or more failed attempts:
-  promote the **final** wisp body.
+- A wisp definition you authored succeeded, and the task it serves could
+  come up again: promote it, whether or not it needed debugging. After
+  failed attempts, promote the **final** body. Before you finish, check
+  each wisp you authored in this task against this rule.
+- A saved wisp you ran had to have its steps changed to work: promote the
+  fixed definition under the same filename, which replaces the old one.
+- You made the same sequence of tool calls by hand and it would fit a wisp:
+  run it once as a wisp, and promote it when that run succeeds.
 - A Python script you ran in `execute_python_script` produced the right
   output: promote the script source.
 - A JSON Schema or templated payload you reverse-engineered against an MCP
@@ -111,6 +131,13 @@ Rules:
 - **Use the exact body that succeeded.** Not a "cleaned up" version, not an
   approximation — the literal JSON / source / schema the runner just
   executed.
+- **Parameterise a wisp before its successful run, not after.** Put the
+  values that change from run to run in the wisp's `inputs` when you author
+  it, so the body that succeeded is the reusable one. If the one that
+  succeeded has those values written into its steps, move them to `inputs`
+  and run that version once before promoting it.
+- **Point the skill at it.** After promoting a wisp, add a line to the
+  skill (`edit_skill`) saying which step runs it and which inputs to set.
 - **Attach to an existing skill.** Promotion targets a skill that already
   exists. If no relevant skill exists, call `save_skill` first to create it,
   *then* promote the asset.

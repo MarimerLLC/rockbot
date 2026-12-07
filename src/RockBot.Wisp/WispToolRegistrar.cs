@@ -125,9 +125,14 @@ internal sealed class WispToolRegistrar(
                 its manifest, run it by reference rather than composing from scratch:
                 `{ "wisp": "<skill>/<resource file>", "inputs": { ... } }`, giving only the inputs
                 you want to change. To change its steps, fetch it with get_skill_resource and send
-                the full definition. Conversely, once you've authored a wisp
-                that works — especially after debugging through a failure — save it back as
-                a Wisp resource on the relevant skill so future sessions can reuse it.
+                the full definition. Conversely, once a wisp you authored works and the task
+                could come up again, save it as a Wisp resource on the relevant skill so future
+                sessions run it by reference. Save it whether or not it needed debugging, with
+                its run-specific values in `inputs`.
+
+                Prefer one wisp to a series of your own tool calls whenever you know the calls
+                up front, including one call per item of a list (for_each) and steps chosen by
+                a result (when).
 
                 Template references between steps:
                 - `{{steps.<id>.result}}` — the entire raw output of step <id>
