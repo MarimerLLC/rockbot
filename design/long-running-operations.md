@@ -195,7 +195,17 @@ accepts inbound A2A over HTTP, authenticates callers by API key or JWT, and brid
 over RabbitMQ. It has no agent code, no model access and no tools. Today it is used through the
 docker-compose files only: it is not in the Helm chart and is not deployed on the cluster.
 
-What this adds to it:
+Its name stops fitting once it takes operation callbacks, which are not A2A. The proposal:
+
+- Keep the library `RockBot.A2A.Gateway` as it is. It is a published NuGet package, and it
+  remains exactly what its name says: the A2A endpoint.
+- Add a second library for the callback route, for example `RockBot.Operations.Callbacks`.
+- Rename the host that composes them, which is not a package: `RockBot.A2A.Gateway.Host`
+  becomes `RockBot.Gateway.Host`, `Dockerfile.a2a-gateway` becomes `Dockerfile.gateway`, and
+  the image is `rockbot-gateway`. It is then "the one container that takes traffic from
+  outside", with A2A and callbacks as two things it serves.
+
+What this adds:
 
 - A callback route, `POST /callbacks/operations/{token}`.
 - Stateless verification. The token is signed with a key the agent and the gateway share, and
@@ -406,6 +416,8 @@ Settled in review (2026-12-07):
 6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
 7. **Renames.** Which of the candidates below to take.
+8. **The gateway's name.** `RockBot.Gateway.Host` and `rockbot-gateway`, or another word?
+   "Gateway" is also used here for the LLM gateway and the MCP bridge.
 
 ## Renaming
 
