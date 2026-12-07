@@ -208,9 +208,9 @@ Its name stops fitting once it takes operation callbacks, which are not A2A. The
 What this adds:
 
 - A callback route, `POST /callbacks/operations/{token}`.
-- Stateless verification. The token is signed with a key the agent and the gateway share, and
-  carries the operation id and an expiry. The gateway checks the signature and expiry and drops
-  anything invalid before it touches the bus. The gateway keeps no list of operations.
+- Stateless verification. The gateway mints and checks the token itself (see
+  [The callback token](#the-callback-token)), and drops anything invalid before it touches the
+  bus. The gateway keeps no list of operations.
 - A relay. A valid callback becomes one small bus message: the operation id and the time. The
   request body is not forwarded.
 - Rate limiting per token and per source.
@@ -224,6 +224,38 @@ What the agent does on the message:
 
 So a forged or replayed callback can at most cause one extra outbound status check for an
 operation that is really in flight.
+
+### The callback token
+
+The repository already has this pattern three times, and the token follows it rather than
+inventing a scheme:
+
+- `ResearchScopeToken` and `CouncilClarificationToken`: state that leaves the process and comes
+  back untrusted is sealed with ASP.NET Core Data Protection (`ITimeLimitedDataProtector`). The
+  token is encrypted, authenticated and expiring, it is bound to the call it was issued for, and
+  one that fails any check reads as absent.
+- `DataProtectionSetup` (Blazor): the key ring is persisted to a mounted directory, with a
+  pinned application name. Keys roll over about every 90 days by themselves, and retired keys
+  are kept so older payloads still open.
+- `AccessTickets` (AG-UI): short-lived, single-purpose signed credentials carried in a URL,
+  compared in constant time.
+
+Applied here:
+
+- **Only the gateway holds the key.** Its Data Protection key ring lives on its own small
+  volume, set up as `DataProtectionSetup` does (that helper moves to a shared library). The
+  agent never sees a key, so there is no shared secret to distribute or rotate by hand.
+- **The gateway mints.** When an operation starts, the agent asks the gateway over the bus for a
+  callback for operation `op_…` until its deadline. The gateway seals a payload of operation id
+  and a hash of the remote task id, with that lifetime, and returns the URL and token. The agent
+  registers them with the remote agent. If the gateway does not answer, the operation is
+  observed by subscribe or poll instead.
+- **The gateway checks.** A callback's token must unseal, be unexpired, and name the operation
+  in the path. Rotation needs nothing: a token sealed under a retired key still opens.
+- **Where the token travels.** The A2A push configuration has a `token` field of its own, next
+  to the URL, which the remote agent sends back with each notification. The token goes there in
+  preference to the URL path, so it stays out of access logs.
+- A gateway with more than one replica shares the key ring volume.
 
 The route is protocol-neutral. MCP has no webhook today (tasks are polled, watches hold a
 stream), but a server that could call back would use the same route.
@@ -407,8 +439,7 @@ Settled in review (2026-12-07):
    own id today; confirm that every transport returns or accepts an id that `GetTask` and push
    registration can use after a restart.
 3. **Exposing the gateway.** How is its ingress published to agents outside the cluster
-   (a public ingress, or a Tailscale Funnel as other services here use)? Where does the signing
-   key live, and how is it rotated without dropping operations in flight?
+   (a public ingress, or a Tailscale Funnel as other services here use)?
 4. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
 5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
