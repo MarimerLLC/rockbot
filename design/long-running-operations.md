@@ -1,0 +1,307 @@
+# Long-running operations
+
+**Status: proposal. Nothing here is built.** This document is for review; the phases at the end
+are the suggested order of work.
+
+## Summary
+
+Remote work that RockBot starts and that finishes later (an MCP background task, an A2A task) is
+owned today by whatever started it: a conversation, a subagent, a wisp step. That is fine for
+work that ends in seconds. It breaks for work that ends in hours or days, because the starter is
+gone by then.
+
+This proposes one durable, protocol-neutral record, an **operation**, owned by the agent rather
+than by a runner:
+
+- Any runner may start one: the primary agent, a subagent, a worker, a wisp step.
+- MCP and A2A are two adapters under the same record.
+- When the remote side reports back, the **primary agent** is told, with the stored context and
+  instructions. It handles the next step or delegates it. The next step may run in a different
+  subagent or wisp than the one that started the operation.
+
+"Operation" is a working name. "Task" already names five other things here (see
+[Naming](#naming)).
+
+## Example
+
+A scripted workflow (a wisp) ships an order:
+
+1. A wisp step calls the fulfilment server's `ship_order` tool. The server creates a task and
+   returns its id at once. The step records an operation with a continuation ("when approved,
+   send the customer the tracking number") and the wisp ends.
+2. Three hours later a person approves the shipment in the fulfilment system. The task
+   completes.
+3. RockBot's adapter sees the completion and settles the operation.
+4. The primary agent gets a turn: what the operation was, its result, the stored instructions
+   and the authorization it was started under. It delegates the follow-up to a subagent, which
+   may run another wisp.
+
+The same flow applies when step 1 is an A2A request to a fulfilment agent.
+
+## Today
+
+Both mechanisms exist and work for short-lived use. They share most concepts and differ in how
+much is durable.
+
+| Concept | MCP background task | A2A task (`invoke_agent`) |
+|---|---|---|
+| Handle | Bridge id `t_…` plus the server's task id | Caller-made task id plus `contextId` |
+| Owner | The starting session (`McpTaskEntry.SessionId`) | The starting session (`PendingA2ATask.PrimarySessionId`) |
+| Remote states | working, input required, completed, failed, cancelled | submitted, working, input required, completed, failed, canceled |
+| Progress | Polled inside the bridge; nothing reaches the agent | `AgentTaskStatusUpdate`; working text becomes a progress bubble |
+| Questions | Elicitation; handed to a user conversation through a persisted pending-question store (30 min) | `InputRequiredHandler`: the model answers in line, trust-gated; not persisted |
+| Cancel | `mcp_cancel_task`, starting session only | No agent tool; internal canceller only |
+| Deadline | Persisted, per-server `taskTimeoutMinutes` (default 60) | `timeout_minutes` (default 5), in memory; a timeout outside a wisp reports nothing (#915) |
+| Persistence | `mcp/tasks.json` ledger, write-ahead; resumes after a restart | None. In memory only; a result that arrives after a restart is ignored |
+| Result delivery | To the starting session as a turn; an exited subagent's result folds back to its primary | Same shape |
+| Limits | 3 per session, 20 total | One pending per session |
+| Authorization carried to the result turn | Yes (`RunOrigin`, `UserAskedFor` on the ledger) | No. The result turn runs with no action-gate scope |
+| Who may start one | A user conversation or a subagent. Wisps, workers, scheduled tasks and patrols get a plain synchronous call | Anyone. A wisp step waits for the answer inline (#912) |
+
+Two things already behave like the record proposed here:
+
+- **MCP resource watches** (`McpWatchEntry`): a durable record holding the owner, the
+  authorization, the user's `on_change` instructions and a lifetime. A later external event
+  produces a turn that runs under the stored scope and quotes the stored instructions.
+- **The MCP task ledger**: durable, owner plus authorization, delivered later. It has no
+  instructions.
+
+Problems that come from session ownership:
+
+- A wisp or worker cannot start remote work that outlives it. An MCP call from a wisp is cut off
+  at `toolTimeoutMs`; a server that only offers a tool as a task may refuse the plain call.
+- An A2A task is lost on restart, and a timed-out one can hold the session's guard (#915).
+- The one-pending-A2A-task-per-session guard exists only because results are addressed to a
+  session.
+- A2A result turns do not carry the original request's authorization.
+- Nothing lists what is in flight for the user.
+
+## Goals
+
+1. One durable record for remote work in flight, whatever the protocol and whoever started it.
+2. Any runner can start an operation.
+3. The primary agent receives the outcome and decides the next step, with enough stored context
+   to do so days later.
+4. Survive restarts for both protocols.
+5. Carry authorization forward for both protocols.
+6. Let the user and the agent list and cancel operations.
+
+## Non-goals
+
+- A general workflow engine. There is no stored program counter or branching state. A
+  continuation is instructions, or a saved wisp to run. Chains come from a continuation starting
+  another operation.
+- Replacing subagents, workers or scheduled tasks. They can start operations; they are not
+  operations.
+- Changing what a short call does. A call that answers at once stays an ordinary tool result.
+
+## The operation record
+
+Stored in a new ledger, `operations.json`, under the agent's base path.
+
+| Field | Purpose |
+|---|---|
+| `operationId` | RockBot's id, e.g. `op_…`. The only id the agent and user see |
+| `protocol` | `mcp` or `a2a` |
+| `remote` | The adapter's handle. MCP: server id, server name, tool, server task id. A2A: agent name, skill, task id, `contextId`, transport |
+| `status` | `running`, `waiting-for-input`, `completed`, `failed`, `cancelled`, `timed-out`, `lost` |
+| `startedBy` | Runner kind and id (conversation, subagent, worker, wisp id and step). For the record and for audit; not an address |
+| `notify` | The user conversation to tell, if there was one. Otherwise the background session |
+| `purpose` | One or two lines on what this is for, written at start |
+| `request` | The redacted arguments or message that started it |
+| `continuation` | What to do with the outcome (see below). Optional |
+| `authorization` | `RunOrigin` and `UserAskedFor` of the request that started it |
+| `startedAt`, `deadline`, `endedAt`, `deliveredAt` | Timing. `deliveredAt` marks the outcome as handed to the agent |
+| `resultRef` | Where the result is kept (see [Results](#results)) |
+| `history` | Short list of state changes with times |
+
+### Continuation
+
+A continuation is data. Nothing from the starting runner survives, so everything the next step
+needs must be here or in durable storage under the operation's id.
+
+- `instructions`: text for the primary agent, quoted in the outcome turn. Same rules as a
+  watch's `on_change`: capped in length, and only accepted from a source allowed to give
+  instructions (see [Authorization](#authorization)).
+- `wisp`: a saved wisp (skill and resource name) plus inputs, to run with the operation's result
+  as an input. This is the deterministic path, and how scripted multi-step flows continue.
+- Neither: the primary agent is told the outcome and decides.
+
+## Adapters
+
+Each protocol implements one interface. The core owns the ledger, limits, deadlines, delivery
+and the tools.
+
+| Adapter duty | MCP | A2A |
+|---|---|---|
+| Start | `CallToolAsTaskAsync`. If the server answers at once, there is no operation | Send the task. If the answer is terminal at once, there is no operation |
+| Observe | Poll `tasks/get` at the server's interval | Queue: results arrive on the reply topic. HTTP: stream, subscribe or poll, as now |
+| Re-attach after restart | Poll again by server task id (exists) | Queue: accept the late result by task id. HTTP: `GetTask` or subscribe again by task id |
+| Question | Elicitation and input requests | `InputRequired` |
+| Answer | `tasks/update` | Follow-up message with the same `contextId` |
+| Cancel | `tasks/cancel` | Cancel request (bus today; HTTP `CancelTask` to add) |
+| Progress | None today | Status updates |
+
+The MCP adapter is mostly the existing bridge task code behind the interface. The A2A adapter is
+new durable tracking around the existing dispatch code.
+
+## Starting an operation
+
+Any runner starts one through the same tool call it makes today (`invoke_agent`, an MCP tool).
+What differs is who waits.
+
+- **Await.** The caller blocks until the outcome, up to a timeout, and gets it as the tool
+  result. This is what a wisp A2A step does since #912. The operation is still recorded, so a
+  restart or a timeout is handled the same way as any other.
+- **Detach.** The caller gets "started, operation `op_…`" and moves on. The outcome goes to the
+  primary agent.
+
+Defaults:
+
+- A conversation or subagent: detach, as today for MCP tasks and A2A calls.
+- A wisp step or worker: await, as today. Detach is opt-in per step.
+
+Calls are always sent as task-capable. We do not control whether a server runs a slow tool
+inline or refuses a plain call, so RockBot never sends the plain form to a server with tasks
+enabled. A server that answers at once just returns a result.
+
+### Wisp steps
+
+A Direct step (MCP or A2A) gains:
+
+- `detach: true`: start the operation and continue. The step's result is the operation id and
+  "started, not finished". Later steps cannot read its outcome.
+- `on_result`: the continuation, either `instructions` or a saved `wisp` with inputs.
+
+The wisp result names every operation it left running, so no reader takes "started" for "done".
+
+## Delivering the outcome
+
+1. The adapter reports a terminal state. The core settles the record and stores the result.
+2. The core publishes one outcome message. Delivery is at least once; the handler dedupes on
+   operation id and settles `deliveredAt`. A continuation runs once.
+3. The handler gives the primary agent a turn containing: the purpose, who started it and when,
+   the outcome, the result reference and the continuation.
+4. The turn runs under the stored authorization.
+5. The agent acts, or delegates to a subagent or worker. If the continuation names a wisp, the
+   handler runs it directly and the agent sees its result.
+
+Where the turn runs:
+
+- If `notify` is a user conversation that still exists: there, as MCP task results are delivered
+  now.
+- Otherwise: a background run that posts to the `scheduled` broadcast session, as scheduled
+  tasks do, and uses `notify_user` when the outcome needs the user's attention.
+
+A subagent that is still running when its operation ends keeps today's behaviour: it reads the
+result and reports. Only an operation that outlives its starter goes to the primary.
+
+## Questions
+
+A remote that needs input mid-operation sets `waiting-for-input`.
+
+- Both protocols route through the existing pending-question store and `mcp_answer`, renamed or
+  aliased to be protocol-neutral.
+- For a detached A2A operation the model no longer answers in line by default. The question goes
+  to the user unless the agent's trust rules allow an autonomous answer.
+- A question on day two needs a longer life than today's 30 minutes, and a push (the approval
+  push path).
+
+## Authorization
+
+- The record stores `RunOrigin` and `UserAskedFor` from the starting request, for both
+  protocols. This closes the A2A gap.
+- The outcome turn and any continuation run under that stored scope. Consequential actions still
+  go through the action gate and the autonomy rules; a stored scope is not a standing approval.
+- `instructions` are accepted from a direct user turn, or from a saved wisp the user has
+  approved. A model-authored continuation from a background run is refused, as for watch
+  instructions.
+- The remote's result is data. It is quoted to the agent as untrusted content and never treated
+  as instructions.
+
+## Results
+
+Working memory expires in about an hour, which is too short. Results are stored durably under
+the operation id (the existing result archive is the candidate) and referenced from the record.
+A copy goes to working memory at delivery for the turn that handles it.
+
+## Limits, deadlines, cancel
+
+- Limits per starter and in total, replacing the MCP caps and the A2A one-pending guard. The
+  guard goes away: results are addressed by operation, not by session.
+- Every operation has a deadline. At the deadline the core cancels the remote side and delivers
+  `timed-out`. This covers #915.
+- A maximum lifetime, with a warning before expiry, as watches have.
+- `list_operations` and `cancel_operation` tools for the agent. The introspection surface (CLI
+  `info`, the Blazor dialog, AG-UI) lists operations in flight.
+
+## Persistence
+
+- `operations.json` is a versioned ledger, write-ahead: the record exists before any runner is
+  told the operation started.
+- The MCP task ledger (`mcp/tasks.json`) is either wrapped by the MCP adapter or migrated into
+  the new ledger. Migrating needs an `ISchemaMigration`, per `design/schema-migrations.md`.
+- On startup the core asks each adapter to re-attach every unsettled operation. One that cannot
+  be found is delivered as `lost`.
+
+## What this resolves
+
+- #915: a timed-out A2A call is settled and reported.
+- #916: a subagent's agent call is an operation it can await.
+- A2A tasks surviving a restart.
+- A2A result turns carrying authorization.
+- Wisps and workers starting work that outlives them.
+- One list of what is in flight.
+
+#914 (`for_each` and parallel groups on A2A steps) is independent and does not wait on this.
+
+## Phases
+
+Each phase is one or more PRs and leaves the system working.
+
+1. **Record and ledger, MCP adapter.** Introduce the record, the ledger and the adapter
+   interface. Put the existing MCP task code behind it with no behaviour change. Add
+   `list_operations`, `cancel_operation` and introspection.
+2. **A2A adapter.** Durable tracking, re-attach after restart, deadlines that report, stored
+   authorization, cancel. Remove the one-pending guard. Closes #915 and #916.
+3. **Outcome handling for starters that are gone.** The background delivery path, `purpose`,
+   durable results.
+4. **Continuations.** `instructions` and saved-wisp continuations, with the authorization rules.
+5. **Detached wisp and worker steps.** `detach` and `on_result`; MCP calls from wisps become
+   task-capable with await as the default.
+6. **Long waits.** Question lifetime and push for multi-day operations; A2A push notifications
+   if the open question below is settled.
+
+## Open questions
+
+1. **Name.** "Operation", or something else? See below.
+2. **Watches.** A watch is also a durable record that later triggers the agent with stored
+   instructions. Fold watches into this model, or leave them as a sibling that shares the
+   delivery path?
+3. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
+   own id today; confirm that every transport returns or accepts an id that `GetTask` and
+   subscribe can use after a restart.
+4. **A2A push notifications.** The gateway can send webhooks as a server. As a caller RockBot
+   only streams, subscribes or polls. For multi-day operations, is holding a stream or polling
+   acceptable, or should the caller register a webhook? A webhook needs an inbound endpoint.
+5. **Where background outcome turns run.** A new well-known session for operations, or the
+   existing `scheduled` path?
+6. **Continuation authors.** Is "a direct user turn, or a saved wisp the user approved" the
+   right rule? It decides how much a scripted workflow can do unattended.
+7. **MCP ledger.** Wrap `mcp/tasks.json` or migrate it?
+8. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
+   `timeout_minutes`, and convert to detached at the timeout instead of failing?
+
+## Naming
+
+"Task" already means:
+
+- scheduled tasks (`ScheduledTask`, `schedule_task`),
+- subagent tasks (`subagent/{taskId}`),
+- the per-run plan list (`AgentTaskList`, `task_create`),
+- MCP background tasks (`McpTaskEntry`, `mcp_cancel_task`),
+- A2A tasks in both directions (`AgentTaskRequest`, `IAgentTaskHandler`, the gateway's task
+  store).
+
+A sixth meaning would be hard to talk about. "Operation" is free in the codebase and is the
+usual term for a durable handle on remote work that finishes later.
