@@ -611,28 +611,111 @@ public class WispForEachTests
         Assert.AreEqual("mail__get_message", result.StepResults[1].ToolCalls![0].Name);
     }
 
+    // ── A2A steps (#914) ─────────────────────────────────────────────────────
+
     [TestMethod]
-    public async Task A2AGateway_IsRejected_BecauseInvokeAgentAllowsOnePendingTaskPerSession()
+    public async Task A2AGateway_CallsTheAgentOncePerItem_AtTheSameTime_ResultsInInputOrder()
     {
         var (executor, registry, _) = Create();
-        var invoke = Register(registry, "invoke_agent", _ => Ok("dispatched"));
+        var arrived = 0;
+        var allArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inline = new ConcurrentBag<bool>();
+        var invoke = Register(registry, "invoke_agent", async r =>
+        {
+            inline.Add(A2AInlineResultContext.IsActive);
+            if (Interlocked.Increment(ref arrived) == 3)
+                allArrived.TrySetResult();
+            // Every call waits until all three have been made: they can only finish if they ran
+            // at the same time.
+            await allArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var id = JsonDocument.Parse(r.Arguments!).RootElement.GetProperty("metadata").GetProperty("itemId").GetString();
+            return Ok($"answer for {id}");
+        });
+        RegisterSource(registry, ThreeItems);
+
+        var ask = A2AForEachStep(concurrency: 3);
+
+        var result = await executor.ExecuteAsync(Wisp(ask), "wisp-fe", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual(3, invoke.Calls.Count);
+        CollectionAssert.AreEquivalent(
+            new[] { "Summarize item a", "Summarize item b", "Summarize item c" },
+            invoke.Calls.Select(c => Arg(c, "message")).ToArray());
+        foreach (var call in invoke.Calls)
+        {
+            var args = JsonDocument.Parse(call.Arguments!).RootElement;
+            Assert.AreEqual("analyst", args.GetProperty("agent_name").GetString());
+            Assert.AreEqual("summarize", args.GetProperty("skill").GetString());
+            var metadata = args.GetProperty("metadata");
+            Assert.AreEqual("brief", metadata.GetProperty("style").GetString());
+            StringAssert.EndsWith(Arg(call, "message"), metadata.GetProperty("itemId").GetString()!);
+        }
+
+        var entries = JsonDocument.Parse(result.StepResults[1].Content!).RootElement;
+        Assert.AreEqual(3, entries.GetArrayLength());
+        string[] ids = ["a", "b", "c"];
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.AreEqual(i, entries[i].GetProperty("index").GetInt32());
+            Assert.AreEqual($"answer for {ids[i]}", entries[i].GetProperty("result").GetString());
+        }
+
+        Assert.AreEqual(3, inline.Count);
+        Assert.IsTrue(inline.All(active => active), "every element's call waits for the agent's answer");
+    }
+
+    [TestMethod]
+    public async Task A2AGateway_ContinueOnItemFailure_RecordsTheAgentsError()
+    {
+        var (executor, registry, _) = Create();
+        Register(registry, "invoke_agent", r =>
+            Arg(r, "message").EndsWith('b') ? Fail("Agent 'analyst' reported a failure: no such item") : Ok("done"));
+        RegisterSource(registry, ThreeItems);
+
+        var result = await executor.ExecuteAsync(
+            Wisp(A2AForEachStep(onItemFailure: "continue")), "wisp-fe", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess);
+        var step = result.StepResults[1];
+        Assert.AreEqual(1, step.ItemOutcome!.Failed);
+        var entries = JsonDocument.Parse(step.Content!).RootElement;
+        Assert.IsTrue(entries[0].GetProperty("ok").GetBoolean());
+        Assert.IsFalse(entries[1].GetProperty("ok").GetBoolean());
+        StringAssert.Contains(entries[1].GetProperty("error").GetString(), "no such item");
+        Assert.IsTrue(entries[2].GetProperty("ok").GetBoolean());
+    }
+
+    [TestMethod]
+    public async Task A2AGateway_ItemInMetadataWithoutForEach_IsStructural()
+    {
+        var (executor, registry, _) = Create();
+        var invoke = Register(registry, "invoke_agent", _ => Ok("done"));
         RegisterSource(registry, ThreeItems);
 
         var ask = new WispStep
         {
             Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A,
-            Agent = "analyst", Skill = "summarize",
-            ForEach = "{{steps.search.result.items}}",
-            Message = "Summarize item {{item.id}}"
+            Agent = "analyst", Skill = "summarize", Message = "Summarize the item",
+            Metadata = Json("""{"itemId":"{{item.id}}"}""")
         };
 
         var result = await executor.ExecuteAsync(Wisp(ask), "wisp-fe", CancellationToken.None);
 
         var error = result.FailedStep!.Error!;
         Assert.AreEqual(FailureCategory.Structural, error.Category);
-        StringAssert.Contains(error.Message, "isn't supported on A2A steps");
+        StringAssert.Contains(error.Message, "has no 'for_each'");
         Assert.AreEqual(0, invoke.Calls.Count);
     }
+
+    private static WispStep A2AForEachStep(int? concurrency = null, string? onItemFailure = null) => new()
+    {
+        Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A,
+        Agent = "analyst", Skill = "summarize",
+        ForEach = "{{steps.search.result.items}}", Concurrency = concurrency, OnItemFailure = onItemFailure,
+        Message = "Summarize item {{item.id}}",
+        Metadata = Json("""{"itemId":"{{item.id}}","style":"brief"}""")
+    };
 
     [TestMethod]
     public async Task ScriptGateway_TemplatesTheScriptPerItem()

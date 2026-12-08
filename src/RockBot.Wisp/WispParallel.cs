@@ -140,10 +140,6 @@ internal static class WispParallel
             return $"Step '{step.Id}' in parallel group '{group.Name}' has 'for_each'. A for_each step already runs its elements " +
                    "at the same time ('concurrency'); take it out of the group.";
 
-        if (step.Mode == StepMode.Direct && step.Gateway == GatewayType.A2A)
-            return $"Step '{step.Id}' in parallel group '{group.Name}' is an A2A step. A2A steps can't be in a parallel group " +
-                   "yet. Take it out of the group: it waits for the agent's answer, then the next step starts.";
-
         if (step.OnFailure is not null)
             return $"Step '{step.Id}' in parallel group '{group.Name}' has 'on_failure'. A failed member fails the wisp once the " +
                    "group has finished; take 'on_failure' off, or take the step out of the group.";
@@ -208,27 +204,11 @@ internal static class WispParallel
             }
         }
 
-        // An LLM step gets invoke_agent when the wisp has an A2A step or lists the tool. Agent
-        // calls made at the same time aren't supported in a group yet, as for an A2A member; an
-        // agent call in a wisp no longer refuses another (#912), so this is untested, not unsafe.
-        var llmMembers = steps.Skip(group.Start).Take(group.Count).Where(s => s.Mode == StepMode.Llm).ToList();
-        if (llmMembers.Count >= 2 && OffersInvokeAgent(definition))
-        {
-            failedStepIndex = IndexOf(steps, llmMembers[1].Id);
-            return $"Steps '{llmMembers[0].Id}' and '{llmMembers[1].Id}' in parallel group '{group.Name}' are Llm steps, and this wisp " +
-                   $"gives Llm steps '{InvokeAgentTool}' (it has an A2A step or lists the tool). Agent calls can't run at the same time " +
-                   "in a parallel group yet. Keep at most one Llm step in the group, or move the agent call to its own step.";
-        }
+        // Agent calls (A2A members, or Llm members given invoke_agent) may run at the same time
+        // (#914): each wisp agent call waits for its own answer under its own task id (#912).
 
         return null;
     }
-
-    private const string InvokeAgentTool = "invoke_agent";
-
-    // Whether BuildLlmStepTools would give an Llm step invoke_agent.
-    private static bool OffersInvokeAgent(WispDefinition definition) =>
-        definition.Steps.Any(s => s.Mode == StepMode.Direct && s.Gateway == GatewayType.A2A)
-        || (definition.Tools ?? []).Any(t => string.Equals(t?.Trim(), InvokeAgentTool, StringComparison.OrdinalIgnoreCase));
 
     private static string SharedDestination(WispStep first, WispStep second, string field, string value, Group group) =>
         $"Steps '{first.Id}' and '{second.Id}' in parallel group '{group.Name}' both have {field} \"{value}\". They run at the same " +

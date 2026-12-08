@@ -112,8 +112,11 @@ internal static partial class GatewayRouter
         if (step.TimeoutMinutes is not null)
             args["timeout_minutes"] = step.TimeoutMinutes;
 
+        // Templates in metadata resolve like params (#914), so a for_each A2A step can send
+        // per-element values. A template sits inside a JSON string, so what it inserts arrives as
+        // a string (an object as its JSON text).
         if (step.Metadata is JsonElement md && md.ValueKind == JsonValueKind.Object)
-            args["metadata"] = md;
+            args["metadata"] = ResolveTemplates(md, priorResults, item);
 
         return ToolRouteResult.Success("invoke_agent", JsonSerializer.Serialize(args, JsonOptions));
     }

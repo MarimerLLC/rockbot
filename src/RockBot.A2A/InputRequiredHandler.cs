@@ -36,6 +36,9 @@ internal sealed class InputRequiredHandler(
     ILogger<InputRequiredHandler> logger,
     IMcpSkillSurface? mcpSkillSurface = null)
 {
+    // Singleton, so the gate spans every caller (HTTP dispatch loop and queue result handler).
+    private readonly SessionRoundGate _rounds = new();
+
     private string DisplayName => agentNameHolder.DisplayName ?? agent.Name;
     public async Task<InputRequiredResponse> HandleAsync(
         InputRequiredContext context,
@@ -79,6 +82,16 @@ internal sealed class InputRequiredHandler(
         // For autonomous follow-ups (Act-level trust), don't publish intermediate
         // bubbles to the UI — the user only needs the final result. For non-autonomous
         // follow-ups, the question is surfaced through the conversation context.
+
+        // One round per session at a time (#914): concurrent agent calls from one wisp would
+        // otherwise interleave their question/answer turns in the session's conversation.
+        var waitStarted = Stopwatch.GetTimestamp();
+        using var round = await _rounds.EnterAsync(rawSessionId, ct);
+        var waited = Stopwatch.GetElapsedTime(waitStarted);
+        if (waited >= TimeSpan.FromSeconds(1))
+            logger.LogInformation(
+                "InputRequired round for task {TaskId} waited {Waited:N1}s for another round on session {SessionId}",
+                context.TaskId, waited.TotalSeconds, rawSessionId);
 
         await conversationMemory.AddTurnAsync(
             rawSessionId,

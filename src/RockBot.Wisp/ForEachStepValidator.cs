@@ -32,13 +32,8 @@ internal static partial class ForEachStepValidator
                 : "'for_each' is only supported on Direct steps. An LLM step can't be fanned out; " +
                   "make the per-item call a Direct step, or let one LLM step handle the whole list.");
 
-        // Not supported yet. An A2A step now waits for the agent's answer (#912), so nothing in
-        // invoke_agent stands in the way any more; fanning calls out to one agent is untested.
-        if (step.Gateway == GatewayType.A2A)
-            return Error("'for_each' isn't supported on A2A steps yet. Send the agent the whole list in one " +
-                         "message, or write one A2A step per item: each waits for the agent's answer before " +
-                         "the next starts.");
-
+        // An A2A step iterates like any other Direct step (#914): one agent call per element, each
+        // waiting for its own answer (#912), 'concurrency' of them at a time.
         if (!GatewayRouter.TryParseForEachSource(step.ForEach, out var sourceId, out var sourcePath))
             return Error($"'for_each' must be a single {{{{steps.<id>.result}}}} or {{{{steps.<id>.result.<path>}}}} " +
                          $"template naming the array to iterate; got '{step.ForEach}'.");
@@ -145,12 +140,13 @@ internal static partial class ForEachStepValidator
     }
 
     // Every {{item...}} / {{<alias>...}} / {{item_index}} a for_each step writes, in its params,
-    // message and guard. A script's source is skipped: it may use braces for its own templates.
+    // message, A2A metadata and guard. A script's source is skipped: it may use braces for its
+    // own templates.
     private static IEnumerable<(string Template, string Name, string? Path)> ElementTemplates(WispStep step)
     {
         var texts = step.Gateway == GatewayType.Script
             ? new[] { step.When?.GetRawText() }
-            : [step.ResolvedParams?.GetRawText(), step.Message, step.When?.GetRawText()];
+            : [step.ResolvedParams?.GetRawText(), step.Message, step.Metadata?.GetRawText(), step.When?.GetRawText()];
 
         foreach (var text in texts)
         {
@@ -175,7 +171,7 @@ internal static partial class ForEachStepValidator
         if (step.Gateway == GatewayType.Script)
             return null;
 
-        foreach (var text in new[] { step.ResolvedParams?.GetRawText(), step.Message })
+        foreach (var text in new[] { step.ResolvedParams?.GetRawText(), step.Message, step.Metadata?.GetRawText() })
         {
             foreach (Match match in NamedTemplatePattern().Matches(text ?? ""))
             {
@@ -236,7 +232,7 @@ internal static partial class ForEachStepValidator
         if (step.Gateway == GatewayType.Script)
             return false;
 
-        foreach (var text in new[] { step.ResolvedParams?.GetRawText(), step.Message, step.Prompt })
+        foreach (var text in new[] { step.ResolvedParams?.GetRawText(), step.Message, step.Metadata?.GetRawText(), step.Prompt })
         {
             if (text is not null && ItemReferencePattern().IsMatch(text))
                 return true;

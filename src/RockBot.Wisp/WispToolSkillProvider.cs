@@ -204,10 +204,12 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         memory at `wisp/{wispId}/{stepId}/output` even when the step fails, so you can see
         which items did their work. The batch result shows at most ~4,000 characters of it.
 
-        **Limits.** `for_each` works on Direct steps only (Mcp, Script, Web). An `Llm` step
+        **Limits.** `for_each` works on Direct steps only (Mcp, A2A, Script, Web). An `Llm` step
         cannot iterate — make the per-item call a Direct step, or give one `Llm` step the
-        whole list. A2A steps cannot iterate yet. Send the agent the whole list in one
-        message, or write one A2A step per item. `{{item}}` in a step without `for_each` is an error, not a literal.
+        whole list. An A2A step that iterates makes one agent call per element, each waiting
+        for its own answer; put `{{item}}` in its `message` or `metadata`. With the default
+        `concurrency` of 1 the agent gets one call at a time; raise it only when the agent can
+        take several at once. `{{item}}` in a step without `for_each` is an error, not a literal.
         One `for_each` step is one tool call per item. For more calls per item, chain a
         second `for_each` over the first one's result (below). A loop inside a loop belongs in
         the parent agent (see above).
@@ -409,7 +411,8 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         and `output_to` and `save_as` work as on any Direct step. Nothing arrives later, so
         don't wait or search working memory for it afterwards. Several A2A steps in one wisp
         are fine, to the same agent or different ones: each starts when the one before it has
-        answered.
+        answered, unless they share a `parallel` group (then they run at the same time). An A2A
+        step can also use `for_each`, one call per element.
 
         A failed A2A step says which of three things happened: the agent answered with a
         failure or an error of its own; nobody answered within the timeout; or RockBot
@@ -420,7 +423,9 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         advertises in its skill description (e.g. `providerId`, `count`, `since`).
         Read the skill description in `list_known_agents` / `get_agent_details` for
         the recognized keys. Don't bury filter values in `message` text — most
-        agents won't parse them out:
+        agents won't parse them out. Metadata values may use `{{steps.<id>.result.<path>}}`
+        and, in a `for_each` step, `{{item.<field>}}`; what a template inserts arrives as a
+        string:
         ```json
         {
           "id": "bluesky_mentions",
@@ -659,12 +664,11 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - **A member can't read another member of its group** (a template, `ran`, or
           `input_from` naming its `output_to`): that step is still running. Move the reader
           after the group.
-        - **Not on members:** `for_each` (it has its own `concurrency`), `on_failure`, and A2A
-          steps. `when`, `save_as` and Set, Direct and Llm steps work as usual.
+        - **Not on members:** `for_each` (it has its own `concurrency`) and `on_failure`.
+          `when`, `save_as` and Set, Direct (A2A included) and Llm steps work as usual; A2A
+          members call their agents at the same time, each waiting for its own answer.
         - **Each member writes its own place:** two members with the same `output_to` or
           `save_as` are refused.
-        - **At most one Llm member** when the wisp has an A2A step or lists `invoke_agent`:
-          agent calls can't run at the same time in a group yet.
         - **Failures:** a member that fails doesn't stop its siblings. When the group has
           finished, the wisp fails at the first failed member; the batch result names the
           members that completed and every other member that failed. Steps after the group

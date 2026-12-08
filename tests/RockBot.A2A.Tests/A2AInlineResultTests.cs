@@ -261,4 +261,31 @@ public class A2AInlineResultTests
         Assert.IsFalse(afterwards.IsError);
         Assert.IsFalse(stillWaiting.IsCompleted);
     }
+
+    [TestMethod]
+    public async Task ConcurrentInlineCalls_InOneSession_EachGetItsOwnAnswer_WhateverOrderTheyArrive()
+    {
+        // #914: a wisp's for_each or parallel group has several calls in flight in one session.
+        var calls = new List<(string TaskId, Task<ToolInvokeResponse> Call)>();
+        for (var i = 0; i < 3; i++)
+        {
+            var before = _tracker.ListActive().Select(t => t.TaskId).ToHashSet();
+            var call = StartInline();
+            calls.Add((_tracker.ListActive().Single(t => !before.Contains(t.TaskId)).TaskId, call));
+        }
+        Assert.AreEqual(3, calls.Select(c => c.TaskId).Distinct().Count(), "each call has its own task id");
+
+        // Answers arrive last-first.
+        for (var i = calls.Count - 1; i >= 0; i--)
+        {
+            await DeliverResultAsync(calls[i].TaskId, AgentTaskState.Completed, Text($"answer {i}"));
+            await calls[i].Call.WaitAsync(TimeSpan.FromSeconds(10));
+            for (var j = 0; j < i; j++)
+                Assert.IsFalse(calls[j].Call.IsCompleted, $"call {j} still waits after answer {i}");
+        }
+
+        for (var i = 0; i < calls.Count; i++)
+            Assert.AreEqual($"answer {i}", (await calls[i].Call).Content);
+        Assert.AreEqual(0, _tracker.ListActive().Count);
+    }
 }
