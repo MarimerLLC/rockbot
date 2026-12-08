@@ -67,6 +67,8 @@ public sealed class SkillTools
                 new AIFunctionFactoryOptions { Name = "get_skill" }),
             AIFunctionFactory.Create(GetSkillResource,
                 new AIFunctionFactoryOptions { Name = "get_skill_resource" }),
+            AIFunctionFactory.Create(RemoveSkillResource,
+                new AIFunctionFactoryOptions { Name = "remove_skill_resource" }),
             AIFunctionFactory.Create(ListSkills,
                 new AIFunctionFactoryOptions { Name = "list_skills" }),
             AIFunctionFactory.Create(SaveSkill,
@@ -183,6 +185,50 @@ public sealed class SkillTools
         return content;
     }
 
+    [Description("Remove one sub-resource file (a wisp, script, schema) from a skill, leaving the skill's " +
+                 "markdown and its other resources untouched. Use it to drop a resource that is wrong or " +
+                 "no longer needed. Refused while a scheduled task uses the resource as its gate wisp; " +
+                 "clear or move that gate with set_task_gate first.")]
+    public async Task<string> RemoveSkillResource(
+        [Description("The skill name (e.g. 'plan-meeting')")] string skillName,
+        [Description("The filename of the resource to remove, as get_skill lists it (e.g. 'fanout.json')")] string filename)
+    {
+        _logger.LogInformation("Tool call: RemoveSkillResource(skillName={Name}, filename={Filename})", skillName, filename);
+
+        var skill = await _skillStore.GetAsync(skillName);
+        if (skill is null)
+            return $"Skill '{skillName}' not found. Call list_skills to see available skills.";
+        if (CodeOwnedSkills.IsCodeOwned(skill))
+            return CodeOwnedSkills.RefusalMessage(skillName);
+
+        var manifest = skill.Manifest ?? [];
+        var entry = manifest.FirstOrDefault(r => r.Filename.Equals(filename, StringComparison.OrdinalIgnoreCase));
+        if (entry is null)
+            return $"Resource '{filename}' not found in skill '{skill.Name}'. " +
+                   (manifest.Count > 0
+                       ? $"Its resources are: {string.Join(", ", manifest.Select(r => r.Filename))}."
+                       : "It has no resources.");
+
+        if (await GateRefusalAsync(skill.Name, [entry.Filename]) is { } refusal)
+            return refusal;
+
+        if (!await _skillStore.RemoveResourceAsync(skill.Name, entry.Filename))
+            return $"Resource '{entry.Filename}' could not be removed from skill '{skill.Name}'. " +
+                   "Call get_skill to see its current resources.";
+
+        var remaining = manifest.Where(r => !ReferenceEquals(r, entry)).Select(r => r.Filename).ToList();
+        var result = $"Removed resource '{entry.Filename}' from skill '{skill.Name}'. " +
+                     (remaining.Count > 0
+                         ? $"Remaining resources: {string.Join(", ", remaining)}."
+                         : "The skill has no resources left.");
+
+        var mentions = await FindMentionsAsync(skill.Name, [entry.Filename]);
+        if (mentions.Count > 0)
+            result += $"\nStill mentioned in: {string.Join(", ", mentions)}; update them so they no longer " +
+                      $"point at '{skill.Name}/{entry.Filename}'.";
+        return result;
+    }
+
     [Description("List all available skills with their one-line summaries. " +
                  "Use this to discover what skills exist or to refresh the index mid-session.")]
     public async Task<string> ListSkills()
@@ -202,9 +248,11 @@ public sealed class SkillTools
         [Description("Skill name — lowercase, hyphens allowed, forward slash for subcategories " +
                      "(e.g. 'plan-meeting', 'research/summarize')")] string name,
         [Description("Full skill content in markdown format")] string content,
-        [Description("Optional list of sub-resource files to save alongside the skill. " +
+        [Description("Optional sub-resource files to save alongside the skill. " +
                      "Each resource must supply filename, type, description, and content. " +
-                     "Providing this list replaces all previously saved resources for this skill.")] IReadOnlyList<SkillResourceInput>? resources = null)
+                     "Omit it to keep the skill's current resources. An empty list removes them all. " +
+                     "A list replaces all previously saved resources for this skill. " +
+                     "To drop just one resource, use remove_skill_resource.")] IReadOnlyList<SkillResourceInput>? resources = null)
     {
         _logger.LogInformation("Tool call: SaveSkill(name={Name}, resourceCount={Count})", name, resources?.Count ?? 0);
 
@@ -213,10 +261,25 @@ public sealed class SkillTools
         if (CodeOwnedSkills.IsCodeOwned(existing))
             return CodeOwnedSkills.RefusalMessage(name);
 
-        // When resources is null the caller is only updating the markdown/metadata;
-        // preserve the existing manifest so resource files on disk stay in sync.
-        // When resources is explicitly provided the 2-arg SaveAsync rebuilds the manifest.
-        var preservedManifest = resources is null ? existing?.Manifest : null;
+        // #918: an explicit list (empty included) drops every current resource it doesn't name.
+        // Refuse before writing anything if one of those is a scheduled task's gate wisp.
+        var dropped = resources is not null && existing?.Manifest is { Count: > 0 } current
+            ? current
+                .Where(r => !resources.Any(i => i.Filename.Equals(r.Filename, StringComparison.OrdinalIgnoreCase)))
+                .Select(r => r.Filename)
+                .ToList()
+            : [];
+        if (dropped.Count > 0 && await GateRefusalAsync(existing!.Name, dropped) is { } refusal)
+            return refusal;
+
+        // An empty list clears the resources (#918). The store's 2-arg SaveAsync treats an empty
+        // list like null and keeps the manifest, so save the body with it kept, then remove each one.
+        var clearResources = resources is { Count: 0 };
+
+        // When resources is null (or empty, see above) the caller is only updating the
+        // markdown/metadata; preserve the existing manifest so resource files on disk stay in sync.
+        // When resources is a non-empty list the 2-arg SaveAsync rebuilds the manifest.
+        var preservedManifest = resources is null or { Count: 0 } ? existing?.Manifest : null;
 
         // New content for an mcp/{server} skill is written against the server as it is now.
         var capture = CaptureMcpBaseline(name);
@@ -227,12 +290,74 @@ public sealed class SkillTools
         var skill = new Skill(name, "", content, existing?.CreatedAt ?? now, now, LastUsedAt: now,
             SeeAlso: existing?.SeeAlso, Manifest: preservedManifest, SurfaceBaseline: capture?.Baseline,
             Requires: existing?.Requires);
-        await _skillStore.SaveAsync(skill, resources);
+        await _skillStore.SaveAsync(skill, clearResources ? null : resources);
+
+        var removedNote = string.Empty;
+        if (clearResources && preservedManifest is { Count: > 0 })
+        {
+            var removed = 0;
+            foreach (var entry in preservedManifest)
+            {
+                if (await _skillStore.RemoveResourceAsync(name, entry.Filename))
+                    removed++;
+            }
+            removedNote = $" Removed all {removed} resource{(removed == 1 ? "" : "s")}.";
+            var mentions = await FindMentionsAsync(name, preservedManifest.Select(r => r.Filename).ToList());
+            if (mentions.Count > 0)
+                removedNote += $" They are still mentioned in: {string.Join(", ", mentions)}; update them.";
+        }
 
         _ = Task.Run(() => GenerateSummaryAsync(name, content));
 
         var index = await _skillStore.ListAsync();
-        return $"Skill '{name}' saved. Summary is being generated.{BaselineNote(capture)}\n\n{FormatIndex(index)}";
+        return $"Skill '{name}' saved.{removedNote} Summary is being generated.{BaselineNote(capture)}\n\n{FormatIndex(index)}";
+    }
+
+    /// <summary>
+    /// A refusal naming the scheduled tasks whose gate wisp is one of <paramref name="filenames"/> on
+    /// <paramref name="skillName"/>, or null when none is (or no task store is wired). A task fails open
+    /// when its gate wisp is missing, so removing one would quietly make that task run a full LLM turn
+    /// on every fire (#918).
+    /// </summary>
+    private async Task<string?> GateRefusalAsync(string skillName, IReadOnlyCollection<string> filenames)
+    {
+        if (_scheduledTaskStore is null)
+            return null;
+
+        var gated = (await _scheduledTaskStore.ListAsync())
+            .Where(t => t.Gate is { } g
+                        && g.Skill.Equals(skillName, StringComparison.OrdinalIgnoreCase)
+                        && filenames.Contains(g.Resource, StringComparer.OrdinalIgnoreCase))
+            .ToList();
+        if (gated.Count == 0)
+            return null;
+
+        var uses = string.Join(", ", gated.Select(t => $"task '{t.Name}' ({t.Gate!.Target})"));
+        return $"Not removed: {uses} use{(gated.Count == 1 ? "s" : "")} it as the gate wisp. " +
+               "A task whose gate wisp is missing runs its full LLM turn on every fire. Clear or move the " +
+               "gate first with set_task_gate, then remove the resource. Nothing was changed.";
+    }
+
+    /// <summary>
+    /// Skills and scheduled tasks whose text names <c>{skillName}/{filename}</c> for any of
+    /// <paramref name="filenames"/>, as "skill x" / "task y". Gates are not text and are checked by
+    /// <see cref="GateRefusalAsync"/>.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> FindMentionsAsync(string skillName, IReadOnlyCollection<string> filenames)
+    {
+        var paths = filenames.Select(f => $"{skillName}/{f}").ToList();
+        bool Mentions(string? text) =>
+            text is not null && paths.Any(p => text.Contains(p, StringComparison.OrdinalIgnoreCase));
+
+        var found = (await _skillStore.ListAsync())
+            .Where(s => Mentions(s.Content))
+            .Select(s => $"skill {s.Name}")
+            .ToList();
+        if (_scheduledTaskStore is not null)
+            found.AddRange((await _scheduledTaskStore.ListAsync())
+                .Where(t => Mentions(t.Description) || Mentions(t.Directive))
+                .Select(t => $"task {t.Name}"));
+        return found;
     }
 
     [Description("Change part of an existing skill's markdown without rewriting the whole document. " +

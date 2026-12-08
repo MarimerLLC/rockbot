@@ -150,7 +150,8 @@ The LLM can call these tools (registered via `SkillTools`):
 | Tool | Purpose |
 |---|---|
 | `get_skill(name)` | Load full skill content; records usage for dream optimization |
-| `save_skill(name, content)` | Create or update a skill |
+| `save_skill(name, content, resources?)` | Create or update a skill. `resources` omitted keeps the current ones, `[]` removes them all, a list replaces them |
+| `remove_skill_resource(skillName, filename)` | Remove one resource from a skill. Refused while a scheduled task gates on it; reports text that still mentions it |
 | `list_skills()` | List all skills with summaries |
 | `delete_skill(name)` | Remove a skill; unlinks it from requires lists (and task skills where the run has the task store) |
 | `set_skill_requires(name, requires)` | Set the skills loaded in full with this one (allowed on code-owned guides) |
