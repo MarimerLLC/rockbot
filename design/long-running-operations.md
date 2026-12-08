@@ -344,7 +344,10 @@ What differs is who waits.
 
 - **Await.** The caller blocks until the outcome, up to a timeout, and gets it as the tool
   result. This is what a wisp A2A step does since #912. The operation is still recorded, so a
-  restart or a timeout is handled the same way as any other.
+  restart is handled the same way as any other. At the timeout the call **fails**: the remote
+  side is cancelled, the operation settles as `timed-out`, and the caller gets a message that
+  says how long it waited, that RockBot stopped waiting and cancelled it, that the remote did
+  not report a failure, and that a `detach` step is the way to start work that takes longer.
 - **Detach.** The caller gets "started, operation `op_…`" and moves on. The outcome goes to the
   primary agent.
 
@@ -382,8 +385,10 @@ Where the turn runs:
 
 - If `notify` is a user conversation that still exists: there, as MCP task results are delivered
   now.
-- Otherwise: a background run that posts to the `scheduled` broadcast session, as scheduled
-  tasks do, and uses `notify_user` when the outcome needs the user's attention.
+- Otherwise: a background run that posts to a new well-known broadcast session, `operations`.
+  It works as the `scheduled` session does (every client shows it, no agent loop runs in it),
+  but it is separate, because these are not scheduled items. The run uses `notify_user` when
+  the outcome needs the user's attention.
 
 A subagent that is still running when its operation ends keeps today's behaviour: it reads the
 result and reports. Only an operation that outlives its starter goes to the primary.
@@ -522,16 +527,18 @@ Settled in review (2026-12-07):
 11. **Ledgers:** `mcp/tasks.json` and `mcp/watches.json` are migrated into `operations.json`,
     not wrapped.
 12. **Renames:** all five under [Renaming](#renaming) are taken.
+13. **Where outcome turns run:** a new well-known session for operations. Operations are not
+    scheduled items, so they do not share the `scheduled` session.
+14. **Await timeouts:** a step that waits and reaches its timeout fails, with a clear reason
+    returned to the caller. It does not convert to detached.
+15. **A2A task ids:** the record stores the remote agent's own task id from its first response,
+    and uses it to re-attach, to register a push notification and to cancel. RockBot's id is
+    only its own correlation id. See #923.
 
 ## Open questions
 
-1. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
-   own id today; confirm that every transport returns or accepts an id that `GetTask` and push
-   registration can use after a restart.
-2. **Where background outcome turns run.** A new well-known session for operations, or the
-   existing `scheduled` path?
-3. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
-   `timeout_minutes`, and convert to detached at the timeout instead of failing?
+None at present. Everything raised in review is under [Decisions](#decisions).
+
 ## Renaming
 
 "Task" means six things today. With "operation" taking the outbound remote-work meaning, the
