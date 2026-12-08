@@ -83,19 +83,25 @@ public static class ToolProfiles
     /// <list type="bullet">
     ///   <item><c>subagent</c> — no spawning nested subagents.</item>
     ///   <item><c>scheduling</c> — no creating new scheduled tasks.</item>
-    ///   <item><c>a2a</c> — <c>invoke_agent</c> is async and its result folds into the
-    ///   primary session, not the subagent's, so it is silently useless here.</item>
+    ///   <item><c>register_agent</c> / <c>unregister_agent</c> / <c>refresh_agent_card</c> —
+    ///   the agent directory is the primary's to change. A subagent that hits an 'unknown skill'
+    ///   failure reports it rather than refreshing the card.</item>
     ///   <item><c>mcp_register_server</c> / <c>mcp_unregister_server</c> — infrastructure-only;
     ///   subagents must not reconfigure the MCP bridge.</item>
     /// </list>
     /// Everything else (including <c>mcp:management</c> invoke/list/details) is allowed —
     /// <c>mcp_answer</c> too, so a subagent answers an MCP server's question from its task's
     /// context. It can't ask the user, so it declines a decision and reports it in its result.
+    /// <c>invoke_agent</c>, <c>list_known_agents</c> and <c>get_agent_details</c> are allowed
+    /// (#916): a subagent's <c>invoke_agent</c> waits for the agent and returns its answer as the
+    /// tool result (<c>SubagentRunner</c> runs its registry tools under the inline-result scope).
     /// </summary>
     public static ToolProfile Subagent { get; } = ToolProfile.All
         .Named("Subagent")
-        .DenyingSources("subagent", "scheduling", "a2a")
-        .DenyingToolNames("mcp_register_server", "mcp_unregister_server");
+        .DenyingSources("subagent", "scheduling")
+        .DenyingToolNames(
+            "register_agent", "unregister_agent", "refresh_agent_card",
+            "mcp_register_server", "mcp_unregister_server");
 
     /// <summary>
     /// Scheduled-task surface. Denies MCP bridge reconfiguration, and <c>mcp_answer</c> because

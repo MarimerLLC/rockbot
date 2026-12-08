@@ -27,11 +27,12 @@ public sealed class WispNudge
     private bool _done;
 
     /// <summary>
-    /// True for a tool a wisp's Direct step can call: a typed MCP tool (<c>server__tool</c>), the
-    /// MCP proxy, or a web gateway tool. Built-in tools (memory, files, <c>convert_time</c>) are not.
+    /// True for a tool a wisp step can call: a typed MCP tool (<c>server__tool</c>), the MCP proxy,
+    /// a web gateway tool, or <c>invoke_agent</c> (an A2A step, #916). Built-in tools (memory,
+    /// files, <c>convert_time</c>) are not.
     /// </summary>
     public static bool IsWispCallable(string toolName) =>
-        toolName is "web_search" or "web_browse" or "mcp_invoke_tool"
+        toolName is "web_search" or "web_browse" or "mcp_invoke_tool" or "invoke_agent"
         || (toolName.Contains("__", StringComparison.Ordinal)
             && !toolName.EndsWith("-prompt", StringComparison.Ordinal));
 

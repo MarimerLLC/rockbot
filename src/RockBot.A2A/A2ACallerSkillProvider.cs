@@ -44,6 +44,10 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
         ## invoke_agent
         Dispatch a task to an external agent by name. The task is sent asynchronously;
         the result arrives as a follow-up message in this conversation.
+        Inside a wisp or a subagent the call waits for the agent and returns its answer
+        as the tool result instead; there is no follow-up message to wait for. In a
+        subagent, use a direct call for a single question and a wisp with A2A steps for
+        anything more.
 
         Parameters:
         - agent_name (required): The name of the target agent (from list_known_agents)
@@ -58,7 +62,7 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
           hasn't answered by then, RockBot stops waiting and a timeout error arrives as the
           follow-up message instead of the result.
 
-        Returns: task_id for tracking
+        Returns: task_id for tracking (inside a wisp or a subagent: the agent's answer)
 
         Example: filter recent-mentions to a single platform
             invoke_agent(

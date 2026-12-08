@@ -137,6 +137,9 @@ internal sealed class SubagentRunner(
             "call rather than calling the tools one at a time. Wisps don't consume your " +
             "iteration budget and run concurrently. Use Direct mode steps with the correct " +
             "gateway and put tool arguments in the \"params\" field. " +
+            "To ask another agent a single question, invoke_agent returns its answer directly. " +
+            "For more than one agent call, or an agent call that is one step of a sequence, use a " +
+            "wisp with A2A steps (for_each or a parallel group for several). " +
             "When a wisp you wrote succeeds and the task could come up again, save it with " +
             "promote_skill_asset before you finish. " +
             $"For large outputs (reports, document lists, structured data): use save_to_working_memory " +
@@ -224,21 +227,22 @@ internal sealed class SubagentRunner(
         // Excluded:
         //   "subagent"           — no spawning nested subagents
         //   "scheduling"         — no creating new scheduled tasks
-        //   "a2a"                — invoke_agent is async; results fold into the primary
-        //                          session, not the subagent's; silently useless here
+        //   register_agent / unregister_agent / refresh_agent_card — the agent directory is
+        //                          the primary's to change
         //   mcp_register_server / mcp_unregister_server — infrastructure-only; subagents
         //                          must not reconfigure the MCP bridge
         // Allowed from source "mcp:management":
         //   mcp_invoke_tool, mcp_list_services, mcp_get_service_details — subagents need
         //   these to call MCP servers (calendar, email, openrouter, etc.)
-        // ToolProfiles.Subagent encodes the deny rules described in the comment above
-        // (no nested subagents, no scheduling, no async A2A, no MCP bridge reconfig).
-        // The inline .Select with SubagentRegistryToolFunction is preserved — only the
-        // predicate moves to the shared profile so the surface is drift-tested.
+        // Allowed from source "a2a" (#916): invoke_agent, list_known_agents, get_agent_details.
+        //   inlineAgentResults makes invoke_agent wait for the agent and return its answer as
+        //   the tool result, as it does inside a wisp; there is no later turn of the subagent's
+        //   own for a dispatched answer to arrive in.
+        // ToolProfiles.Subagent encodes these rules so the surface is drift-tested.
         var registryTools = toolRegistry.GetTools()
             .Where(ToolProfiles.Subagent.Matches)
             .Select(r => (AIFunction)new SubagentRegistryToolFunction(
-                r, toolRegistry.GetExecutor(r.Name)!, subagentNamespace))
+                r, toolRegistry.GetExecutor(r.Name)!, subagentNamespace, inlineAgentResults: true))
             .ToArray();
 
         // report_progress tool — baked with taskId and primarySessionId.
@@ -365,20 +369,17 @@ internal sealed class SubagentRunner(
                 diagnostics, recentProgress, ct);
         }
 
-        // Wait for any in-flight A2A tasks the subagent dispatched (via wisps) to
-        // reach a terminal state before publishing the subagent result. Without this,
-        // the wisp's "dispatched, result arrives async" semantics let the subagent's
-        // LLM declare success while the target agent is still working — and the late
-        // A2A response is then dropped by A2ATaskResultHandler because its originating
-        // subagent session has exited and is not a user session. The wait uses the
-        // subagent's overall CancellationToken so a subagent timeout/cancel doesn't
-        // get stretched waiting on remote agents. Once the wait completes, A2A result
-        // working-memory keys (subagent/{taskId}/a2a/.../result) are populated and
-        // SubagentResultHandler's existing whiteboard listing surfaces them to the
-        // primary agent's synthesis turn automatically.
+        // Wait for any outstanding work the subagent started to reach a terminal state before
+        // publishing the subagent result (each awaiter covers one kind of work). The wait uses
+        // the subagent's overall CancellationToken so a subagent timeout/cancel doesn't get
+        // stretched waiting on remote work.
         //
-        // Background MCP tasks the subagent started are awaited the same way (each awaiter covers
-        // one kind of outstanding work): their results land under subagent/{taskId}/mcp-task/.
+        // Background MCP tasks land their results under subagent/{taskId}/mcp-task/.
+        //
+        // A2A: agent calls made in a subagent, directly or in a wisp, return their answer inline
+        // (#912, #916), so the A2A awaiter normally finds nothing here. It stays as a safety net:
+        // a dispatched-but-unanswered task would otherwise have its late answer dropped by
+        // A2ATaskResultHandler once this session has exited.
         foreach (var awaiter in a2aAwaiters ?? [])
         {
             try

@@ -38,8 +38,14 @@ an older draft file, the research wins.
 
 The three rungs and their costs are defined in `common-directives.md`. You
 can spawn `spawn_wisps` and `spawn_workers`. You **cannot** spawn other
-subagents or A2A calls — if your plan needs that, restructure so wisps and
-workers cover it.
+subagents — if your plan needs that, restructure so wisps and workers
+cover it.
+
+You can ask another agent with `invoke_agent`: in a subagent the call waits
+and returns the agent's answer as its result, so don't poll working memory
+for it. Use a direct call for a single question. For more than one agent
+call, or an agent call that is one step of a sequence, use a wisp with A2A
+steps (`for_each` or a parallel group for several).
 
 When your plan contains a focused gather slice (list these accounts, scan
 this folder, fetch events for this range), don't inline the calls. Pick
