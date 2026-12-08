@@ -137,7 +137,7 @@ outline or draft — or to write a deck or document — raises a `max_iterations
 
 ### `cancel_subagent`
 
-Cancels a running subagent by run id. The old argument name `run_id` is still accepted (#920).
+Cancels a running subagent by run id. The old argument name `task_id` is still accepted (#920).
 
 ```
 cancel_subagent(run_id)
@@ -234,7 +234,7 @@ subagent namespaces.
 Later subagents see what earlier ones produced without the primary passing it along. The
 singleton `ISessionWorkRegistry` (RockBot.Host) keeps, per conversation (primary session):
 
-- **Subagent results** — task id, description, a summary (the first ~600 characters of the
+- **Subagent results** — run id, description, a summary (the first ~600 characters of the
   output), the full output (capped), and the working-memory keys the subagent stored. Bulk
   web/tool chunk keys (`…-chunkN`, `…-index`) are counted, not listed. Recorded by
   `SubagentResultHandler` when the result arrives.
