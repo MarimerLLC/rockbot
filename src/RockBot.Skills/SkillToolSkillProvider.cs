@@ -228,9 +228,11 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         remove_skill_resource("mail/unread-triage", "unread.json")
         ```
 
-        It is refused while a scheduled task uses the resource as its gate wisp: a task whose
-        gate wisp is missing runs its full LLM turn on every fire. Clear or move the gate with
-        `set_task_gate` first. The result lists the skills and tasks whose text still mentions
+        If a scheduled task uses the resource as its gate wisp, the resource is still removed
+        and the result warns you: a task whose gate wisp is missing runs its full LLM turn on
+        every fire. Clear or move that gate with `set_task_gate` right away (or do it before
+        removing). The same warning comes from `save_skill` when its `resources` list drops a
+        gate wisp. The result also lists the skills and tasks whose text still mentions
         `{skill}/{filename}`; edit them so they stop pointing at it.
 
 

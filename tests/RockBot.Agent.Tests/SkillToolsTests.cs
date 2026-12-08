@@ -935,7 +935,7 @@ public class SkillToolsTests
     }
 
     [TestMethod]
-    public async Task RemoveSkillResource_TaskGate_IsRefused_AndNamesTheTask()
+    public async Task RemoveSkillResource_TaskGate_IsRemoved_AndWarnsNamingTheTask()
     {
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "Mail/Unread", "UNREAD.json"));
@@ -944,10 +944,23 @@ public class SkillToolsTests
 
         var result = await tools.RemoveSkillResource("mail/unread", "unread.json");
 
-        StringAssert.Contains(result, "mail-sweep");
+        StringAssert.Contains(result, "Removed resource 'unread.json'");
+        StringAssert.Contains(result, "Warning: task 'mail-sweep' (gate Mail/Unread/UNREAD.json) has lost its gate wisp");
         StringAssert.Contains(result, "set_task_gate");
-        Assert.AreEqual(1, (await store.GetAsync("mail/unread"))!.Manifest!.Count, "nothing removed");
-        Assert.IsNotNull(await store.GetResourceAsync("mail/unread", "unread.json"));
+        Assert.IsNull((await store.GetAsync("mail/unread"))!.Manifest, "removed");
+        Assert.IsNull(await store.GetResourceAsync("mail/unread", "unread.json"));
+        Assert.IsNotNull((await tasks.GetAsync("mail-sweep"))!.Gate, "the gate itself is left for the agent to fix");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_NoGate_HasNoWarning()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json", "other.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "other.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        Assert.IsFalse((await tools.RemoveSkillResource("mail/unread", "unread.json")).Contains("Warning"));
     }
 
     [TestMethod]
@@ -1003,22 +1016,37 @@ public class SkillToolsTests
     }
 
     [TestMethod]
-    public async Task SaveSkill_ResourcesThatDropAGatedFile_AreRefused()
+    public async Task SaveSkill_EmptyResourcesThatDropAGatedFile_RemovesThem_AndWarns()
     {
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
             scheduledTaskStore: tasks);
 
-        var emptied = await tools.SaveSkill("mail/unread", "# new", []);
-        var replaced = await tools.SaveSkill("mail/unread", "# new",
+        var result = await tools.SaveSkill("mail/unread", "# new", []);
+
+        StringAssert.Contains(result, "Removed all 1 resource.");
+        StringAssert.Contains(result, "Warning: task 'mail-sweep'");
+        StringAssert.Contains(result, "set_task_gate");
+        var skill = (await store.GetAsync("mail/unread"))!;
+        Assert.AreEqual("# new", skill.Content);
+        Assert.IsNull(skill.Manifest);
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_ResourceListThatDropsAGatedFile_ReplacesThem_AndWarns()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.SaveSkill("mail/unread", "# new",
             [new SkillResourceInput("new.json", SkillResourceType.Wisp, "w", "{}")]);
 
-        StringAssert.Contains(emptied, "mail-sweep");
-        StringAssert.Contains(replaced, "set_task_gate");
-        var skill = (await store.GetAsync("mail/unread"))!;
-        Assert.AreEqual("# body", skill.Content, "nothing saved");
-        CollectionAssert.AreEqual(new[] { "unread.json" }, skill.Manifest!.Select(r => r.Filename).ToArray());
+        StringAssert.Contains(result, "Warning: task 'mail-sweep'");
+        CollectionAssert.AreEqual(new[] { "new.json" },
+            (await store.GetAsync("mail/unread"))!.Manifest!.Select(r => r.Filename).ToArray());
     }
 
     [TestMethod]
@@ -1033,6 +1061,7 @@ public class SkillToolsTests
             [new SkillResourceInput("unread.json", SkillResourceType.Wisp, "w", "{}")]);
 
         StringAssert.Contains(result, "saved");
+        Assert.IsFalse(result.Contains("Warning"), "the gate wisp is kept");
         Assert.AreEqual("# new", (await store.GetAsync("mail/unread"))!.Content);
     }
 

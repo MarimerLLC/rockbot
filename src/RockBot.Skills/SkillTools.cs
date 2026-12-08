@@ -187,8 +187,8 @@ public sealed class SkillTools
 
     [Description("Remove one sub-resource file (a wisp, script, schema) from a skill, leaving the skill's " +
                  "markdown and its other resources untouched. Use it to drop a resource that is wrong or " +
-                 "no longer needed. Refused while a scheduled task uses the resource as its gate wisp; " +
-                 "clear or move that gate with set_task_gate first.")]
+                 "no longer needed. If a scheduled task uses the resource as its gate wisp, the resource is " +
+                 "still removed and the result warns you to clear or move that gate with set_task_gate.")]
     public async Task<string> RemoveSkillResource(
         [Description("The skill name (e.g. 'plan-meeting')")] string skillName,
         [Description("The filename of the resource to remove, as get_skill lists it (e.g. 'fanout.json')")] string filename)
@@ -209,8 +209,7 @@ public sealed class SkillTools
                        ? $"Its resources are: {string.Join(", ", manifest.Select(r => r.Filename))}."
                        : "It has no resources.");
 
-        if (await GateRefusalAsync(skill.Name, [entry.Filename]) is { } refusal)
-            return refusal;
+        var gateWarning = await GateWarningAsync(skill.Name, [entry.Filename]);
 
         if (!await _skillStore.RemoveResourceAsync(skill.Name, entry.Filename))
             return $"Resource '{entry.Filename}' could not be removed from skill '{skill.Name}'. " +
@@ -226,6 +225,8 @@ public sealed class SkillTools
         if (mentions.Count > 0)
             result += $"\nStill mentioned in: {string.Join(", ", mentions)}; update them so they no longer " +
                       $"point at '{skill.Name}/{entry.Filename}'.";
+        if (gateWarning is not null)
+            result += "\n" + gateWarning;
         return result;
     }
 
@@ -262,15 +263,14 @@ public sealed class SkillTools
             return CodeOwnedSkills.RefusalMessage(name);
 
         // #918: an explicit list (empty included) drops every current resource it doesn't name.
-        // Refuse before writing anything if one of those is a scheduled task's gate wisp.
+        // If one of those is a scheduled task's gate wisp, the result warns about it.
         var dropped = resources is not null && existing?.Manifest is { Count: > 0 } current
             ? current
                 .Where(r => !resources.Any(i => i.Filename.Equals(r.Filename, StringComparison.OrdinalIgnoreCase)))
                 .Select(r => r.Filename)
                 .ToList()
             : [];
-        if (dropped.Count > 0 && await GateRefusalAsync(existing!.Name, dropped) is { } refusal)
-            return refusal;
+        var gateWarning = dropped.Count > 0 ? await GateWarningAsync(existing!.Name, dropped) : null;
 
         // An empty list clears the resources (#918). The store's 2-arg SaveAsync treats an empty
         // list like null and keeps the manifest, so save the body with it kept, then remove each one.
@@ -310,16 +310,17 @@ public sealed class SkillTools
         _ = Task.Run(() => GenerateSummaryAsync(name, content));
 
         var index = await _skillStore.ListAsync();
-        return $"Skill '{name}' saved.{removedNote} Summary is being generated.{BaselineNote(capture)}\n\n{FormatIndex(index)}";
+        var gateNote = gateWarning is null ? string.Empty : "\n" + gateWarning;
+        return $"Skill '{name}' saved.{removedNote} Summary is being generated.{BaselineNote(capture)}{gateNote}\n\n{FormatIndex(index)}";
     }
 
     /// <summary>
-    /// A refusal naming the scheduled tasks whose gate wisp is one of <paramref name="filenames"/> on
+    /// A warning naming the scheduled tasks whose gate wisp is one of <paramref name="filenames"/> on
     /// <paramref name="skillName"/>, or null when none is (or no task store is wired). A task fails open
-    /// when its gate wisp is missing, so removing one would quietly make that task run a full LLM turn
-    /// on every fire (#918).
+    /// when its gate wisp is missing, so removing one makes that task run a full LLM turn on every fire
+    /// until its gate is cleared or moved (#918). Read before the removal; the removal still happens.
     /// </summary>
-    private async Task<string?> GateRefusalAsync(string skillName, IReadOnlyCollection<string> filenames)
+    private async Task<string?> GateWarningAsync(string skillName, IReadOnlyCollection<string> filenames)
     {
         if (_scheduledTaskStore is null)
             return null;
@@ -332,16 +333,17 @@ public sealed class SkillTools
         if (gated.Count == 0)
             return null;
 
-        var uses = string.Join(", ", gated.Select(t => $"task '{t.Name}' ({t.Gate!.Target})"));
-        return $"Not removed: {uses} use{(gated.Count == 1 ? "s" : "")} it as the gate wisp. " +
-               "A task whose gate wisp is missing runs its full LLM turn on every fire. Clear or move the " +
-               "gate first with set_task_gate, then remove the resource. Nothing was changed.";
+        var uses = string.Join(", ", gated.Select(t => $"task '{t.Name}' (gate {t.Gate!.Target})"));
+        var one = gated.Count == 1;
+        return $"Warning: {uses} {(one ? "has" : "have")} lost {(one ? "its" : "their")} gate wisp. " +
+               $"Until you clear or move {(one ? "that gate" : "those gates")} with set_task_gate, " +
+               $"{(one ? "the task runs its" : "each task runs its")} full LLM turn on every fire.";
     }
 
     /// <summary>
     /// Skills and scheduled tasks whose text names <c>{skillName}/{filename}</c> for any of
     /// <paramref name="filenames"/>, as "skill x" / "task y". Gates are not text and are checked by
-    /// <see cref="GateRefusalAsync"/>.
+    /// <see cref="GateWarningAsync"/>.
     /// </summary>
     private async Task<IReadOnlyList<string>> FindMentionsAsync(string skillName, IReadOnlyCollection<string> filenames)
     {
