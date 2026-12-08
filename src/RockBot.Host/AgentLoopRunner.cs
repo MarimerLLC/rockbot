@@ -1695,6 +1695,10 @@ public sealed partial class AgentLoopRunner(
                             $"[Tool result for {toolName}]: Error: invalid arguments JSON"));
                         continue;
                     }
+                    // A string for a typed parameter, as RockBotFunctionInvokingChatClient does.
+                    if (ToolArgumentCoercion.Coerce(args, tool.JsonSchema) is { Count: > 0 } textCoerced)
+                        logger.LogInformation("Text-based tool {Name}: coerced argument(s) {Args} to the schema's types",
+                            toolName, string.Join(", ", textCoerced));
 
                     Activity.Current?.AddEvent(new ActivityEvent("tool_selection_made",
                         tags: new ActivityTagsCollection { { "tool", toolName } }));
@@ -1896,6 +1900,10 @@ public sealed partial class AgentLoopRunner(
                 var args = fc.Arguments is not null
                     ? new AIFunctionArguments(fc.Arguments!)
                     : new AIFunctionArguments();
+                // A string for a typed parameter, as RockBotFunctionInvokingChatClient does.
+                if (ToolArgumentCoercion.Coerce(args, tool.JsonSchema) is { Count: > 0 } nativeCoerced)
+                    logger.LogInformation("Tool {Name}: coerced argument(s) {Args} to the schema's types",
+                        fc.Name, string.Join(", ", nativeCoerced));
                 Activity.Current?.AddEvent(new ActivityEvent("tool_selection_made",
                     tags: new ActivityTagsCollection { { "tool", fc.Name } }));
                 using var toolActivity = HostDiagnostics.Source.StartActivity("rockbot.tool.call");
