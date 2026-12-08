@@ -24,12 +24,15 @@ public class A2AInlineResultTests
     private readonly A2AOptions _options = new();
     private readonly AgentIdentity _agent = new("primary-agent");
 
-    private InvokeAgentExecutor CreateExecutor() =>
+    private InvokeAgentExecutor CreateExecutor(TimeSpan? timeoutUnit = null) =>
         new(_publisher, _tracker,
             new AgentDirectory(new A2AOptions { DirectoryPersistencePath = string.Empty }, NullLogger<AgentDirectory>.Instance),
             _options, _agent, NullHttpClientFactory.Instance,
             null!, // InputRequiredHandler: not used by queue transport
-            NullLogger<InvokeAgentExecutor>.Instance);
+            NullLogger<InvokeAgentExecutor>.Instance)
+        {
+            TimeoutUnit = timeoutUnit ?? TimeSpan.FromMinutes(1)
+        };
 
     private A2ALateReplyFolder CreateFolder() =>
         new(_publisher, _memory, _agent, _options, NullLogger<A2ALateReplyFolder>.Instance, resolver: null);
@@ -90,10 +93,11 @@ public class A2AInlineResultTests
 
     /// <summary>Starts an inline call. Queue transport publishes synchronously, so the task is
     /// tracked and the call is waiting for its outcome by the time this returns.</summary>
-    private Task<ToolInvokeResponse> StartInline(CancellationToken ct = default, string extraArgs = "")
+    private Task<ToolInvokeResponse> StartInline(
+        CancellationToken ct = default, string extraArgs = "", TimeSpan? timeoutUnit = null)
     {
         using var inline = A2AInlineResultContext.Begin();
-        return CreateExecutor().ExecuteAsync(Request(extraArgs), ct);
+        return CreateExecutor(timeoutUnit).ExecuteAsync(Request(extraArgs), ct);
     }
 
     private static MessageHandlerContext Context(MessageEnvelope envelope) =>
@@ -199,8 +203,9 @@ public class A2AInlineResultTests
     [TestMethod]
     public async Task InlineCall_NoAnswerWithinTheTimeout_SaysRockBotStoppedWaiting_AndUntracksTheTask()
     {
-        // timeout_minutes 0: the task's timeout has passed as soon as it is dispatched.
-        var response = await StartInline(extraArgs: """, "timeout_minutes": 0""");
+        // A one-minute timeout, with the minute shortened to 50 ms.
+        var response = await StartInline(extraArgs: """, "timeout_minutes": 1""",
+            timeoutUnit: TimeSpan.FromMilliseconds(50));
 
         Assert.IsTrue(response.IsError);
         StringAssert.Contains(response.Content, $"No answer from agent '{TargetAgent}'");

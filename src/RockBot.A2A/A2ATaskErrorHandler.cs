@@ -69,7 +69,8 @@ internal sealed class A2ATaskErrorHandler(
 
         var a2aDurationMs = (DateTimeOffset.UtcNow - pending.StartedAt).TotalMilliseconds;
         A2ADiagnostics.Failures.Add(1,
-            new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent));
+            new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
+            new KeyValuePair<string, object?>("rockbot.a2a.status", timedOut ? "timeout" : "error"));
         A2ADiagnostics.Duration.Record(a2aDurationMs,
             new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
             new KeyValuePair<string, object?>("rockbot.a2a.status", timedOut ? "timeout" : "error"));

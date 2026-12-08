@@ -37,6 +37,14 @@ internal sealed class InvokeAgentExecutor(
         PropertyNameCaseInsensitive = true
     };
 
+    internal const int DefaultTimeoutMinutes = 5;
+
+    /// <summary>The length of one <c>timeout_minutes</c> unit. Tests shorten it.</summary>
+    internal TimeSpan TimeoutUnit { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The background HTTP dispatch of the last call, for tests.</summary>
+    internal Task HttpDispatch { get; private set; } = Task.CompletedTask;
+
     /// <summary>
     /// Returns true when the agent card indicates A2A protocol v1.
     /// </summary>
@@ -70,7 +78,11 @@ internal sealed class InvokeAgentExecutor(
         var agentName = agentEl.GetString()!;
         var skill = skillEl.GetString()!;
         var messageText = messageEl.GetString()!;
-        int timeoutMinutes = args.TryGetValue("timeout_minutes", out var toEl) && toEl.TryGetInt32(out var to) ? to : 5;
+        // Below 1 would time the call out before it is sent (0 may also be meant as "no limit"):
+        // use the default instead.
+        int timeoutMinutes = args.TryGetValue("timeout_minutes", out var toEl) && toEl.TryGetInt32(out var to) && to >= 1
+            ? to
+            : DefaultTimeoutMinutes;
 
         // Optional structured-data payload. Spec requires data to be a JSON object;
         // reject other JSON shapes early so callers learn the contract instead of
@@ -169,7 +181,7 @@ internal sealed class InvokeAgentExecutor(
         var protocol = !string.IsNullOrEmpty(agentCard?.Url) ? "http" : "queue";
         var a2aVersion = IsV1(agentCard) ? "1.0" : "0.3";
 
-        var cts = new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
+        var cts = new CancellationTokenSource(TimeoutUnit * timeoutMinutes);
         var pending = new PendingA2ATask
         {
             TaskId = taskId,
@@ -198,8 +210,7 @@ internal sealed class InvokeAgentExecutor(
         // that path has removed the task, so a task still tracked when the token fires means the
         // timeout passed. Registered before dispatch: afterwards a fast answer could already have
         // disposed the CTS. An inline call drops the registration when it returns; for a
-        // later-turn call it stays until the terminal path disposes the CTS. (A timeout of 0 has
-        // already passed: the callback runs here, before dispatch.)
+        // later-turn call it stays until the terminal path disposes the CTS.
         var onTimeout = cts.Token.Register(() => OnTimeout(pending, protocol, timeoutMinutes));
         using var inlineRegistration = inline ? onTimeout : default;
 
@@ -220,7 +231,7 @@ internal sealed class InvokeAgentExecutor(
             // publishes an AgentTaskError to the result topic, so unobserved exceptions
             // will not be silently lost. A cancellation is reported by whoever cancelled:
             // a terminal path, the canceller, or the timeout watcher (OnTimeout).
-            _ = Task.Run(() => DispatchHttpAsync(agentCard!, agentName, taskRequest, taskId, pending, cts.Token),
+            HttpDispatch = Task.Run(() => DispatchHttpAsync(agentCard!, agentName, taskRequest, taskId, pending, cts.Token),
                 CancellationToken.None);
         }
         else
@@ -564,8 +575,7 @@ internal sealed class InvokeAgentExecutor(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            logger.LogInformation("A2A task {TaskId} to agent '{AgentName}' was cancelled", taskId, agentName);
-        }
+            logger.LogInformation("A2A task {TaskId} to agent '{AgentName}' was cancelled", taskId, agentName);        }
         catch (A2AV03.A2AException a2aEx)
         {
             logger.LogError(a2aEx, "A2A v0.3 protocol error for task {TaskId} to agent '{AgentName}' (code={ErrorCode})",

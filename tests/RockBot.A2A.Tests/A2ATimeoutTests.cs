@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using RockBot.Host;
 using RockBot.Messaging;
@@ -9,7 +10,8 @@ namespace RockBot.A2A.Tests;
 /// #915: an <c>invoke_agent</c> call that times out is untracked and its session is told, on
 /// both transports. Before, a later-turn call that timed out stayed tracked and its session's
 /// one-pending-task guard refused every later agent call until a restart.
-/// <c>timeout_minutes: 0</c> makes the timeout pass at dispatch.
+/// Calls that should time out use <c>timeout_minutes: 1</c> with the executor's minute
+/// shortened to <see cref="ShortMinute"/>.
 /// </summary>
 [TestClass]
 public class A2ATimeoutTests
@@ -29,6 +31,10 @@ public class A2ATimeoutTests
     private readonly AgentDirectory _directory =
         new(new A2AOptions { DirectoryPersistencePath = string.Empty }, NullLogger<AgentDirectory>.Instance);
 
+    private static readonly TimeSpan ShortMinute = TimeSpan.FromMilliseconds(50);
+
+    private readonly RecordingLogger _executorLog = new();
+
     private sealed class FakeResolver(bool active) : ISubagentSessionResolver
     {
         public bool IsSubagentSession(string sessionId) => sessionId.StartsWith("subagent/", StringComparison.Ordinal);
@@ -36,13 +42,57 @@ public class A2ATimeoutTests
         public string? ResolvePrimarySession(string sessionId) => PrimarySession;
     }
 
+    /// <summary>Records what the executor logs. Its timeout decision is logged synchronously.</summary>
+    private sealed class RecordingLogger : ILogger<InvokeAgentExecutor>
+    {
+        private readonly Lock _lock = new();
+        private readonly List<string> _messages = [];
+
+        public IReadOnlyList<string> Messages()
+        {
+            lock (_lock)
+                return _messages.ToList();
+        }
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            lock (_lock)
+                _messages.Add(formatter(state, exception));
+        }
+    }
+
+    /// <summary>An HTTP agent that never answers: every request waits until it is cancelled.</summary>
+    private sealed class SilentAgentHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("unreachable");
+        }
+    }
+
+    private sealed class SilentAgentFactory : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(new SilentAgentHandler());
+    }
+
+    private bool TimeoutLogged() => _executorLog.Messages().Any(m => m.Contains("timed out", StringComparison.Ordinal));
+
     private string ResultTopic => $"{_options.CallerResultTopic}.{_agent.Name}";
     private string CancelTopic(string agent) => $"{_options.CancelTopic}.{agent}";
 
-    private InvokeAgentExecutor CreateExecutor() =>
-        new(_publisher, _tracker, _directory, _options, _agent, NullHttpClientFactory.Instance,
+    private InvokeAgentExecutor CreateExecutor(TimeSpan? timeoutUnit = null) =>
+        new(_publisher, _tracker, _directory, _options, _agent, new SilentAgentFactory(),
             null!, // InputRequiredHandler: no InputRequired round in these tests
-            NullLogger<InvokeAgentExecutor>.Instance);
+            _executorLog)
+        {
+            TimeoutUnit = timeoutUnit ?? TimeSpan.FromMinutes(1)
+        };
 
     private A2ALateReplyFolder CreateFolder(bool subagentActive) =>
         new(_publisher, _memory, _agent, _options, NullLogger<A2ALateReplyFolder>.Instance,
@@ -102,7 +152,8 @@ public class A2ATimeoutTests
             SessionId = Session
         };
 
-    private const string TimesOutAtOnce = """, "timeout_minutes": 0""";
+    /// <summary>One minute: with <see cref="ShortMinute"/>, the call times out almost at once.</summary>
+    private const string TimesOutQuickly = """, "timeout_minutes": 1""";
 
     private MessageHandlerContext Context(MessageEnvelope envelope) =>
         new()
@@ -134,26 +185,22 @@ public class A2ATimeoutTests
         }
     }
 
-    /// <summary>Time for anything else that might still be published (a second report) to arrive.</summary>
-    private static Task SettleAsync() => Task.Delay(300);
-
     [TestMethod]
     public async Task QueueCall_TimesOut_ReportsATimeoutError_AndAsksTheAgentToStop()
     {
-        var response = await CreateExecutor().ExecuteAsync(Request(QueueAgent, TimesOutAtOnce), CancellationToken.None);
+        var response = await CreateExecutor(ShortMinute).ExecuteAsync(Request(QueueAgent, TimesOutQuickly), CancellationToken.None);
         Assert.IsFalse(response.IsError, "dispatch itself succeeded");
         var taskId = _tracker.ListActive().Single().TaskId;
 
         await WaitUntilAsync(() => Errors().Count == 1 && CancelRequests(QueueAgent) == 1,
             "the timeout error and the cancel request");
-        await SettleAsync();
 
         var (envelope, error) = Errors().Single();
         Assert.AreEqual(AgentTaskError.Codes.Timeout, error.Code);
         Assert.AreEqual(taskId, error.TaskId);
         Assert.AreEqual(taskId, envelope.CorrelationId);
         Assert.AreEqual(QueueAgent, envelope.Source);
-        StringAssert.Contains(error.Message, $"No answer from agent '{QueueAgent}' within 0 minute(s)");
+        StringAssert.Contains(error.Message, $"No answer from agent '{QueueAgent}' within 1 minute(s)");
         Assert.AreEqual(1, CancelRequests(QueueAgent));
         Assert.AreEqual(taskId, _publisher.Snapshot().Single(p => p.Topic == CancelTopic(QueueAgent)).Envelope.CorrelationId);
     }
@@ -161,7 +208,7 @@ public class A2ATimeoutTests
     [TestMethod]
     public async Task TimedOutCall_OnceTheErrorIsHandled_IsUntracked_AndTheSessionCanCallAgain()
     {
-        await CreateExecutor().ExecuteAsync(Request(QueueAgent, TimesOutAtOnce), CancellationToken.None);
+        await CreateExecutor(ShortMinute).ExecuteAsync(Request(QueueAgent, TimesOutQuickly), CancellationToken.None);
         await WaitUntilAsync(() => Errors().Count == 1, "the timeout error");
 
         var (envelope, error) = Errors().Single();
@@ -181,13 +228,16 @@ public class A2ATimeoutTests
     [TestMethod]
     public async Task HttpCall_TimesOut_ReportsOneTimeoutError_AndNoOtherError()
     {
-        _directory.AddOrUpdate(new AgentCard { AgentName = HttpAgent, Url = "http://127.0.0.1:9/" });
+        _directory.AddOrUpdate(new AgentCard { AgentName = HttpAgent, Url = "http://silent-agent.test/" });
 
-        var response = await CreateExecutor().ExecuteAsync(Request(HttpAgent, TimesOutAtOnce), CancellationToken.None);
+        var executor = CreateExecutor(ShortMinute);
+        var response = await executor.ExecuteAsync(Request(HttpAgent, TimesOutQuickly), CancellationToken.None);
         Assert.IsFalse(response.IsError);
 
+        // The dispatch publishes any report of its own before it finishes; the timeout watcher's
+        // report is the one to wait for.
+        await executor.HttpDispatch.WaitAsync(TimeSpan.FromSeconds(10));
         await WaitUntilAsync(() => Errors().Count >= 1, "the timeout error");
-        await SettleAsync();
 
         var errors = Errors();
         Assert.AreEqual(1, errors.Count,
@@ -211,11 +261,29 @@ public class A2ATimeoutTests
         };
         await CreateResultHandler().HandleAsync(result,
             Context(TestEnvelopeHelper.CreateEnvelope(result, correlationId: taskId)));
-        await SettleAsync();
 
+        // The watcher ran inside the result handler's Cancel(); a timeout would be logged by now
+        // (the report itself is published in the background).
         Assert.AreEqual(0, _tracker.ListActive().Count);
-        Assert.AreEqual(0, Errors().Count, "a cancel by a terminal path is not a timeout");
+        Assert.IsFalse(TimeoutLogged(), "a cancel by a terminal path is not a timeout");
+        Assert.AreEqual(0, Errors().Count);
         Assert.AreEqual(0, CancelRequests(QueueAgent));
+    }
+
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(-1)]
+    public async Task TimeoutBelowOneMinute_UsesTheDefault(int timeoutMinutes)
+    {
+        // 0 would otherwise time the call out before its request is sent; -1 used to throw.
+        var response = await CreateExecutor().ExecuteAsync(
+            Request(QueueAgent, $$""", "timeout_minutes": {{timeoutMinutes}}"""), CancellationToken.None);
+
+        Assert.IsFalse(response.IsError, response.Content);
+        var pending = _tracker.ListActive().Single();
+        Assert.IsFalse(pending.Cts.IsCancellationRequested, "the call did not time out at once");
+        Assert.IsFalse(TimeoutLogged());
+        Assert.AreEqual(1, _publisher.Snapshot().Count, "only the task request was sent");
     }
 
     [TestMethod]
@@ -223,7 +291,7 @@ public class A2ATimeoutTests
     {
         Task<ToolInvokeResponse> call;
         using (A2AInlineResultContext.Begin())
-            call = CreateExecutor().ExecuteAsync(Request(QueueAgent, TimesOutAtOnce), CancellationToken.None);
+            call = CreateExecutor(ShortMinute).ExecuteAsync(Request(QueueAgent, TimesOutQuickly), CancellationToken.None);
 
         var response = await call;
         Assert.IsTrue(response.IsError);
