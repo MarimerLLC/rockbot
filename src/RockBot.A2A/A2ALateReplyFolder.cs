@@ -51,9 +51,9 @@ internal sealed class A2ALateReplyFolder(
             return false;
         }
 
-        var subagentTaskId = ExtractSubagentTaskId(origin);
+        var subagentRunId = ExtractSubagentRunId(origin);
         var kindSlug = kind.ToString().ToLowerInvariant();
-        var wmKey = $"{primary}/notifications/a2a/{subagentTaskId}/{kindSlug}";
+        var wmKey = $"{primary}/notifications/a2a/{subagentRunId}/{kindSlug}";
 
         await workingMemory.SetAsync(
             wmKey, payloadText,
@@ -65,7 +65,7 @@ internal sealed class A2ALateReplyFolder(
         // and the directive-driven per-turn check can find pending notifications.
         var indexKey = $"{primary}/notifications/index";
         var existing = await workingMemory.GetAsync(indexKey) ?? string.Empty;
-        var line = $"{kindSlug} from '{pending.TargetAgent}' (subagent {subagentTaskId}) -> {wmKey}";
+        var line = $"{kindSlug} from '{pending.TargetAgent}' (subagent {subagentRunId}) -> {wmKey}";
         await workingMemory.SetAsync(
             indexKey, existing.Length == 0 ? line + "\n" : existing + line + "\n",
             ttl: TimeSpan.FromMinutes(60),
@@ -73,8 +73,8 @@ internal sealed class A2ALateReplyFolder(
 
         var message = new LateA2ANotificationMessage(
             PrimarySessionId: primary,
-            SubagentTaskId: subagentTaskId,
-            SubagentName: $"subagent-{subagentTaskId}",
+            SubagentRunId: subagentRunId,
+            SubagentName: $"subagent-{subagentRunId}",
             PeerAgent: pending.TargetAgent,
             Kind: kind,
             WorkingMemoryKey: wmKey);
@@ -83,8 +83,8 @@ internal sealed class A2ALateReplyFolder(
         await publisher.PublishAsync($"{options.LateNotificationTopic}.{agent.Name}", envelope, ct);
 
         logger.LogInformation(
-            "Folded late A2A {Kind} for task {TaskId} from terminated subagent {SubagentTaskId} back to " +
-            "primary session {Primary} (wm key {Key})", kind, a2aTaskId, subagentTaskId, primary, wmKey);
+            "Folded late A2A {Kind} for task {TaskId} from terminated subagent {SubagentRunId} back to " +
+            "primary session {Primary} (wm key {Key})", kind, a2aTaskId, subagentRunId, primary, wmKey);
         return true;
     }
 
@@ -93,7 +93,7 @@ internal sealed class A2ALateReplyFolder(
         sessionId.StartsWith("session/", StringComparison.OrdinalIgnoreCase) &&
         !sessionId.StartsWith("session/subagent-", StringComparison.OrdinalIgnoreCase);
 
-    private static string ExtractSubagentTaskId(string origin)
+    private static string ExtractSubagentRunId(string origin)
     {
         foreach (var prefix in new[] { "subagent/", "session/subagent-", "subagent-" })
         {

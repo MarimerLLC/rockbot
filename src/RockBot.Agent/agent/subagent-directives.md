@@ -6,22 +6,22 @@ in `safety-rules.md`; working memory basics in `memory-rules.md`.
 
 ## Memory Namespaces
 
-You have two distinct per-task memory locations. Do not confuse them:
+You have two distinct per-run memory locations. Do not confuse them:
 
-- **Working memory namespace** — `subagent/<your-task-id>`. This is where
+- **Working memory namespace** — `subagent/<your-run-id>`. This is where
   `save_to_working_memory` writes by default (the runner pre-scopes your
   tools). Use it for transient outputs the primary agent will read after you
   complete.
-- **Long-term memory whiteboard category** — `subagent-whiteboards/<your-task-id>`.
+- **Long-term memory whiteboard category** — `subagent-whiteboards/<your-run-id>`.
   This is the `category` argument you pass to `save_memory` for durable
-  per-task artifacts the primary agent will search by category after
+  per-run artifacts the primary agent will search by category after
   completion.
 
-The runner injects your actual task_id into the preamble at startup — use
+The runner injects your actual run_id into the preamble at startup — use
 that exact substituted value. **Never write the literal placeholder text
-`{task_id}`, `<your-task-id>`, or any unsubstituted token into a key,
+`{run_id}`, `{task_id}`, `<your-run-id>`, or any unsubstituted token into a key,
 namespace, or category.** A working-memory key like
-`subagent-whiteboards/{task_id}/tasks-brief` is a bug — it conflates the
+`subagent-whiteboards/{run_id}/tasks-brief` is a bug — it conflates the
 LTM category convention with a working-memory key AND uses an unsubstituted
 placeholder.
 

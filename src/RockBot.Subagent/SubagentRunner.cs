@@ -14,7 +14,7 @@ using RockBot.UserProxy;
 namespace RockBot.Subagent;
 
 /// <summary>
-/// Executes a single subagent task: builds focused context, runs the LLM tool loop,
+/// Executes a single subagent run: builds focused context, runs the LLM tool loop,
 /// publishes progress via report_progress tool, and publishes final result.
 /// Resolved per-task from a DI scope.
 /// </summary>
@@ -96,7 +96,7 @@ internal sealed class SubagentRunner(
     }
 
     public async Task<SubagentRunOutcome> RunAsync(
-        string taskId,
+        string runId,
         string subagentSessionId,
         string description,
         string? context,
@@ -120,11 +120,11 @@ internal sealed class SubagentRunner(
         var classification = await ClassifyAsync(description, primarySessionId, ct);
         var tier = classification.Tier;
         logger.LogInformation(
-            "Subagent {TaskId} starting (session {SessionId}) tier={Tier} (score={Score:F3}, rule={Rule})",
-            taskId, subagentSessionId, tier, classification.ComplexityScore, classification.Rule);
+            "Subagent {RunId} starting (session {SessionId}) tier={Tier} (score={Score:F3}, rule={Rule})",
+            runId, subagentSessionId, tier, classification.ComplexityScore, classification.Rule);
 
-        var subagentNamespace = $"subagent/{taskId}";
-        var whiteboardCategory = $"subagent-whiteboards/{taskId}";
+        var subagentNamespace = $"subagent/{runId}";
+        var whiteboardCategory = $"subagent-whiteboards/{runId}";
 
         // Dynamic preamble — includes runtime values (namespace, working memory keys).
         var preamble =
@@ -151,7 +151,7 @@ internal sealed class SubagentRunner(
             $"the category '{whiteboardCategory}' when calling save_memory. This is a long-term " +
             $"memory CATEGORY (passed to save_memory's category parameter), NOT a working-memory " +
             $"key — do not use it as a key with save_to_working_memory. Substitute the literal " +
-            $"value above; never write the placeholder text {{task_id}} into a category or key. " +
+            $"value above; never write the placeholder text {{run_id}} into a category or key. " +
             "Your final message must summarise what was done and list each key you saved " +
             "so the primary agent knows where to find the detailed data. " +
             "Do not return an empty or vague final response.";
@@ -201,8 +201,8 @@ internal sealed class SubagentRunner(
         {
             chatMessages.Add(new ChatMessage(ChatRole.System, lineage).Tag(ContextCategory.Lineage));
             logger.LogInformation(
-                "Subagent {TaskId}: injected prior-work lineage ({Chars} chars, {Inputs} input(s))",
-                taskId, lineage.Length, inputs?.Count ?? 0);
+                "Subagent {RunId}: injected prior-work lineage ({Chars} chars, {Inputs} input(s))",
+                runId, lineage.Length, inputs?.Count ?? 0);
         }
 
         chatMessages.Add(new ChatMessage(ChatRole.User, description));
@@ -241,14 +241,14 @@ internal sealed class SubagentRunner(
         // ToolProfiles.Subagent encodes these rules so the surface is drift-tested.
         var registryTools = BuildRegistryTools(toolRegistry, subagentNamespace);
 
-        // report_progress tool — baked with taskId and primarySessionId.
+        // report_progress tool — baked with runId and primarySessionId.
         // The onReport callback feeds a rolling buffer used to populate the
         // failure-details working-memory entry when the subagent fails or is cancelled.
-        var subagentId = $"subagent-{taskId}";
+        var subagentId = $"subagent-{runId}";
         var recentProgress = new System.Collections.Generic.Queue<(DateTimeOffset At, string Message)>();
         const int RecentProgressCapacity = 5;
         var reportProgressFunctions = new ReportProgressFunctions(
-            taskId, primarySessionId, publisher, subagentId, agent.Name, logger,
+            runId, primarySessionId, publisher, subagentId, agent.Name, logger,
             onReport: msg =>
             {
                 lock (recentProgress)
@@ -283,7 +283,9 @@ internal sealed class SubagentRunner(
         var startedAt = DateTimeOffset.UtcNow;
 
         using var subagentActivity = SubagentDiagnostics.Source.StartActivity("rockbot.subagent.task");
-        subagentActivity?.SetTag("rockbot.subagent.task_id", taskId);
+        subagentActivity?.SetTag("rockbot.subagent.run_id", runId);
+        // The tag's name before #920, kept for one release so saved trace queries still match (#929).
+        subagentActivity?.SetTag("rockbot.subagent.task_id", runId);
         subagentActivity?.SetTag("rockbot.subagent.primary_session", primarySessionId);
         subagentActivity?.SetTag("rockbot.llm.tier", tier.ToString());
         subagentActivity?.SetTag("rockbot.subagent.description",
@@ -294,9 +296,9 @@ internal sealed class SubagentRunner(
             using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
             {
                 SessionId = primarySessionId,
-                AgentName = $"subagent-{taskId}",
+                AgentName = $"subagent-{runId}",
                 ReplyTo = $"{UserProxy.UserProxyTopics.UserResponse}.{agent.Name}",
-                Source = UserProxy.ReplySource.Subagent(taskId),
+                Source = UserProxy.ReplySource.Subagent(runId),
                 ThreadId = primaryRawSessionId,
             });
 
@@ -333,13 +335,13 @@ internal sealed class SubagentRunner(
                 ? "timeout"
                 : "cancelled";
             logger.LogWarning(
-                "Subagent {TaskId} {Reason} after {ElapsedSec:F1}s (timeout={TimeoutSec:F0}s)",
-                taskId, failureReason, elapsedAtCancel.TotalSeconds, timeout.TotalSeconds);
+                "Subagent {RunId} {Reason} after {ElapsedSec:F1}s (timeout={TimeoutSec:F0}s)",
+                runId, failureReason, elapsedAtCancel.TotalSeconds, timeout.TotalSeconds);
             finalOutput = failureReason == "timeout"
                 ? $"Subagent timed out after {timeout.TotalMinutes:0.#} minutes. " +
-                  $"Failure diagnostics in working memory at 'subagent/{taskId}/failure-details'."
+                  $"Failure diagnostics in working memory at 'subagent/{runId}/failure-details'."
                 : $"Subagent was cancelled before completing. " +
-                  $"Failure diagnostics in working memory at 'subagent/{taskId}/failure-details'.";
+                  $"Failure diagnostics in working memory at 'subagent/{runId}/failure-details'.";
             isSuccess = false;
             error = failureReason == "timeout"
                 ? $"Timed out after {timeout.TotalMinutes:0.#} minutes"
@@ -348,10 +350,10 @@ internal sealed class SubagentRunner(
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Subagent {TaskId} tool loop failed", taskId);
+            logger.LogError(ex, "Subagent {RunId} tool loop failed", runId);
             failureReason = "exception";
             finalOutput = $"Subagent failed: {ex.Message}. " +
-                          $"Failure diagnostics in working memory at 'subagent/{taskId}/failure-details'.";
+                          $"Failure diagnostics in working memory at 'subagent/{runId}/failure-details'.";
             isSuccess = false;
             error = ex.Message;
             subagentActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
@@ -359,13 +361,13 @@ internal sealed class SubagentRunner(
 
         // On any non-success path, write a structured failure-details entry to working
         // memory so the primary agent can answer "why did it fail" without having to
-        // re-investigate from logs. Lives under the same subagent/{taskId}/ namespace
+        // re-investigate from logs. Lives under the same subagent/{runId}/ namespace
         // as the rest of the subagent's outputs so the SubagentResultHandler's existing
         // whiteboard-hint flow surfaces it automatically.
         if (!isSuccess)
         {
             await SaveFailureDetailsAsync(
-                taskId, description, failureReason ?? "unknown",
+                runId, description, failureReason ?? "unknown",
                 error, startedAt, subagentSw.Elapsed, timeout,
                 diagnostics, recentProgress, ct);
         }
@@ -375,7 +377,7 @@ internal sealed class SubagentRunner(
         // the subagent's overall CancellationToken so a subagent timeout/cancel doesn't get
         // stretched waiting on remote work.
         //
-        // Background MCP tasks land their results under subagent/{taskId}/mcp-task/.
+        // Background MCP tasks land their results under subagent/{runId}/mcp-task/.
         //
         // A2A: agent calls made in a subagent, directly or in a wisp, return their answer inline
         // (#912, #916), so the A2A awaiter normally finds nothing here. It stays as a safety net:
@@ -389,14 +391,14 @@ internal sealed class SubagentRunner(
                 if (awaited > 0)
                 {
                     logger.LogInformation(
-                        "Subagent {TaskId} awaited {Count} outstanding task(s) ({Kind}) before publishing result",
-                        taskId, awaited, awaiter.GetType().Name);
+                        "Subagent {RunId} awaited {Count} outstanding task(s) ({Kind}) before publishing result",
+                        runId, awaited, awaiter.GetType().Name);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 logger.LogWarning(ex,
-                    "Subagent {TaskId} {Kind} await threw — continuing to publish anyway", taskId, awaiter.GetType().Name);
+                    "Subagent {RunId} {Kind} await threw — continuing to publish anyway", runId, awaiter.GetType().Name);
             }
         }
 
@@ -410,7 +412,7 @@ internal sealed class SubagentRunner(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Subagent {TaskId}: a session-end listener failed", taskId);
+                logger.LogWarning(ex, "Subagent {RunId}: a session-end listener failed", runId);
             }
         }
 
@@ -453,7 +455,7 @@ internal sealed class SubagentRunner(
         // Publish result
         var result = new SubagentResultMessage
         {
-            TaskId = taskId,
+            RunId = runId,
             SubagentSessionId = subagentSessionId,
             PrimarySessionId = primarySessionId,
             Output = finalOutput,
@@ -475,7 +477,7 @@ internal sealed class SubagentRunner(
         var envelope = result.ToEnvelope<SubagentResultMessage>(source: subagentId);
         await publisher.PublishAsync($"{SubagentTopics.Result}.{agent.Name}", envelope, CancellationToken.None);
 
-        logger.LogInformation("Subagent {TaskId} published result (success={Success})", taskId, isSuccess);
+        logger.LogInformation("Subagent {RunId} published result (success={Success})", runId, isSuccess);
         return new SubagentRunOutcome(isSuccess, failureReason, error);
     }
 
@@ -516,12 +518,12 @@ internal sealed class SubagentRunner(
 
     /// <summary>
     /// Persists a structured failure-details payload to working memory under
-    /// <c>subagent/{taskId}/failure-details</c>. The primary agent reads this entry
+    /// <c>subagent/{runId}/failure-details</c>. The primary agent reads this entry
     /// (surfaced automatically by SubagentResultHandler's whiteboard hint) to answer
     /// "why did the subagent fail" without having to dig through pod logs.
     /// </summary>
     private async Task SaveFailureDetailsAsync(
-        string taskId,
+        string runId,
         string description,
         string reason,
         string? errorMessage,
@@ -539,28 +541,28 @@ internal sealed class SubagentRunner(
                 progressSnapshot = recentProgress.ToArray();
 
             var json = BuildFailureDetailsPayload(
-                taskId, description, reason, errorMessage,
+                runId, description, reason, errorMessage,
                 startedAt, elapsed, timeout, diagnostics, progressSnapshot);
 
             // TTL 240 minutes matches the convention subagents use for their other
             // long-lived outputs so the primary can refer back across follow-ups.
             await workingMemory.SetAsync(
-                $"subagent/{taskId}/failure-details",
+                $"subagent/{runId}/failure-details",
                 json,
                 TimeSpan.FromMinutes(240),
                 category: "subagent-failure",
                 tags: ["subagent-failure", reason]);
 
             logger.LogInformation(
-                "Subagent {TaskId} failure details saved to working memory (reason={Reason}, lastTool={Tool})",
-                taskId, reason, diagnostics.LastToolName ?? "(none)");
+                "Subagent {RunId} failure details saved to working memory (reason={Reason}, lastTool={Tool})",
+                runId, reason, diagnostics.LastToolName ?? "(none)");
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // Failure-detail persistence is best-effort — never block the result publish.
             logger.LogWarning(ex,
-                "Failed to persist failure details for subagent {TaskId}; primary agent will see only the inline reason",
-                taskId);
+                "Failed to persist failure details for subagent {RunId}; primary agent will see only the inline reason",
+                runId);
         }
     }
 
@@ -570,7 +572,7 @@ internal sealed class SubagentRunner(
     /// the payload shape without instantiating the full SubagentRunner DI graph.
     /// </summary>
     internal static string BuildFailureDetailsPayload(
-        string taskId,
+        string runId,
         string description,
         string reason,
         string? errorMessage,
@@ -582,7 +584,7 @@ internal sealed class SubagentRunner(
     {
         var payload = new
         {
-            taskId,
+            runId,
             reason,
             description = description.Length > 500 ? description[..500] + "…" : description,
             error = errorMessage,

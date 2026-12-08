@@ -13,9 +13,9 @@ public class SubagentLineageTests
 {
     private static readonly DateTimeOffset Now = new(2026, 10, 10, 12, 0, 0, TimeSpan.Zero);
 
-    private static SubagentWorkResult Result(string taskId, string description, string output,
+    private static SubagentWorkResult Result(string runId, string description, string output,
         int minutesAgo, bool success = true, params string[] keys) =>
-        SubagentWorkResult.Create(taskId, description, output, keys, success, Now.AddMinutes(-minutesAgo));
+        SubagentWorkResult.Create(runId, description, output, keys, success, Now.AddMinutes(-minutesAgo));
 
     private static SessionWorkSnapshot Snapshot(params SubagentWorkResult[] results) =>
         new("s1", results.OrderByDescending(r => r.CompletedAt).ToList(), []);
@@ -44,7 +44,7 @@ public class SubagentLineageTests
 
         StringAssert.StartsWith(text, SubagentLineage.Heading);
         StringAssert.Contains(text, SubagentLineage.GroundingInstruction);
-        StringAssert.Contains(ReadFirst(text), $"task r1 (Research the MCP v2 spec from primary sources): get_from_working_memory('{key}')");
+        StringAssert.Contains(ReadFirst(text), $"run r1 (Research the MCP v2 spec from primary sources): get_from_working_memory('{key}')");
         StringAssert.Contains(text, $"Saved keys: `{key}`");
         StringAssert.Contains(text, "Summary: Research complete; findings saved.");
         Assert.IsFalse(text.Contains("### Full text"), "#695: a result with saved keys is fetched, not inlined");
@@ -57,7 +57,7 @@ public class SubagentLineageTests
 
         var text = (await Build(snapshot, "Outline the MCP v2 talk"))!;
 
-        StringAssert.Contains(ReadFirst(text), "task r1 (Research the MCP v2 spec): its result text is inlined below");
+        StringAssert.Contains(ReadFirst(text), "run r1 (Research the MCP v2 spec): its result text is inlined below");
         StringAssert.Contains(text[text.IndexOf("### Full text", StringComparison.Ordinal)..], "server/discover");
     }
 
@@ -72,10 +72,10 @@ public class SubagentLineageTests
         var text = (await Build(snapshot, "Create a Slidev deck on the MCP v2 spec and server discovery"))!;
 
         var first = ReadFirst(text);
-        Assert.IsTrue(first.IndexOf("task mcp2", StringComparison.Ordinal) < first.IndexOf("task mcp ", StringComparison.Ordinal),
+        Assert.IsTrue(first.IndexOf("run mcp2", StringComparison.Ordinal) < first.IndexOf("run mcp ", StringComparison.Ordinal),
             "more overlap ranks first");
-        Assert.IsFalse(first.Contains("task mail"), "an unrelated result is not recommended");
-        StringAssert.Contains(text, "task mail", "but it is still listed");
+        Assert.IsFalse(first.Contains("run mail"), "an unrelated result is not recommended");
+        StringAssert.Contains(text, "run mail", "but it is still listed");
     }
 
     [TestMethod]
@@ -86,7 +86,7 @@ public class SubagentLineageTests
 
         var ranked = SubagentLineage.RankByRelevance([older, newer], SubagentLineage.Tokenize("mcp deck"));
 
-        CollectionAssert.AreEqual(new[] { "new", "old" }, ranked.Select(r => r.TaskId).ToArray());
+        CollectionAssert.AreEqual(new[] { "new", "old" }, ranked.Select(r => r.RunId).ToArray());
     }
 
     [TestMethod]
@@ -99,7 +99,7 @@ public class SubagentLineageTests
             Result("c", "Check hotel", "z", 1, success: false),
         ], SubagentLineage.Tokenize("Create a Slidev deck"));
 
-        CollectionAssert.AreEqual(new[] { "b" }, ranked.Select(r => r.TaskId).ToArray());
+        CollectionAssert.AreEqual(new[] { "b" }, ranked.Select(r => r.RunId).ToArray());
     }
 
     [TestMethod]
@@ -123,7 +123,7 @@ public class SubagentLineageTests
 
         var text = (await Build(snapshot, "Outline the MCP v2 talk", budget: 0))!;
 
-        StringAssert.Contains(text, "task r1");
+        StringAssert.Contains(text, "run r1");
         Assert.IsFalse(text.Contains("### Full text"));
     }
 
@@ -134,7 +134,7 @@ public class SubagentLineageTests
 
         var text = (await Build(snapshot, "Research the MCP v2 spec again"))!;
 
-        StringAssert.Contains(text, "task f1 (FAILED");
+        StringAssert.Contains(text, "run f1 (FAILED");
         Assert.IsFalse(text.Contains("### Full text"));
         Assert.IsFalse(text.Contains(SubagentLineage.ReadFirstHeading), "a failed result is never recommended");
     }
@@ -381,7 +381,7 @@ public class SubagentLineageTests
             return Task.FromResult("task123");
         }
 
-        public Task<bool> CancelAsync(string taskId) => Task.FromResult(false);
+        public Task<bool> CancelAsync(string runId) => Task.FromResult(false);
         public IReadOnlyList<SubagentEntry> ListActive() => [];
     }
 }

@@ -45,7 +45,7 @@ public sealed record ActiveStatusIndicator(MessageCategory Category, string? Age
 /// A run's task list as the agent last reported it.
 /// </summary>
 /// <param name="Key">The key it is stored under in <see cref="ChatViewState.TaskLists"/>.</param>
-/// <param name="Source">Whose list it is: the primary turn, or a subagent (with its task id).</param>
+/// <param name="Source">Whose list it is: the primary turn, or a subagent (with its run id).</param>
 /// <param name="RunId">The primary turn it belongs to, when it belongs to one.</param>
 public sealed record TaskListView(
     string Key,
@@ -69,10 +69,10 @@ public static class TaskListStatus
     public const string InProgress = "in_progress";
     public const string Completed = "completed";
 
-    /// <summary>The <see cref="ChatViewState.TaskLists"/> key for a source: <c>primary</c>, or the subagent's task id.</summary>
+    /// <summary>The <see cref="ChatViewState.TaskLists"/> key for a source: <c>primary</c>, or the subagent's run id.</summary>
     public static string KeyFor(ReplySource source) =>
-        source.Kind is ReplySourceKind.Subagent or ReplySourceKind.Worker && !string.IsNullOrEmpty(source.TaskId)
-            ? source.TaskId!
+        source.Kind is ReplySourceKind.Subagent or ReplySourceKind.Worker && !string.IsNullOrEmpty(source.RunId)
+            ? source.RunId!
             : ReplySourceKind.Primary;
 }
 
@@ -120,7 +120,7 @@ public sealed record ChatViewState
 
     /// <summary>
     /// Task lists ("plans") the agent reported, keyed by source: <c>primary</c> for the user's
-    /// turn, or a subagent's task id (<see cref="TaskListStatus.KeyFor"/>).
+    /// turn, or a subagent's run id (<see cref="TaskListStatus.KeyFor"/>).
     /// </summary>
     public ImmutableDictionary<string, TaskListView> TaskLists { get; init; } =
         ImmutableDictionary.Create<string, TaskListView>(StringComparer.Ordinal);
@@ -203,7 +203,7 @@ public sealed record ChatMessage
 
     /// <summary>
     /// The agent name of the run that produced this reply, as its activity log is kept under:
-    /// <c>subagent-{taskId}</c> or <c>worker-{taskId}</c> for a subagent's or worker's result, from the
+    /// <c>subagent-{runId}</c> or <c>worker-{runId}</c> for a subagent's or worker's result, from the
     /// reply's source. Null when the source names no such run; <see cref="AgentName"/> then stands in.
     /// Pairs a result with its run's log (<see cref="ActivityDigest"/>).
     /// </summary>

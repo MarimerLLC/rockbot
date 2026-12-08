@@ -20,13 +20,13 @@ public class SpawnWorkersExecutorTests
                 [
                     new WorkerResult
                     {
-                        TaskId = "task-1",
+                        RunId = "task-1",
                         IsSuccess = true,
                         ResultKey = "worker/task-1/result",
                     },
                     new WorkerResult
                     {
-                        TaskId = "task-2",
+                        RunId = "task-2",
                         IsSuccess = true,
                         ResultKey = "shared/patrol/calendar-latest",
                     },
@@ -290,8 +290,8 @@ public class SpawnWorkersExecutorTests
             BatchId = "batch-test",
             Results =
             [
-                new WorkerResult { TaskId = "task-1", IsSuccess = true, ResultKey = "worker/task-1/result" },
-                new WorkerResult { TaskId = "task-2", IsSuccess = true, ResultKey = "shared/patrol/calendar-latest" },
+                new WorkerResult { RunId = "task-1", IsSuccess = true, ResultKey = "worker/task-1/result" },
+                new WorkerResult { RunId = "task-2", IsSuccess = true, ResultKey = "shared/patrol/calendar-latest" },
             ],
             TotalDuration = TimeSpan.FromSeconds(2),
         };
@@ -366,10 +366,10 @@ public class SpawnWorkersExecutorTests
 
     // ── Helpers ───────────────────────────────────────────────────────────
 
-    private static WorkerBatchResult SingleResultBatch(string taskId, string resultKey) => new()
+    private static WorkerBatchResult SingleResultBatch(string runId, string resultKey) => new()
     {
         BatchId = "batch-test",
-        Results = [new WorkerResult { TaskId = taskId, IsSuccess = true, ResultKey = resultKey }],
+        Results = [new WorkerResult { RunId = runId, IsSuccess = true, ResultKey = resultKey }],
         TotalDuration = TimeSpan.FromSeconds(1),
     };
 

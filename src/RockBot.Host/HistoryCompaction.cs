@@ -11,13 +11,13 @@ public static class HistoryCompaction
     private const double HeadRatio = 0.7;
 
     /// <summary>Working-memory key where the full output of a long subagent result is kept for later turns.</summary>
-    public static string SubagentOutputKey(string taskId) => $"subagent/{taskId}/output";
+    public static string SubagentOutputKey(string runId) => $"subagent/{runId}/output";
 
     /// <summary>
-    /// The task id of a subagent relay turn's <c>AgentName</c> (<c>subagent-{taskId}</c>), or null
+    /// The run id of a subagent relay turn's <c>AgentName</c> (<c>subagent-{runId}</c>), or null
     /// when the turn is not a subagent relay.
     /// </summary>
-    public static string? SubagentTaskId(string? agentName) =>
+    public static string? SubagentRunId(string? agentName) =>
         agentName is not null && agentName.StartsWith("subagent-", StringComparison.Ordinal) && agentName.Length > 9
             ? agentName[9..]
             : null;
@@ -43,10 +43,10 @@ public static class HistoryCompaction
     /// Renders a subagent result that the primary has already relayed to the user: its start and
     /// end, and where the full text is kept.
     /// </summary>
-    public static string RelayedSubagentTurn(string content, string taskId, int maxChars) =>
+    public static string RelayedSubagentTurn(string content, string runId, int maxChars) =>
         HeadTail(content, maxChars,
             "… {0} chars of this subagent result elided — it was already relayed to the user. " +
-            $"If you need the full text, it is in working memory at '{SubagentOutputKey(taskId)}' while that entry lasts …");
+            $"If you need the full text, it is in working memory at '{SubagentOutputKey(runId)}' while that entry lasts …");
 
     /// <summary>Renders an older history turn: its start and end.</summary>
     public static string OlderTurn(string content, int maxChars) =>

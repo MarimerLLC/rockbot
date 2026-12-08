@@ -6,8 +6,8 @@ namespace RockBot.UserProxy.ChatState.Tests;
 [TestClass]
 public class ChatVisibilityTests
 {
-    private static AgentReply SubagentResult(string taskId, string content) =>
-        Reply(content) with { Source = ReplySource.Subagent(taskId) };
+    private static AgentReply SubagentResult(string runId, string content) =>
+        Reply(content) with { Source = ReplySource.Subagent(runId) };
 
     private static TaskListItem Item(string id, string description) =>
         new() { Id = id, Description = description, Status = TaskListStatus.Pending };

@@ -78,8 +78,8 @@ internal sealed class SubagentResultGate(
                 // completion bubble has already been published by the handler. Returning
                 // null prevents a duplicate solo synthesis.
                 logger.LogInformation(
-                    "Late arrival for batch {BatchKey} task {TaskId} — dropping (already fired)",
-                    batchKey, result.TaskId);
+                    "Late arrival for batch {BatchKey} run {RunId} — dropping (already fired)",
+                    batchKey, result.RunId);
                 return null;
             }
 
@@ -153,7 +153,7 @@ internal sealed class SubagentResultGate(
 
         // Ceiling reached. Cancel stragglers and give their failure results time to arrive.
         var stragglers = subagentManager.ListActive()
-            .Where(e => IsSibling(result, e.TaskId, e.PrimarySessionId, e.BatchId, e.Consolidate))
+            .Where(e => IsSibling(result, e.RunId, e.PrimarySessionId, e.BatchId, e.Consolidate))
             .ToList();
 
         if (stragglers.Count > 0)
@@ -164,10 +164,10 @@ internal sealed class SubagentResultGate(
 
             foreach (var s in stragglers)
             {
-                try { await subagentManager.CancelAsync(s.TaskId); }
+                try { await subagentManager.CancelAsync(s.RunId); }
                 catch (Exception ex)
                 {
-                    logger.LogWarning(ex, "Failed to cancel straggler subagent {TaskId}", s.TaskId);
+                    logger.LogWarning(ex, "Failed to cancel straggler subagent {RunId}", s.RunId);
                 }
             }
 
@@ -185,17 +185,17 @@ internal sealed class SubagentResultGate(
         {
             foreach (var s in stragglers)
             {
-                if (batch.Results.Any(r => r.TaskId == s.TaskId)) continue;
+                if (batch.Results.Any(r => r.RunId == s.RunId)) continue;
                 batch.Results.Add(new SubagentResultMessage
                 {
-                    TaskId = s.TaskId,
+                    RunId = s.RunId,
                     SubagentSessionId = string.Empty,
                     PrimarySessionId = result.PrimarySessionId,
                     BatchId = result.BatchId,
                     Consolidate = result.Consolidate,
                     IsSuccess = false,
                     Error = "cancelled at consolidation ceiling",
-                    Output = $"Subagent {s.TaskId} did not complete within the consolidation ceiling " +
+                    Output = $"Subagent {s.RunId} did not complete within the consolidation ceiling " +
                              $"({ceiling.TotalSeconds:F0}s) and was cancelled.",
                     Timestamp = DateTimeOffset.UtcNow
                 });
@@ -234,10 +234,10 @@ internal sealed class SubagentResultGate(
         // Active first: an entry is listed as finished before it leaves the active set, so
         // reading in this order can't miss one moving between the two.
         var active = subagentManager.ListActive()
-            .Where(e => IsSibling(result, e.TaskId, e.PrimarySessionId, e.BatchId, e.Consolidate))
+            .Where(e => IsSibling(result, e.RunId, e.PrimarySessionId, e.BatchId, e.Consolidate))
             .ToList();
         var finished = subagentManager.ListRecentlyFinished()
-            .Where(f => IsSibling(result, f.TaskId, f.PrimarySessionId, f.BatchId, f.Consolidate))
+            .Where(f => IsSibling(result, f.RunId, f.PrimarySessionId, f.BatchId, f.Consolidate))
             .ToList();
 
         var now = DateTimeOffset.UtcNow;
@@ -247,11 +247,11 @@ internal sealed class SubagentResultGate(
         {
             // A sibling whose result is already here isn't pending, even if its run hasn't left
             // the active set yet: nothing signals the gate when it does.
-            activeCount = active.Count(e => !batch.Results.Any(r => r.TaskId == e.TaskId));
+            activeCount = active.Count(e => !batch.Results.Any(r => r.RunId == e.RunId));
 
             foreach (var f in finished)
             {
-                if (batch.Results.Any(r => r.TaskId == f.TaskId))
+                if (batch.Results.Any(r => r.RunId == f.RunId))
                     continue;
 
                 var arrivalDeadline = f.FinishedAt + arrivalGrace;
@@ -260,11 +260,11 @@ internal sealed class SubagentResultGate(
                     if (nextArrivalDeadline is null || arrivalDeadline < nextArrivalDeadline)
                         nextArrivalDeadline = arrivalDeadline;
                 }
-                else if (batch.ReportedMissing.Add(f.TaskId))
+                else if (batch.ReportedMissing.Add(f.RunId))
                 {
                     logger.LogWarning(
-                        "Batch {BatchKey}: sibling {TaskId} finished {Seconds:F0}s ago but its result has not arrived — no longer waiting for it",
-                        batchKey, f.TaskId, (now - f.FinishedAt).TotalSeconds);
+                        "Batch {BatchKey}: sibling {RunId} finished {Seconds:F0}s ago but its result has not arrived — no longer waiting for it",
+                        batchKey, f.RunId, (now - f.FinishedAt).TotalSeconds);
                 }
             }
         }
@@ -273,11 +273,11 @@ internal sealed class SubagentResultGate(
     }
 
     private static bool IsSibling(
-        SubagentResultMessage result, string taskId, string primarySessionId, string? batchId, bool consolidate) =>
+        SubagentResultMessage result, string runId, string primarySessionId, string? batchId, bool consolidate) =>
         primarySessionId == result.PrimarySessionId
         && batchId == result.BatchId
         && consolidate
-        && taskId != result.TaskId;
+        && runId != result.RunId;
 
     private TimeSpan ChooseCeiling(string primarySessionId)
     {

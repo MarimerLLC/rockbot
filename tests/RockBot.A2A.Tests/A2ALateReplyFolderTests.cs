@@ -58,7 +58,7 @@ public class A2ALateReplyFolderTests
         Assert.AreEqual("agent.late-notification.primary-agent", topic);
         var msg = envelope.GetPayload<LateA2ANotificationMessage>();
         Assert.AreEqual("session/blazor-session", msg!.PrimarySessionId);
-        Assert.AreEqual("abc123", msg.SubagentTaskId);
+        Assert.AreEqual("abc123", msg.SubagentRunId);
         Assert.AreEqual("AdvisorCouncil", msg.PeerAgent);
         Assert.AreEqual(NotificationKind.Result, msg.Kind);
         Assert.AreEqual("session/blazor-session/notifications/a2a/abc123/result", msg.WorkingMemoryKey);

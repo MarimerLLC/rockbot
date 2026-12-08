@@ -76,7 +76,19 @@ public static class ContextTags
 public static class ContextCategorizer
 {
     /// <summary>Opening of the synthetic user turn that relays a subagent's result.</summary>
-    internal const string SubagentRelayPrefix = "[Subagent task ";
+    internal const string SubagentRelayPrefix = "[Subagent run ";
+
+    /// <summary>
+    /// The same opening as written before #920. Stored conversation history keeps relay turns
+    /// with this text, so they are still recognised.
+    /// </summary>
+    internal const string LegacySubagentRelayPrefix = "[Subagent task ";
+
+    /// <summary>True when <paramref name="text"/> opens a subagent relay turn, in either wording.</summary>
+    internal static bool IsSubagentRelay(string? text) =>
+        text is not null
+        && (text.StartsWith(SubagentRelayPrefix, StringComparison.Ordinal)
+            || text.StartsWith(LegacySubagentRelayPrefix, StringComparison.Ordinal));
 
     public static string[] Classify(IReadOnlyList<ChatMessage> messages)
     {
@@ -113,7 +125,7 @@ public static class ContextCategorizer
             return index == 0 ? ContextCategory.SystemPrompt : ContextCategory.SystemOther;
 
         var isRelay = message.Role == ChatRole.User
-            && (message.Text?.StartsWith(SubagentRelayPrefix, StringComparison.Ordinal) ?? false);
+            && IsSubagentRelay(message.Text);
 
         if (index < lastUserIdx)
         {

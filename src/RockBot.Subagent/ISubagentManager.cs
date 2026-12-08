@@ -1,15 +1,15 @@
 namespace RockBot.Subagent;
 
 /// <summary>
-/// Manages the lifecycle of subagent tasks.
+/// Manages the lifecycle of subagent runs.
 /// </summary>
 public interface ISubagentManager
 {
     /// <summary>
-    /// Spawns a new subagent. Returns the task ID immediately (fire-and-forget).
+    /// Spawns a new subagent. Returns the run id immediately (fire-and-forget).
     /// Returns an error message string if the concurrency limit is reached.
     /// <paramref name="originatingUserRequest"/> is the user message that led to the spawn (#666);
-    /// it travels with the task to the result so the synthesis turn can be checked against it.
+    /// it travels with the run to the result so the synthesis turn can be checked against it.
     /// <paramref name="inputs"/> are the resolved <c>spawn_subagent</c> inputs (#665); they are
     /// inlined into the subagent's starting context ahead of other prior work.
     /// </summary>
@@ -20,9 +20,9 @@ public interface ISubagentManager
         IReadOnlyList<SubagentInput>? inputs = null);
 
     /// <summary>
-    /// Cancels a running subagent by task ID. Returns true if found and cancelled.
+    /// Cancels a running subagent by run id. Returns true if found and cancelled.
     /// </summary>
-    Task<bool> CancelAsync(string taskId);
+    Task<bool> CancelAsync(string runId);
 
     /// <summary>
     /// Lists currently active (running) subagent entries.
@@ -41,7 +41,7 @@ public interface ISubagentManager
 
 /// <summary>A subagent that has left the active set, and when (#858).</summary>
 public sealed record FinishedSubagent(
-    string TaskId,
+    string RunId,
     string PrimarySessionId,
     string? BatchId,
     bool Consolidate,

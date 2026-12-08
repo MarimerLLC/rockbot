@@ -21,7 +21,7 @@ public sealed class SubagentProgressHandlerTests
 
         var message = new SubagentProgressMessage
         {
-            TaskId = "t1",
+            RunId = "t1",
             SubagentSessionId = kind == ReplySourceKind.Worker ? "worker-t1" : "subagent-t1",
             PrimarySessionId = "session/s1",
             Message = "halfway there",
@@ -47,7 +47,7 @@ public sealed class SubagentProgressHandlerTests
 
         Assert.AreEqual("worker-t1", reply.AgentName);
         Assert.AreEqual(ReplySourceKind.Worker, reply.Source?.Kind);
-        Assert.AreEqual("t1", reply.Source?.TaskId);
+        Assert.AreEqual("t1", reply.Source?.RunId);
         Assert.AreEqual("s1", reply.SessionId, "the raw session id, as on completion replies");
         Assert.IsFalse(reply.IsFinal);
     }
@@ -63,6 +63,59 @@ public sealed class SubagentProgressHandlerTests
         Assert.AreEqual("subagent-t1", reply.AgentName);
         Assert.AreEqual(ReplySourceKind.Subagent, reply.Source?.Kind);
     }
+
+    [TestMethod]
+    [DataRow("")]
+    [DataRow("   ")]
+    public async Task Progress_WithoutARunId_IsDeadLetteredAndNotRelayed(string runId)
+    {
+        // #920: RunId stopped being `required` so older senders' taskId-only payloads still read;
+        // a message that has neither cannot be attributed to a run.
+        var publisher = new RecordingPublisher();
+        var agent = new AgentIdentity("test-agent");
+        var handler = new SubagentProgressHandler(
+            null!, null!, publisher, agent, null!, null!, null!, null!, null!,
+            new SessionOriginStore(), NullLogger<SubagentProgressHandler>.Instance);
+        var message = new SubagentProgressMessage
+        {
+            RunId = runId, SubagentSessionId = "subagent-", PrimarySessionId = "session/s1",
+            Message = "halfway there", Timestamp = DateTimeOffset.UtcNow,
+        };
+        var context = Context(message, agent);
+
+        await handler.HandleAsync(message, context);
+
+        Assert.AreEqual(MessageResult.DeadLetter, context.Result);
+        Assert.AreEqual(0, publisher.Published.Count);
+    }
+
+    [TestMethod]
+    public async Task Result_WithoutARunId_IsDeadLetteredBeforeAnyWork()
+    {
+        var agent = new AgentIdentity("test-agent");
+        // Every dependency is null: the guard must return before any of them is touched.
+        var handler = new SubagentResultHandler(
+            null!, null!, null!, null!, agent, null!, null!, null!, null!, null!, null!, null!,
+            null!, null!, null!, new SessionOriginStore(), NullLogger<SubagentResultHandler>.Instance);
+        var message = new SubagentResultMessage
+        {
+            SubagentSessionId = "subagent-", PrimarySessionId = "session/s1",
+            Output = "done", IsSuccess = true, Timestamp = DateTimeOffset.UtcNow,
+        };
+        var context = Context(message, agent);
+
+        await handler.HandleAsync(message, context);
+
+        Assert.AreEqual(MessageResult.DeadLetter, context.Result);
+    }
+
+    private static MessageHandlerContext Context<T>(T message, AgentIdentity agent) => new()
+    {
+        Envelope = message.ToEnvelope<T>(source: "x"),
+        Agent = agent,
+        Services = new ServiceCollection().BuildServiceProvider(),
+        CancellationToken = CancellationToken.None,
+    };
 
     private sealed class RecordingPublisher : IMessagePublisher
     {

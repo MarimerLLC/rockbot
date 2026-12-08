@@ -393,7 +393,7 @@ internal sealed class McpTaskResultHandler(
             return;
         }
 
-        var subagentTaskId = origin.StartsWith("subagent/", StringComparison.Ordinal) ? origin["subagent/".Length..] : origin;
+        var subagentRunId = origin.StartsWith("subagent/", StringComparison.Ordinal) ? origin["subagent/".Length..] : origin;
         var kind = message.Kind is McpTaskResult.KindCompleted or McpTaskResult.KindResourceUpdated && !message.IsError
             ? NotificationKind.Result
             // A watch that ends or is about to is news, not a failure.
@@ -409,8 +409,8 @@ internal sealed class McpTaskResultHandler(
 
         var notification = new LateA2ANotificationMessage(
             PrimarySessionId: primary,
-            SubagentTaskId: subagentTaskId,
-            SubagentName: $"subagent-{subagentTaskId}",
+            SubagentRunId: subagentRunId,
+            SubagentName: $"subagent-{subagentRunId}",
             PeerAgent: LateA2ANotificationMessage.McpPeerPrefix + message.ServerName,
             Kind: kind,
             WorkingMemoryKey: wmKey,

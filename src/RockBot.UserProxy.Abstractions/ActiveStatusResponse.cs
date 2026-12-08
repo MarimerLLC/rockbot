@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+
 namespace RockBot.UserProxy;
 
 /// <summary>
@@ -22,7 +25,21 @@ public sealed record ActiveStatusResponse
 /// </summary>
 public sealed record ActiveSubagentInfo
 {
-    public required string TaskId { get; init; }
+    /// <summary>The run id (#920).</summary>
+    public string RunId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Old wire name of <see cref="RunId"/> (#920). Still written and read for one release so an
+    /// older agent or proxy keeps working; use <see cref="RunId"/>.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [JsonPropertyName("taskId")]
+    public string? TaskId
+    {
+        get => RunId;
+        init { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(RunId)) RunId = value; }
+    }
+
     public required string Description { get; init; }
     public required DateTimeOffset StartedAt { get; init; }
 }
@@ -32,7 +49,20 @@ public sealed record ActiveSubagentInfo
 /// </summary>
 public sealed record ActiveWorkItem
 {
-    public required string TaskId { get; init; }
+    /// <summary>The run id (#920).</summary>
+    public string RunId { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Old wire name of <see cref="RunId"/> (#920). Still written and read for one release so an
+    /// older agent or proxy keeps working; use <see cref="RunId"/>.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    [JsonPropertyName("taskId")]
+    public string? TaskId
+    {
+        get => RunId;
+        init { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(RunId)) RunId = value; }
+    }
 
     /// <summary><see cref="ReplySourceKind.Subagent"/> or <see cref="ReplySourceKind.Worker"/>.</summary>
     public required string Kind { get; init; }

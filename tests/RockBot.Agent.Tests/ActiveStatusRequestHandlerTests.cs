@@ -17,7 +17,7 @@ public sealed class ActiveStatusRequestHandlerTests
         var publisher = new RecordingPublisher();
         var subagents = new FakeSubagentManager(new SubagentEntry
         {
-            TaskId = "sub-1",
+            RunId = "sub-1",
             SubagentSessionId = "subagent-sub-1",
             PrimarySessionId = "session/s1",
             Description = "research",
@@ -48,14 +48,14 @@ public sealed class ActiveStatusRequestHandlerTests
     {
         var response = await SnapshotAsync(new ActiveStatusRequest(), new FakeSessionTracker());
 
-        Assert.AreEqual("sub-1", response.Subagents.Single().TaskId, "older proxies still get subagents");
+        Assert.AreEqual("sub-1", response.Subagents.Single().RunId, "older proxies still get subagents");
         Assert.AreEqual(2, response.Work!.Count);
         var subagent = response.Work.Single(w => w.Kind == ReplySourceKind.Subagent);
         var worker = response.Work.Single(w => w.Kind == ReplySourceKind.Worker);
-        Assert.AreEqual("sub-1", subagent.TaskId);
+        Assert.AreEqual("sub-1", subagent.RunId);
         Assert.AreEqual("s1", subagent.ThreadId);
         Assert.AreEqual("call-1", subagent.ParentToolCallId);
-        Assert.AreEqual("wrk-1", worker.TaskId);
+        Assert.AreEqual("wrk-1", worker.RunId);
         Assert.AreEqual("gather", worker.Description);
         Assert.AreEqual("call-2", worker.ParentToolCallId);
     }
@@ -100,7 +100,7 @@ public sealed class ActiveStatusRequestHandlerTests
             int? maxIterations = null, string? originatingUserRequest = null, IReadOnlyList<SubagentInput>? inputs = null) =>
             throw new NotSupportedException();
 
-        public Task<bool> CancelAsync(string taskId) => Task.FromResult(false);
+        public Task<bool> CancelAsync(string runId) => Task.FromResult(false);
         public IReadOnlyList<SubagentEntry> ListActive() => active;
     }
 

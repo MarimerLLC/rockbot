@@ -76,7 +76,7 @@ internal sealed class SubagentInputResolver(IWorkingMemory workingMemory, IToolR
         if (missing.Count > 0)
             return new([],
                 $"spawn_subagent inputs not found, so no subagent was spawned: {string.Join("; ", missing)}. " +
-                "Each input must be an existing working-memory key (e.g. 'subagent/<task-id>/<key>') or " +
+                "Each input must be an existing working-memory key (e.g. 'subagent/<run-id>/<key>') or " +
                 "shared-volume file path (e.g. 'drafts/deck.md'). Use the exact key or path, or leave it out.");
 
         return new(resolved, null);

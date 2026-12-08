@@ -30,7 +30,7 @@ public class SubagentToolExecutorTests
         {
             new()
             {
-                TaskId = "abc123",
+                RunId = "abc123",
                 SubagentSessionId = "subagent-abc123",
                 PrimarySessionId = "session-1",
                 Description = "Test task",
@@ -55,7 +55,7 @@ public class SubagentToolExecutorTests
     }
 
     [TestMethod]
-    public async Task CancelSubagentExecutor_MissingTaskId_ReturnsError()
+    public async Task CancelSubagentExecutor_MissingRunId_ReturnsError()
     {
         var manager = new FakeSubagentManager([]);
         var executor = new CancelSubagentExecutor(manager);
@@ -69,15 +69,15 @@ public class SubagentToolExecutorTests
         var response = await executor.ExecuteAsync(request, CancellationToken.None);
 
         Assert.IsTrue(response.IsError);
-        Assert.IsTrue(response.Content!.Contains("task_id"));
+        Assert.IsTrue(response.Content!.Contains("run_id"));
     }
 
     [TestMethod]
-    public async Task CancelSubagentExecutor_ValidTaskId_ReturnsCancelledMessage()
+    public async Task CancelSubagentExecutor_ValidRunId_ReturnsCancelledMessage()
     {
         var manager = new FakeSubagentManager([]) { CancelResult = true };
         var executor = new CancelSubagentExecutor(manager);
-        var args = JsonSerializer.Serialize(new { task_id = "abc123" });
+        var args = JsonSerializer.Serialize(new { run_id = "abc123" });
         var request = new ToolInvokeRequest
         {
             ToolCallId = "call-1",
@@ -92,11 +92,71 @@ public class SubagentToolExecutorTests
     }
 
     [TestMethod]
-    public async Task CancelSubagentExecutor_UnknownTaskId_ReturnsNotFoundMessage()
+    public async Task CancelSubagentExecutor_OldTaskIdArgument_StillCancels()
+    {
+        // #920: the argument was "task_id" before it became "run_id". Learned skills, memories and
+        // model habit still send the old name, so it is accepted as an alias.
+        var manager = new FakeSubagentManager([]) { CancelResult = true };
+        var executor = new CancelSubagentExecutor(manager);
+        var request = new ToolInvokeRequest
+        {
+            ToolCallId = "call-1",
+            ToolName = "cancel_subagent",
+            Arguments = JsonSerializer.Serialize(new { task_id = "abc123" })
+        };
+
+        var response = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.IsFalse(response.IsError);
+        Assert.AreEqual("abc123", manager.LastCancelled);
+    }
+
+    [TestMethod]
+    public async Task CancelSubagentExecutor_BothNames_PrefersRunId()
+    {
+        var manager = new FakeSubagentManager([]) { CancelResult = true };
+        var executor = new CancelSubagentExecutor(manager);
+        var request = new ToolInvokeRequest
+        {
+            ToolCallId = "call-1",
+            ToolName = "cancel_subagent",
+            Arguments = JsonSerializer.Serialize(new { run_id = "new1", task_id = "old1" })
+        };
+
+        await executor.ExecuteAsync(request, CancellationToken.None);
+
+        Assert.AreEqual("new1", manager.LastCancelled);
+    }
+
+    [TestMethod]
+    public async Task ListSubagentsExecutor_NamesEachEntryByRunId()
+    {
+        var manager = new FakeSubagentManager(
+        [
+            new()
+            {
+                RunId = "abc123",
+                SubagentSessionId = "subagent-abc123",
+                PrimarySessionId = "session-1",
+                Description = "Test task",
+                StartedAt = DateTimeOffset.UtcNow,
+                CancellationTokenSource = new CancellationTokenSource(),
+                Task = Task.CompletedTask
+            }
+        ]);
+
+        var response = await new ListSubagentsExecutor(manager).ExecuteAsync(
+            new ToolInvokeRequest { ToolCallId = "call-1", ToolName = "list_subagents" }, CancellationToken.None);
+
+        StringAssert.Contains(response.Content, "run_id=abc123");
+    }
+
+    [TestMethod]
+    public async Task CancelSubagentExecutor_UnknownRunId_ReturnsNotFoundMessage()
     {
         var manager = new FakeSubagentManager([]) { CancelResult = false };
         var executor = new CancelSubagentExecutor(manager);
-        var args = JsonSerializer.Serialize(new { task_id = "unknown" });
+        var args = JsonSerializer.Serialize(new { run_id = "unknown" });
         var request = new ToolInvokeRequest
         {
             ToolCallId = "call-1",
@@ -130,7 +190,7 @@ public class SubagentToolExecutorTests
     }
 
     [TestMethod]
-    public async Task SpawnSubagentExecutor_ValidDescription_ReturnsTaskId()
+    public async Task SpawnSubagentExecutor_ValidDescription_ReturnsRunId()
     {
         var manager = new FakeSubagentManager([]) { SpawnResult = "task123" };
         var executor = new SpawnSubagentExecutor(manager);
@@ -146,7 +206,7 @@ public class SubagentToolExecutorTests
         var response = await executor.ExecuteAsync(request, CancellationToken.None);
 
         Assert.IsFalse(response.IsError);
-        Assert.IsTrue(response.Content!.Contains("task123"));
+        StringAssert.Contains(response.Content, "run_id: task123");
     }
 
     [TestMethod]
@@ -335,8 +395,13 @@ public class SubagentToolExecutorTests
         public string? LastDescription { get; private set; }
         public int SpawnCount { get; private set; }
 
-        public Task<bool> CancelAsync(string taskId) =>
-            Task.FromResult(CancelResult);
+        public string? LastCancelled { get; private set; }
+
+        public Task<bool> CancelAsync(string runId)
+        {
+            LastCancelled = runId;
+            return Task.FromResult(CancelResult);
+        }
 
         public IReadOnlyList<SubagentEntry> ListActive() => activeEntries;
     }

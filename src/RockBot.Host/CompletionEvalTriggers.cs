@@ -44,12 +44,12 @@ public enum UserRequestKind
 /// The synthesis loop itself only reads the subagent's saved output, so without this every honest
 /// relay of a subagent's writes and uploads looked like an unsupported claim.
 /// </summary>
-/// <param name="TaskId">The subagent's task id.</param>
+/// <param name="RunId">The subagent's run id.</param>
 /// <param name="ToolCalls">The subagent's tool calls (oldest first, capped), or null when its result did not report them.</param>
 /// <param name="TotalToolCalls">How many tool calls the subagent made in all, when known.</param>
 /// <param name="Artifacts">Files and uploads the session work registry recorded for the subagent's session (and its wisps), one line each.</param>
 public sealed record RelayedSubagentWork(
-    string TaskId,
+    string RunId,
     IReadOnlyList<SubagentToolCallSummary>? ToolCalls,
     int? TotalToolCalls = null,
     IReadOnlyList<string>? Artifacts = null);
@@ -505,7 +505,7 @@ public static class CompletionEvalTriggers
                 changes.AddRange(work.ToolCalls
                     .SelectMany(c => c.Nested is { Count: > 0 } nested ? nested.Prepend(c) : Enumerable.Repeat(c, 1))
                     .Where(effects.IsSucceededConsequential)
-                    .Select(c => $"subagent {work.TaskId}: {c.Name}"));
+                    .Select(c => $"subagent {work.RunId}: {c.Name}"));
             }
         }
         return changes;
@@ -785,7 +785,7 @@ public static class CompletionEvalTriggers
     public static string FormatRelayedWork(RelayedSubagentWork work, int budgetChars = RelayedWorkBudgetChars)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"## Tool calls made by subagent {work.TaskId} (the relayed work)");
+        sb.AppendLine($"## Tool calls made by subagent {work.RunId} (the relayed work)");
 
         if (work.ToolCalls is null)
         {

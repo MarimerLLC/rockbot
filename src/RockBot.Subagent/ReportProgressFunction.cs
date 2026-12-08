@@ -8,13 +8,13 @@ namespace RockBot.Subagent;
 
 /// <summary>
 /// LLM-callable tool that a subagent calls to report progress to the primary session.
-/// Instantiated per-task with taskId and primarySessionId baked in.
+/// Instantiated per-task with runId and primarySessionId baked in.
 /// </summary>
 internal sealed class ReportProgressFunctions
 {
     public IList<AITool> Tools { get; }
 
-    private readonly string _taskId;
+    private readonly string _runId;
     private readonly string _primarySessionId;
     private readonly IMessagePublisher _publisher;
     private readonly string _subagentId;
@@ -25,7 +25,7 @@ internal sealed class ReportProgressFunctions
     private readonly string _agentName;
 
     public ReportProgressFunctions(
-        string taskId,
+        string runId,
         string primarySessionId,
         IMessagePublisher publisher,
         string subagentId,
@@ -35,7 +35,7 @@ internal sealed class ReportProgressFunctions
         string? kind = null)
     {
         _kind = kind;
-        _taskId = taskId;
+        _runId = runId;
         _primarySessionId = primarySessionId;
         _publisher = publisher;
         _subagentId = subagentId;
@@ -62,7 +62,7 @@ internal sealed class ReportProgressFunctions
     {
         var progress = new SubagentProgressMessage
         {
-            TaskId = _taskId,
+            RunId = _runId,
             SubagentSessionId = _subagentId,
             PrimarySessionId = _primarySessionId,
             Message = message,
@@ -73,12 +73,12 @@ internal sealed class ReportProgressFunctions
         var envelope = progress.ToEnvelope<SubagentProgressMessage>(source: _subagentId);
         await _publisher.PublishAsync($"{SubagentTopics.Progress}.{_agentName}", envelope, CancellationToken.None);
 
-        _logger.LogInformation("Subagent {TaskId} reported progress: {Message}", _taskId, message);
+        _logger.LogInformation("Subagent {RunId} reported progress: {Message}", _runId, message);
 
         // Notify in-process listeners (e.g. SubagentRunner's rolling buffer used for
         // failure-detail reports). Errors here must not break progress reporting.
         try { _onReport?.Invoke(message); }
-        catch (Exception ex) { _logger.LogDebug(ex, "Progress callback for {TaskId} threw — ignoring", _taskId); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Progress callback for {RunId} threw — ignoring", _runId); }
 
         return "Progress reported.";
     }

@@ -351,7 +351,7 @@ public sealed class UserProxyServiceTurnEventsTests
         Assert.AreEqual(ReplySourceKind.Worker, _frontend.SubagentsStarted.Single().Kind);
         Assert.AreEqual(SubagentOutcome.Success, _frontend.SubagentsFinished.Single().Outcome);
         Assert.AreEqual(1, _frontend.WorkSnapshots.Count);
-        Assert.AreEqual("t2", _frontend.TaskListSnapshots.Single().Source.TaskId);
+        Assert.AreEqual("t2", _frontend.TaskListSnapshots.Single().Source.RunId);
     }
 
     [TestMethod]

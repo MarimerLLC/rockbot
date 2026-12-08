@@ -70,7 +70,7 @@ public static class SessionWorkContext
         var description = OneLine(r.Description, 110);
         var status = r.IsSuccess ? string.Empty : " [failed]";
         if (r.Keys.Count == 0)
-            return $"task {r.TaskId}{status}: {description} (result is in the conversation; no saved keys)";
+            return $"run {r.RunId}{status}: {description} (result is in the conversation; no saved keys)";
         var keys = string.Join(", ", r.Keys.Take(2));
         if (r.Keys.Count > 2) keys += $" (+{r.Keys.Count - 2} more)";
         return $"{keys}{status} — {description}";

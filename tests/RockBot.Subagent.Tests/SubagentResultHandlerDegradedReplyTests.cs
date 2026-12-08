@@ -6,10 +6,10 @@ namespace RockBot.Subagent.Tests;
 public class SubagentResultHandlerDegradedReplyTests
 {
     private static SubagentResultMessage MakeResult(
-        string taskId, bool isSuccess, string output, string? error = null) => new()
+        string runId, bool isSuccess, string output, string? error = null) => new()
     {
-        TaskId = taskId,
-        SubagentSessionId = $"subagent-{taskId}",
+        RunId = runId,
+        SubagentSessionId = $"subagent-{runId}",
         PrimarySessionId = "session/s1",
         Output = output,
         IsSuccess = isSuccess,

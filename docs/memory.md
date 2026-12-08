@@ -332,7 +332,7 @@ automatically baked into `WorkingMemoryTools` at construction time:
 |---|---|---|
 | User session | `session/{sessionId}` | `session/abc123/emails_inbox` |
 | Patrol task | `patrol/{taskName}` | `patrol/heartbeat/latest_alert` |
-| Subagent | `subagent/{taskId}` | `subagent/t1b2c3/research_results` |
+| Subagent | `subagent/{runId}` | `subagent/t1b2c3/research_results` |
 | Tool-result stash | `stash/{runSessionId}` | `stash/abc123/call_xyz` |
 
 Writes always go to the caller's own namespace. Reads can cross namespaces — either by passing
@@ -456,8 +456,8 @@ sources, while a key inside a content preview is still tool output and never one
 
 The stash prefix follows the **session id handed to `AgentLoopRunner.RunAsync`**, never the
 `WorkingMemoryTools` namespace. The two differ by context — a user session's tools write under
-`session/{id}` but stash under `stash/{id}`; a subagent's tools write under `subagent/{taskId}`
-but stash under `stash/subagent-{taskId}` — so a prefix derived from the namespace matches
+`session/{id}` but stash under `stash/{id}`; a subagent's tools write under `subagent/{runId}`
+but stash under `stash/subagent-{runId}` — so a prefix derived from the namespace matches
 nothing (#511). `ToolResultStash` (`RockBot.Host.Abstractions`) is the one place that builds stash
 keys, and `RunAsync` binds the run's prefix with `ToolResultStash.EnterRun` so the tools read it
 from the async flow instead of from their construction.

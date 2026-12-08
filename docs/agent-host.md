@@ -874,7 +874,7 @@ configurable via `AgentProfileOptions.BasePath`):
 ├── working-memory/            # Working memory persistence (path-namespaced, TTL-based)
 │   ├── session.json           # Entries for all user sessions (session/{id}/...)
 │   ├── patrol.json            # Entries for patrol tasks (patrol/{name}/...)
-│   └── subagent.json          # Entries for subagents (subagent/{taskId}/...)
+│   └── subagent.json          # Entries for subagents (subagent/{runId}/...)
 └── conversation-log/          # Aggregated turns for dream passes
     └── turns.jsonl
 ```

@@ -290,7 +290,7 @@ public sealed class AgentHostOptions
     /// Character budget for a subagent result in history once the primary has relayed it to the
     /// user (#670). The relay turn holds the subagent's whole report — 15K chars has been seen —
     /// and the synthesized reply that follows repeats what mattered. The full report is kept in
-    /// working memory (<c>subagent/{taskId}/output</c>, 24 hours) when it is longer than this.
+    /// working memory (<c>subagent/{runId}/output</c>, 24 hours) when it is longer than this.
     /// Set to 0 to replay relays in full. Default 1,200.
     /// </summary>
     public int RelayedSubagentTurnMaxChars { get; set; } = 1_200;

@@ -433,7 +433,7 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     }
 
     private static string? SubagentRunId(ReplySource? source) =>
-        source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, TaskId: { Length: > 0 } id } ? id : null;
+        source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } id } ? id : null;
 
     private static string TaskListKey(ReplySource source) => SubagentRunId(source) ?? PrimaryTaskListKey;
 

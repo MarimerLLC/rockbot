@@ -7,7 +7,7 @@ namespace RockBot.Host;
 /// A finished subagent's result as later work in the same conversation sees it (#665): what it was
 /// asked to do, a short summary, its full output (capped) and the working-memory keys it stored.
 /// </summary>
-/// <param name="TaskId">The subagent's task id.</param>
+/// <param name="RunId">The subagent's run id.</param>
 /// <param name="Description">The spawn description, truncated.</param>
 /// <param name="Summary">The opening of the subagent's final output.</param>
 /// <param name="Output">The subagent's final output, capped at <see cref="SessionWorkRegistry.MaxOutputChars"/>.</param>
@@ -16,7 +16,7 @@ namespace RockBot.Host;
 /// <param name="IsSuccess">False when the subagent failed, timed out or was cancelled.</param>
 /// <param name="CompletedAt">When the result arrived.</param>
 public sealed record SubagentWorkResult(
-    string TaskId,
+    string RunId,
     string Description,
     string Summary,
     string Output,
@@ -30,14 +30,14 @@ public sealed record SubagentWorkResult(
     /// stored keys into the ones worth naming and a count of bulk chunk keys.
     /// </summary>
     public static SubagentWorkResult Create(
-        string taskId, string? description, string? output, IEnumerable<string> keys,
+        string runId, string? description, string? output, IEnumerable<string> keys,
         bool isSuccess, DateTimeOffset completedAt)
     {
         var allKeys = keys.Where(k => !string.IsNullOrWhiteSpace(k)).Distinct(StringComparer.Ordinal).ToList();
         var named = allKeys.Where(k => !SessionWorkRegistry.IsBulkChunkKey(k)).ToList();
         var text = (output ?? string.Empty).Trim();
         return new SubagentWorkResult(
-            taskId,
+            runId,
             SessionWorkRegistry.Truncate((description ?? string.Empty).Trim(), SessionWorkRegistry.MaxDescriptionChars),
             SessionWorkRegistry.Truncate(text, SessionWorkRegistry.MaxSummaryChars),
             SessionWorkRegistry.Truncate(text, SessionWorkRegistry.MaxOutputChars),
@@ -208,7 +208,7 @@ public sealed partial class SessionWorkRegistry(
             var root = ResolveRootLocked(NormalizeSessionId(primarySessionId));
             if (root.Length == 0) return;
             var work = GetOrCreateLocked(root);
-            work.Results.RemoveAll(r => r.TaskId == result.TaskId);
+            work.Results.RemoveAll(r => r.RunId == result.RunId);
             work.Results.Add(result);
             while (work.Results.Count > _options.MaxResultsPerSession)
                 work.Results.RemoveAt(0);

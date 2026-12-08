@@ -42,7 +42,7 @@ public class BlazorUserFrontendSourceTests
     public async Task Source_DecidesTheCategory(string kind, bool isFinal, MessageCategory expected)
     {
         // A name and session that the heuristics would read differently: the source wins.
-        var reply = Reply(new ReplySource { Kind = kind, TaskId = "t1" }, isFinal, sessionId: "a2a-inbound",
+        var reply = Reply(new ReplySource { Kind = kind, RunId = "t1" }, isFinal, sessionId: "a2a-inbound",
             agentName: "SomethingElse");
 
         if (isFinal)

@@ -257,7 +257,7 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual(("t36d90f", "subagent", "Research the vendors"), (started.SubagentRunId, started.Kind, started.Description));
 
         var list = ((TaskListSnapshotReceived)events[2]).Snapshot;
-        Assert.AreEqual((ReplySourceKind.Subagent, "t36d90f"), (list.Source.Kind, list.Source.TaskId));
+        Assert.AreEqual((ReplySourceKind.Subagent, "t36d90f"), (list.Source.Kind, list.Source.RunId));
 
         Assert.IsTrue(((ActivityReported)events[3]).IsCompletion);
 

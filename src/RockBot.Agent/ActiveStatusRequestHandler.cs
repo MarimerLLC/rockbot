@@ -58,7 +58,7 @@ internal sealed class ActiveStatusRequestHandler(
             Subagents = subagents
                 .Select(e => new ActiveSubagentInfo
                 {
-                    TaskId = e.TaskId,
+                    RunId = e.RunId,
                     Description = e.Description,
                     StartedAt = e.StartedAt
                 })
@@ -68,7 +68,7 @@ internal sealed class ActiveStatusRequestHandler(
             [
                 .. subagents.Select(e => new ActiveWorkItem
                 {
-                    TaskId = e.TaskId,
+                    RunId = e.RunId,
                     Kind = ReplySourceKind.Subagent,
                     Description = e.Description,
                     ThreadId = SessionIds.Raw(e.PrimarySessionId),
@@ -77,7 +77,7 @@ internal sealed class ActiveStatusRequestHandler(
                 }),
                 .. workers.Select(w => new ActiveWorkItem
                 {
-                    TaskId = w.TaskId,
+                    RunId = w.RunId,
                     Kind = ReplySourceKind.Worker,
                     Description = w.Description,
                     ThreadId = SessionIds.Raw(w.PrimarySessionId),

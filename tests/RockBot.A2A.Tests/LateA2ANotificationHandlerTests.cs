@@ -7,12 +7,39 @@ public class LateA2ANotificationHandlerTests
 {
     private static LateA2ANotificationMessage Message(string? instructions = null) => new(
         PrimarySessionId: "session/c1",
-        SubagentTaskId: "abc",
+        SubagentRunId: "abc",
         SubagentName: "subagent-abc",
         PeerAgent: LateA2ANotificationMessage.McpPeerPrefix + "scheduler",
         Kind: NotificationKind.Result,
         WorkingMemoryKey: "session/c1/notifications/mcp/w_1/result",
         Instructions: instructions);
+
+    [TestMethod]
+    public void Message_FromOlderSender_ReadsSubagentTaskIdAsRunId()
+    {
+        // #920: the field was "subagentTaskId" before the subagent's id became its run id.
+        var envelope = RockBot.Messaging.MessageEnvelope.Create(
+            typeof(LateA2ANotificationMessage).FullName!,
+            System.Text.Encoding.UTF8.GetBytes("""
+                {"primarySessionId":"session/c1","subagentTaskId":"abc","subagentName":"subagent-abc",
+                 "peerAgent":"foragent","kind":0,"workingMemoryKey":"session/c1/notifications/x"}
+                """),
+            "older-build");
+
+        var message = RockBot.Messaging.MessageEnvelopeExtensions.GetPayload<LateA2ANotificationMessage>(envelope)!;
+
+        Assert.AreEqual("abc", message.SubagentRunId);
+    }
+
+    [TestMethod]
+    public void Message_IsWrittenUnderBothNames()
+    {
+        var envelope = RockBot.Messaging.MessageEnvelopeExtensions.ToEnvelope(Message(), source: "test");
+
+        using var json = System.Text.Json.JsonDocument.Parse(envelope.Body);
+        Assert.AreEqual("abc", json.RootElement.GetProperty("subagentRunId").GetString());
+        Assert.AreEqual("abc", json.RootElement.GetProperty("subagentTaskId").GetString());
+    }
 
     [TestMethod]
     public void TheTurn_PointsToTheWorkingMemoryPayload()

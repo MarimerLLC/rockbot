@@ -51,9 +51,9 @@ Primary agent session
 │  SubagentManager.SpawnAsync()                           │
 │     │  Creates isolated DI scope                        │
 │     │  Starts SubagentRunner as background Task         │
-│     │  Returns task_id immediately                      │
+│     │  Returns run_id immediately                      │
 │     │                                                   │
-│  "Subagent spawned — task_id: abc123"                   │
+│  "Subagent spawned — run_id: abc123"                   │
 │     │                                                   │
 │  [conversation continues normally]                      │
 └─────────────────────────────────────────────────────────┘
@@ -88,7 +88,7 @@ Primary agent (message handlers)
 │  SubagentProgressHandler                                │
 │     │  Receives SubagentProgressMessage                 │
 │     │  Synthetic user turn:                             │
-│     │    "[Subagent task abc123 reports]: Found 3 items" │
+│     │    "[Subagent run abc123 reports]: Found 3 items" │
 │     │  Runs full primary agent context + LLM loop       │
 │     │  Publishes AgentReply (IsFinal=true)              │
 │     │  → User sees: "Still working — found 3 so far"    │
@@ -96,7 +96,7 @@ Primary agent (message handlers)
 │  SubagentResultHandler                                  │
 │     │  Receives SubagentResultMessage                   │
 │     │  Synthetic user turn:                             │
-│     │    "[Subagent task abc123 completed]: <output>"   │
+│     │    "[Subagent run abc123 completed]: <output>"   │
 │     │  Runs full primary agent context + LLM loop       │
 │     │  Publishes AgentReply (IsFinal=true)              │
 │     │  → User sees final summary                        │
@@ -110,7 +110,7 @@ Primary agent (message handlers)
 
 ### `spawn_subagent`
 
-Spawns a background subagent. Returns immediately with a `task_id`.
+Spawns a background subagent. Returns immediately with a `run_id`.
 
 ```
 spawn_subagent(
@@ -121,7 +121,7 @@ spawn_subagent(
     consolidate?,     // Batch with sibling results (default true)
     inputs?           // Exact working-memory keys / shared-volume paths to build on
 )
-→ "Subagent spawned with task_id: abc123def456"
+→ "Subagent spawned with run_id: abc123def456"
 ```
 
 If the concurrency limit is reached, returns an error string starting with `"Error:"`.
@@ -137,21 +137,21 @@ outline or draft — or to write a deck or document — raises a `max_iterations
 
 ### `cancel_subagent`
 
-Cancels a running subagent by task ID.
+Cancels a running subagent by run id. The old argument name `run_id` is still accepted (#920).
 
 ```
-cancel_subagent(task_id)
+cancel_subagent(run_id)
 → "Subagent abc123def456 cancelled."   // or "No active subagent found…"
 ```
 
 ### `list_subagents`
 
-Lists all currently running subagent tasks with elapsed time and description.
+Lists all currently running subagents with elapsed time and description.
 
 ```
 list_subagents()
 → Active subagents (1):
-  - task_id=abc123def456, elapsed=23s, description=Research quantum computing…
+  - run_id=abc123def456, elapsed=23s, description=Research quantum computing…
 ```
 
 ---
@@ -159,7 +159,7 @@ list_subagents()
 ## Tools available inside a subagent
 
 These tools are injected directly into the subagent's `ChatOptions.Tools` with
-`taskId` and `primarySessionId` baked in. They are not registered in the global
+`runId` and `primarySessionId` baked in. They are not registered in the global
 `IToolRegistry` and are not available to the primary agent.
 
 Subagents also receive the full long-term memory tools (`SaveMemory`, `SearchMemory`,
@@ -184,14 +184,14 @@ tool call.
 
 ## Data handoff via working memory namespaces
 
-Subagents write large outputs to their own working memory namespace (`subagent/{taskId}/`).
+Subagents write large outputs to their own working memory namespace (`subagent/{runId}/`).
 The primary agent reads from that namespace once the subagent completes. No extra tools or
 infrastructure — it's the same `save_to_working_memory` / `get_from_working_memory` the
 subagent uses for everything else.
 
 **Namespace isolation:**
 
-- **Subagent namespace:** `subagent/{taskId}/` — all `save_to_working_memory` calls from the
+- **Subagent namespace:** `subagent/{runId}/` — all `save_to_working_memory` calls from the
   subagent are stored here automatically (the namespace is baked in at tool construction)
 - **Primary session namespace:** `session/{primarySessionId}/` — the primary agent's own scratch
   space; not written to by the subagent
@@ -212,7 +212,7 @@ Subagent (runs in namespace "subagent/abc123"):
 
 Primary agent (on result, via SubagentResultHandler):
   # SubagentResultHandler checks for entries in "subagent/abc123/" and includes a hint if found:
-  # "[Subagent task abc123 completed]: ... Additional outputs were written to working memory.
+  # "[Subagent run abc123 completed]: ... Additional outputs were written to working memory.
   #  Keys: 'subagent/abc123/url1_content', 'subagent/abc123/summary'. Retrieve and present them."
   search_working_memory(namespace: "subagent/abc123")
   get_from_working_memory("subagent/abc123/summary")
@@ -278,7 +278,7 @@ Published by subagent → handled by `SubagentProgressHandler` on primary side.
 ```csharp
 public sealed record SubagentProgressMessage
 {
-    public required string TaskId { get; init; }
+    public string RunId { get; init; } = "";  // also sent and read as "runId" for one release (#920)
     public required string SubagentSessionId { get; init; }
     public required string PrimarySessionId { get; init; }
     public required string Message { get; init; }
@@ -295,7 +295,7 @@ Published by subagent on completion → handled by `SubagentResultHandler`.
 ```csharp
 public sealed record SubagentResultMessage
 {
-    public required string TaskId { get; init; }
+    public string RunId { get; init; } = "";  // also sent and read as "runId" for one release (#920)
     public required string SubagentSessionId { get; init; }
     public required string PrimarySessionId { get; init; }
     public required string Output { get; init; }
@@ -347,10 +347,10 @@ Topic: `subagent.result`
 tasks.
 
 **Spawn:** Checks the active count against `MaxConcurrentSubagents`. If under
-the limit, generates a `taskId` (12-char hex), creates a linked
+the limit, generates a `runId` (12-char hex), creates a linked
 `CancellationTokenSource` (with `DefaultTimeoutMinutes` cap), and starts
 `SubagentRunner.RunAsync` as a background `Task` in an isolated `IServiceScope`.
-The entry is added to a `ConcurrentDictionary` and the `taskId` is returned
+The entry is added to a `ConcurrentDictionary` and the `runId` is returned
 before the background task reaches its first `await`.
 
 **Cleanup:** Completed tasks are pruned lazily from the active dictionary on
@@ -374,10 +374,10 @@ Its `RunAsync` method:
 3. Adds the task `description` as the first user turn (no prior history)
 4. Constructs `ChatOptions.Tools`:
    - Long-term memory tools (`SaveMemory`, `SearchMemory`, `DeleteMemory`, `UpdateMemoryImportance`)
-   - Working memory tools namespaced to `subagent/{taskId}` (writes go here automatically)
+   - Working memory tools namespaced to `subagent/{runId}` (writes go here automatically)
    - Skill tools (`GetSkill`, `ListSkills`, `SaveSkill`)
    - Registry tools (MCP, scheduling, etc.) — subagent management tools excluded
-   - `ReportProgress` (baked with `taskId` + `primarySessionId`)
+   - `ReportProgress` (baked with `runId` + `primarySessionId`)
 5. Calls `AgentLoopRunner.RunAsync` — the same loop used by `UserMessageHandler`
 6. On `OperationCanceledException`: re-throws (propagates to `SubagentManager`)
 7. On other exceptions: captures as `isSuccess=false`, `error=ex.Message`
@@ -404,7 +404,7 @@ Both handlers follow the same pattern:
 6. Record the assistant response in conversation memory
 7. Publish `AgentReply` (IsFinal=true) to `UserProxyTopics.UserResponse`
 
-`SubagentResultHandler` checks for working memory entries under `subagent/{taskId}/` and
+`SubagentResultHandler` checks for working memory entries under `subagent/{runId}/` and
 includes a retrieval hint in the synthetic user turn if any exist. It does not delete them —
 they expire naturally via their TTL.
 
@@ -412,9 +412,9 @@ they expire naturally via their TTL.
 
 | Handler | Turn format |
 |---|---|
-| `SubagentProgressHandler` | `[Subagent task {taskId} reports]: {message}` |
-| `SubagentResultHandler` (success) | `[Subagent task {taskId} completed]: {output}` |
-| `SubagentResultHandler` (failure) | `[Subagent task {taskId} completed with error: {error}]: {output}` |
+| `SubagentProgressHandler` | `[Subagent run {runId} reports]: {message}` |
+| `SubagentResultHandler` (success) | `[Subagent run {runId} completed]: {output}` |
+| `SubagentResultHandler` (failure) | `[Subagent run {runId} failed with error: {error}]: {output}` |
 
 This approach means the primary agent's response to progress/results is fully
 LLM-driven — it can ask follow-up questions, update memory, run additional tools,

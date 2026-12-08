@@ -98,7 +98,7 @@ You have **3 concurrent subagent slots**:
 2. **Spawn subagent(s)** with detailed, self-contained instructions. Each
    subagent has no conversation context — include everything it needs.
 3. **Return quickly.** Your response should take seconds, not minutes.
-4. **Synthesize on completion.** When `[Subagent task <id> completed]: ...`
+4. **Synthesize on completion.** When `[Subagent run <id> completed]: ...`
    messages arrive, combine and present findings cohesively.
 
 ### Writing effective subagent instructions
@@ -148,11 +148,11 @@ their resources are not long-term memory.
 ### Sharing data with subagents
 
 Both you and the subagent share long-term memory and working memory. Use the
-LTM category `subagent-whiteboards/<actual-task-id>` for per-subagent input
-data — substitute the actual `task_id` returned by `spawn_subagent`, never
-the literal text `{task_id}`. This is the LTM **category** (the `category`
+LTM category `subagent-whiteboards/<actual-run-id>` for per-subagent input
+data — substitute the actual `run_id` returned by `spawn_subagent`, never
+the literal text `{run_id}`. This is the LTM **category** (the `category`
 parameter of `save_memory`), distinct from the subagent's working-memory
-namespace `subagent/<actual-task-id>`. After the completion message arrives,
+namespace `subagent/<actual-run-id>`. After the completion message arrives,
 search that category for detailed outputs. The dream service eventually
 cleans them up, or delete them explicitly.
 

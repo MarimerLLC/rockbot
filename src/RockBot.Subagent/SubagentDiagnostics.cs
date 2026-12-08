@@ -16,26 +16,26 @@ internal static class SubagentDiagnostics
     public static readonly ActivitySource Source = new(ActivitySourceName);
     public static readonly Meter Meter = new(MeterName);
 
-    /// <summary>Total subagent tasks spawned.</summary>
+    /// <summary>Total subagent runs spawned.</summary>
     public static readonly Counter<long> Spawns =
         Meter.CreateCounter<long>(
             "rockbot.subagent.spawns",
             unit: "{spawn}",
-            description: "Total subagent tasks spawned");
+            description: "Total subagent runs spawned");
 
-    /// <summary>Currently active (running) subagent tasks.</summary>
+    /// <summary>Currently active (running) subagent runs.</summary>
     public static readonly UpDownCounter<long> Active =
         Meter.CreateUpDownCounter<long>(
             "rockbot.subagent.active",
             unit: "{subagent}",
-            description: "Number of currently active subagent tasks");
+            description: "Number of currently active subagent runs");
 
-    /// <summary>Total execution duration per subagent task.</summary>
+    /// <summary>Total execution duration per subagent run.</summary>
     public static readonly Histogram<double> Duration =
         Meter.CreateHistogram<double>(
             "rockbot.subagent.duration",
             unit: "ms",
-            description: "Execution duration of subagent tasks",
+            description: "Execution duration of subagent runs",
             tags: null,
             // Subagents run a full tool loop — measured mean is ~7 minutes, and
             // every observation overflowed the SDK's default 10,000ms ceiling,
@@ -46,10 +46,10 @@ internal static class SubagentDiagnostics
                 HistogramBucketBoundaries = HostDiagnostics.LoopDurationBuckets
             });
 
-    /// <summary>Total subagent task failures (exceptions or cancellations).</summary>
+    /// <summary>Total subagent run failures (exceptions or cancellations).</summary>
     public static readonly Counter<long> Failures =
         Meter.CreateCounter<long>(
             "rockbot.subagent.failures",
             unit: "{failure}",
-            description: "Total subagent task failures");
+            description: "Total subagent run failures");
 }

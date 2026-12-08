@@ -31,9 +31,20 @@ internal sealed class SubagentProgressHandler(
     {
         var ct = context.CancellationToken;
 
+        // RunId is not `required` (#920: an older sender writes only taskId), so a sender that
+        // leaves it out still compiles. Progress with no run cannot be attributed to anything.
+        if (string.IsNullOrWhiteSpace(message.RunId))
+        {
+            logger.LogError(
+                "Subagent progress for primary session {SessionId} has no run id (session {SubagentSessionId}); dead-lettering it",
+                message.PrimarySessionId, message.SubagentSessionId);
+            context.Result = MessageResult.DeadLetter;
+            return;
+        }
+
         logger.LogInformation(
-            "Subagent progress for task {TaskId} in primary session {SessionId}: {Message}",
-            message.TaskId, message.PrimarySessionId, message.Message);
+            "Subagent progress for run {RunId} in primary session {SessionId}: {Message}",
+            message.RunId, message.PrimarySessionId, message.Message);
 
         // Subagent progress updates are ephemeral status indicators — relay directly
         // to the user without an LLM call. Running the LLM loop for each progress
@@ -54,17 +65,17 @@ internal sealed class SubagentProgressHandler(
             {
                 Content = message.Message,
                 SessionId = rawSessionId,
-                AgentName = isWorker ? $"worker-{message.TaskId}" : $"subagent-{message.TaskId}",
+                AgentName = isWorker ? $"worker-{message.RunId}" : $"subagent-{message.RunId}",
                 IsFinal = false,
                 Origin = originStore.Get(rawSessionId),
-                Source = isWorker ? ReplySource.Worker(message.TaskId) : ReplySource.Subagent(message.TaskId),
+                Source = isWorker ? ReplySource.Worker(message.RunId) : ReplySource.Subagent(message.RunId),
             };
             var envelope = progressReply.ToEnvelope<AgentReply>(source: agent.Name);
             await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", envelope, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogError(ex, "Failed to relay subagent progress for task {TaskId}", message.TaskId);
+            logger.LogError(ex, "Failed to relay subagent progress for run {RunId}", message.RunId);
         }
     }
 }

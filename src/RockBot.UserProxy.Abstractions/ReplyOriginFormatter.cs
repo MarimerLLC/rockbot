@@ -91,7 +91,7 @@ public static class ReplyOriginFormatter
         if (string.IsNullOrEmpty(replySessionId) || SessionIdForms.AreSame(replySessionId, viewing))
             return null;
 
-        return $"↳ From {DescribeSource(source?.Kind, source?.TaskId)} in another conversation\n" +
+        return $"↳ From {DescribeSource(source?.Kind, source?.RunId)} in another conversation\n" +
             $"   session \"{replySessionId}\"";
     }
 
@@ -125,10 +125,10 @@ public static class ReplyOriginFormatter
         Quote(content, RenderAnchor(origin, source, replySessionId, currentChannel, viewingSessionId, now));
 
     /// <summary>
-    /// What produced a reply, for a sentence: "a subagent (task abc123)", "a scheduled task",
+    /// What produced a reply, for a sentence: "a subagent (run abc123)", "a scheduled task",
     /// "an A2A agent", "the agent". <paramref name="kind"/> is a <see cref="ReplySourceKind"/>.
     /// </summary>
-    public static string DescribeSource(string? kind, string? taskId)
+    public static string DescribeSource(string? kind, string? runId)
     {
         var what = kind switch
         {
@@ -138,10 +138,10 @@ public static class ReplyOriginFormatter
             ReplySourceKind.A2A => "an A2A agent",
             _ => "the agent",
         };
-        if (string.IsNullOrWhiteSpace(taskId) || kind is not (ReplySourceKind.Subagent or ReplySourceKind.Worker))
+        if (string.IsNullOrWhiteSpace(runId) || kind is not (ReplySourceKind.Subagent or ReplySourceKind.Worker))
             return what;
-        var shortId = taskId.Length > 8 ? taskId[..8] : taskId;
-        return $"{what} (task {shortId})";
+        var shortId = runId.Length > 8 ? runId[..8] : runId;
+        return $"{what} (run {shortId})";
     }
 
     private static string Quote(string content, string? anchor)

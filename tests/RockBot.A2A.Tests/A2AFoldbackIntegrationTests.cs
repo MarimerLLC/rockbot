@@ -118,7 +118,7 @@ public class A2AFoldbackIntegrationTests
         var msg = published[0].Envelope.GetPayload<LateA2ANotificationMessage>();
         Assert.IsNotNull(msg);
         Assert.AreEqual(PrimarySession, msg!.PrimarySessionId);
-        Assert.AreEqual("sub-1", msg.SubagentTaskId);
+        Assert.AreEqual("sub-1", msg.SubagentRunId);
         Assert.AreEqual(TargetAgent, msg.PeerAgent);
         Assert.AreEqual(NotificationKind.Result, msg.Kind);
 

@@ -162,7 +162,7 @@ public class BlazorUserFrontendTests
         var loaded = BlazorUserFrontend.HistoryEvent(history, "blazor-session", now);
 
         Assert.AreEqual(
-            "> ↳ From a subagent (task t1) in another conversation\n> session \"cli-session\"\n\nThe result.",
+            "> ↳ From a subagent (run t1) in another conversation\n> session \"cli-session\"\n\nThe result.",
             loaded.Turns[0].Content);
     }
 
@@ -260,7 +260,7 @@ public class BlazorUserFrontendTests
     public async Task WorkerName_CategorizedAsSubagentActivity()
     {
         // Workers emit tool-call progress via ToolProgressNotifier with
-        // AgentName = "worker-{taskId}". Before the fix this fell through
+        // AgentName = "worker-{runId}". Before the fix this fell through
         // to A2AActivity because workers were neither "subagent-" prefixed
         // nor equal to the primary agent name.
         var reply = new AgentReply
@@ -461,7 +461,7 @@ public class BlazorUserFrontendTests
     public void LoadHistory_WorkerTurn_CategorizedAsSubagentActivity()
     {
         // Worker tool-invocation history turns (when persisted) also carry a
-        // worker-{taskId} AgentName. They must categorize the same as subagent
+        // worker-{runId} AgentName. They must categorize the same as subagent
         // activity so they don't show up as inbound A2A in restored chats.
         _chatState.Apply(new AgentInfoReceived("RockBot", "1.0.0"));
         var turn = new ConversationHistoryTurn

@@ -319,7 +319,7 @@ public class ConsequentialActionGateTests
 
     private static SubagentResultMessage Result(string? origin, string? askedFor) => new()
     {
-        TaskId = "t1",
+        RunId = "t1",
         SubagentSessionId = "subagent-t1",
         PrimarySessionId = "s1",
         Output = "done",

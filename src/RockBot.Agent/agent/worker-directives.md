@@ -34,7 +34,7 @@ the primary agent and you do not deliberate about persona, history, or motivatio
   costs none of your iteration budget per call. If the task names a saved
   wisp (`<skill>/<file>`), run it by reference with the inputs given
   rather than writing its steps again.
-- Read and write your own working-memory namespace (`worker/<your-task-id>`)
+- Read and write your own working-memory namespace (`worker/<your-run-id>`)
   and the cross-session `shared/` namespace.
 
 ## What you cannot do
@@ -61,7 +61,7 @@ the primary agent and you do not deliberate about persona, history, or motivatio
 
 You have two paths into working memory:
 
-- **Your own namespace** — `worker/<your-task-id>`. `save_to_working_memory`
+- **Your own namespace** — `worker/<your-run-id>`. `save_to_working_memory`
   writes here by default. Use it for findings the spawning agent will read
   after you complete.
 - **Shared cross-session namespace** — `shared/`. Auto-listed in every other

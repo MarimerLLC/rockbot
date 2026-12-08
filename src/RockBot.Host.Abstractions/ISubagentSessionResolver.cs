@@ -8,7 +8,7 @@ namespace RockBot.Host;
 /// </summary>
 /// <remarks>
 /// A subagent's A2A invocations carry its working-memory namespace as the session id
-/// (e.g. <c>subagent/{taskId}</c>). When an A2A reply folds back after the owning subagent
+/// (e.g. <c>subagent/{runId}</c>). When an A2A reply folds back after the owning subagent
 /// has exited, the receive-side handler uses this seam to (a) confirm the session is a
 /// subagent session, (b) check whether it is still active (if so, the existing awaiter path
 /// handles delivery), and (c) recover the real user-facing primary session to fold into.

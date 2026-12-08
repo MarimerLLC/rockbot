@@ -54,7 +54,7 @@ public sealed class AgentEventsTests
         Assert.AreEqual("c1", replies[1].ToolCall?.ToolCallId);
         Assert.AreEqual(42, replies[1].ToolCall?.DurationMs);
         Assert.AreEqual(ToolCallPhase.Failed, replies[2].ToolCall?.Phase);
-        Assert.IsTrue(replies.All(r => r.Source?.Kind == ReplySourceKind.Subagent && r.Source.TaskId == "t1"));
+        Assert.IsTrue(replies.All(r => r.Source?.Kind == ReplySourceKind.Subagent && r.Source.RunId == "t1"));
         Assert.IsTrue(replies.All(r => !r.IsFinal));
         Assert.AreEqual("corr-1", publisher.Published[0].Envelope.CorrelationId);
     }
@@ -171,7 +171,7 @@ public sealed class AgentEventsTests
         Assert.AreEqual("pending", snapshot.Items[0].Status);
         Assert.AreEqual("s1", snapshot.ThreadId);
         Assert.AreEqual("corr-1", snapshot.RunId);
-        Assert.AreEqual("t9", snapshot.Source.TaskId);
+        Assert.AreEqual("t9", snapshot.Source.RunId);
 
         var delta = events.Events.OfType<TaskListDelta>().Single();
         Assert.AreEqual("1", delta.Item.Id);
@@ -187,7 +187,7 @@ public sealed class AgentEventsTests
 
         tools.TaskCreate(["Search"]);
 
-        Assert.AreEqual("t9", events.Events.OfType<TaskListSnapshot>().Single().Source.TaskId);
+        Assert.AreEqual("t9", events.Events.OfType<TaskListSnapshot>().Single().Source.RunId);
     }
 
     [TestMethod]

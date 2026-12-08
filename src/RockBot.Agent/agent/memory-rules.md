@@ -35,8 +35,8 @@ entries are stored under your own namespace automatically, but you can
 read from other namespaces using cross-namespace access.
 
 - **Your namespace** — `session/{your-session-id}` (primary) or
-  `subagent/{task-id}` (subagent). Saves go here automatically.
-- **Subagent outputs** — `subagent/{task-id}/` — surfaced as a hint in
+  `subagent/{run-id}` (subagent). Saves go here automatically.
+- **Subagent outputs** — `subagent/{run-id}/` — surfaced as a hint in
   the synthetic user turn when the subagent completes.
 - **Patrol findings** — `patrol/{task-name}/` — auto-injected into the
   primary agent's context each turn (subagents do not see patrol findings).
@@ -66,7 +66,8 @@ decision-making now but will be irrelevant or stale in a future session.
 Whenever you delegate work asynchronously, save a working memory entry
 before continuing:
 
-- **Key:** `task:{task_id}` (e.g., `task:sub-abc123`).
+- **Key:** `task:{id}`, where `{id}` is the subagent's `run_id`, or the
+  task id an A2A agent or MCP server returned (e.g., `task:abc123def456`).
 - **Content:** what was requested, why, what you expect back, what you
   intend to do with the result.
 - **TTL:** match the expected task duration — 30 min for a quick subagent

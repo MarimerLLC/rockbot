@@ -22,7 +22,7 @@ public enum NotificationKind
 /// </remarks>
 public sealed record LateA2ANotificationMessage(
     string PrimarySessionId,
-    string SubagentTaskId,
+    string SubagentRunId,
     string SubagentName,
     string PeerAgent,
     NotificationKind Kind,
@@ -42,6 +42,18 @@ public sealed record LateA2ANotificationMessage(
     //
     // ExcludeFromLearning: the folding turn and its reply stay out of what the dream learns from,
     // as every watch turn does (#853).
+
+    /// <summary>
+    /// Old wire name of <see cref="SubagentRunId"/> (#920). Still written and read for one release
+    /// so an older sender or receiver on the bus keeps working; use <see cref="SubagentRunId"/>.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [System.Text.Json.Serialization.JsonPropertyName("subagentTaskId")]
+    public string? SubagentTaskId
+    {
+        get => SubagentRunId;
+        init { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(SubagentRunId)) SubagentRunId = value; }
+    }
 
     /// <summary>
     /// Prefix of <see cref="PeerAgent"/> when the late reply is a background MCP task's, not an A2A

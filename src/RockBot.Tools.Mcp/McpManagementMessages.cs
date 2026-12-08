@@ -434,14 +434,14 @@ public sealed record McpTaskResult
     /// <summary>
     /// A subagent escalated a server's question to the user (<c>mcp_answer</c> with
     /// <c>escalate</c>); <see cref="Content"/> tells the primary agent about it, and
-    /// <see cref="TaskId"/> is the subagent's task id. Not a background task's.
+    /// <see cref="TaskId"/> is the subagent's run id. Not a background task's.
     /// </summary>
     public const string KindEscalatedQuestion = "escalated-question";
 
     /// <summary>
     /// The call behind an escalated question finished after the subagent that escalated it stopped
     /// waiting: <see cref="Content"/> is its result, folded back to the primary agent.
-    /// <see cref="TaskId"/> is the subagent's task id.
+    /// <see cref="TaskId"/> is the subagent's run id.
     /// </summary>
     public const string KindEscalatedResult = "escalated-result";
 

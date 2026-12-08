@@ -34,7 +34,7 @@ public class SubagentFailureDetailsTests
         };
 
         var json = SubagentRunner.BuildFailureDetailsPayload(
-            taskId: "f57cb6b15c6b",
+            runId: "f57cb6b15c6b",
             description: "Daily Operational Brief email/Teams communications evidence slice.",
             reason: "timeout",
             errorMessage: "Timed out after 15 minutes",
@@ -48,7 +48,7 @@ public class SubagentFailureDetailsTests
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
-        Assert.AreEqual("f57cb6b15c6b", root.GetProperty("taskId").GetString());
+        Assert.AreEqual("f57cb6b15c6b", root.GetProperty("runId").GetString());
         Assert.AreEqual("timeout", root.GetProperty("reason").GetString());
         Assert.AreEqual("Timed out after 15 minutes", root.GetProperty("error").GetString());
         Assert.AreEqual(22, root.GetProperty("iterations").GetInt32());
@@ -82,7 +82,7 @@ public class SubagentFailureDetailsTests
         };
 
         var json = SubagentRunner.BuildFailureDetailsPayload(
-            taskId: "abc123",
+            runId: "abc123",
             description: "test",
             reason: "exception",
             errorMessage: "Boom",
@@ -103,7 +103,7 @@ public class SubagentFailureDetailsTests
         var longDescription = new string('x', 1500);
 
         var json = SubagentRunner.BuildFailureDetailsPayload(
-            taskId: "t1",
+            runId: "t1",
             description: longDescription,
             reason: "cancelled",
             errorMessage: null,

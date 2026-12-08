@@ -21,7 +21,7 @@ internal sealed class ListSubagentsExecutor(ISubagentManager manager) : IToolExe
             foreach (var e in active)
             {
                 var elapsed = DateTimeOffset.UtcNow - e.StartedAt;
-                sb.AppendLine($"- task_id={e.TaskId}, elapsed={elapsed.TotalSeconds:F0}s, description={e.Description}");
+                sb.AppendLine($"- run_id={e.RunId}, elapsed={elapsed.TotalSeconds:F0}s, description={e.Description}");
             }
             content = sb.ToString().Trim();
         }

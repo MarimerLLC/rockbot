@@ -12,7 +12,7 @@ public sealed record TaskListSnapshot
     /// <summary>The primary turn's correlation id, when the list belongs to one.</summary>
     public string? RunId { get; init; }
 
-    /// <summary>Whose list it is: the primary turn, or a subagent (with its task id).</summary>
+    /// <summary>Whose list it is: the primary turn, or a subagent (with its run id).</summary>
     public required ReplySource Source { get; init; }
 
     public required IReadOnlyList<TaskListItem> Items { get; init; }

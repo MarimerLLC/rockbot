@@ -17,10 +17,10 @@ public static class ConversationTurnMapping
         origin is null ? null : new(origin.Channel, origin.PromptSummary, origin.StartedAt, origin.SessionId);
 
     public static ConversationTurnSource? ToTurnSource(this ReplySource? source) =>
-        source is null ? null : new(source.Kind, source.TaskId);
+        source is null ? null : new(source.Kind, source.RunId);
 
     public static ReplySource? ToReplySource(this ConversationTurnSource? source) =>
-        source is null ? null : new ReplySource { Kind = source.Kind, TaskId = source.TaskId };
+        source is null ? null : new ReplySource { Kind = source.Kind, RunId = source.RunId };
 
     /// <summary>
     /// The turn with the id, origin and source of <paramref name="reply"/>, the reply it is stored

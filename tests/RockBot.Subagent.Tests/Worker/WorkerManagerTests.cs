@@ -103,7 +103,7 @@ public class WorkerManagerTests
             "session-1", CancellationToken.None);
 
         var result = batch.Results[0];
-        Assert.AreEqual($"worker/{result.TaskId}/email-sweep", result.ResultKey);
+        Assert.AreEqual($"worker/{result.RunId}/email-sweep", result.ResultKey);
     }
 
     // #795: worker lifecycle events and the active-worker registry.
@@ -126,7 +126,7 @@ public class WorkerManagerTests
         Assert.AreEqual(2, finished.Count);
         Assert.IsTrue(started.All(s => s.Kind == UserProxy.ReplySourceKind.Worker && s.ThreadId == "s1" && s.ParentToolCallId == "call-5"));
         Assert.IsTrue(finished.All(f => f.Kind == UserProxy.ReplySourceKind.Worker && f.Outcome == UserProxy.SubagentOutcome.Success));
-        CollectionAssert.AreEquivalent(batch.Results.Select(r => r.TaskId).ToList(), finished.Select(f => f.SubagentRunId).ToList());
+        CollectionAssert.AreEquivalent(batch.Results.Select(r => r.RunId).ToList(), finished.Select(f => f.SubagentRunId).ToList());
         Assert.AreEqual(0, manager.ListActive().Count, "finished workers leave the registry");
     }
 
@@ -168,7 +168,7 @@ public class WorkerManagerTests
     [DataRow("exception: boom", "failed")]
     public void ToEventOutcome_MapsFailureReasons(string reason, string expected)
     {
-        var result = new WorkerResult { TaskId = "t", IsSuccess = false, ResultKey = "k", FailureReason = reason };
+        var result = new WorkerResult { RunId = "t", IsSuccess = false, ResultKey = "k", FailureReason = reason };
         Assert.AreEqual(expected, WorkerManager.ToEventOutcome(result));
     }
 
@@ -176,11 +176,11 @@ public class WorkerManagerTests
 
     private sealed class GatedRunner(Task gate) : IWorkerRunner
     {
-        public async Task<WorkerResult> RunAsync(string taskId, WorkerDefinition definition,
+        public async Task<WorkerResult> RunAsync(string runId, WorkerDefinition definition,
             string primarySessionId, string batchId, TimeSpan timeout, CancellationToken ct)
         {
             await gate;
-            return new WorkerResult { TaskId = taskId, IsSuccess = true, ResultKey = definition.ResolveResultKey(taskId) };
+            return new WorkerResult { RunId = runId, IsSuccess = true, ResultKey = definition.ResolveResultKey(runId) };
         }
     }
 
@@ -203,13 +203,13 @@ public class WorkerManagerTests
 
     private sealed class InstantRunner : IWorkerRunner
     {
-        public Task<WorkerResult> RunAsync(string taskId, WorkerDefinition definition,
+        public Task<WorkerResult> RunAsync(string runId, WorkerDefinition definition,
             string primarySessionId, string batchId, TimeSpan timeout, CancellationToken ct) =>
             Task.FromResult(new WorkerResult
             {
-                TaskId = taskId,
+                RunId = runId,
                 IsSuccess = true,
-                ResultKey = definition.ResolveResultKey(taskId),
+                ResultKey = definition.ResolveResultKey(runId),
                 Duration = TimeSpan.FromMilliseconds(1),
                 LlmTurns = 1,
             });
@@ -217,7 +217,7 @@ public class WorkerManagerTests
 
     private sealed class ThrowingRunner : IWorkerRunner
     {
-        public Task<WorkerResult> RunAsync(string taskId, WorkerDefinition definition,
+        public Task<WorkerResult> RunAsync(string runId, WorkerDefinition definition,
             string primarySessionId, string batchId, TimeSpan timeout, CancellationToken ct) =>
             throw new InvalidOperationException("test exception");
     }
@@ -245,7 +245,7 @@ public class WorkerManagerTests
 
     private sealed class TrackingRunner(ConcurrencyTracker tracker, int holdMs) : IWorkerRunner
     {
-        public async Task<WorkerResult> RunAsync(string taskId, WorkerDefinition definition,
+        public async Task<WorkerResult> RunAsync(string runId, WorkerDefinition definition,
             string primarySessionId, string batchId, TimeSpan timeout, CancellationToken ct)
         {
             tracker.Enter();
@@ -259,9 +259,9 @@ public class WorkerManagerTests
             }
             return new WorkerResult
             {
-                TaskId = taskId,
+                RunId = runId,
                 IsSuccess = true,
-                ResultKey = $"worker/{taskId}/result",
+                ResultKey = $"worker/{runId}/result",
                 Duration = TimeSpan.FromMilliseconds(holdMs),
             };
         }
