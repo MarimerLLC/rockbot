@@ -257,8 +257,15 @@ Applied here:
   preference to the URL path, so it stays out of access logs.
 - A gateway with more than one replica shares the key ring volume.
 
-The route is protocol-neutral. MCP has no webhook today (tasks are polled, watches hold a
-stream), but a server that could call back would use the same route.
+**MCP does not use the gateway.** MCP has no webhook. Everything a server tells a client,
+including task status notifications and resource changes, travels on a connection the client
+opened: the reply to a poll, or the listen stream. Nothing comes in, so there is nothing to
+route or to carry a token; the connection is already authenticated by the credentials the
+bridge sent when it opened it. MCP operations are observed as they are today, by polling and by
+the listen stream, outbound from the bridge.
+
+The callback route is still written protocol-neutral, so that if MCP gains a callback mechanism
+later it has somewhere to land.
 
 Reachability: an agent inside the cluster reaches the gateway's service directly. An external
 agent needs the gateway's ingress published to it.
@@ -428,7 +435,7 @@ Settled in review (2026-12-07):
 4. **Protocols:** MCP and A2A are designed together from the start, as adapters under one
    record.
 5. **Callbacks:** they terminate in the gateway container, never the agent's pod, and are
-   relayed to the agent over RabbitMQ.
+   relayed to the agent over RabbitMQ. The host is named `RockBot.Gateway.Host`.
 
 ## Open questions
 
@@ -447,8 +454,7 @@ Settled in review (2026-12-07):
 6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
 7. **Renames.** Which of the candidates below to take.
-8. **The gateway's name.** `RockBot.Gateway.Host` and `rockbot-gateway`, or another word?
-   "Gateway" is also used here for the LLM gateway and the MCP bridge.
+
 
 ## Renaming
 
