@@ -165,8 +165,8 @@ public class ChatReducerTests
             IsProcessing = true,
             Subagents =
             [
-                new ActiveSubagentInfo { TaskId = "kept", Description = "kept task", StartedAt = At(1) },
-                new ActiveSubagentInfo { TaskId = "new", Description = "summarise inbox", StartedAt = At(5) },
+                new ActiveSubagentInfo { RunId = "kept", Description = "kept task", StartedAt = At(1) },
+                new ActiveSubagentInfo { RunId = "new", Description = "summarise inbox", StartedAt = At(5) },
             ],
         }) { Timestamp = At(10), IdPrefix = "seed" });
 

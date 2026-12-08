@@ -432,15 +432,15 @@ public sealed class AgUiEventMapper
         return (MessageCategory.A2AActivity, agentName);
     }
 
-    private string SubagentName(string taskId) =>
-        ChatReducer.SubagentAgentName(_subagentKinds.GetValueOrDefault(taskId), taskId);
+    private string SubagentName(string runId) =>
+        ChatReducer.SubagentAgentName(_subagentKinds.GetValueOrDefault(runId), runId);
 
     private string? SubagentName(ReplySource? source, string? subagentRunId)
     {
-        if (source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, TaskId: { Length: > 0 } taskId })
+        if (source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } runId })
         {
-            _subagentKinds[taskId] = source.Kind;
-            return ChatReducer.SubagentAgentName(source.Kind, taskId);
+            _subagentKinds[runId] = source.Kind;
+            return ChatReducer.SubagentAgentName(source.Kind, runId);
         }
 
         return string.IsNullOrEmpty(subagentRunId) ? null : SubagentName(subagentRunId);

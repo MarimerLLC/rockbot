@@ -21,7 +21,7 @@ public sealed class SubagentProgressHandlerTests
 
         var message = new SubagentProgressMessage
         {
-            TaskId = "t1",
+            RunId = "t1",
             SubagentSessionId = kind == ReplySourceKind.Worker ? "worker-t1" : "subagent-t1",
             PrimarySessionId = "session/s1",
             Message = "halfway there",
@@ -47,7 +47,7 @@ public sealed class SubagentProgressHandlerTests
 
         Assert.AreEqual("worker-t1", reply.AgentName);
         Assert.AreEqual(ReplySourceKind.Worker, reply.Source?.Kind);
-        Assert.AreEqual("t1", reply.Source?.TaskId);
+        Assert.AreEqual("t1", reply.Source?.RunId);
         Assert.AreEqual("s1", reply.SessionId, "the raw session id, as on completion replies");
         Assert.IsFalse(reply.IsFinal);
     }

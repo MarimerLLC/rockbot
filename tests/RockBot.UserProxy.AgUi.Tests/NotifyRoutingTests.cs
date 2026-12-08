@@ -454,14 +454,14 @@ public sealed class NotifyRoutingTests
             Subagents = [], IsProcessing = false,
             Work =
             [
-                new ActiveWorkItem { TaskId = "t1", Kind = ReplySourceKind.Subagent, Description = "Research", ThreadId = Phone, StartedAt = DateTimeOffset.UtcNow },
-                new ActiveWorkItem { TaskId = "t2", Kind = ReplySourceKind.Worker, Description = "Other", ThreadId = "blazor-session", StartedAt = DateTimeOffset.UtcNow },
+                new ActiveWorkItem { RunId = "t1", Kind = ReplySourceKind.Subagent, Description = "Research", ThreadId = Phone, StartedAt = DateTimeOffset.UtcNow },
+                new ActiveWorkItem { RunId = "t2", Kind = ReplySourceKind.Worker, Description = "Other", ThreadId = "blazor-session", StartedAt = DateTimeOffset.UtcNow },
             ],
         });
 
         var phone = Drain(_phone).Single();
         Assert.AreEqual(TurnEventMapper.CustomNames.ActiveWork, Sse.Str(phone, "name"));
-        Assert.AreEqual("t1", phone.GetProperty("value").GetProperty("work").EnumerateArray().Single().GetProperty("taskId").GetString());
+        Assert.AreEqual("t1", phone.GetProperty("value").GetProperty("work").EnumerateArray().Single().GetProperty("runId").GetString());
         Assert.AreEqual(0, Drain(_laptop).Single().GetProperty("value").GetProperty("work").GetArrayLength());
     }
 }

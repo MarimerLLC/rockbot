@@ -105,7 +105,7 @@ internal static class HandbackText
         var id = question.QuestionId;
         var builder = new StringBuilder();
 
-        builder.Append("[rockbot] Subagent ").Append(escalation.SubagentTaskId)
+        builder.Append("[rockbot] Subagent ").Append(escalation.SubagentRunId)
             .Append(" needs the user's answer before the MCP server \"").Append(Flatten(question.ServerName))
             .Append("\" can finish ").Append(Flatten(question.ToolName)).AppendLine(". The server asks:")
             .Append("  \"").Append(Flatten(request.Message ?? "(no question text)")).AppendLine("\"");
@@ -149,7 +149,7 @@ internal static class HandbackText
     /// <summary>What the primary hears after answering a question the subagent still waits on.</summary>
     public static string AnswerSentToSubagent(PendingQuestion question, QuestionEscalation escalation, bool declined) =>
         $"[rockbot] The {(declined ? "refusal" : "answer")} was sent. {Flatten(question.ServerName)}/{Flatten(question.ToolName)} " +
-        $"continues, and its result goes back to subagent {escalation.SubagentTaskId}, which asked; " +
+        $"continues, and its result goes back to subagent {escalation.SubagentRunId}, which asked; " +
         "you'll see it in that subagent's result. Don't call the tool again.";
 
     /// <summary>Why an escalated question closed before the user answered, for the subagent waiting on it.</summary>
@@ -197,7 +197,7 @@ internal static class HandbackText
         var builder = new StringBuilder();
         builder.Append("[rockbot] A tool call was interrupted by a restart. ")
             .Append(entry.EscalatedFrom is { Length: > 0 } subagent
-                ? $"Subagent {Flatten(HandbackSessions.SubagentTaskId(subagent))} had called `"
+                ? $"Subagent {Flatten(HandbackSessions.SubagentRunId(subagent))} had called `"
                 : "You had called `")
             .Append(Flatten(call.Tool)).Append("` on the `").Append(Flatten(call.Server)).Append("` server");
 

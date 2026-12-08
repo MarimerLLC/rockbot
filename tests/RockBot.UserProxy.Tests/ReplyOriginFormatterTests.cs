@@ -81,9 +81,9 @@ public sealed class ReplyOriginFormatterTests
     [DataRow(ReplySourceKind.A2A, null, "↳ From an A2A agent in another conversation")]
     [DataRow(ReplySourceKind.Primary, null, "↳ From the agent in another conversation")]
     [DataRow(null, null, "↳ From the agent in another conversation")]
-    public void RenderAnchor_NoOrigin_OtherSession_FallsBackPerSource(string? kind, string? taskId, string firstLine)
+    public void RenderAnchor_NoOrigin_OtherSession_FallsBackPerSource(string? kind, string? runId, string firstLine)
     {
-        var source = kind is null ? null : new ReplySource { Kind = kind, TaskId = taskId };
+        var source = kind is null ? null : new ReplySource { Kind = kind, RunId = runId };
 
         var anchor = ReplyOriginFormatter.RenderAnchor(null, source, "cli-session", "blazor", "blazor-session", Now);
 

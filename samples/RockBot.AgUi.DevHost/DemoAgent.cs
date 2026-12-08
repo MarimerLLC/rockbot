@@ -240,18 +240,18 @@ public sealed class DemoAgent : IAsyncDisposable
         try
         {
             await Task.Delay(NotifyDelay, _stopping.Token);
-            var taskId = "t" + Guid.NewGuid().ToString("N")[..6];
-            var source = ReplySource.Subagent(taskId);
+            var runId = "t" + Guid.NewGuid().ToString("N")[..6];
+            var source = ReplySource.Subagent(runId);
             var started = DateTimeOffset.UtcNow;
 
             await EventAsync(new SubagentStarted
             {
-                SubagentRunId = taskId, Kind = ReplySourceKind.Subagent, Description = "Research the vendors",
+                SubagentRunId = runId, Kind = ReplySourceKind.Subagent, Description = "Research the vendors",
                 ThreadId = session, StartedAt = started,
             });
             await BroadcastAsync(new AgentReply
             {
-                Content = "Reading the price list", SessionId = session, AgentName = $"subagent-{taskId}", IsFinal = false, Source = source,
+                Content = "Reading the price list", SessionId = session, AgentName = $"subagent-{runId}", IsFinal = false, Source = source,
             });
             await EventAsync(new TaskListSnapshot
             {
@@ -261,13 +261,13 @@ public sealed class DemoAgent : IAsyncDisposable
             await Task.Delay(TimeSpan.FromMilliseconds(300), _stopping.Token);
             await BroadcastAsync(new AgentReply
             {
-                Content = "Vendor B is the cheapest by 12%.", SessionId = session, AgentName = $"subagent-{taskId}",
+                Content = "Vendor B is the cheapest by 12%.", SessionId = session, AgentName = $"subagent-{runId}",
                 IsFinal = false, IsCompletion = true, Source = source,
                 Origin = new ReplyOrigin("agui", Truncate(prompt, 60), started, session),
             });
             await EventAsync(new SubagentFinished
             {
-                SubagentRunId = taskId, Kind = ReplySourceKind.Subagent, ThreadId = session,
+                SubagentRunId = runId, Kind = ReplySourceKind.Subagent, ThreadId = session,
                 Outcome = SubagentOutcome.Success, FinishedAt = DateTimeOffset.UtcNow,
             });
 

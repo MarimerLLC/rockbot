@@ -47,7 +47,7 @@ public sealed class SubagentToolSkillProvider : IToolSkillProvider
         - Iteration floor: a description that asks to research, verify, synthesize,
           outline or draft (or write a deck/document) runs with at least 20 iterations.
 
-        Returns: task_id — use this to track or cancel the subagent.
+        Returns: run_id — use this to track or cancel the subagent.
 
         ## Prior work reaches the subagent automatically
         Every subagent starts with a "Prior work in this conversation" block: the
@@ -58,10 +58,10 @@ public sealed class SubagentToolSkillProvider : IToolSkillProvider
         and the outline path as `inputs` so they are guaranteed to be used.
 
         ## cancel_subagent
-        Cancel a running subagent by its task_id.
+        Cancel a running subagent by its run_id.
 
         ## list_subagents
-        List all currently running subagent tasks. You have 3 concurrent slots.
+        List all currently running subagents and their run_ids. You have 3 concurrent slots.
 
         ## Decomposition patterns
         - **Single delegation**: One subagent for the whole task.
@@ -73,11 +73,11 @@ public sealed class SubagentToolSkillProvider : IToolSkillProvider
 
         ## Sharing data (whiteboard convention)
         Both you and the subagent share long-term memory. The category
-        'subagent-whiteboards/<actual-task-id>' is the per-subagent scratchpad —
-        substitute the actual task_id you received from spawn_subagent (the GUID-
-        shaped value), never the literal text {task_id}. This is a long-term memory
+        'subagent-whiteboards/<actual-run-id>' is the per-subagent scratchpad —
+        substitute the actual run_id you received from spawn_subagent (the GUID-
+        shaped value), never the literal text {run_id}. This is a long-term memory
         CATEGORY (the `category` parameter of save_memory), distinct from the
-        subagent's working-memory namespace `subagent/<actual-task-id>`.
+        subagent's working-memory namespace `subagent/<actual-run-id>`.
 
         - Before spawning: write input data the subagent needs to that category
         - After the completion message: search that category for detailed outputs

@@ -1217,8 +1217,8 @@ public sealed class AgUiRestEndpointTests
             Subagents = [],
             Work =
             [
-                new ActiveWorkItem { TaskId = "t1", Kind = ReplySourceKind.Subagent, Description = "Research", ThreadId = Thread, StartedAt = SavedAt },
-                new ActiveWorkItem { TaskId = "t2", Kind = ReplySourceKind.Worker, Description = "Someone else's", ThreadId = "blazor-session", StartedAt = SavedAt },
+                new ActiveWorkItem { RunId = "t1", Kind = ReplySourceKind.Subagent, Description = "Research", ThreadId = Thread, StartedAt = SavedAt },
+                new ActiveWorkItem { RunId = "t2", Kind = ReplySourceKind.Worker, Description = "Someone else's", ThreadId = "blazor-session", StartedAt = SavedAt },
             ],
         };
     }
@@ -1239,7 +1239,7 @@ public sealed class AgUiRestEndpointTests
 
         var work = body.GetProperty("work");
         Assert.AreEqual(1, work.GetArrayLength(), "another session's work is not this thread's business");
-        Assert.AreEqual("t1", work[0].GetProperty("taskId").GetString());
+        Assert.AreEqual("t1", work[0].GetProperty("runId").GetString());
         Assert.AreEqual("subagent", work[0].GetProperty("kind").GetString());
 
         // The agent is asked about this thread, so isProcessing is the thread's.

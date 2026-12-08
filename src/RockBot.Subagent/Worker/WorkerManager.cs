@@ -87,11 +87,11 @@ public sealed class WorkerManager(
         await semaphore.WaitAsync(ct);
         try
         {
-            var taskId = Guid.NewGuid().ToString("N")[..12];
+            var runId = Guid.NewGuid().ToString("N")[..12];
 
             // #665: files the worker writes count toward the conversation that spawned it.
-            sessionWorkRegistry?.LinkSession($"worker-{taskId}", primarySessionId);
-            sessionWorkRegistry?.LinkSession($"worker/{taskId}", primarySessionId);
+            sessionWorkRegistry?.LinkSession($"worker-{runId}", primarySessionId);
+            sessionWorkRegistry?.LinkSession($"worker/{runId}", primarySessionId);
 
             var timeoutMin = definition.TimeoutMinutes ?? opts.DefaultTimeoutMinutes;
             var timeout = TimeSpan.FromMinutes(timeoutMin);
@@ -102,12 +102,12 @@ public sealed class WorkerManager(
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
 
-            var worker = new ActiveWorkerInfo(taskId, definition.Description, primarySessionId,
+            var worker = new ActiveWorkerInfo(runId, definition.Description, primarySessionId,
                 DateTimeOffset.UtcNow, parentToolCallId);
-            _active[taskId] = worker;
+            _active[runId] = worker;
             await PublishEventAsync(new SubagentStarted
             {
-                SubagentRunId = taskId,
+                SubagentRunId = runId,
                 Kind = ReplySourceKind.Worker,
                 Description = definition.Description,
                 ThreadId = SessionIds.Raw(primarySessionId),
@@ -121,17 +121,17 @@ public sealed class WorkerManager(
                 await using var scope = scopeFactory.CreateAsyncScope();
                 var runner = scope.ServiceProvider.GetRequiredService<IWorkerRunner>();
                 result = await runner.RunAsync(
-                    taskId, definition, primarySessionId, batchId, timeout, cts.Token);
+                    runId, definition, primarySessionId, batchId, timeout, cts.Token);
                 return result;
             }
             catch (Exception ex)
             {
                 logger.LogError(ex,
-                    "Worker {TaskId} failed before runner could return a result", taskId);
-                var resultKey = definition.ResolveResultKey(taskId);
+                    "Worker {RunId} failed before runner could return a result", runId);
+                var resultKey = definition.ResolveResultKey(runId);
                 return result = new WorkerResult
                 {
-                    TaskId = taskId,
+                    RunId = runId,
                     IsSuccess = false,
                     ResultKey = resultKey,
                     FactsRecorded = 0,
@@ -144,10 +144,10 @@ public sealed class WorkerManager(
             }
             finally
             {
-                _active.TryRemove(taskId, out _);
+                _active.TryRemove(runId, out _);
                 await PublishEventAsync(new SubagentFinished
                 {
-                    SubagentRunId = taskId,
+                    SubagentRunId = runId,
                     Kind = ReplySourceKind.Worker,
                     ThreadId = SessionIds.Raw(primarySessionId),
                     Outcome = ToEventOutcome(result),

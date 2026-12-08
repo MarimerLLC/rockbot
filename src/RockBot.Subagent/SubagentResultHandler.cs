@@ -48,12 +48,12 @@ internal sealed class SubagentResultHandler(
         var ct = context.CancellationToken;
 
         logger.LogInformation(
-            "Subagent result for task {TaskId} in primary session {SessionId}: success={Success}, output={OutputLen} chars, batchId={BatchId}, consolidate={Consolidate}",
-            message.TaskId, message.PrimarySessionId, message.IsSuccess, message.Output.Length,
+            "Subagent result for run {RunId} in primary session {SessionId}: success={Success}, output={OutputLen} chars, batchId={BatchId}, consolidate={Consolidate}",
+            message.RunId, message.PrimarySessionId, message.IsSuccess, message.Output.Length,
             message.BatchId, message.Consolidate);
 
         if (string.IsNullOrWhiteSpace(message.Output))
-            logger.LogWarning("Subagent {TaskId} returned empty output — primary agent will have nothing to relay", message.TaskId);
+            logger.LogWarning("Subagent {RunId} returned empty output — primary agent will have nothing to relay", message.RunId);
 
         // PrimarySessionId is the full WM session namespace (e.g. "session/blazor-session"),
         // as populated by SpawnSubagentExecutor from the RegistryToolFunction's sessionId parameter.
@@ -68,7 +68,7 @@ internal sealed class SubagentResultHandler(
         // A subagent result coming back into the thread means the thread carries delegated
         // work: the user's next follow-ups inherit at least Balanced (#663). Balanced, not the
         // subagent's own tier — a High research brief should not push every reply to High.
-        tierHistory?.Record(rawSessionId, $"subagent:{message.TaskId}", ModelTier.Balanced);
+        tierHistory?.Record(rawSessionId, $"subagent:{message.RunId}", ModelTier.Balanced);
 
         // ── Phase 1: immediate per-result work (every result) ──────────────────
 
@@ -86,25 +86,25 @@ internal sealed class SubagentResultHandler(
                 : $"Task failed: {message.Error}\n\n{message.Output}";
             var completionReply = new AgentReply
             {
-                Source = UserProxy.ReplySource.Subagent(message.TaskId),
+                Source = UserProxy.ReplySource.Subagent(message.RunId),
                 Content = completionContent,
                 SessionId = rawSessionId,
-                AgentName = $"subagent-{message.TaskId}",
+                AgentName = $"subagent-{message.RunId}",
                 IsFinal = false,
                 IsCompletion = true,
                 Origin = originStore.Get(rawSessionId)
             };
             var completionEnvelope = completionReply.ToEnvelope<AgentReply>(
-                source: $"subagent-{message.TaskId}");
+                source: $"subagent-{message.RunId}");
             await publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{agent.Name}", completionEnvelope, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Failed to publish completion bubble for subagent {TaskId}", message.TaskId);
+            logger.LogWarning(ex, "Failed to publish completion bubble for subagent {RunId}", message.RunId);
         }
 
         // Build whiteboard hint for this result
-        var subagentPrefix = $"subagent/{message.TaskId}/";
+        var subagentPrefix = $"subagent/{message.RunId}/";
         var whiteboardEntries = await ListOutputsAsync(subagentPrefix);
 
         var whiteboardHint = whiteboardEntries.Count > 0
@@ -122,12 +122,12 @@ internal sealed class SubagentResultHandler(
             try
             {
                 await workingMemory.SetAsync(
-                    HistoryCompaction.SubagentOutputKey(message.TaskId), safeOutput,
+                    HistoryCompaction.SubagentOutputKey(message.RunId), safeOutput,
                     ttl: TimeSpan.FromHours(24), category: "subagent-output");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogWarning(ex, "Failed to keep the full output of subagent {TaskId} in working memory", message.TaskId);
+                logger.LogWarning(ex, "Failed to keep the full output of subagent {RunId} in working memory", message.RunId);
             }
         }
 
@@ -136,7 +136,7 @@ internal sealed class SubagentResultHandler(
         try
         {
             sessionWorkRegistry?.RecordSubagentResult(sessionNamespace, SubagentWorkResult.Create(
-                message.TaskId,
+                message.RunId,
                 message.Description ?? "(task description not recorded)",
                 safeOutput,
                 whiteboardEntries.Select(e => e.Key),
@@ -145,7 +145,7 @@ internal sealed class SubagentResultHandler(
         }
         catch (Exception ex)
         {
-            logger.LogWarning(ex, "Failed to record subagent {TaskId} in the session work registry", message.TaskId);
+            logger.LogWarning(ex, "Failed to record subagent {RunId} in the session work registry", message.RunId);
         }
 
         // Add synthetic user turn to conversation memory.
@@ -156,11 +156,11 @@ internal sealed class SubagentResultHandler(
         string syntheticUserTurn;
         if (message.IsSuccess)
         {
-            syntheticUserTurn = $"[Subagent task {message.TaskId} completed]: {safeOutput}{whiteboardHint}";
+            syntheticUserTurn = $"[Subagent run {message.RunId} completed]: {safeOutput}{whiteboardHint}";
         }
         else
         {
-            var failureKey = $"subagent/{message.TaskId}/failure-details";
+            var failureKey = $"subagent/{message.RunId}/failure-details";
             var hasFailureDetails = whiteboardEntries.Any(e =>
                 string.Equals(e.Key, failureKey, StringComparison.OrdinalIgnoreCase));
             var failurePointer = hasFailureDetails
@@ -170,7 +170,7 @@ internal sealed class SubagentResultHandler(
                   $"before answering any question about why the subagent failed."
                 : string.Empty;
             syntheticUserTurn =
-                $"[Subagent task {message.TaskId} failed with error: {message.Error}]: " +
+                $"[Subagent run {message.RunId} failed with error: {message.Error}]: " +
                 $"{message.Output}{failurePointer}{whiteboardHint}";
         }
 
@@ -178,9 +178,9 @@ internal sealed class SubagentResultHandler(
             rawSessionId,
             new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
             {
-                AgentName = $"subagent-{message.TaskId}",
+                AgentName = $"subagent-{message.RunId}",
                 // #809: so a reloaded history shows it as the subagent's, anchored to its request.
-                Source = new ConversationTurnSource(UserProxy.ReplySourceKind.Subagent, message.TaskId),
+                Source = new ConversationTurnSource(UserProxy.ReplySourceKind.Subagent, message.RunId),
                 Origin = originStore.Get(rawSessionId).ToTurnOrigin(),
             },
             ct);
@@ -193,7 +193,7 @@ internal sealed class SubagentResultHandler(
         {
             // Another handler invocation will perform consolidated synthesis
             logger.LogInformation(
-                "Subagent result {TaskId} deferred to batch consolidation winner", message.TaskId);
+                "Subagent result {RunId} deferred to batch consolidation winner", message.RunId);
             return;
         }
 
@@ -208,14 +208,14 @@ internal sealed class SubagentResultHandler(
         if (batchedResults.Count > 1)
         {
             var allHints = new List<string>();
-            foreach (var r in batchedResults.Where(r => r.TaskId != message.TaskId))
+            foreach (var r in batchedResults.Where(r => r.RunId != message.RunId))
             {
-                var prefix = $"subagent/{r.TaskId}/";
+                var prefix = $"subagent/{r.RunId}/";
                 var entries = await ListOutputsAsync(prefix);
                 if (entries.Count > 0)
                 {
                     allHints.Add(
-                        $"Subagent {r.TaskId} stored {entries.Count} output(s) under '{prefix.TrimEnd('/')}': " +
+                        $"Subagent {r.RunId} stored {entries.Count} output(s) under '{prefix.TrimEnd('/')}': " +
                         string.Join(", ", entries.Select(e => $"'{e.Key}'")));
                 }
             }
@@ -225,7 +225,7 @@ internal sealed class SubagentResultHandler(
                 : string.Empty;
 
             var consolidationTurn =
-                $"[All {batchedResults.Count} subagent tasks completed. " +
+                $"[All {batchedResults.Count} subagent runs completed. " +
                 $"Synthesize the results above into a single unified response.]{consolidationNote}";
 
             await conversationMemory.AddTurnAsync(
@@ -320,7 +320,7 @@ internal sealed class SubagentResultHandler(
 
             await PublishDegradedReplyAsync(rawSessionId, batchedResults, ex, ct);
         }
-        // Note: subagent working memory entries ("subagent/{taskId}/...") are intentionally NOT
+        // Note: subagent working memory entries ("subagent/{runId}/...") are intentionally NOT
         // deleted here. They persist until their TTL expires so the primary agent can reference
         // them across multiple follow-up turns.
     }
@@ -576,7 +576,7 @@ internal sealed class SubagentResultHandler(
         }
 
         return results.Select(r => new RelayedSubagentWork(
-            r.TaskId,
+            r.RunId,
             r.ToolCalls,
             r.ToolCallCount,
             ArtifactsWrittenBy(r, artifacts, registry))).ToList();
@@ -618,7 +618,7 @@ internal sealed class SubagentResultHandler(
 
         foreach (var r in batchedResults)
         {
-            sb.AppendLine($"### Subagent {r.TaskId} — {(r.IsSuccess ? "succeeded" : "failed")}");
+            sb.AppendLine($"### Subagent {r.RunId} — {(r.IsSuccess ? "succeeded" : "failed")}");
             if (!r.IsSuccess && !string.IsNullOrWhiteSpace(r.Error))
                 sb.AppendLine($"_Error: {r.Error}_");
             sb.AppendLine();

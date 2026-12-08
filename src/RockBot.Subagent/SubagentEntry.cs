@@ -1,11 +1,11 @@
 namespace RockBot.Subagent;
 
 /// <summary>
-/// Tracks a running subagent task.
+/// Tracks a running subagent run.
 /// </summary>
 public sealed class SubagentEntry
 {
-    public required string TaskId { get; init; }
+    public required string RunId { get; init; }
     public required string SubagentSessionId { get; init; }
     public required string PrimarySessionId { get; init; }
     public required string Description { get; init; }

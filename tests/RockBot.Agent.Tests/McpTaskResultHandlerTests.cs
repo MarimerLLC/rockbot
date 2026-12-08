@@ -394,7 +394,7 @@ public class McpTaskResultHandlerTests
 
         var folded = Published<LateA2ANotificationMessage>().Single();
         Assert.AreEqual($"session/{Conversation}", folded.PrimarySessionId);
-        Assert.AreEqual("abc", folded.SubagentTaskId);
+        Assert.AreEqual("abc", folded.SubagentRunId);
         Assert.AreEqual("mcp:research", folded.PeerAgent);
         Assert.AreEqual(NotificationKind.Result, folded.Kind);
         Assert.AreEqual(message.Content, _workingMemory.Store[folded.WorkingMemoryKey]);

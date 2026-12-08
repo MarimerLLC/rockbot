@@ -9,7 +9,7 @@ using RockBot.UserProxy;
 namespace RockBot.Subagent;
 
 /// <summary>
-/// Singleton manager for spawning and tracking subagent tasks.
+/// Singleton manager for spawning and tracking subagent runs.
 /// </summary>
 public sealed class SubagentManager(
     IServiceScopeFactory scopeFactory,
@@ -23,7 +23,7 @@ public sealed class SubagentManager(
     private readonly ConcurrentDictionary<string, SubagentEntry> _active = new();
     private readonly Lock _spawnLock = new();
 
-    // Short-lived record of recently-removed subagents (taskId -> owning primary session).
+    // Short-lived record of recently-removed subagents (runId -> owning primary session).
     // A late A2A reply can arrive after a subagent has exited and been pulled from _active;
     // the tombstone lets ISubagentSessionResolver still recover the primary to fold into.
     // The consolidation gate also reads them (#858): a finished sibling's result may not have
@@ -62,8 +62,8 @@ public sealed class SubagentManager(
         }
 
         var opts = options.Value;
-        var taskId = Guid.NewGuid().ToString("N")[..12];
-        var subagentSessionId = $"subagent-{taskId}";
+        var runId = Guid.NewGuid().ToString("N")[..12];
+        var subagentSessionId = $"subagent-{runId}";
         var timeoutMin = timeoutMinutes ?? opts.DefaultTimeoutMinutes;
         var timeoutSpan = TimeSpan.FromMinutes(timeoutMin);
         // Do NOT link to the caller's ct — that token is the session token which gets
@@ -101,11 +101,11 @@ public sealed class SubagentManager(
                        $"Use list_subagents to see active tasks or cancel_subagent to free a slot.";
             }
 
-            var task = RunSubagentAsync(taskId, subagentSessionId, description, context, primarySessionId, batchId, consolidate, maxIterations, originatingUserRequest, inputs, actionGate, spawnedAt, timeoutSpan, finishGuard, startGate.Task, cts.Token);
+            var task = RunSubagentAsync(runId, subagentSessionId, description, context, primarySessionId, batchId, consolidate, maxIterations, originatingUserRequest, inputs, actionGate, spawnedAt, timeoutSpan, finishGuard, startGate.Task, cts.Token);
 
-            _active[taskId] = new SubagentEntry
+            _active[runId] = new SubagentEntry
             {
-            TaskId = taskId,
+            RunId = runId,
             SubagentSessionId = subagentSessionId,
             PrimarySessionId = primarySessionId,
             Description = description,
@@ -125,13 +125,13 @@ public sealed class SubagentManager(
         // primary's conversation in the session work registry. Linked before the run starts (it
         // waits on the start gate below).
         sessionWorkRegistry?.LinkSession(subagentSessionId, primarySessionId);
-        sessionWorkRegistry?.LinkSession($"subagent/{taskId}", primarySessionId);
+        sessionWorkRegistry?.LinkSession($"subagent/{runId}", primarySessionId);
 
         try
         {
             await PublishEventAsync(new SubagentStarted
             {
-                SubagentRunId = taskId,
+                SubagentRunId = runId,
                 Kind = ReplySourceKind.Subagent,
                 Description = description,
                 ThreadId = SessionIds.Raw(primarySessionId),
@@ -148,24 +148,24 @@ public sealed class SubagentManager(
         SubagentDiagnostics.Active.Add(1);
 
         logger.LogInformation(
-            "Spawned subagent {TaskId} (session {SessionId}) for primary session {PrimarySessionId}",
-            taskId, subagentSessionId, primarySessionId);
+            "Spawned subagent {RunId} (session {SessionId}) for primary session {PrimarySessionId}",
+            runId, subagentSessionId, primarySessionId);
 
-        return taskId;
+        return runId;
     }
 
-    public async Task<bool> CancelAsync(string taskId)
+    public async Task<bool> CancelAsync(string runId)
     {
-        if (!_active.TryGetValue(taskId, out var entry))
+        if (!_active.TryGetValue(runId, out var entry))
             return false;
 
         await entry.CancellationTokenSource.CancelAsync();
         try { await entry.Task.WaitAsync(TimeSpan.FromSeconds(5)); } catch { /* ignore */ }
-        RemoveActive(taskId);
+        RemoveActive(runId);
         // The run normally reports itself finished as it unwinds; one that didn't stop in time is
         // reported here, and the guard keeps it to one event either way.
-        await PublishFinishedAsync(taskId, entry.PrimarySessionId, entry.FinishGuard, SubagentOutcome.Cancelled, "Cancelled by request");
-        logger.LogInformation("Cancelled subagent {TaskId}", taskId);
+        await PublishFinishedAsync(runId, entry.PrimarySessionId, entry.FinishGuard, SubagentOutcome.Cancelled, "Cancelled by request");
+        logger.LogInformation("Cancelled subagent {RunId}", runId);
         return true;
     }
 
@@ -191,7 +191,7 @@ public sealed class SubagentManager(
     }
 
     private async Task RunSubagentAsync(
-        string taskId,
+        string runId,
         string subagentSessionId,
         string description,
         string? context,
@@ -221,12 +221,12 @@ public sealed class SubagentManager(
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var runner = scope.ServiceProvider.GetRequiredService<SubagentRunner>();
-            outcome = await runner.RunAsync(taskId, subagentSessionId, description, context, primarySessionId, batchId, consolidate, maxIterations, timeout, ct,
+            outcome = await runner.RunAsync(runId, subagentSessionId, description, context, primarySessionId, batchId, consolidate, maxIterations, timeout, ct,
                 originatingUserRequest: originatingUserRequest, inputs: inputs, actionGate: actionGate, spawnedAt: spawnedAt);
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Subagent {TaskId} failed before runner could start", taskId);
+            logger.LogError(ex, "Subagent {RunId} failed before runner could start", runId);
             startError = ex.Message;
 
             // Publish a failure result so the primary agent is always informed,
@@ -235,7 +235,7 @@ public sealed class SubagentManager(
             {
                 var result = new SubagentResultMessage
                 {
-                    TaskId = taskId,
+                    RunId = runId,
                     SubagentSessionId = subagentSessionId,
                     PrimarySessionId = primarySessionId,
                     Output = $"Subagent failed to start: {ex.Message}",
@@ -253,34 +253,34 @@ public sealed class SubagentManager(
                     RunOrigin = actionGate is null ? null : ActionGateScope.LogName(actionGate.Origin),
                     UserAskedFor = actionGate?.UserAskedFor is { } askedFor ? CompletionEvalTriggers.LogName(askedFor) : null,
                 };
-                var envelope = result.ToEnvelope<SubagentResultMessage>(source: $"subagent-{taskId}");
+                var envelope = result.ToEnvelope<SubagentResultMessage>(source: $"subagent-{runId}");
                 await publisher.PublishAsync($"{SubagentTopics.Result}.{agent.Name}", envelope, CancellationToken.None);
             }
             catch (Exception pubEx)
             {
-                logger.LogError(pubEx, "Failed to publish failure result for subagent {TaskId}", taskId);
+                logger.LogError(pubEx, "Failed to publish failure result for subagent {RunId}", runId);
             }
         }
         finally
         {
             SubagentDiagnostics.Active.Add(-1);
-            RemoveActive(taskId);
+            RemoveActive(runId);
 
             var eventOutcome = outcome?.EventOutcome
                 ?? (ct.IsCancellationRequested ? SubagentOutcome.Cancelled : SubagentOutcome.Failed);
-            await PublishFinishedAsync(taskId, primarySessionId, finishGuard, eventOutcome, outcome?.Error ?? startError);
+            await PublishFinishedAsync(runId, primarySessionId, finishGuard, eventOutcome, outcome?.Error ?? startError);
         }
     }
 
     private async Task PublishFinishedAsync(
-        string taskId, string primarySessionId, SubagentFinishGuard guard, string outcome, string? error)
+        string runId, string primarySessionId, SubagentFinishGuard guard, string outcome, string? error)
     {
         if (!guard.TryFinish())
             return;
 
         await PublishEventAsync(new SubagentFinished
         {
-            SubagentRunId = taskId,
+            SubagentRunId = runId,
             Kind = ReplySourceKind.Subagent,
             ThreadId = SessionIds.Raw(primarySessionId),
             Outcome = outcome,
@@ -340,13 +340,13 @@ public sealed class SubagentManager(
     /// <see cref="ListActive"/> and then <see cref="ListRecentlyFinished"/> always sees it in one
     /// of the two (#858).
     /// </summary>
-    private void RemoveActive(string taskId)
+    private void RemoveActive(string runId)
     {
-        if (_active.TryGetValue(taskId, out var entry))
+        if (_active.TryGetValue(runId, out var entry))
         {
-            _tombstones.TryAdd(taskId, new FinishedSubagent(
-                taskId, entry.PrimarySessionId, entry.BatchId, entry.Consolidate, DateTimeOffset.UtcNow));
-            _active.TryRemove(taskId, out _);
+            _tombstones.TryAdd(runId, new FinishedSubagent(
+                runId, entry.PrimarySessionId, entry.BatchId, entry.Consolidate, DateTimeOffset.UtcNow));
+            _active.TryRemove(runId, out _);
         }
         PruneTombstones();
     }
@@ -362,31 +362,31 @@ public sealed class SubagentManager(
     }
 
     // ── ISubagentSessionResolver ──────────────────────────────────────────────
-    // A subagent's A2A session id is its working-memory namespace, "subagent/{taskId}"
-    // (see SubagentRunner). Defensively also accept "session/subagent-{taskId}" and the
-    // bare "subagent-{taskId}" form used elsewhere. _active is keyed by the raw taskId.
+    // A subagent's A2A session id is its working-memory namespace, "subagent/{runId}"
+    // (see SubagentRunner). Defensively also accept "session/subagent-{runId}" and the
+    // bare "subagent-{runId}" form used elsewhere. _active is keyed by the raw runId.
 
-    public bool IsSubagentSession(string sessionId) => TryExtractTaskId(sessionId, out _);
+    public bool IsSubagentSession(string sessionId) => TryExtractRunId(sessionId, out _);
 
     public bool IsActive(string sessionId) =>
-        TryExtractTaskId(sessionId, out var taskId)
-        && _active.TryGetValue(taskId, out var e)
+        TryExtractRunId(sessionId, out var runId)
+        && _active.TryGetValue(runId, out var e)
         && !e.Task.IsCompleted;
 
     public string? ResolvePrimarySession(string sessionId)
     {
-        if (!TryExtractTaskId(sessionId, out var taskId))
+        if (!TryExtractRunId(sessionId, out var runId))
             return null;
-        if (_active.TryGetValue(taskId, out var entry))
+        if (_active.TryGetValue(runId, out var entry))
             return entry.PrimarySessionId;
-        if (_tombstones.TryGetValue(taskId, out var tomb))
+        if (_tombstones.TryGetValue(runId, out var tomb))
             return tomb.PrimarySessionId;
         return null;
     }
 
-    private static bool TryExtractTaskId(string sessionId, out string taskId)
+    private static bool TryExtractRunId(string sessionId, out string runId)
     {
-        taskId = string.Empty;
+        runId = string.Empty;
         if (string.IsNullOrEmpty(sessionId))
             return false;
 
@@ -394,8 +394,8 @@ public sealed class SubagentManager(
         {
             if (sessionId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                taskId = sessionId[prefix.Length..];
-                return taskId.Length > 0;
+                runId = sessionId[prefix.Length..];
+                return runId.Length > 0;
             }
         }
         return false;

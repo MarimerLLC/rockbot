@@ -27,12 +27,12 @@ public sealed record ActivityItem
     public required ActivityKind Kind { get; init; }
 
     /// <summary>
-    /// The run's agent name as the chat keeps it: <c>subagent-{taskId}</c>, <c>worker-{taskId}</c>, a
+    /// The run's agent name as the chat keeps it: <c>subagent-{runId}</c>, <c>worker-{runId}</c>, a
     /// remote agent's or a task's name. Null for RockBot's own turns.
     /// </summary>
     public string? AgentName { get; init; }
 
-    /// <summary>A short name to show: the task id for a subagent, <c>worker {taskId}</c> for a worker, else <see cref="AgentName"/>.</summary>
+    /// <summary>A short name to show: the run id for a subagent, <c>worker {runId}</c> for a worker, else <see cref="AgentName"/>.</summary>
     public string? DisplayName { get; init; }
 
     public bool IsWorker { get; init; }
@@ -233,8 +233,8 @@ public sealed record ActivityDigest(
                     FinishedAt = open ? null : LastEntryTime(message),
                     Status = message.Content,
                     Log = message,
-                    Plan = open && kind == ActivityKind.Subagent && ChatReducer.SubagentTaskId(name) is { } taskId
-                        && state.TaskLists.TryGetValue(taskId, out var plan) ? plan : null,
+                    Plan = open && kind == ActivityKind.Subagent && ChatReducer.SubagentRunId(name) is { } runId
+                        && state.TaskLists.TryGetValue(runId, out var plan) ? plan : null,
                 });
                 continue;
             }
@@ -276,7 +276,7 @@ public sealed record ActivityDigest(
             Kind = kind,
             AgentName = name,
             IsWorker = isWorker,
-            DisplayName = ChatReducer.SubagentTaskId(name) is { } taskId ? (isWorker ? $"worker {taskId}" : taskId) : name,
+            DisplayName = ChatReducer.SubagentRunId(name) is { } runId ? (isWorker ? $"worker {runId}" : runId) : name,
             StartedAt = startedAt,
         };
     }

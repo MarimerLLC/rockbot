@@ -2598,7 +2598,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
         var folded = new McpTaskResult
         {
             SessionId = escalation.PrimarySessionId,
-            TaskId = escalation.SubagentTaskId,
+            TaskId = escalation.SubagentRunId,
             ServerName = server,
             ToolName = tool,
             Kind = McpTaskResult.KindEscalatedResult,
@@ -3655,7 +3655,7 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
         return await PublishTaskResultAsync(new McpTaskResult
         {
             SessionId = escalation.PrimarySessionId,
-            TaskId = escalation.SubagentTaskId,
+            TaskId = escalation.SubagentRunId,
             ServerName = question.ServerName,
             ToolName = question.ToolName,
             Kind = McpTaskResult.KindEscalatedQuestion,

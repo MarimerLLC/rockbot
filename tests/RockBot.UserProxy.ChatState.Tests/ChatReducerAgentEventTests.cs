@@ -133,11 +133,11 @@ public class ChatReducerAgentEventTests
             new ActiveStatusReconciled(new ActiveStatusResponse
             {
                 IsProcessing = false,
-                Subagents = [new ActiveSubagentInfo { TaskId = "s2", Description = "research", StartedAt = At(1) }],
+                Subagents = [new ActiveSubagentInfo { RunId = "s2", Description = "research", StartedAt = At(1) }],
                 Work =
                 [
-                    new ActiveWorkItem { TaskId = "w1", Kind = ReplySourceKind.Worker, Description = "summarize", StartedAt = At(0) },
-                    new ActiveWorkItem { TaskId = "s2", Kind = ReplySourceKind.Subagent, Description = "research", StartedAt = At(1) },
+                    new ActiveWorkItem { RunId = "w1", Kind = ReplySourceKind.Worker, Description = "summarize", StartedAt = At(0) },
+                    new ActiveWorkItem { RunId = "s2", Kind = ReplySourceKind.Subagent, Description = "research", StartedAt = At(1) },
                 ],
             }) { Timestamp = At(2), IdPrefix = "seed" },
         ]);

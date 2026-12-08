@@ -35,8 +35,8 @@ entries are stored under your own namespace automatically, but you can
 read from other namespaces using cross-namespace access.
 
 - **Your namespace** — `session/{your-session-id}` (primary) or
-  `subagent/{task-id}` (subagent). Saves go here automatically.
-- **Subagent outputs** — `subagent/{task-id}/` — surfaced as a hint in
+  `subagent/{run-id}` (subagent). Saves go here automatically.
+- **Subagent outputs** — `subagent/{run-id}/` — surfaced as a hint in
   the synthetic user turn when the subagent completes.
 - **Patrol findings** — `patrol/{task-name}/` — auto-injected into the
   primary agent's context each turn (subagents do not see patrol findings).

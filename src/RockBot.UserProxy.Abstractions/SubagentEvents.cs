@@ -5,7 +5,7 @@ namespace RockBot.UserProxy;
 /// </summary>
 public sealed record SubagentStarted
 {
-    /// <summary>The subagent's or worker's task id.</summary>
+    /// <summary>The subagent's or worker's run id.</summary>
     public required string SubagentRunId { get; init; }
 
     /// <summary><see cref="ReplySourceKind.Subagent"/> or <see cref="ReplySourceKind.Worker"/>.</summary>

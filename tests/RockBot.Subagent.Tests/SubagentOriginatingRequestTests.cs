@@ -11,10 +11,10 @@ namespace RockBot.Subagent.Tests;
 [TestClass]
 public class SubagentOriginatingRequestTests
 {
-    private static SubagentResultMessage Result(string taskId, string? request) => new()
+    private static SubagentResultMessage Result(string runId, string? request) => new()
     {
-        TaskId = taskId,
-        SubagentSessionId = $"subagent-{taskId}",
+        RunId = runId,
+        SubagentSessionId = $"subagent-{runId}",
         PrimarySessionId = "session/s1",
         Output = "deck built: 30 slides",
         IsSuccess = true,
@@ -76,8 +76,8 @@ public class SubagentOriginatingRequestTests
 
     private static readonly DateTimeOffset Spawn = new(2026, 10, 13, 16, 41, 0, TimeSpan.Zero);
 
-    private static SubagentResultMessage Spawned(string taskId, string? request, DateTimeOffset? at) =>
-        Result(taskId, request) with { SpawnedAt = at };
+    private static SubagentResultMessage Spawned(string runId, string? request, DateTimeOffset? at) =>
+        Result(runId, request) with { SpawnedAt = at };
 
     private static ConversationTurn UserTurn(string content, DateTimeOffset at, string? agentName = null) =>
         new("user", content, at) { AgentName = agentName };
@@ -172,7 +172,7 @@ public class SubagentOriginatingRequestTests
     {
         // A result published before #666 has no originatingUserRequest field.
         const string json =
-            "{\"taskId\":\"a\",\"subagentSessionId\":\"subagent-a\",\"primarySessionId\":\"session/s1\"," +
+            "{\"runId\":\"a\",\"subagentSessionId\":\"subagent-a\",\"primarySessionId\":\"session/s1\"," +
             "\"output\":\"done\",\"isSuccess\":true,\"timestamp\":\"2026-10-09T12:00:00Z\"}";
         var envelope = MessageEnvelope.Create(
             messageType: typeof(SubagentResultMessage).FullName!,
@@ -180,7 +180,7 @@ public class SubagentOriginatingRequestTests
             source: "subagent-a");
 
         var back = envelope.GetPayload<SubagentResultMessage>()!;
-        Assert.AreEqual("a", back.TaskId);
+        Assert.AreEqual("a", back.RunId);
         Assert.IsNull(back.OriginatingUserRequest);
         Assert.IsNull(back.SpawnedAt);
     }

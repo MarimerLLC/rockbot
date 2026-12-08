@@ -154,7 +154,7 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
 
     // A plan shown as the user's (#893: a delegating turn's plan, checked off as its results come
     // back) must belong to the conversation on show; another conversation's would replace it.
-    // Subagents' lists are keyed by their own task id and stay as before.
+    // Subagents' lists are keyed by their own run id and stay as before.
     internal static bool IsThisViewsList(ReplySource source, string threadId) =>
         TaskListStatus.KeyFor(source) != ReplySourceKind.Primary
         || string.Equals(threadId, ViewingSessionId, StringComparison.Ordinal);
@@ -242,7 +242,7 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
 
         // Both "subagent-" and "worker-" prefixed AgentNames represent spawned activity
         // the primary agent is supervising — workers are a lean rung of the same family.
-        // Worker tool-call progress (via ToolProgressNotifier with AgentName=worker-{taskId})
+        // Worker tool-call progress (via ToolProgressNotifier with AgentName=worker-{runId})
         // would otherwise fall through to the A2A branch since "worker-foo" != primary name.
         if (reply.AgentName?.StartsWith("subagent-", StringComparison.OrdinalIgnoreCase) == true
             || reply.AgentName?.StartsWith("worker-", StringComparison.OrdinalIgnoreCase) == true)

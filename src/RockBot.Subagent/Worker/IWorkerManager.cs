@@ -25,7 +25,7 @@ public interface IWorkerManager
 
 /// <summary>A running worker.</summary>
 public sealed record ActiveWorkerInfo(
-    string TaskId,
+    string RunId,
     string Description,
     string PrimarySessionId,
     DateTimeOffset StartedAt,

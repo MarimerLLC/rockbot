@@ -9,7 +9,7 @@ namespace RockBot.Host;
 /// Stash keys follow the <b>session id the run was started with</b>, never a working-memory
 /// namespace. The two are different strings — a user session's tools write under
 /// <c>session/{id}</c> while its run stashes under <c>stash/{id}</c>, a subagent's tools write
-/// under <c>subagent/{taskId}</c> while its run stashes under <c>stash/subagent-{taskId}</c> — so
+/// under <c>subagent/{runId}</c> while its run stashes under <c>stash/subagent-{runId}</c> — so
 /// deriving a stash prefix from the tools' namespace never matches anything (#511, #532).
 /// </para>
 /// <para>

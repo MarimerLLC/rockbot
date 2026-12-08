@@ -20,9 +20,9 @@ public class SessionWorkRegistryTests
     private static IEnumerable<KeyValuePair<string, object?>> Args(params (string Key, object? Value)[] pairs) =>
         pairs.Select(p => new KeyValuePair<string, object?>(p.Key, p.Value));
 
-    private static SubagentWorkResult Result(string taskId, string description, string output = "done",
+    private static SubagentWorkResult Result(string runId, string description, string output = "done",
         DateTimeOffset? at = null, params string[] keys) =>
-        SubagentWorkResult.Create(taskId, description, output, keys, isSuccess: true, at ?? DateTimeOffset.UtcNow);
+        SubagentWorkResult.Create(runId, description, output, keys, isSuccess: true, at ?? DateTimeOffset.UtcNow);
 
     // ── Results ──────────────────────────────────────────────────────────────
 
@@ -35,7 +35,7 @@ public class SessionWorkRegistryTests
 
         var snapshot = registry.GetSnapshot("cli-deck");
         Assert.AreEqual(1, snapshot.Results.Count);
-        Assert.AreEqual("6a393b675e2f", snapshot.Results[0].TaskId);
+        Assert.AreEqual("6a393b675e2f", snapshot.Results[0].RunId);
         Assert.AreEqual("cli-deck", snapshot.SessionId);
     }
 
@@ -74,8 +74,8 @@ public class SessionWorkRegistryTests
 
         var snapshot = registry.GetSnapshot("s1");
         Assert.AreEqual(20, snapshot.Results.Count);
-        Assert.AreEqual("t24", snapshot.Results[0].TaskId, "Newest first.");
-        Assert.IsFalse(snapshot.Results.Any(r => r.TaskId == "t0"), "Oldest dropped.");
+        Assert.AreEqual("t24", snapshot.Results[0].RunId, "Newest first.");
+        Assert.IsFalse(snapshot.Results.Any(r => r.RunId == "t0"), "Oldest dropped.");
     }
 
     [TestMethod]

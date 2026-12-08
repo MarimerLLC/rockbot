@@ -1189,7 +1189,7 @@
 
     private static string DescribeSubagent(ActivityItem sub)
     {
-        var name = ChatReducer.SubagentTaskId(sub.AgentName) ?? sub.AgentName ?? "subagent";
+        var name = ChatReducer.SubagentRunId(sub.AgentName) ?? sub.AgentName ?? "subagent";
         return $"{(sub.IsWorker ? "Worker" : "Subagent")} {name}: {sub.Status}";
     }
 

@@ -84,8 +84,22 @@ public sealed record ConversationTurnOrigin(
 /// Mirror of the user-proxy <c>ReplySource</c> on a <see cref="ConversationTurn"/>.
 /// </summary>
 /// <param name="Kind">One of the user-proxy <c>ReplySourceKind</c> values (primary, subagent, worker, a2a, scheduled, bridge).</param>
-/// <param name="TaskId">The subagent's or worker's task id, when there is one.</param>
-public sealed record ConversationTurnSource(string Kind, string? TaskId = null);
+/// <param name="RunId">The subagent's or worker's run id, when there is one (#920).</param>
+public sealed record ConversationTurnSource(string Kind, string? RunId = null)
+{
+    /// <summary>
+    /// The name <see cref="RunId"/> was stored under before #920. Read so conversation files
+    /// written by an older build keep their source id; never written.
+    /// </summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    [System.Text.Json.Serialization.JsonPropertyName("taskId")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? LegacyTaskId
+    {
+        get => null;
+        init { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(RunId)) RunId = value; }
+    }
+}
 
 /// <summary>A turn in another session: <see cref="ConversationTurn.ImportedFrom"/>.</summary>
 /// <param name="SessionId">The session the original turn is in.</param>

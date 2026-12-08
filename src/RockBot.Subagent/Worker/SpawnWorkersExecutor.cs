@@ -278,7 +278,7 @@ internal sealed class SpawnWorkersExecutor(
 
         if (!findingsByKey.TryGetValue(key, out var content))
         {
-            sb.AppendLine($"--- {result.TaskId} ({key}) — NOT RETRIEVED ---");
+            sb.AppendLine($"--- {result.RunId} ({key}) — NOT RETRIEVED ---");
             sb.AppendLine(
                 $"Working memory could not be read for this key. Call get_from_working_memory('{key}') " +
                 "to read this worker's findings before answering.");
@@ -288,7 +288,7 @@ internal sealed class SpawnWorkersExecutor(
 
         if (string.IsNullOrWhiteSpace(content))
         {
-            sb.AppendLine($"--- {result.TaskId} ({key}) — NO CONTENT ---");
+            sb.AppendLine($"--- {result.RunId} ({key}) — NO CONTENT ---");
             sb.AppendLine("The worker wrote nothing to this key. Do not report findings for this worker.");
             sb.AppendLine();
             return;
@@ -297,7 +297,7 @@ internal sealed class SpawnWorkersExecutor(
         if (maxInlineChars > 0 && content.Length > maxInlineChars)
         {
             sb.AppendLine(
-                $"--- {result.TaskId} ({key}) — {content.Length:N0} chars, first {maxInlineChars:N0} shown ---");
+                $"--- {result.RunId} ({key}) — {content.Length:N0} chars, first {maxInlineChars:N0} shown ---");
             sb.AppendLine(content[..maxInlineChars]);
             sb.AppendLine(
                 $"[truncated] Call get_from_working_memory('{key}') NOW to read the full value before answering.");
@@ -305,7 +305,7 @@ internal sealed class SpawnWorkersExecutor(
             return;
         }
 
-        sb.AppendLine($"--- {result.TaskId} ({key}) ---");
+        sb.AppendLine($"--- {result.RunId} ({key}) ---");
         sb.AppendLine(content);
         sb.AppendLine();
     }

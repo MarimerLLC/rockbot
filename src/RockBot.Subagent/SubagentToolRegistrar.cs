@@ -41,7 +41,7 @@ internal sealed class SubagentToolRegistrar(
             "inputs": {
               "type": "array",
               "items": { "type": "string" },
-              "description": "Optional. Exact working-memory keys (e.g. 'subagent/<task-id>/<key>') or shared-volume file paths (e.g. 'drafts/outline.md') the subagent must build on, such as an earlier subagent's research or outline. Checked at spawn: a key or path that does not exist fails the spawn and lists close matches. Their content is placed in the subagent's starting context."
+              "description": "Optional. Exact working-memory keys (e.g. 'subagent/<run-id>/<key>') or shared-volume file paths (e.g. 'drafts/outline.md') the subagent must build on, such as an earlier subagent's research or outline. Checked at spawn: a key or path that does not exist fails the spawn and lists close matches. Their content is placed in the subagent's starting context."
             }
           },
           "required": ["description"]
@@ -52,12 +52,12 @@ internal sealed class SubagentToolRegistrar(
         {
           "type": "object",
           "properties": {
-            "task_id": {
+            "run_id": {
               "type": "string",
-              "description": "The task ID of the subagent to cancel."
+              "description": "The run_id spawn_subagent returned for the subagent to cancel."
             }
           },
-          "required": ["task_id"]
+          "required": ["run_id"]
         }
         """;
 
@@ -68,7 +68,7 @@ internal sealed class SubagentToolRegistrar(
             Name = "spawn_subagent",
             Description = """
                 Spawn an isolated subagent to handle a long-running or complex task in the background.
-                Returns a task_id immediately. The subagent will report progress via the primary session
+                Returns a run_id immediately. The subagent will report progress via the primary session
                 and send a final result when complete. Use this when a task would take many tool calls
                 or a long time to complete. The subagent automatically sees earlier subagent results and
                 files from this conversation; pass `inputs` to name the exact keys or files it must use.
@@ -82,7 +82,7 @@ internal sealed class SubagentToolRegistrar(
         registry.Register(new ToolRegistration
         {
             Name = "cancel_subagent",
-            Description = "Cancel a running subagent task by its task ID.",
+            Description = "Cancel a running subagent by its run_id.",
             ParametersSchema = CancelSchema,
             Source = "subagent"
         }, new CancelSubagentExecutor(subagentManager));
@@ -91,7 +91,7 @@ internal sealed class SubagentToolRegistrar(
         registry.Register(new ToolRegistration
         {
             Name = "list_subagents",
-            Description = "List all currently active (running) subagent tasks with their IDs and descriptions.",
+            Description = "List all currently active (running) subagents with their run_ids and descriptions.",
             ParametersSchema = null,
             Source = "subagent"
         }, new ListSubagentsExecutor(subagentManager));

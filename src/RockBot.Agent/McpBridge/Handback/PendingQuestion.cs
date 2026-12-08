@@ -68,7 +68,7 @@ internal sealed class QuestionEscalation
     public string? UserAskedFor { get; }
 
     /// <summary>The subagent's task id: its run namespace without the <c>subagent/</c> prefix.</summary>
-    public string SubagentTaskId => HandbackSessions.SubagentTaskId(SubagentSessionId);
+    public string SubagentRunId => HandbackSessions.SubagentRunId(SubagentSessionId);
 
     /// <summary>The subagent stopped waiting: the outcome goes to the primary session.</summary>
     public bool IsDetached => Volatile.Read(ref _detached) == 1;

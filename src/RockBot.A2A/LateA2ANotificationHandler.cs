@@ -51,8 +51,8 @@ internal sealed class LateA2ANotificationHandler(
         var syntheticUserTurn = SyntheticTurn(message);
 
         logger.LogInformation(
-            "Folding late A2A {Kind} from peer '{Peer}' (subagent {SubagentTaskId}) into primary session {Session}",
-            message.Kind, message.PeerAgent, message.SubagentTaskId, rawSessionId);
+            "Folding late A2A {Kind} from peer '{Peer}' (subagent {SubagentRunId}) into primary session {Session}",
+            message.Kind, message.PeerAgent, message.SubagentRunId, rawSessionId);
 
         // Wait for any turn in progress to finish rather than run beside it: a folded watch change
         // can act on the user's instructions (#855), as McpTaskResultHandler's turns do.
@@ -111,7 +111,7 @@ internal sealed class LateA2ANotificationHandler(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogError(ex,
-                "Failed to fold late A2A notification for subagent {SubagentTaskId}", message.SubagentTaskId);
+                "Failed to fold late A2A notification for subagent {SubagentRunId}", message.SubagentRunId);
         }
     }
 

@@ -200,7 +200,7 @@ public static class ChatReducer
         {
             // Subagent and worker synthetic turns are stored as "user" role with a subagent- or
             // worker- prefixed AgentName. Both represent spawned activity.
-            if (SubagentTaskId(turn.AgentName) is not null)
+            if (SubagentRunId(turn.AgentName) is not null)
                 return (MessageCategory.SubagentActivity, false);
 
             // A2A synthetic turns have a non-null AgentName that differs from the primary agent.
@@ -479,11 +479,11 @@ public static class ChatReducer
 
         // Newer agents list subagents and workers in Work; older ones only subagents.
         var running = status.Work is { } work
-            ? work.Select(w => (w.TaskId, w.Kind, w.Description, w.StartedAt)).ToList()
-            : status.Subagents.Select(s => (s.TaskId, Kind: ReplySourceKind.Subagent, s.Description, s.StartedAt)).ToList();
+            ? work.Select(w => (w.RunId, w.Kind, w.Description, w.StartedAt)).ToList()
+            : status.Subagents.Select(s => (s.RunId, Kind: ReplySourceKind.Subagent, s.Description, s.StartedAt)).ToList();
 
         var activeAgentNames = running
-            .Select(w => SubagentAgentName(w.Kind, w.TaskId))
+            .Select(w => SubagentAgentName(w.Kind, w.RunId))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var subagentPrefix = $"{MessageCategory.SubagentActivity}:";
@@ -508,7 +508,7 @@ public static class ChatReducer
         var messages = state.Messages;
         foreach (var sub in running)
         {
-            var agentName = SubagentAgentName(sub.Kind, sub.TaskId);
+            var agentName = SubagentAgentName(sub.Kind, sub.RunId);
             var key = ActivityLogKey(MessageCategory.SubagentActivity, agentName);
             if (logs.ContainsKey(key))
                 continue;
@@ -516,7 +516,7 @@ public static class ChatReducer
             var content = $"Running: {sub.Description}";
             var log = new ChatMessage
             {
-                MessageId = $"{e.IdPrefix}-{sub.TaskId}",
+                MessageId = $"{e.IdPrefix}-{sub.RunId}",
                 Content = content,
                 IsFromUser = false,
                 Timestamp = sub.StartedAt.UtcDateTime,
@@ -535,7 +535,7 @@ public static class ChatReducer
         var taskLists = state.TaskLists;
         if (status.Work is not null)
         {
-            var runningIds = running.Select(w => w.TaskId).ToHashSet(StringComparer.Ordinal);
+            var runningIds = running.Select(w => w.RunId).ToHashSet(StringComparer.Ordinal);
             taskLists = taskLists.RemoveRange(taskLists.Keys
                 .Where(k => k != ReplySourceKind.Primary && !runningIds.Contains(k))
                 .ToList());
@@ -546,25 +546,25 @@ public static class ChatReducer
 
     /// <summary>
     /// The agent name a subagent's or worker's activity log is tracked under:
-    /// <c>subagent-{taskId}</c> or <c>worker-{taskId}</c>, as their own replies are named.
+    /// <c>subagent-{runId}</c> or <c>worker-{runId}</c>, as their own replies are named.
     /// </summary>
-    public static string SubagentAgentName(string? kind, string taskId) =>
+    public static string SubagentAgentName(string? kind, string runId) =>
         string.Equals(kind, ReplySourceKind.Worker, StringComparison.OrdinalIgnoreCase)
-            ? $"worker-{taskId}"
-            : $"subagent-{taskId}";
+            ? $"worker-{runId}"
+            : $"subagent-{runId}";
 
     /// <summary>
     /// The agent name a source's activity log is kept under: a subagent's or worker's comes from
-    /// its task id (<see cref="SubagentAgentName"/>), anything else is <paramref name="agentName"/>.
+    /// its run id (<see cref="SubagentAgentName"/>), anything else is <paramref name="agentName"/>.
     /// </summary>
     public static string? LogAgentName(ReplySource? source, string? agentName) =>
         RunAgentName(source) ?? agentName;
 
     /// <summary>
-    /// The task id in a <c>subagent-{taskId}</c> or <c>worker-{taskId}</c> agent name (the inverse of
+    /// The run id in a <c>subagent-{runId}</c> or <c>worker-{runId}</c> agent name (the inverse of
     /// <see cref="SubagentAgentName"/>), or null for any other name.
     /// </summary>
-    public static string? SubagentTaskId(string? agentName) =>
+    public static string? SubagentRunId(string? agentName) =>
         agentName switch
         {
             null => null,
@@ -575,8 +575,8 @@ public static class ChatReducer
 
     /// <summary>The <c>subagent-</c> / <c>worker-</c> name of the run <paramref name="source"/> names, or null.</summary>
     private static string? RunAgentName(ReplySource? source) =>
-        source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, TaskId: { Length: > 0 } taskId }
-            ? SubagentAgentName(source.Kind, taskId)
+        source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } runId }
+            ? SubagentAgentName(source.Kind, runId)
             : null;
 
     // ── Structured agent events (#795) ──────────────────────────────────────

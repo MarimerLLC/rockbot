@@ -238,7 +238,7 @@ public sealed class AgentContextBuilder(
     /// <param name="workingMemoryNamespace">
     /// The working memory namespace to inject as the own-session inventory.
     /// Defaults to <c>session/{sessionId}</c> when <c>null</c>.
-    /// Pass <c>patrol/{taskName}</c> for scheduled tasks or <c>subagent/{taskId}</c> for subagents.
+    /// Pass <c>patrol/{taskName}</c> for scheduled tasks or <c>subagent/{runId}</c> for subagents.
     /// </param>
     /// <param name="systemPromptOverride">
     /// When provided, used as the system prompt instead of building one from the agent profile.
@@ -581,10 +581,10 @@ public sealed class AgentContextBuilder(
             if (turn.Role == "system" && i < lastAssistantIdx)
                 continue;
             var role = turn.Role == "user" ? ChatRole.User : ChatRole.Assistant;
-            var relayTaskId = role == ChatRole.User ? HistoryCompaction.SubagentTaskId(turn.AgentName) : null;
+            var relayRunId = role == ChatRole.User ? HistoryCompaction.SubagentRunId(turn.AgentName) : null;
             var content = turn.Content;
-            if (relayTaskId is not null && i < lastAssistantIdx)
-                content = HistoryCompaction.RelayedSubagentTurn(content, relayTaskId, _hostOptions.RelayedSubagentTurnMaxChars);
+            if (relayRunId is not null && i < lastAssistantIdx)
+                content = HistoryCompaction.RelayedSubagentTurn(content, relayRunId, _hostOptions.RelayedSubagentTurnMaxChars);
             else if (i < fullFrom)
                 content = HistoryCompaction.OlderTurn(content, _hostOptions.HistoryOlderTurnMaxChars);
             // #841: a copy of a reply from another session, which the user saw in this client.
@@ -595,7 +595,7 @@ public sealed class AgentContextBuilder(
             // conversation entirely the moment the next turn starts and "look at that image
             // again" becomes unanswerable — the model cannot even name the file to analyse.
             var historyCategory = role == ChatRole.User
-                ? (relayTaskId is not null ? ContextCategory.SubagentRelay : ContextCategory.HistoryUser)
+                ? (relayRunId is not null ? ContextCategory.SubagentRelay : ContextCategory.HistoryUser)
                 : ContextCategory.HistoryAssistant;
             chatMessages.Add(new ChatMessage(
                 role, content + InboundAttachmentInjector.DescribeAttachments(turn.Attachments))
@@ -1167,7 +1167,7 @@ public sealed class AgentContextBuilder(
     internal static string ImportedTurnPrefix(ConversationTurn turn)
     {
         var from = turn.ImportedFrom!;
-        var who = ReplyOriginFormatter.DescribeSource(turn.Source?.Kind, turn.Source?.TaskId);
+        var who = ReplyOriginFormatter.DescribeSource(turn.Source?.Kind, turn.Source?.RunId);
         if (turn.Origin is { } origin)
         {
             var summary = string.IsNullOrWhiteSpace(origin.PromptSummary) ? "(no prompt)" : origin.PromptSummary;

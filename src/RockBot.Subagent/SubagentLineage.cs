@@ -109,7 +109,7 @@ internal static partial class SubagentLineage
         foreach (var result in readFirst.Where(r => r.Keys.Count == 0))
         {
             if (remaining < MinUsefulInlineChars) break;
-            TryInline(ResultRef(result), $"#### Result of task {result.TaskId}: {SessionWorkContext.OneLine(result.Description, 160)}",
+            TryInline(ResultRef(result), $"#### Result of run {result.RunId}: {SessionWorkContext.OneLine(result.Description, 160)}",
                 result.Output, "the full result is in the primary agent's conversation");
         }
 
@@ -145,7 +145,7 @@ internal static partial class SubagentLineage
                 var what = r.Keys.Count > 0
                     ? string.Join(", ", r.Keys.Select(k => $"get_from_working_memory('{k}')"))
                     : inlined.Contains(ResultRef(r)) ? "its result text is inlined below" : "its summary is listed below";
-                sb.AppendLine($"- task {r.TaskId} ({SessionWorkContext.OneLine(r.Description, 120)}): {what}");
+                sb.AppendLine($"- run {r.RunId} ({SessionWorkContext.OneLine(r.Description, 120)}): {what}");
             }
         }
 
@@ -156,14 +156,14 @@ internal static partial class SubagentLineage
             foreach (var r in snapshot.Results)
             {
                 var status = r.IsSuccess ? "completed" : "FAILED";
-                sb.AppendLine($"- task {r.TaskId} ({status} {Ago(now - r.CompletedAt)}): {SessionWorkContext.OneLine(r.Description, 200)}");
+                sb.AppendLine($"- run {r.RunId} ({status} {Ago(now - r.CompletedAt)}): {SessionWorkContext.OneLine(r.Description, 200)}");
                 if (r.Summary.Length > 0)
                     sb.AppendLine($"  Summary: {SessionWorkContext.OneLine(r.Summary, SessionWorkRegistry.MaxSummaryChars)}");
                 if (r.Keys.Count > 0 || r.ChunkKeyCount > 0)
                 {
                     var keys = string.Join(", ", r.Keys.Select(k => $"`{k}`"));
                     if (r.ChunkKeyCount > 0)
-                        keys += (keys.Length > 0 ? ", plus " : string.Empty) + $"{r.ChunkKeyCount} web/tool chunk key(s) under subagent/{r.TaskId}/";
+                        keys += (keys.Length > 0 ? ", plus " : string.Empty) + $"{r.ChunkKeyCount} web/tool chunk key(s) under subagent/{r.RunId}/";
                     sb.AppendLine($"  Saved keys: {keys}");
                 }
                 if (inlined.Contains(ResultRef(r)))
@@ -245,7 +245,7 @@ internal static partial class SubagentLineage
         return set;
     }
 
-    private static string ResultRef(SubagentWorkResult r) => $"result:{r.TaskId}";
+    private static string ResultRef(SubagentWorkResult r) => $"result:{r.RunId}";
 
     private static string Marker(string reference, HashSet<string> inlined, HashSet<string> truncated, string fetch) =>
         !inlined.Contains(reference) ? $"(not inlined — fetch with {fetch})"

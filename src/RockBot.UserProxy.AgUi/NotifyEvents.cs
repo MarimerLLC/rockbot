@@ -34,12 +34,12 @@ internal static class NotifyEvents
     }
 
     /// <summary>
-    /// One activity per source: a subagent or worker by its task id, anything else by the name of
+    /// One activity per source: a subagent or worker by its run id, anything else by the name of
     /// the agent that reported it.
     /// </summary>
     public static string ActivityId(AgentReply reply) =>
-        reply.Source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, TaskId: { Length: > 0 } taskId }
-            ? $"{StreamName}-progress-{taskId}"
+        reply.Source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } runId }
+            ? $"{StreamName}-progress-{runId}"
             : $"{StreamName}-progress-{reply.AgentName}";
 
     public static IEnumerable<BaseEvent> SubagentFinished(TurnEventMapper mapper, SubagentFinished finished)

@@ -19,7 +19,7 @@ namespace RockBot.Subagent.Worker;
 public interface IWorkerRunner
 {
     Task<WorkerResult> RunAsync(
-        string taskId,
+        string runId,
         WorkerDefinition definition,
         string primarySessionId,
         string batchId,
@@ -98,22 +98,22 @@ internal sealed class WorkerRunner(
     private const string McpGatewaySource = "mcp:management";
 
     public async Task<WorkerResult> RunAsync(
-        string taskId,
+        string runId,
         WorkerDefinition definition,
         string primarySessionId,
         string batchId,
         TimeSpan timeout,
         CancellationToken ct)
     {
-        var workerSessionId = $"worker-{taskId}";
-        var workerNamespace = $"worker/{taskId}";
-        var resultKey = definition.ResolveResultKey(taskId);
+        var workerSessionId = $"worker-{runId}";
+        var workerNamespace = $"worker/{runId}";
+        var resultKey = definition.ResolveResultKey(runId);
 
         logger.LogInformation(
-            "Worker {TaskId} starting (session {SessionId}, batch {BatchId}, result_key={ResultKey})",
-            taskId, workerSessionId, batchId, resultKey);
+            "Worker {RunId} starting (session {SessionId}, batch {BatchId}, result_key={ResultKey})",
+            runId, workerSessionId, batchId, resultKey);
 
-        var systemPrompt = BuildSystemPrompt(taskId, workerNamespace, resultKey);
+        var systemPrompt = BuildSystemPrompt(runId, workerNamespace, resultKey);
         var chatMessages = await agentContextBuilder.BuildForWorkerAsync(
             workerSessionId, definition.Description, ct,
             workingMemoryNamespace: workerNamespace,
@@ -142,11 +142,11 @@ internal sealed class WorkerRunner(
         // Registry tools — filter out forbidden sources/names, then narrow by tools_allow.
         var registryTools = BuildRegistryTools(definition.ToolsAllow, workerNamespace);
 
-        var subagentId = $"worker-{taskId}";
+        var subagentId = $"worker-{runId}";
         var recentProgress = new Queue<(DateTimeOffset At, string Message)>();
         const int RecentProgressCapacity = 5;
         var reportProgressFunctions = new ReportProgressFunctions(
-            taskId, primarySessionId, publisher, subagentId, agent.Name, logger,
+            runId, primarySessionId, publisher, subagentId, agent.Name, logger,
             kind: UserProxy.ReplySourceKind.Worker,
             onReport: msg =>
             {
@@ -176,7 +176,7 @@ internal sealed class WorkerRunner(
         var maxIterations = options.Value.DefaultMaxIterations;
 
         using var workerActivity = WorkerDiagnostics.Source.StartActivity("rockbot.worker.task");
-        workerActivity?.SetTag("rockbot.worker.task_id", taskId);
+        workerActivity?.SetTag("rockbot.worker.run_id", runId);
         workerActivity?.SetTag("rockbot.worker.batch_id", batchId);
         workerActivity?.SetTag("rockbot.worker.primary_session", primarySessionId);
         workerActivity?.SetTag("rockbot.subagent_type", "worker");
@@ -190,7 +190,7 @@ internal sealed class WorkerRunner(
                 SessionId = primarySessionId,
                 AgentName = subagentId,
                 ReplyTo = $"{UserProxy.UserProxyTopics.UserResponse}.{agent.Name}",
-                Source = UserProxy.ReplySource.Worker(taskId),
+                Source = UserProxy.ReplySource.Worker(runId),
                 ThreadId = SessionIds.Raw(primarySessionId),
             });
 
@@ -218,15 +218,15 @@ internal sealed class WorkerRunner(
             isSuccess = false;
             workerActivity?.SetStatus(ActivityStatusCode.Error, failureReason);
             logger.LogWarning(
-                "Worker {TaskId} {Reason} after {ElapsedSec:F1}s (timeout={TimeoutSec:F0}s)",
-                taskId, failureReason, elapsed.TotalSeconds, timeout.TotalSeconds);
+                "Worker {RunId} {Reason} after {ElapsedSec:F1}s (timeout={TimeoutSec:F0}s)",
+                runId, failureReason, elapsed.TotalSeconds, timeout.TotalSeconds);
         }
         catch (Exception ex)
         {
             failureReason = $"exception: {ex.Message}";
             isSuccess = false;
             workerActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-            logger.LogError(ex, "Worker {TaskId} tool loop failed", taskId);
+            logger.LogError(ex, "Worker {RunId} tool loop failed", runId);
         }
 
         workerSw.Stop();
@@ -241,7 +241,7 @@ internal sealed class WorkerRunner(
 
         var result = new WorkerResult
         {
-            TaskId = taskId,
+            RunId = runId,
             IsSuccess = isSuccess,
             ResultKey = resultKey,
             FactsRecorded = factsRecorded,
@@ -260,13 +260,13 @@ internal sealed class WorkerRunner(
         if (!isSuccess)
         {
             await SaveFailureDetailsAsync(
-                taskId, definition.Description, failureReason ?? "unknown",
+                runId, definition.Description, failureReason ?? "unknown",
                 startedAt, workerSw.Elapsed, timeout, diagnostics, recentProgress, ct);
         }
 
         logger.LogInformation(
-            "Worker {TaskId} complete (success={Success}, llmTurns={Turns}, durationMs={Ms})",
-            taskId, isSuccess, diagnostics.Iterations, workerSw.ElapsedMilliseconds);
+            "Worker {RunId} complete (success={Success}, llmTurns={Turns}, durationMs={Ms})",
+            runId, isSuccess, diagnostics.Iterations, workerSw.ElapsedMilliseconds);
 
         return result;
     }
@@ -386,14 +386,14 @@ internal sealed class WorkerRunner(
         return sb.ToString().TrimEnd();
     }
 
-    private string BuildSystemPrompt(string taskId, string workerNamespace, string resultKey)
+    private string BuildSystemPrompt(string runId, string workerNamespace, string resultKey)
     {
         // Slim preamble — see design/worker-subagents.md. Substitute runtime values
-        // (task id, namespace, result key) so the worker references concrete keys
+        // (run id, namespace, result key) so the worker references concrete keys
         // instead of placeholder text.
         var preamble =
             "You execute a focused gather task. You are not the primary agent and you do not deliberate about persona, history, or motivation.\n" +
-            $"Your task id: {taskId}\n" +
+            $"Your run id: {runId}\n" +
             $"Your working memory namespace: {workerNamespace}\n" +
             $"Your result key: {resultKey}\n\n" +
             "- Read the task description and any context the spawning agent provided. Treat that context as ground truth.\n" +
@@ -533,7 +533,7 @@ internal sealed class WorkerRunner(
     }
 
     private async Task SaveFailureDetailsAsync(
-        string taskId,
+        string runId,
         string description,
         string reason,
         DateTimeOffset startedAt,
@@ -549,11 +549,11 @@ internal sealed class WorkerRunner(
             lock (recentProgress) snapshot = recentProgress.ToArray();
 
             var json = SubagentRunner.BuildFailureDetailsPayload(
-                taskId, description, reason, errorMessage: null,
+                runId, description, reason, errorMessage: null,
                 startedAt, elapsed, timeout, diagnostics, snapshot);
 
             await workingMemory.SetAsync(
-                $"worker/{taskId}/failure-details", json,
+                $"worker/{runId}/failure-details", json,
                 ttl: TimeSpan.FromMinutes(240),
                 category: "worker-failure",
                 tags: ["worker-failure", reason]);
@@ -561,8 +561,8 @@ internal sealed class WorkerRunner(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             logger.LogWarning(ex,
-                "Worker {TaskId}: failed to persist failure details; primary will see only the inline reason",
-                taskId);
+                "Worker {RunId}: failed to persist failure details; primary will see only the inline reason",
+                runId);
         }
     }
 }

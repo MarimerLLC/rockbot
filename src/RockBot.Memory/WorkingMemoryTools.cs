@@ -165,7 +165,7 @@ public sealed class WorkingMemoryTools
     /// <summary>Most keys a miss hint names before summarising the rest as a count.</summary>
     private const int MissHintMaxKeys = 15;
 
-    /// <summary>Most other subagent namespaces a miss hint lists when the task id itself is wrong.</summary>
+    /// <summary>Most other subagent namespaces a miss hint lists when the run id itself is wrong.</summary>
     private const int MissHintMaxNamespaces = 5;
 
     /// <summary>

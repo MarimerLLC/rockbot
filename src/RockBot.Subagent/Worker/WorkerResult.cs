@@ -10,15 +10,15 @@ namespace RockBot.Subagent.Worker;
 /// </summary>
 public sealed record WorkerResult
 {
-    [JsonPropertyName("task_id")]
-    public required string TaskId { get; init; }
+    [JsonPropertyName("run_id")]
+    public required string RunId { get; init; }
 
     [JsonPropertyName("is_success")]
     public required bool IsSuccess { get; init; }
 
     /// <summary>
     /// Working-memory key the worker wrote its findings to. Auto-assigned to
-    /// <c>worker/&lt;task-id&gt;/result</c> when the caller did not override it.
+    /// <c>worker/&lt;run-id&gt;/result</c> when the caller did not override it.
     /// </summary>
     [JsonPropertyName("result_key")]
     public required string ResultKey { get; init; }

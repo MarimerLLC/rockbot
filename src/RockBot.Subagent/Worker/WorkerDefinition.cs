@@ -24,7 +24,7 @@ public sealed record WorkerDefinition
 
     /// <summary>
     /// Optional override for the working-memory key the worker writes its
-    /// structured output to. When null, defaults to <c>worker/&lt;task-id&gt;/result</c>.
+    /// structured output to. When null, defaults to <c>worker/&lt;run-id&gt;/result</c>.
     /// Use <see cref="ResolveResultKey"/> for the full path every party reads and writes.
     /// </summary>
     [JsonPropertyName("result_key")]
@@ -39,12 +39,12 @@ public sealed record WorkerDefinition
     /// the spawner's get — so the findings were saved but never found. Keys containing '/'
     /// are already absolute (same rule as <c>WorkingMemoryTools</c>) and pass through.
     /// </summary>
-    public string ResolveResultKey(string taskId)
+    public string ResolveResultKey(string runId)
     {
         var key = ResultKey?.Trim();
         if (string.IsNullOrEmpty(key))
-            return $"worker/{taskId}/result";
-        return key.Contains('/') ? key : $"worker/{taskId}/{key}";
+            return $"worker/{runId}/result";
+        return key.Contains('/') ? key : $"worker/{runId}/{key}";
     }
 
     /// <summary>

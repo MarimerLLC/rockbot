@@ -9,16 +9,16 @@ public class ActivityDigestTests
     private static TaskListItem Item(string id, string description, string status = TaskListStatus.Pending) =>
         new() { Id = id, Description = description, Status = status };
 
-    private static SubagentRunStarted Started(string taskId, double at, string kind = ReplySourceKind.Subagent) =>
+    private static SubagentRunStarted Started(string runId, double at, string kind = ReplySourceKind.Subagent) =>
         new(new SubagentStarted
         {
-            SubagentRunId = taskId, Kind = kind, Description = "research", ThreadId = Session, StartedAt = At(at),
-        }) { Timestamp = At(at), MessageId = $"log-{taskId}" };
+            SubagentRunId = runId, Kind = kind, Description = "research", ThreadId = Session, StartedAt = At(at),
+        }) { Timestamp = At(at), MessageId = $"log-{runId}" };
 
-    private static SubagentRunFinished Finished(string taskId, double at, string kind = ReplySourceKind.Subagent) =>
+    private static SubagentRunFinished Finished(string runId, double at, string kind = ReplySourceKind.Subagent) =>
         new(new SubagentFinished
         {
-            SubagentRunId = taskId, Kind = kind, ThreadId = Session, Outcome = SubagentOutcome.Success, FinishedAt = At(at),
+            SubagentRunId = runId, Kind = kind, ThreadId = Session, Outcome = SubagentOutcome.Success, FinishedAt = At(at),
         }) { Timestamp = At(at) };
 
     // ── Subagents ────────────────────────────────────────────────────────

@@ -19,10 +19,10 @@ public class SubagentRelayedWorkTests
         new("web_fetch", false, false, "url=https://example.test"),
     ];
 
-    private static SubagentResultMessage Result(string taskId, IReadOnlyList<SubagentToolCallSummary>? calls, int? count) => new()
+    private static SubagentResultMessage Result(string runId, IReadOnlyList<SubagentToolCallSummary>? calls, int? count) => new()
     {
-        TaskId = taskId,
-        SubagentSessionId = $"subagent-{taskId}",
+        RunId = runId,
+        SubagentSessionId = $"subagent-{runId}",
         PrimarySessionId = "session/s1",
         Output = "Deck revised and uploaded.",
         IsSuccess = true,
@@ -46,7 +46,7 @@ public class SubagentRelayedWorkTests
     {
         // A result published before #683 has no toolCalls / toolCallCount fields.
         const string json =
-            "{\"taskId\":\"a\",\"subagentSessionId\":\"subagent-a\",\"primarySessionId\":\"session/s1\"," +
+            "{\"runId\":\"a\",\"subagentSessionId\":\"subagent-a\",\"primarySessionId\":\"session/s1\"," +
             "\"output\":\"done\",\"isSuccess\":true,\"timestamp\":\"2026-10-09T12:00:00Z\"," +
             "\"originatingUserRequest\":\"trim the deck\",\"description\":\"Trim the deck\"}";
         var envelope = MessageEnvelope.Create(
@@ -55,7 +55,7 @@ public class SubagentRelayedWorkTests
             source: "subagent-a");
 
         var back = envelope.GetPayload<SubagentResultMessage>()!;
-        Assert.AreEqual("a", back.TaskId);
+        Assert.AreEqual("a", back.RunId);
         Assert.AreEqual("trim the deck", back.OriginatingUserRequest);
         Assert.IsNull(back.ToolCalls);
         Assert.IsNull(back.ToolCallCount);
@@ -83,7 +83,7 @@ public class SubagentRelayedWorkTests
             [Result("abc123", DeckCalls, 3), Result("def456", null, null)], registry, "session/s1");
 
         Assert.AreEqual(2, work.Count);
-        Assert.AreEqual("abc123", work[0].TaskId);
+        Assert.AreEqual("abc123", work[0].RunId);
         Assert.AreSame(DeckCalls, work[0].ToolCalls);
         Assert.AreEqual(3, work[0].TotalToolCalls);
         Assert.AreEqual(1, work[0].Artifacts!.Count, string.Join("; ", work[0].Artifacts!));

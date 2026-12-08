@@ -258,10 +258,10 @@
         _ => "No background tasks running.",
     };
 
-    /// <summary>The name beside the badge: a subagent's or worker's task id (the badge already says which).</summary>
+    /// <summary>The name beside the badge: a subagent's or worker's run id (the badge already says which).</summary>
     private static string? Name(ActivityItem item) =>
         item.Kind == ActivityKind.Subagent
-            ? ChatReducer.SubagentTaskId(item.AgentName) ?? item.DisplayName
+            ? ChatReducer.SubagentRunId(item.AgentName) ?? item.DisplayName
             : item.DisplayName;
 
     private static string Badge(ActivityItem item) => item.Kind switch

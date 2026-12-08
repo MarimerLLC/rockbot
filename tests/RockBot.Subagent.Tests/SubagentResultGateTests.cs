@@ -22,15 +22,15 @@ public class SubagentResultGateTests
     }
 
     private static SubagentResultMessage MakeResult(
-        string taskId,
+        string runId,
         string primarySessionId = "session/session-1",
         string? batchId = "batch-1",
         bool consolidate = true) => new()
     {
-        TaskId = taskId,
-        SubagentSessionId = $"subagent-{taskId}",
+        RunId = runId,
+        SubagentSessionId = $"subagent-{runId}",
         PrimarySessionId = primarySessionId,
-        Output = $"Output from {taskId}",
+        Output = $"Output from {runId}",
         IsSuccess = true,
         Timestamp = DateTimeOffset.UtcNow,
         BatchId = batchId,
@@ -38,14 +38,14 @@ public class SubagentResultGateTests
     };
 
     private static SubagentEntry MakeActiveEntry(
-        string taskId,
+        string runId,
         TimeSpan? runFor = null,
         string primarySessionId = "session/session-1") => new()
     {
-        TaskId = taskId,
-        SubagentSessionId = $"subagent-{taskId}",
+        RunId = runId,
+        SubagentSessionId = $"subagent-{runId}",
         PrimarySessionId = primarySessionId,
-        Description = $"Task {taskId}",
+        Description = $"Task {runId}",
         StartedAt = DateTimeOffset.UtcNow,
         CancellationTokenSource = new CancellationTokenSource(),
         Task = Task.Delay(runFor ?? TimeSpan.FromSeconds(30)),
@@ -66,7 +66,7 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch);
         Assert.AreEqual(1, batch.Count);
-        Assert.AreEqual("task-1", batch[0].TaskId);
+        Assert.AreEqual("task-1", batch[0].RunId);
     }
 
     // ── Consolidate=false → solo synthesis ─────────────────────────────────
@@ -82,7 +82,7 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch);
         Assert.AreEqual(1, batch.Count);
-        Assert.AreEqual("task-1", batch[0].TaskId);
+        Assert.AreEqual("task-1", batch[0].RunId);
     }
 
     // ── Single subagent with batchId, no siblings → fires immediately ──────
@@ -98,7 +98,7 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch);
         Assert.AreEqual(1, batch.Count);
-        Assert.AreEqual("task-1", batch[0].TaskId);
+        Assert.AreEqual("task-1", batch[0].RunId);
     }
 
     // ── Two subagents finishing: first waits (has sibling), second fires ────
@@ -126,8 +126,8 @@ public class SubagentResultGateTests
         // The second handler should win the fire
         Assert.IsNotNull(batch2);
         Assert.AreEqual(2, batch2.Count);
-        Assert.IsTrue(batch2.Any(r => r.TaskId == "task-1"));
-        Assert.IsTrue(batch2.Any(r => r.TaskId == "task-2"));
+        Assert.IsTrue(batch2.Any(r => r.RunId == "task-1"));
+        Assert.IsTrue(batch2.Any(r => r.RunId == "task-2"));
 
         // The first handler should get null (someone else fired)
         var batch1 = await task1;
@@ -177,12 +177,12 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch);
         Assert.AreEqual(2, batch.Count, "Should include task-1 + a synthetic cancellation entry for task-2");
-        Assert.IsTrue(batch.Any(r => r.TaskId == "task-1" && r.IsSuccess));
-        var cancelled = batch.SingleOrDefault(r => r.TaskId == "task-2");
+        Assert.IsTrue(batch.Any(r => r.RunId == "task-1" && r.IsSuccess));
+        var cancelled = batch.SingleOrDefault(r => r.RunId == "task-2");
         Assert.IsNotNull(cancelled);
         Assert.IsFalse(cancelled.IsSuccess);
         Assert.IsTrue(cancelled.Error!.Contains("cancelled", StringComparison.OrdinalIgnoreCase));
-        Assert.IsTrue(manager.CancelledTaskIds.Contains("task-2"),
+        Assert.IsTrue(manager.CancelledRunIds.Contains("task-2"),
             "Gate should have called CancelAsync on the straggler");
     }
 
@@ -201,11 +201,11 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch1);
         Assert.AreEqual(1, batch1.Count);
-        Assert.AreEqual("task-1", batch1[0].TaskId);
+        Assert.AreEqual("task-1", batch1[0].RunId);
 
         Assert.IsNotNull(batch2);
         Assert.AreEqual(1, batch2.Count);
-        Assert.AreEqual("task-2", batch2[0].TaskId);
+        Assert.AreEqual("task-2", batch2[0].RunId);
     }
 
     // ── Late arrival after gate fired → null (no solo synthesis) ────────────
@@ -282,7 +282,7 @@ public class SubagentResultGateTests
         {
             // Stagger entries' removal so the wait loop has something to detect.
             await Task.Delay(50);
-            manager.MarkComplete(r.TaskId);
+            manager.MarkComplete(r.RunId);
             return await gate.AccumulateAsync(r, manager, CancellationToken.None);
         })).ToArray();
 
@@ -291,7 +291,7 @@ public class SubagentResultGateTests
         var winners = outcomes.Where(o => o is not null).ToList();
         Assert.AreEqual(1, winners.Count, "Exactly one handler should be the synthesis winner.");
         Assert.AreEqual(3, winners[0]!.Count, "Winner's batch must contain all three sibling results.");
-        Assert.IsTrue(winners[0]!.Select(r => r.TaskId).OrderBy(x => x)
+        Assert.IsTrue(winners[0]!.Select(r => r.RunId).OrderBy(x => x)
             .SequenceEqual(new[] { "task-1", "task-2", "task-3" }));
     }
 
@@ -330,7 +330,7 @@ public class SubagentResultGateTests
 
         Assert.IsNotNull(batch);
         Assert.AreEqual(1, batch.Count);
-        Assert.AreEqual("task-1", batch[0].TaskId);
+        Assert.AreEqual("task-1", batch[0].RunId);
         Assert.IsTrue(sw.Elapsed >= TimeSpan.FromMilliseconds(800),
             $"Expected the gate to wait out the arrival grace, fired after {sw.Elapsed.TotalSeconds:F1}s");
         Assert.IsTrue(sw.Elapsed < TimeSpan.FromSeconds(4),
@@ -370,12 +370,12 @@ public class SubagentResultGateTests
     }
 
     private static FinishedSubagent MakeFinished(
-        string taskId,
+        string runId,
         string primarySessionId = "session/session-1",
         string? batchId = "batch-1",
         bool consolidate = true,
         DateTimeOffset? finishedAt = null) =>
-        new(taskId, primarySessionId, batchId, consolidate, finishedAt ?? DateTimeOffset.UtcNow);
+        new(runId, primarySessionId, batchId, consolidate, finishedAt ?? DateTimeOffset.UtcNow);
 
     // ── Duplicate result (already fired) returns null ───────────────────────
 
@@ -390,7 +390,7 @@ public class SubagentResultGateTests
         var batch1 = await gate.AccumulateAsync(result1, manager, CancellationToken.None);
         Assert.IsNotNull(batch1);
 
-        // Same taskId again — already-fired batch
+        // Same runId again — already-fired batch
         var batch2 = await gate.AccumulateAsync(result1, manager, CancellationToken.None);
         Assert.IsNull(batch2);
     }
@@ -425,7 +425,7 @@ public class SubagentResultGateTests
         private readonly List<FinishedSubagent> _finished = finished?.ToList() ?? [];
 
         public IReadOnlyList<FinishedSubagent> ListRecentlyFinished() => _finished.ToList();
-        public List<string> CancelledTaskIds { get; } = new();
+        public List<string> CancelledRunIds { get; } = new();
 
         public Task<string> SpawnAsync(string description, string? context, int? timeoutMinutes,
             string primarySessionId, CancellationToken ct,
@@ -434,10 +434,10 @@ public class SubagentResultGateTests
             IReadOnlyList<SubagentInput>? inputs = null) =>
             Task.FromResult("fake-task-id");
 
-        public Task<bool> CancelAsync(string taskId)
+        public Task<bool> CancelAsync(string runId)
         {
-            CancelledTaskIds.Add(taskId);
-            var removed = _active.RemoveAll(e => e.TaskId == taskId) > 0;
+            CancelledRunIds.Add(runId);
+            var removed = _active.RemoveAll(e => e.RunId == runId) > 0;
             return Task.FromResult(removed);
         }
 
@@ -457,11 +457,11 @@ public class SubagentResultGateTests
             IReadOnlyList<SubagentInput>? inputs = null) =>
             Task.FromResult("fake-task-id");
 
-        public Task<bool> CancelAsync(string taskId)
+        public Task<bool> CancelAsync(string runId)
         {
             lock (_lock)
             {
-                var removed = _active.RemoveAll(e => e.TaskId == taskId) > 0;
+                var removed = _active.RemoveAll(e => e.RunId == runId) > 0;
                 return Task.FromResult(removed);
             }
         }
@@ -477,13 +477,13 @@ public class SubagentResultGateTests
         }
 
         /// <summary>Like the real manager: the run ends and the entry moves to the finished list.</summary>
-        public void MarkComplete(string taskId)
+        public void MarkComplete(string runId)
         {
             lock (_lock)
             {
-                foreach (var e in _active.Where(e => e.TaskId == taskId))
-                    _finished.Add(new FinishedSubagent(e.TaskId, e.PrimarySessionId, e.BatchId, e.Consolidate, DateTimeOffset.UtcNow));
-                _active.RemoveAll(e => e.TaskId == taskId);
+                foreach (var e in _active.Where(e => e.RunId == runId))
+                    _finished.Add(new FinishedSubagent(e.RunId, e.PrimarySessionId, e.BatchId, e.Consolidate, DateTimeOffset.UtcNow));
+                _active.RemoveAll(e => e.RunId == runId);
             }
         }
     }

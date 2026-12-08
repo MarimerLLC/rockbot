@@ -116,7 +116,7 @@ public sealed class AgUiHistoryMapperTests
         var result = messages[1].GetProperty("metadata").GetProperty("rockbot");
         Assert.AreEqual("user", messages[1].GetProperty("role").GetString(), "a stored result keeps its role");
         Assert.AreEqual("subagent", result.GetProperty("source").GetProperty("kind").GetString());
-        Assert.AreEqual("abc", result.GetProperty("source").GetProperty("taskId").GetString());
+        Assert.AreEqual("abc", result.GetProperty("source").GetProperty("runId").GetString());
         Assert.IsFalse(result.TryGetProperty("origin", out _), "no origin means no property");
     }
 

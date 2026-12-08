@@ -37,7 +37,7 @@ public class ConversationHistoryRequestHandlerTests
         Assert.AreEqual(Thread, turn.SessionId);
         Assert.AreEqual(new ReplyOrigin("blazor", "research it", T0, Thread), turn.Origin);
         Assert.AreEqual(ReplySourceKind.Subagent, turn.Source?.Kind);
-        Assert.AreEqual("abc", turn.Source?.TaskId);
+        Assert.AreEqual("abc", turn.Source?.RunId);
     }
 
     [TestMethod]

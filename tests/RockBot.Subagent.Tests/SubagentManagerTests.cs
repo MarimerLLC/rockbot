@@ -139,18 +139,18 @@ public class SubagentManagerTests
         var events = new RecordingEventPublisher();
         var manager = CreateManager(events: events);
 
-        string taskId;
+        string runId;
         using (CurrentToolCallContext.Set("call-42"))
-            taskId = await manager.SpawnAsync("summarize the thread", null, null, "session/s1", CancellationToken.None);
+            runId = await manager.SpawnAsync("summarize the thread", null, null, "session/s1", CancellationToken.None);
         await events.WaitForAsync<UserProxy.SubagentFinished>();
 
         var started = events.Of<UserProxy.SubagentStarted>().Single();
-        Assert.AreEqual(taskId, started.SubagentRunId);
+        Assert.AreEqual(runId, started.SubagentRunId);
         Assert.AreEqual(UserProxy.ReplySourceKind.Subagent, started.Kind);
         Assert.AreEqual("s1", started.ThreadId, "the raw session id");
         Assert.AreEqual("call-42", started.ParentToolCallId);
         var finished = events.Of<UserProxy.SubagentFinished>().Single();
-        Assert.AreEqual(taskId, finished.SubagentRunId);
+        Assert.AreEqual(runId, finished.SubagentRunId);
         Assert.AreEqual(UserProxy.SubagentOutcome.Success, finished.Outcome);
         Assert.IsTrue(events.Events.IndexOf(started) < events.Events.IndexOf(finished));
     }
@@ -183,7 +183,7 @@ public class SubagentManagerTests
         var firstId = await first;
 
         StringAssert.StartsWith(second, "Error: maximum concurrent subagents");
-        Assert.AreEqual(firstId, manager.ListActive().Single().TaskId);
+        Assert.AreEqual(firstId, manager.ListActive().Single().RunId);
         release.TrySetResult(true);
     }
 
@@ -193,17 +193,17 @@ public class SubagentManagerTests
         var events = new RecordingEventPublisher();
         var (manager, _) = CreateBlockingManager(events);
 
-        var taskId = await manager.SpawnAsync("long job", null, null, "session/s1", CancellationToken.None);
-        await manager.CancelAsync(taskId);
+        var runId = await manager.SpawnAsync("long job", null, null, "session/s1", CancellationToken.None);
+        await manager.CancelAsync(runId);
         await Task.Delay(100);
 
         var finished = events.Of<UserProxy.SubagentFinished>().Single();
-        Assert.AreEqual(taskId, finished.SubagentRunId);
+        Assert.AreEqual(runId, finished.SubagentRunId);
         Assert.AreEqual(UserProxy.SubagentOutcome.Cancelled, finished.Outcome);
     }
 
     [TestMethod]
-    public async Task SpawnAsync_ReturnsValidTaskId()
+    public async Task SpawnAsync_ReturnsValidRunId()
     {
         var manager = CreateManager();
 
@@ -251,23 +251,23 @@ public class SubagentManagerTests
         var (manager, release) = CreateBlockingManager();
 
         // Spawn a task that blocks until we signal or cancel
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Blocking task", context: null, timeoutMinutes: 10,
             primarySessionId: "session-1", ct: CancellationToken.None);
 
-        Assert.IsFalse(taskId.StartsWith("Error:"), "Expected valid task ID");
+        Assert.IsFalse(runId.StartsWith("Error:"), "Expected valid task ID");
 
         // Give the background task a moment to start (reach the LLM call)
         await Task.Delay(100);
 
         // Cancel should find and stop the task
-        var cancelled = await manager.CancelAsync(taskId);
+        var cancelled = await manager.CancelAsync(runId);
 
         Assert.IsTrue(cancelled, "CancelAsync should return true for an active task");
 
         // After cancel, the task should not be listed as active
         var active = manager.ListActive();
-        Assert.IsFalse(active.Any(e => e.TaskId == taskId),
+        Assert.IsFalse(active.Any(e => e.RunId == runId),
             "Cancelled task should not appear in ListActive");
     }
 
@@ -276,7 +276,7 @@ public class SubagentManagerTests
     {
         var (manager, release) = CreateBlockingManager();
 
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Blocking task", context: null, timeoutMinutes: 10,
             primarySessionId: "session-1", ct: CancellationToken.None);
 
@@ -286,13 +286,13 @@ public class SubagentManagerTests
         var active = manager.ListActive();
 
         Assert.AreEqual(1, active.Count);
-        Assert.AreEqual(taskId, active[0].TaskId);
+        Assert.AreEqual(runId, active[0].RunId);
         Assert.AreEqual("Blocking task", active[0].Description);
         Assert.AreEqual("session-1", active[0].PrimarySessionId);
 
         // Clean up
         release.SetResult(true);
-        await manager.CancelAsync(taskId);
+        await manager.CancelAsync(runId);
     }
 
     [TestMethod]
@@ -318,17 +318,17 @@ public class SubagentManagerTests
     {
         var (manager, release) = CreateBlockingManager();
 
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Rebuild the deck at ~30 slides", context: null, timeoutMinutes: 10,
             primarySessionId: "session/blazor-session", ct: CancellationToken.None,
             originatingUserRequest: "figure out a way to update the doc");
         await Task.Delay(100);
 
-        var entry = manager.ListActive().Single(e => e.TaskId == taskId);
+        var entry = manager.ListActive().Single(e => e.RunId == runId);
         Assert.AreEqual("figure out a way to update the doc", entry.OriginatingUserRequest);
 
         release.SetResult(true);
-        await manager.CancelAsync(taskId);
+        await manager.CancelAsync(runId);
     }
 
     [TestMethod]
@@ -367,22 +367,22 @@ public class SubagentManagerTests
     public async Task SpawnAsync_CapturesTheSpawningRunsActionScope_AsASubagents()
     {
         var (manager, release) = CreateBlockingManager();
-        string taskId;
+        string runId;
         using (ActionGateContext.Set(new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.InformationOnly),
                    new ConsequentialActionGate(Options.Create(new AgentHostOptions()))))
         {
-            taskId = await manager.SpawnAsync(
+            runId = await manager.SpawnAsync(
                 "Place prep blocks for the talk", context: null, timeoutMinutes: 10,
                 primarySessionId: "session/cli", ct: CancellationToken.None,
                 originatingUserRequest: "the talk doesn't exist yet");
         }
         await Task.Delay(100);
 
-        var entry = manager.ListActive().Single(e => e.TaskId == taskId);
+        var entry = manager.ListActive().Single(e => e.RunId == runId);
         Assert.AreEqual(new ActionGateScope(RunOrigin.SubagentOfUserTurn, UserRequestKind.InformationOnly), entry.ActionGate);
 
         release.SetResult(true);
-        await manager.CancelAsync(taskId);
+        await manager.CancelAsync(runId);
     }
 
     [TestMethod]
@@ -479,11 +479,11 @@ public class SubagentManagerTests
             registry);
 
         // Turn m4: "create a Slidev deck" — no context, no inputs, no key passed by the primary.
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Create a Slidev deck for the Techorama talk on MCP v2", context: null, timeoutMinutes: null,
             primarySessionId: "session/cli-deck-01612", ct: CancellationToken.None,
             originatingUserRequest: "create a Slidev deck");
-        Assert.IsFalse(taskId.StartsWith("Error:"), taskId);
+        Assert.IsFalse(runId.StartsWith("Error:"), runId);
 
         var messages = await llm.FirstCall.Task.WaitAsync(TimeSpan.FromSeconds(10));
         var context = string.Join("\n", messages.Select(m => m.Text));
@@ -513,10 +513,10 @@ public class SubagentManagerTests
             NullLogger<SubagentManager>.Instance,
             registry);
 
-        var taskId = await manager.SpawnAsync("Quick task", null, null, "session/s1", CancellationToken.None);
+        var runId = await manager.SpawnAsync("Quick task", null, null, "session/s1", CancellationToken.None);
 
-        Assert.AreEqual("s1", registry.ResolveRootSession($"subagent-{taskId}"));
-        Assert.AreEqual("s1", registry.ResolveRootSession($"subagent/{taskId}"));
+        Assert.AreEqual("s1", registry.ResolveRootSession($"subagent-{runId}"));
+        Assert.AreEqual("s1", registry.ResolveRootSession($"subagent/{runId}"));
     }
 
     [TestMethod]
@@ -699,31 +699,31 @@ public class SubagentManagerTests
     public async Task Resolver_ActiveSubagent_IsActiveAndResolvesPrimary()
     {
         var (manager, release) = CreateBlockingManager();
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Blocking task", context: null, timeoutMinutes: 10,
             primarySessionId: "session/blazor-session", ct: CancellationToken.None);
         await Task.Delay(100);
 
-        var sessionId = $"subagent/{taskId}";
+        var sessionId = $"subagent/{runId}";
         Assert.IsTrue(manager.IsActive(sessionId));
         Assert.AreEqual("session/blazor-session", manager.ResolvePrimarySession(sessionId));
 
         release.SetResult(true);
-        await manager.CancelAsync(taskId);
+        await manager.CancelAsync(runId);
     }
 
     [TestMethod]
     public async Task Resolver_TerminatedSubagent_ResolvesPrimaryFromTombstone()
     {
         var (manager, release) = CreateBlockingManager();
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Blocking task", context: null, timeoutMinutes: 10,
             primarySessionId: "session/blazor-session", ct: CancellationToken.None);
         await Task.Delay(100);
 
-        await manager.CancelAsync(taskId); // removes from active, records tombstone
+        await manager.CancelAsync(runId); // removes from active, records tombstone
 
-        var sessionId = $"subagent/{taskId}";
+        var sessionId = $"subagent/{runId}";
         Assert.IsFalse(manager.IsActive(sessionId));
         // Tombstone still resolves the owning primary so a late A2A reply can fold back.
         Assert.AreEqual("session/blazor-session", manager.ResolvePrimarySession(sessionId));
@@ -738,13 +738,13 @@ public class SubagentManagerTests
         var manager = CreateManager(events: events);
 
         var before = DateTimeOffset.UtcNow;
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "summarize the thread", null, null, "session/s1", CancellationToken.None,
             batchId: "batch-7", consolidate: true);
         await events.WaitForAsync<UserProxy.SubagentFinished>();
 
-        Assert.IsFalse(manager.ListActive().Any(e => e.TaskId == taskId), "a finished run leaves the active set");
-        var finished = manager.ListRecentlyFinished().Single(f => f.TaskId == taskId);
+        Assert.IsFalse(manager.ListActive().Any(e => e.RunId == runId), "a finished run leaves the active set");
+        var finished = manager.ListRecentlyFinished().Single(f => f.RunId == runId);
         Assert.AreEqual("session/s1", finished.PrimarySessionId);
         Assert.AreEqual("batch-7", finished.BatchId);
         Assert.IsTrue(finished.Consolidate);
@@ -755,17 +755,17 @@ public class SubagentManagerTests
     public async Task ListRecentlyFinished_RunningSubagent_IsNotListed()
     {
         var (manager, release) = CreateBlockingManager();
-        var taskId = await manager.SpawnAsync(
+        var runId = await manager.SpawnAsync(
             "Blocking task", context: null, timeoutMinutes: 10,
             primarySessionId: "session/s1", ct: CancellationToken.None, batchId: "batch-7");
         await Task.Delay(100);
 
-        Assert.IsTrue(manager.ListActive().Any(e => e.TaskId == taskId));
-        Assert.IsFalse(manager.ListRecentlyFinished().Any(f => f.TaskId == taskId));
+        Assert.IsTrue(manager.ListActive().Any(e => e.RunId == runId));
+        Assert.IsFalse(manager.ListRecentlyFinished().Any(f => f.RunId == runId));
 
         release.SetResult(true);
-        await manager.CancelAsync(taskId);
-        Assert.IsTrue(manager.ListRecentlyFinished().Any(f => f.TaskId == taskId && f.BatchId == "batch-7"));
+        await manager.CancelAsync(runId);
+        Assert.IsTrue(manager.ListRecentlyFinished().Any(f => f.RunId == runId && f.BatchId == "batch-7"));
     }
 
     [TestMethod]
@@ -795,12 +795,12 @@ public class SubagentManagerTests
         Assert.AreEqual(1, winners.Count);
         Assert.AreEqual(2, winners[0]!.Count);
 
-        static SubagentResultMessage GateResult(string taskId) => new()
+        static SubagentResultMessage GateResult(string runId) => new()
         {
-            TaskId = taskId,
-            SubagentSessionId = $"subagent-{taskId}",
+            RunId = runId,
+            SubagentSessionId = $"subagent-{runId}",
             PrimarySessionId = "session/s1",
-            Output = $"Output from {taskId}",
+            Output = $"Output from {runId}",
             IsSuccess = true,
             Timestamp = DateTimeOffset.UtcNow,
             BatchId = "batch-9",

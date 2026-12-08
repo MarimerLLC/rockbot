@@ -58,7 +58,7 @@ internal sealed class SpawnSubagentExecutor(
             inputs = resolution.Inputs;
         }
 
-        var taskId = await manager.SpawnAsync(description, context, timeoutMinutes, primarySessionId, ct,
+        var runId = await manager.SpawnAsync(description, context, timeoutMinutes, primarySessionId, ct,
             batchId: request.BatchId, consolidate: consolidate, maxIterations: maxIterations,
             originatingUserRequest: originatingUserRequest, inputs: inputs);
 
@@ -66,10 +66,10 @@ internal sealed class SpawnSubagentExecutor(
         {
             ToolCallId = request.ToolCallId,
             ToolName = request.ToolName,
-            Content = taskId.StartsWith("Error:")
-                ? taskId
-                : $"Subagent spawned with task_id: {taskId}. It will report progress and send a final result when complete.",
-            IsError = taskId.StartsWith("Error:")
+            Content = runId.StartsWith("Error:")
+                ? runId
+                : $"Subagent spawned with run_id: {runId}. It will report progress and send a final result when complete.",
+            IsError = runId.StartsWith("Error:")
         };
     }
 
