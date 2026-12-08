@@ -117,8 +117,9 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         - `content` (string, required) — full skill content in markdown
         - `resources` (array, optional) — sub-resource files to save alongside the skill.
           Each entry: `{ filename, type, description, content }`.
-          Providing this list **replaces** all previously saved resources for this skill.
-          Omit or pass an empty array to keep the skill markdown-only.
+          Omit it to **keep** the skill's current resources. An empty array **removes** them
+          all. A list **replaces** all previously saved resources for this skill. To drop just
+          one resource, use `remove_skill_resource`.
 
         Available resource types: `Python`, `Wisp`, `JsonSchema`, `Markdown`, `Text`, `Other`.
 
@@ -211,6 +212,28 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
 
         Promote only what actually ran and succeeded. The resource starts provisional
         (`[Wisp*]` in the index) and is confirmed by later successful runs.
+
+
+        ### remove_skill_resource
+
+        Removes one resource (its manifest entry and its file) from a skill. The skill's text
+        and its other resources are left alone. Use it to drop a wisp, script or schema that is
+        wrong or no longer needed; `save_skill` cannot drop just one.
+
+        **Parameters**
+        - `skillName` (string, required) — the skill
+        - `filename` (string, required) — the filename `get_skill` lists (e.g. `fanout.json`)
+
+        ```
+        remove_skill_resource("mail/unread-triage", "unread.json")
+        ```
+
+        If a scheduled task uses the resource as its gate wisp, the resource is still removed
+        and the result warns you: a task whose gate wisp is missing runs its full LLM turn on
+        every fire. Clear or move that gate with `set_task_gate` right away (or do it before
+        removing). The same warning comes from `save_skill` when its `resources` list drops a
+        gate wisp. The result also lists the skills and tasks whose text still mentions
+        `{skill}/{filename}`; edit them so they stop pointing at it.
 
 
         ### delete_skill

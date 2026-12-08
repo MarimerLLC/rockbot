@@ -72,6 +72,7 @@ internal sealed class WorkerRunner(
         "save_skill",
         "edit_skill",
         "promote_skill_asset",
+        "remove_skill_resource",
         "update_task_directive",
         "edit_task_directive",
         "invoke_agent",

@@ -36,6 +36,10 @@ public class DeferredToolsTests
         Assert.AreEqual("skills", DeferredToolFamilies.FamilyOf("promote_skill_asset"));
 
     [TestMethod]
+    public void RemoveSkillResource_LoadsWithTheSkillsFamily() =>
+        Assert.AreEqual("skills", DeferredToolFamilies.FamilyOf("remove_skill_resource"));
+
+    [TestMethod]
     public void Partition_HoldsBackDeferredFamilies_KeepsTheRest()
     {
         var options = FullOptions();

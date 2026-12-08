@@ -835,6 +835,249 @@ public class SkillToolsTests
         StringAssert.Contains(await tools.GetSkill("mcp/adjutant"), "Requires (loaded with this skill): email-handling");
     }
 
+    // ── remove_skill_resource and save_skill resources (#918) ────────────────
+
+    private static StubSkillStore StoreWithResources(string skillName, params string[] filenames)
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill(skillName, "s", "# body", DateTimeOffset.UtcNow,
+            Manifest: filenames.Select(f => new SkillResource(f, SkillResourceType.Wisp, $"{f} wisp")).ToList()));
+        foreach (var f in filenames)
+            store.AddResource(skillName, f, $"{{ \"file\": \"{f}\" }}");
+        return store;
+    }
+
+    private static ScheduledTask GatedTask(string name, string skill, string resource) =>
+        new(name, "0 * * * *", "Check things", DateTimeOffset.UtcNow, Gate: new TaskGate(skill, resource));
+
+    [TestMethod]
+    public void Tools_ExposeRemoveSkillResource()
+    {
+        var tools = new SkillTools(new StubSkillStore(), new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        CollectionAssert.Contains(tools.Tools.OfType<AIFunction>().Select(f => f.Name).ToList(), "remove_skill_resource");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_RemovesTheEntry_AndReportsWhatRemains()
+    {
+        var store = StoreWithResources("social/mentions", "good.json", "bad-wisp-shape.json");
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.RemoveSkillResource("social/mentions", "bad-wisp-shape.json");
+
+        StringAssert.Contains(result, "Removed resource 'bad-wisp-shape.json' from skill 'social/mentions'");
+        StringAssert.Contains(result, "Remaining resources: good.json");
+        var skill = (await store.GetAsync("social/mentions"))!;
+        CollectionAssert.AreEqual(new[] { "good.json" }, skill.Manifest!.Select(r => r.Filename).ToArray());
+        Assert.IsNull(await store.GetResourceAsync("social/mentions", "bad-wisp-shape.json"));
+        Assert.AreEqual("# body", skill.Content, "the body is untouched");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_LastOne_SaysNoneLeft()
+    {
+        var store = StoreWithResources("my-skill", "only.json");
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.RemoveSkillResource("my-skill", "ONLY.json");
+
+        StringAssert.Contains(result, "Removed resource 'only.json'");
+        StringAssert.Contains(result, "no resources left");
+        Assert.IsNull((await store.GetAsync("my-skill"))!.Manifest);
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_UnknownSkill_ReturnsNotFound()
+    {
+        var tools = new SkillTools(new StubSkillStore(), new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.RemoveSkillResource("nope", "a.json");
+
+        StringAssert.Contains(result, "Skill 'nope' not found");
+        StringAssert.Contains(result, "list_skills");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_UnknownFile_ListsTheExistingOnes()
+    {
+        var store = StoreWithResources("my-skill", "a.json", "b.py");
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.RemoveSkillResource("my-skill", "c.json");
+
+        StringAssert.Contains(result, "Resource 'c.json' not found in skill 'my-skill'");
+        StringAssert.Contains(result, "Its resources are: a.json, b.py");
+        Assert.AreEqual(2, (await store.GetAsync("my-skill"))!.Manifest!.Count);
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_SkillWithNoResources_SaysSo()
+    {
+        var store = new StubSkillStore();
+        store.Add(new Skill("plain", "s", "# plain", DateTimeOffset.UtcNow));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        StringAssert.Contains(await tools.RemoveSkillResource("plain", "a.json"), "It has no resources.");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_CodeOwned_IsRefused()
+    {
+        var store = new StubSkillStore();
+        store.Add(Guide() with { Manifest = [new SkillResource("a.json", SkillResourceType.Wisp, "w")] });
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.RemoveSkillResource("memory", "a.json");
+
+        Assert.AreEqual(CodeOwnedSkills.RefusalMessage("memory"), result);
+        Assert.AreEqual(1, (await store.GetAsync("memory"))!.Manifest!.Count);
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_TaskGate_IsRemoved_AndWarnsNamingTheTask()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "Mail/Unread", "UNREAD.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.RemoveSkillResource("mail/unread", "unread.json");
+
+        StringAssert.Contains(result, "Removed resource 'unread.json'");
+        StringAssert.Contains(result, "Warning: task 'mail-sweep' (gate Mail/Unread/UNREAD.json) has lost its gate wisp");
+        StringAssert.Contains(result, "set_task_gate");
+        Assert.IsNull((await store.GetAsync("mail/unread"))!.Manifest, "removed");
+        Assert.IsNull(await store.GetResourceAsync("mail/unread", "unread.json"));
+        Assert.IsNotNull((await tasks.GetAsync("mail-sweep"))!.Gate, "the gate itself is left for the agent to fix");
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_NoGate_HasNoWarning()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json", "other.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "other.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        Assert.IsFalse((await tools.RemoveSkillResource("mail/unread", "unread.json")).Contains("Warning"));
+    }
+
+    [TestMethod]
+    public async Task RemoveSkillResource_TextMentions_AreReported_AndDoNotBlock()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json", "other.json");
+        store.Add(new Skill("mail/triage", "s", "Run `mail/unread/unread.json` first.", DateTimeOffset.UtcNow));
+        var tasks = new InMemoryTaskStore(
+            new ScheduledTask("morning", "0 7 * * *", "Spawn mail/unread/unread.json", DateTimeOffset.UtcNow),
+            new ScheduledTask("patrol", "0 * * * *", "Patrol", DateTimeOffset.UtcNow,
+                Directive: "- run mail/unread/unread.json"),
+            new ScheduledTask("other-gate", "0 * * * *", "x", DateTimeOffset.UtcNow,
+                Gate: new TaskGate("mail/unread", "other.json")));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.RemoveSkillResource("mail/unread", "unread.json");
+
+        StringAssert.Contains(result, "Removed resource 'unread.json'");
+        StringAssert.Contains(result, "Still mentioned in: skill mail/triage, task morning, task patrol");
+        Assert.IsFalse(result.Contains("other-gate"), "a gate on another resource is not a mention");
+        CollectionAssert.AreEqual(new[] { "other.json" },
+            (await store.GetAsync("mail/unread"))!.Manifest!.Select(r => r.Filename).ToArray());
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_EmptyResources_RemovesThemAll()
+    {
+        var store = StoreWithResources("my-skill", "a.json", "b.json");
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.SaveSkill("my-skill", "# new body", []);
+
+        StringAssert.Contains(result, "Removed all 2 resources");
+        var skill = (await store.GetAsync("my-skill"))!;
+        Assert.AreEqual("# new body", skill.Content);
+        Assert.IsTrue(skill.Manifest is null or { Count: 0 });
+        Assert.IsNull(await store.GetResourceAsync("my-skill", "a.json"));
+        Assert.IsNull(await store.GetResourceAsync("my-skill", "b.json"));
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_OmittedResources_KeepsThem()
+    {
+        var store = StoreWithResources("my-skill", "a.json");
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance);
+
+        var result = await tools.SaveSkill("my-skill", "# new body");
+
+        Assert.IsFalse(result.Contains("Removed"));
+        Assert.AreEqual(1, (await store.GetAsync("my-skill"))!.Manifest!.Count);
+        Assert.IsNotNull(await store.GetResourceAsync("my-skill", "a.json"));
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_EmptyResourcesThatDropAGatedFile_RemovesThem_AndWarns()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.SaveSkill("mail/unread", "# new", []);
+
+        StringAssert.Contains(result, "Removed all 1 resource.");
+        StringAssert.Contains(result, "Warning: task 'mail-sweep'");
+        StringAssert.Contains(result, "set_task_gate");
+        var skill = (await store.GetAsync("mail/unread"))!;
+        Assert.AreEqual("# new", skill.Content);
+        Assert.IsNull(skill.Manifest);
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_ResourceListThatDropsAGatedFile_ReplacesThem_AndWarns()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.SaveSkill("mail/unread", "# new",
+            [new SkillResourceInput("new.json", SkillResourceType.Wisp, "w", "{}")]);
+
+        StringAssert.Contains(result, "Warning: task 'mail-sweep'");
+        CollectionAssert.AreEqual(new[] { "new.json" },
+            (await store.GetAsync("mail/unread"))!.Manifest!.Select(r => r.Filename).ToArray());
+    }
+
+    [TestMethod]
+    public async Task SaveSkill_ResourcesThatKeepTheGatedFile_AreSaved()
+    {
+        var store = StoreWithResources("mail/unread", "unread.json");
+        var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
+        var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
+            scheduledTaskStore: tasks);
+
+        var result = await tools.SaveSkill("mail/unread", "# new",
+            [new SkillResourceInput("unread.json", SkillResourceType.Wisp, "w", "{}")]);
+
+        StringAssert.Contains(result, "saved");
+        Assert.IsFalse(result.Contains("Warning"), "the gate wisp is kept");
+        Assert.AreEqual("# new", (await store.GetAsync("mail/unread"))!.Content);
+    }
+
+    private sealed class InMemoryTaskStore(params ScheduledTask[] tasks) : IScheduledTaskStore
+    {
+        private readonly List<ScheduledTask> _tasks = [.. tasks];
+
+        public Task SaveAsync(ScheduledTask task) { _tasks.RemoveAll(t => t.Name == task.Name); _tasks.Add(task); return Task.CompletedTask; }
+        public Task<ScheduledTask?> GetAsync(string name) => Task.FromResult(_tasks.FirstOrDefault(t => t.Name == name));
+        public Task<IReadOnlyList<ScheduledTask>> ListAsync() =>
+            Task.FromResult<IReadOnlyList<ScheduledTask>>(_tasks.OrderBy(t => t.Name).ToList());
+        public Task<bool> DeleteAsync(string name) => Task.FromResult(_tasks.RemoveAll(t => t.Name == name) > 0);
+        public Task UpdateLastFiredAsync(string name, DateTimeOffset firedAt) => Task.CompletedTask;
+        public Task UpdateDirectiveAsync(string name, string directive) => Task.CompletedTask;
+    }
+
     private sealed class StubSkillStore : ISkillStore
     {
         private readonly Dictionary<string, Skill> _skills = new(StringComparer.OrdinalIgnoreCase);
