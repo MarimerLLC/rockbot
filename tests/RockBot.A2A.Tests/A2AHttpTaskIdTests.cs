@@ -347,6 +347,32 @@ public class A2AHttpTaskIdTests
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "subscription closes while working")]
+    [DataRow(false, DisplayName = "subscription closes with no event")]
+    public async Task V1_SubscriptionThatClosesBeforeTheTaskFinishes_FallsBackToPolling(bool sendsWorking)
+    {
+        RegisterAgent("1.0", streaming: true);
+        var agent = new FakeAgent(call => call.Method switch
+        {
+            A2AV1.A2AMethods.SendStreamingMessage =>
+                Sse(call, [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.Working) }]),
+            A2AV1.A2AMethods.SubscribeToTask when RequestedTaskId(call) == AgentTaskId =>
+                Sse(call, sendsWorking ? [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.Working) }] : []),
+            A2AV1.A2AMethods.GetTask when RequestedTaskId(call) == AgentTaskId =>
+                V1Result(call, V1Task(A2AV1.TaskState.Completed, "done")),
+            _ => null
+        });
+
+        var pending = await InvokeAsync(CreateExecutor(agent));
+
+        var result = SingleResult(pending.TaskId);
+        Assert.AreEqual(AgentTaskState.Completed, result.State, "the task's outcome, not \"working\" or an empty answer");
+        Assert.AreEqual("done", Text(result));
+        Assert.AreEqual(1, agent.Calls(A2AV1.A2AMethods.SubscribeToTask).Count);
+        Assert.AreEqual(AgentTaskId, RequestedTaskId(agent.Calls(A2AV1.A2AMethods.GetTask).Single()));
+    }
+
+    [TestMethod]
     public async Task V1_StreamThatEndsWhileWorking_AtAnAgentThatCantBeFollowed_DeliversTheLastUpdateOnce()
     {
         // Neither SubscribeToTask nor GetTask is answered: the agent can't be followed, so the
@@ -365,7 +391,7 @@ public class A2AHttpTaskIdTests
         Assert.AreEqual(AgentTaskState.Working, result.State);
         Assert.AreEqual("Still on it.", Text(result));
         Assert.AreEqual(1, agent.Calls(A2AV1.A2AMethods.SubscribeToTask).Count, "one attempt to follow, not two");
-        Assert.IsTrue(agent.Calls(A2AV1.A2AMethods.GetTask).Count <= 1, "one attempt to follow, not two");
+        Assert.AreEqual(1, agent.Calls(A2AV1.A2AMethods.GetTask).Count, "one attempt to follow, not two");
         Assert.AreEqual(0, agent.Calls(A2AV1.A2AMethods.SendMessage).Count);
     }
 

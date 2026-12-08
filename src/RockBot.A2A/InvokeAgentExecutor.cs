@@ -1286,7 +1286,8 @@ internal sealed class InvokeAgentExecutor(
     /// <summary>
     /// Waits for a v1 task to leave Working/Submitted. Prefers <c>SubscribeToTask</c>
     /// (SSE push) when the agent advertises streaming, falling back to <c>GetTask</c>
-    /// polling if the subscription fails or streaming is unsupported.
+    /// polling if the subscription fails, closes before the task leaves Working/Submitted
+    /// (or with no event at all), or streaming is unsupported.
     /// </summary>
     private async Task<AgentTaskResult?> WaitForNonWorkingV1Async(
         A2AV1.A2AClient a2aClient,
@@ -1301,7 +1302,18 @@ internal sealed class InvokeAgentExecutor(
         {
             try
             {
-                return await SubscribeV1UntilNonWorkingAsync(a2aClient, taskId, remoteTaskId, pending, ct);
+                var subscribed = await SubscribeV1UntilNonWorkingAsync(a2aClient, taskId, remoteTaskId, pending, ct);
+                if (subscribed is not null and not { State: AgentTaskState.Working or AgentTaskState.Submitted })
+                    return subscribed;
+
+                // A "working" result would be delivered as the answer (and untrack the task);
+                // an empty one as an error. Neither is the outcome: keep following by polling.
+                logger.LogInformation(
+                    "Subscription to task {TaskId} (agent task {RemoteTaskId}) closed before the task finished; " +
+                    "falling back to GetTask polling",
+                    taskId, remoteTaskId);
+                A2ADiagnostics.SubscribeFallbacks.Add(1,
+                    new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent));
             }
             // By token, not exception type: HttpClient's own timeout throws a TaskCanceledException.
             catch (Exception ex) when (!ct.IsCancellationRequested)
