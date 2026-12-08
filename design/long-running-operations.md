@@ -494,7 +494,8 @@ Each phase is one or more PRs and leaves the system working.
 8. **Long waits.** Question lifetime and push for multi-day operations.
 9. **MCP events.** A hand-written client for the Events extension, the list and subscribe
    tools, event bodies into working memory, and webhook mode through the gateway.
-10. **Renames.** Whatever is agreed under [Renaming](#renaming), each as its own PR.
+10. **Renames.** The MCP and A2A types become operation types as phases 1 and 3 land. The run,
+    plan and schedule renames are #920, #921 and #922, independent of the phases above.
 
 ## Decisions
 
@@ -520,6 +521,7 @@ Settled in review (2026-12-07):
     public ingress. In-cluster callers use its service directly.
 11. **Ledgers:** `mcp/tasks.json` and `mcp/watches.json` are migrated into `operations.json`,
     not wrapped.
+12. **Renames:** all five under [Renaming](#renaming) are taken.
 
 ## Open questions
 
@@ -530,7 +532,6 @@ Settled in review (2026-12-07):
    existing `scheduled` path?
 3. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
-4. **Renames.** Which of the candidates below to take.
 ## Renaming
 
 "Task" means six things today. With "operation" taking the outbound remote-work meaning, the
@@ -546,6 +547,12 @@ rest could be tidied so each word means one thing.
 | A2A protocol records (`AgentTaskRequest`, `AgentTaskState`, `IAgentTaskHandler`, the gateway's task store) | The A2A specification's own Task | **Leave.** They mirror the spec | None |
 | MCP protocol terms (`tasks/get`, `"tasks": true` in `mcp.json`) | The MCP specification's own Tasks | **Leave**, for the same reason | None |
 
-Recommendation: take the first three with this work. Treat "plan" and "schedule" as separate
-issues, each weighed on its own, because they change words the model and the user already use
-and one of them needs a store migration.
+All five renames are agreed. The first two happen inside the operations work. The other three
+do not depend on it and are tracked on their own:
+
+- #920: a subagent's task id becomes its run id.
+- #921: the per-turn task list becomes the agent's plan.
+- #922: scheduled tasks become schedules.
+
+#921 and #922 change tool names that a running agent's learned skills and memories refer to, so
+each needs a clean-up of that data after it is deployed.
