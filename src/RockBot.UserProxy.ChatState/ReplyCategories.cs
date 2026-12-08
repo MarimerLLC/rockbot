@@ -38,7 +38,7 @@ public static class ReplyCategories
                     return MessageCategory.PrimaryFinal;
                 break;
             case ReplySourceKind.Scheduled:
-                // Background system jobs and the user's own scheduled tasks share the kind; the
+                // Background system jobs and the user's own schedules share the kind; the
                 // session tells them apart.
                 return sessionId == ScheduledSystemSession
                     ? MessageCategory.ScheduledSystem

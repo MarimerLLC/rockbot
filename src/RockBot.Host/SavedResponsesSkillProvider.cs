@@ -26,7 +26,7 @@ internal sealed class SavedResponsesSkillProvider(IOptions<SavedResponseOptions>
         ## What is saved without you doing anything
 
         - The consolidated result of subagent work.
-        - A scheduled task's report.
+        - A schedule's report.
         - Your reply to a result from another agent (A2A) or a finished background MCP task.
         - A long direct reply to the user when the turn used tools.
 
@@ -49,8 +49,8 @@ internal sealed class SavedResponsesSkillProvider(IOptions<SavedResponseOptions>
 
         ## Retention (automatic)
 
-        - Automatic saves are kept for {{options.Value.AutoSavedRetention.TotalDays:0.#}} days, the latest {{options.Value.MaxScheduledRunsPerTask}} runs of each
-          scheduled task, and at most {{options.Value.MaxAutoSaved}} in total.
+        - Automatic saves are kept for {{options.Value.AutoSavedRetention.TotalDays:0.#}} days, the latest {{options.Value.MaxRunsPerSchedule}} runs of each
+          schedule, and at most {{options.Value.MaxAutoSaved}} in total.
         - Explicit saves (yours or the user's) have no age limit; the oldest go past {{options.Value.MaxExplicitSaved}} entries.
         - Very long content is cut, with a note saying so.
 

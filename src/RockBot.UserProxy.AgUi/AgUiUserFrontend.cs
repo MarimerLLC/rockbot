@@ -5,7 +5,7 @@ namespace RockBot.UserProxy.AgUi;
 /// <summary>
 /// The proxy's <see cref="IUserFrontend"/>. A run's own traffic is correlated, so it reaches the
 /// run's stream without passing through here. What does arrive here is everything nobody is
-/// waiting for: subagent results, scheduled-task output, status changes, the late reply of a run
+/// waiting for: subagent results, schedule output, status changes, the late reply of a run
 /// that timed out. AG-UI has no place for it in a run, so it goes to the notify stream
 /// (<c>GET /agui/notify</c>): each callback is mapped to AG-UI events and published to the threads
 /// it concerns.

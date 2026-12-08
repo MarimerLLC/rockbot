@@ -8,7 +8,7 @@ namespace RockBot.Host;
 /// failure or a frequency, so a task that succeeds every week at a high cost trips none of them.
 /// Deterministic, no LLM call; the dream's efficiency pass sends only these tasks to the model.
 /// </summary>
-public static class ScheduledTaskEfficiencyAdvisor
+public static class ScheduleEfficiencyAdvisor
 {
     /// <summary>The thresholds the selection uses.</summary>
     /// <param name="MinRuns">Runs needed since the task was created or last optimized.</param>
@@ -21,8 +21,8 @@ public static class ScheduledTaskEfficiencyAdvisor
     /// <param name="MedianCostUsd">Their median cost.</param>
     /// <param name="Signals">Why the task was picked, one short line each.</param>
     public sealed record Candidate(
-        ScheduledTask Task,
-        IReadOnlyList<ScheduledRunRecord> Runs,
+        Schedule Task,
+        IReadOnlyList<ScheduleRunRecord> Runs,
         double MedianCostUsd,
         IReadOnlyList<string> Signals);
 
@@ -38,12 +38,12 @@ public static class ScheduledTaskEfficiencyAdvisor
     /// </list>
     /// </summary>
     public static Candidate? Select(
-        ScheduledTask task,
-        IReadOnlyList<ScheduledRunRecord> runs,
-        ScheduledTaskOptimization? lastOptimization,
+        Schedule task,
+        IReadOnlyList<ScheduleRunRecord> runs,
+        ScheduleOptimization? lastOptimization,
         Thresholds thresholds)
     {
-        if (task.IsSystemTask || task.RunOnce)
+        if (task.IsSystem || task.RunOnce)
             return null;
 
         var since = lastOptimization is null
@@ -53,7 +53,7 @@ public static class ScheduledTaskEfficiencyAdvisor
         if (since.Count < minRuns)
             return null;
 
-        var median = ScheduledTaskRunCosts.Median(since.Select(r => r.CostUsd)) ?? 0;
+        var median = ScheduleRunCosts.Median(since.Select(r => r.CostUsd)) ?? 0;
         if (median < thresholds.MinMedianCostUsd)
             return null;
 
@@ -61,8 +61,8 @@ public static class ScheduledTaskEfficiencyAdvisor
 
         // The same report (digits and whitespace folded) or no report, run after run. A gated
         // skip is the gate doing its job, not a wasted run.
-        var ran = since.Where(r => r.Outcome != ScheduledRunOutcome.GatedSkip).ToList();
-        var empty = ran.Count(r => r.Outcome == ScheduledRunOutcome.Empty);
+        var ran = since.Where(r => r.Outcome != ScheduleRunOutcome.GatedSkip).ToList();
+        var empty = ran.Count(r => r.Outcome == ScheduleRunOutcome.Empty);
         var sameReport = ran
             .Where(r => r.ReplyHash is not null)
             .GroupBy(r => r.ReplyHash)
@@ -79,7 +79,7 @@ public static class ScheduledTaskEfficiencyAdvisor
             signals.Add($"{duplicates} repeated fetch(es) across {since.Count(r => r.DuplicateFetches > 0)} run(s)");
 
         var calls = since.Where(r => r.ToolCalls is not null).Select(r => (double)r.ToolCalls!.Value).ToList();
-        if (ScheduledTaskRunCosts.Median(calls) is { } medianCalls && medianCalls >= thresholds.MinToolCalls)
+        if (ScheduleRunCosts.Median(calls) is { } medianCalls && medianCalls >= thresholds.MinToolCalls)
             signals.Add(string.Create(CultureInfo.InvariantCulture, $"a median {medianCalls:0.#} tool calls per run"));
 
         return signals.Count == 0 ? null : new Candidate(task, since, median, signals);

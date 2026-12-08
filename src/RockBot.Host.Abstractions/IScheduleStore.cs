@@ -1,18 +1,18 @@
 namespace RockBot.Host;
 
 /// <summary>
-/// Persistent store for scheduled tasks.
+/// Persistent store for schedules.
 /// </summary>
-public interface IScheduledTaskStore
+public interface IScheduleStore
 {
-    /// <summary>Creates or replaces a scheduled task.</summary>
-    Task SaveAsync(ScheduledTask task);
+    /// <summary>Creates or replaces a schedule.</summary>
+    Task SaveAsync(Schedule task);
 
     /// <summary>Returns the task by name, or null if not found.</summary>
-    Task<ScheduledTask?> GetAsync(string name);
+    Task<Schedule?> GetAsync(string name);
 
-    /// <summary>Returns all scheduled tasks ordered by name.</summary>
-    Task<IReadOnlyList<ScheduledTask>> ListAsync();
+    /// <summary>Returns all schedules ordered by name.</summary>
+    Task<IReadOnlyList<Schedule>> ListAsync();
 
     /// <summary>Removes a task. Returns true if found and deleted, false if not found.</summary>
     Task<bool> DeleteAsync(string name);
@@ -21,7 +21,7 @@ public interface IScheduledTaskStore
     Task UpdateLastFiredAsync(string name, DateTimeOffset firedAt);
 
     /// <summary>
-    /// Replaces the <see cref="ScheduledTask.Directive"/> body for an existing task.
+    /// Replaces the <see cref="Schedule.Directive"/> body for an existing task.
     /// No-op if the task does not exist. Other fields (cron, description, timestamps,
     /// system/runOnce flags) are left unchanged.
     /// </summary>
@@ -29,7 +29,7 @@ public interface IScheduledTaskStore
 
     /// <summary>
     /// Replaces an exact piece of text inside an existing task's
-    /// <see cref="ScheduledTask.Directive"/>, leaving the rest of it and every other field
+    /// <see cref="Schedule.Directive"/>, leaving the rest of it and every other field
     /// untouched.
     /// </summary>
     /// <param name="name">Task whose directive to edit.</param>
@@ -50,7 +50,7 @@ public interface IScheduledTaskStore
         => Task.FromResult(ContentEditResult.NotSupported);
 
     /// <summary>
-    /// Sets (or, with null, clears) an existing task's <see cref="ScheduledTask.MaxTier"/> ceiling
+    /// Sets (or, with null, clears) an existing task's <see cref="Schedule.MaxTier"/> ceiling
     /// and its reason, leaving every other field untouched (#846). Returns false when the task does
     /// not exist or the store does not support it.
     /// </summary>
@@ -58,11 +58,11 @@ public interface IScheduledTaskStore
         => Task.FromResult(false);
 
     /// <summary>
-    /// Sets (or, with null, clears) an existing task's <see cref="ScheduledTask.Gate"/>, leaving every
+    /// Sets (or, with null, clears) an existing task's <see cref="Schedule.Gate"/>, leaving every
     /// other field untouched (#848). Returns false when the task does not exist or the store does not
     /// support it.
     /// </summary>
-    Task<bool> UpdateGateAsync(string name, TaskGate? gate)
+    Task<bool> UpdateGateAsync(string name, ScheduleGate? gate)
         => Task.FromResult(false);
 
     /// <summary>
@@ -73,7 +73,7 @@ public interface IScheduledTaskStore
         => Task.FromResult(false);
 
     /// <summary>
-    /// Sets (or, with null or empty, clears) an existing task's <see cref="ScheduledTask.Skills"/>,
+    /// Sets (or, with null or empty, clears) an existing task's <see cref="Schedule.Skills"/>,
     /// leaving every other field untouched (#910). Returns false when the task does not exist or the
     /// store does not support it.
     /// </summary>

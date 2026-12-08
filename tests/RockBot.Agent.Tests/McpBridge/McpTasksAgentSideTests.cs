@@ -176,7 +176,7 @@ public class McpTasksAgentSideTests
             ActionGateScope.ForUserTurn,
             ActionGateScope.ForUserMessage.ForSubagent(),
             ActionGateScope.FromRelayed("user-turn", "instruction")!,
-            ActionGateScope.ForScheduledTask,
+            ActionGateScope.ForSchedule,
             new ActionGateScope(RunOrigin.Background),
             ActionGateScope.ForA2AInbound,
             ActionGateScope.Unknown,

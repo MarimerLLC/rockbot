@@ -9,7 +9,7 @@ namespace RockBot.Host;
 
 // ── Task domain-rules check (#910) ─────────────────────────────────────────────
 //
-// A rule given during a scheduled task tends to be saved in that task's directive, where no other
+// A rule given during a schedule tends to be saved in that task's directive, where no other
 // task, patrol, subagent or conversation sees it. This pass reads each recurring task's description,
 // static directive file and stored directive, and asks the model which lines are rules about a kind
 // of work (email, calendar, files) rather than about this task's timing, order or report. It tells
@@ -33,7 +33,7 @@ internal sealed partial class DreamService
     private string? _taskDomainRulesDirective;
 
     private bool TaskDomainRulesAvailable =>
-        _options.TaskDomainRulesCheckEnabled && _scheduledTaskStore is not null && _skillStore is not null
+        _options.TaskDomainRulesCheckEnabled && _scheduleStore is not null && _skillStore is not null
         && _publisher is not null && _agentIdentity is not null;
 
     private void LoadTaskDomainRulesDirective()
@@ -84,7 +84,7 @@ internal sealed partial class DreamService
 
         await RunPassAsync("task domain-rules", async () =>
         {
-            var tasks = (await _scheduledTaskStore!.ListAsync())
+            var tasks = (await _scheduleStore!.ListAsync())
                 .Where(t => !t.RunOnce)
                 .OrderBy(t => t.Name, StringComparer.Ordinal)
                 .ToList();
@@ -195,7 +195,7 @@ internal sealed partial class DreamService
         });
     }
 
-    private async Task<TaskDomainRulesSource> ReadTaskDomainRulesSourceAsync(ScheduledTask task, CancellationToken ct)
+    private async Task<TaskDomainRulesSource> ReadTaskDomainRulesSourceAsync(Schedule task, CancellationToken ct)
     {
         string? staticDirective = null;
         var path = Path.Combine(_profileOptions.BasePath, $"{task.Name}.md");
@@ -224,7 +224,7 @@ internal sealed partial class DreamService
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {skill.Name}: {summary}{requires}");
         }
         sb.AppendLine();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Recurring scheduled tasks: {sources.Count}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Recurring schedules: {sources.Count}");
         foreach (var source in sources)
         {
             sb.AppendLine();
@@ -283,7 +283,7 @@ internal sealed partial class DreamService
     /// Requires links and task skills that name no stored skill, as display lines
     /// (<c>'mcp/adjutant' requires 'email-handling'</c>).
     /// </summary>
-    internal static IReadOnlyList<string> BrokenSkillLinks(IReadOnlyList<Skill> skills, IReadOnlyList<ScheduledTask> tasks)
+    internal static IReadOnlyList<string> BrokenSkillLinks(IReadOnlyList<Skill> skills, IReadOnlyList<Schedule> tasks)
     {
         var names = new HashSet<string>(skills.Select(s => s.Name), StringComparer.OrdinalIgnoreCase);
         var broken = new List<string>();
@@ -295,7 +295,7 @@ internal sealed partial class DreamService
         foreach (var task in tasks.OrderBy(t => t.Name, StringComparer.Ordinal))
         {
             foreach (var name in SkillRequires.Clean(task.Skills).Where(n => !names.Contains(n)))
-                broken.Add($"scheduled task '{task.Name}' loads '{name}'");
+                broken.Add($"schedule '{task.Name}' loads '{name}'");
         }
         return broken;
     }
@@ -308,8 +308,8 @@ internal sealed partial class DreamService
         if (findings.Count > 0)
         {
             sb.AppendLine(findings.Count == 1
-                ? "**A rule in a scheduled task that belongs in a skill** — nothing has been changed."
-                : $"**{findings.Count} rules in scheduled tasks that belong in skills** — nothing has been changed.");
+                ? "**A rule in a schedule that belongs in a skill** — nothing has been changed."
+                : $"**{findings.Count} rules in schedules that belong in skills** — nothing has been changed.");
             sb.AppendLine("Rules in a task's directive reach only that task. In the domain's skill they reach every task, patrol and conversation doing that work.");
             sb.AppendLine();
             foreach (var f in findings)
@@ -330,7 +330,7 @@ internal sealed partial class DreamService
             sb.AppendLine("**Skill links that point at no skill** — these rules are not being loaded:");
             foreach (var b in broken)
                 sb.AppendLine($"- {b}");
-            sb.AppendLine("Tell me which skill each should point at (set_skill_requires / set_task_skills), or to remove it.");
+            sb.AppendLine("Tell me which skill each should point at (set_skill_requires / set_schedule_skills), or to remove it.");
         }
         return sb.ToString().TrimEnd();
 
@@ -395,7 +395,7 @@ internal sealed partial class DreamService
         string? Reason);
 
     private const string BuiltInTaskDomainRulesDirective = """
-        You review an agent's recurring scheduled tasks. Each task has a description (the prompt it
+        You review an agent's recurring schedules. Each task has a description (the prompt it
         fires with), maybe a static directive file, and maybe a stored directive the agent edits as it
         learns. Text in a task reaches only that task. Text in a skill reaches every task, patrol,
         subagent and conversation that does that kind of work, because a domain skill is loaded

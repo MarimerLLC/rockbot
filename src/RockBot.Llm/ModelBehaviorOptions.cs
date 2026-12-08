@@ -42,8 +42,8 @@ public sealed class ModelBehaviorEntry
     /// <inheritdoc cref="ModelBehavior.RequireExplicitConfirmationForDestructiveTools"/>
     public bool RequireExplicitConfirmationForDestructiveTools { get; set; }
 
-    /// <inheritdoc cref="ModelBehavior.ScheduledTaskResultMode"/>
-    public ScheduledTaskResultMode ScheduledTaskResultMode { get; set; } = ScheduledTaskResultMode.Summarize;
+    /// <inheritdoc cref="ModelBehavior.ScheduleResultMode"/>
+    public ScheduleResultMode ScheduleResultMode { get; set; } = ScheduleResultMode.Summarize;
 
     /// <inheritdoc cref="ModelBehavior.ToolResultChunkingThreshold"/>
     public int? ToolResultChunkingThreshold { get; set; }

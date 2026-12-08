@@ -125,7 +125,7 @@ public static class ReplyOriginFormatter
         Quote(content, RenderAnchor(origin, source, replySessionId, currentChannel, viewingSessionId, now));
 
     /// <summary>
-    /// What produced a reply, for a sentence: "a subagent (run abc123)", "a scheduled task",
+    /// What produced a reply, for a sentence: "a subagent (run abc123)", "a schedule",
     /// "an A2A agent", "the agent". <paramref name="kind"/> is a <see cref="ReplySourceKind"/>.
     /// </summary>
     public static string DescribeSource(string? kind, string? runId)
@@ -134,7 +134,7 @@ public static class ReplyOriginFormatter
         {
             ReplySourceKind.Subagent => "a subagent",
             ReplySourceKind.Worker => "a worker",
-            ReplySourceKind.Scheduled => "a scheduled task",
+            ReplySourceKind.Scheduled => "a schedule",
             ReplySourceKind.A2A => "an A2A agent",
             _ => "the agent",
         };

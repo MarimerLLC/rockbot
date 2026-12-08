@@ -287,7 +287,7 @@ public class AgentContextBuilderContextTurnsTests
         };
 
         Assert.AreEqual(
-            "[Shown to the user earlier, from another conversation: a scheduled task, in session \"scheduled\"]",
+            "[Shown to the user earlier, from another conversation: a schedule, in session \"scheduled\"]",
             AgentContextBuilder.ImportedTurnPrefix(turn));
     }
 

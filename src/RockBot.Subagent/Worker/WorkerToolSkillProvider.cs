@@ -92,7 +92,7 @@ public sealed class WorkerToolSkillProvider : IToolSkillProvider
 
         - Spawn other workers, subagents, or A2A calls (workers are leaf nodes).
         - Call `save_memory`, `save_skill`, `promote_skill_asset`,
-          `update_task_directive`.
+          `update_schedule_directive`.
         - Reconfigure MCP servers (`mcp_register_server`, `mcp_unregister_server`).
 
         If your worker needs any of those, you picked the wrong rung — use

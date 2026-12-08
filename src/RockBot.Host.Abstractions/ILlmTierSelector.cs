@@ -99,7 +99,7 @@ public static class TierRoutingRules
     public const string DecisionModel = "decision-model";
 
     /// <summary>
-    /// A scheduled task's <see cref="ScheduledTask.MaxTier"/> ceiling lowered the tier its
+    /// A schedule's <see cref="Schedule.MaxTier"/> ceiling lowered the tier its
     /// subagent would otherwise have routed to (#846).
     /// </summary>
     public const string TaskCeiling = "task-ceiling";

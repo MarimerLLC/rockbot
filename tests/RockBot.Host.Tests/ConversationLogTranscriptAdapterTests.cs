@@ -46,7 +46,7 @@ public class ConversationLogTranscriptAdapterTests
     }
 
     [TestMethod]
-    public async Task GetTranscriptAsync_PatrolSession_MapsAllToScheduledTask()
+    public async Task GetTranscriptAsync_PatrolSession_MapsAllToSchedule()
     {
         var log = new InMemoryConversationLog
         {
@@ -60,8 +60,8 @@ public class ConversationLogTranscriptAdapterTests
         var turns = await Adapter(log).GetTranscriptAsync(CancellationToken.None);
 
         Assert.AreEqual(2, turns.Count);
-        Assert.IsTrue(turns.All(t => t.Source == TranscriptSources.ScheduledTask),
-            "All patrol turns regardless of role map to ScheduledTask source");
+        Assert.IsTrue(turns.All(t => t.Source == TranscriptSources.Schedule),
+            "All patrol turns regardless of role map to Schedule source");
     }
 
     [TestMethod]

@@ -11,7 +11,7 @@ using RockBot.Skills;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// Covers <see cref="AgentContextBuilder.ResetInjectionState"/> (issue #909). A scheduled task
+/// Covers <see cref="AgentContextBuilder.ResetInjectionState"/> (issue #909). A schedule
 /// reuses its <c>patrol/{name}</c> session id on every fire and starts each fire with an empty
 /// context. Without a reset, the per-session injection trackers suppress the skill index, the
 /// recalled skills and the recalled memories on every fire after the first.
@@ -81,7 +81,7 @@ public class AgentContextBuilderInjectionResetTests
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    /// <summary>Builds context the way <c>ScheduledTaskHandler</c> does.</summary>
+    /// <summary>Builds context the way <c>ScheduleHandler</c> does.</summary>
     private static Task<List<ChatMessage>> BuildPatrolAsync(AgentContextBuilder builder, string sessionId) =>
         builder.BuildAsync(sessionId, TaskDescription, CancellationToken.None, workingMemoryNamespace: sessionId);
 

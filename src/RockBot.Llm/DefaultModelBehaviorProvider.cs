@@ -58,7 +58,7 @@ internal sealed class DefaultModelBehaviorProvider(
             RequireExplicitConfirmationForDestructiveTools =
                 entry?.RequireExplicitConfirmationForDestructiveTools ?? false,
             MaxToolIterationsOverride = entry?.MaxToolIterationsOverride,
-            ScheduledTaskResultMode = entry?.ScheduledTaskResultMode ?? ScheduledTaskResultMode.Summarize,
+            ScheduleResultMode = entry?.ScheduleResultMode ?? ScheduleResultMode.Summarize,
 
             ToolResultChunkingThreshold =
                 entry?.ToolResultChunkingThreshold ?? ModelBehavior.Default.ToolResultChunkingThreshold,

@@ -1,13 +1,13 @@
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// #848: the deterministic half of a scheduled task's gate: empty detection, Changed mode, the
+/// #848: the deterministic half of a schedule's gate: empty detection, Changed mode, the
 /// forced run after too many skips, and the date placeholders.
 /// </summary>
 [TestClass]
-public sealed class ScheduledTaskGateTests
+public sealed class ScheduleGateRunnerTests
 {
-    private static readonly TaskGate Gate = new("mail", "new.json");
+    private static readonly ScheduleGate Gate = new("mail", "new.json");
 
     [TestMethod]
     [DataRow(null)]
@@ -26,7 +26,7 @@ public sealed class ScheduledTaskGateTests
     [DataRow("No results found.")]
     [DataRow("0 new emails")]
     [DataRow("\"no matches\"")]
-    public void IsEmpty_True(string? output) => Assert.IsTrue(ScheduledTaskGate.IsEmpty(output), output);
+    public void IsEmpty_True(string? output) => Assert.IsTrue(ScheduleGateRunner.IsEmpty(output), output);
 
     [TestMethod]
     [DataRow("""[{"id":"m1"}]""")]
@@ -38,7 +38,7 @@ public sealed class ScheduledTaskGateTests
     [DataRow("Found 2 new emails from Ticketmaster.")]
     [DataRow("No new mail today, but one calendar invite arrived from the venue about your Saturday show, which may need a reply before the end of the week, and the promoter also wrote.")]
     [DataRow("{not json")]
-    public void IsEmpty_False(string output) => Assert.IsFalse(ScheduledTaskGate.IsEmpty(output), output);
+    public void IsEmpty_False(string output) => Assert.IsFalse(ScheduleGateRunner.IsEmpty(output), output);
 
     // ── structuredContent (#877) ─────────────────────────────────────────────
 
@@ -52,16 +52,16 @@ public sealed class ScheduledTaskGateTests
     [TestMethod]
     public void Evaluate_StructuredContentWithNoResults_Skips_ThoughTheTextIsASummary()
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate, [Output(SummaryAndRendering, new { messages = Array.Empty<object>() })]);
+        var decision = ScheduleGateRunner.Evaluate(Gate, [Output(SummaryAndRendering, new { messages = Array.Empty<object>() })]);
 
         Assert.IsFalse(decision.RunLlm, decision.Reason);
-        Assert.AreEqual(ScheduledRunGateResult.Skipped, decision.Result);
+        Assert.AreEqual(ScheduleRunGateResult.Skipped, decision.Result);
     }
 
     [TestMethod]
     public void Evaluate_SameTextWithoutStructuredContent_PassesAsBefore()
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate, [Output(SummaryAndRendering)]);
+        var decision = ScheduleGateRunner.Evaluate(Gate, [Output(SummaryAndRendering)]);
 
         Assert.IsTrue(decision.RunLlm, decision.Reason);
     }
@@ -70,21 +70,21 @@ public sealed class ScheduledTaskGateTests
     public void Evaluate_StructuredContentWithResults_Passes_ThoughTheTextSaysNone()
     {
         // The typed value is the data; a stale or generic sentence doesn't overrule it.
-        var decision = ScheduledTaskGate.Evaluate(Gate, [Output("No new messages.", new { messages = new[] { new { id = "m1" } } })]);
+        var decision = ScheduleGateRunner.Evaluate(Gate, [Output("No new messages.", new { messages = new[] { new { id = "m1" } } })]);
 
         Assert.IsTrue(decision.RunLlm, decision.Reason);
-        Assert.AreEqual(ScheduledRunGateResult.Passed, decision.Result);
+        Assert.AreEqual(ScheduleRunGateResult.Passed, decision.Result);
     }
 
     [TestMethod]
     public void Evaluate_Hash_CoversTheStructuredData_WhenTheSummaryStaysTheSame()
     {
         // A server with structuredContent: false shows the model only the summary; the data differs.
-        var first = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed },
+        var first = ScheduleGateRunner.Evaluate(Gate with { Mode = ScheduleGateMode.Changed },
             [Output("2 new messages.", new { messages = new[] { new { id = "m1" }, new { id = "m2" } } })]);
-        var second = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = first.LastResultHash },
+        var second = ScheduleGateRunner.Evaluate(Gate with { Mode = ScheduleGateMode.Changed, LastResultHash = first.LastResultHash },
             [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
-        var repeat = ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed, LastResultHash = second.LastResultHash },
+        var repeat = ScheduleGateRunner.Evaluate(Gate with { Mode = ScheduleGateMode.Changed, LastResultHash = second.LastResultHash },
             [Output("2 new messages.", new { messages = new[] { new { id = "m3" }, new { id = "m4" } } })]);
 
         Assert.AreNotEqual(first.LastResultHash, second.LastResultHash);
@@ -95,9 +95,9 @@ public sealed class ScheduledTaskGateTests
     [TestMethod]
     public void Evaluate_WithoutStructuredContent_HashesTheTextAsBefore()
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate, [Output("""[{"id":"m1"}]""")]);
+        var decision = ScheduleGateRunner.Evaluate(Gate, [Output("""[{"id":"m1"}]""")]);
 
-        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
+        Assert.AreEqual(ScheduleGateRunner.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
     }
 
     [TestMethod]
@@ -107,7 +107,7 @@ public sealed class ScheduledTaskGateTests
     [DataRow("""{"result":{"messages":[]}}""")]
     public void Evaluate_SdkResultWrapperAroundNothing_Skips(string structured)
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate,
+        var decision = ScheduleGateRunner.Evaluate(Gate,
             [new SavedWispStepOutput("search", "[]", "wisp/w1/search/output",
                 System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
 
@@ -119,7 +119,7 @@ public sealed class ScheduledTaskGateTests
     [DataRow("""{"result":"Found 2 new emails."}""")]
     public void Evaluate_SdkResultWrapperAroundResults_Passes(string structured)
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate,
+        var decision = ScheduleGateRunner.Evaluate(Gate,
             [new SavedWispStepOutput("search", "x", "wisp/w1/search/output",
                 System.Text.Json.JsonDocument.Parse(structured).RootElement.Clone())]);
 
@@ -130,35 +130,35 @@ public sealed class ScheduledTaskGateTests
     public void Evaluate_Outputs_AreJudgedEachOnTheirOwnTerms()
     {
         // An empty structured step and a text step with results: the wisp found something.
-        var decision = ScheduledTaskGate.Evaluate(Gate,
+        var decision = ScheduleGateRunner.Evaluate(Gate,
         [
             Output(SummaryAndRendering, new { messages = Array.Empty<object>() }),
             Output("""[{"id":"e1"}]"""),
         ]);
 
         Assert.IsTrue(decision.RunLlm, decision.Reason);
-        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"e1"}]"""), decision.LastResultHash,
+        Assert.AreEqual(ScheduleGateRunner.OutputHash("""[{"id":"e1"}]"""), decision.LastResultHash,
             "an empty step does not enter the hash");
     }
 
     [TestMethod]
     public void Evaluate_Results_Pass_AndResetSkips()
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate with { ConsecutiveSkips = 3 }, """[{"id":"m1"}]""");
+        var decision = ScheduleGateRunner.Evaluate(Gate with { ConsecutiveSkips = 3 }, """[{"id":"m1"}]""");
 
         Assert.IsTrue(decision.RunLlm);
-        Assert.AreEqual(ScheduledRunGateResult.Passed, decision.Result);
+        Assert.AreEqual(ScheduleRunGateResult.Passed, decision.Result);
         Assert.AreEqual(0, decision.ConsecutiveSkips);
-        Assert.AreEqual(ScheduledTaskGate.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
+        Assert.AreEqual(ScheduleGateRunner.OutputHash("""[{"id":"m1"}]"""), decision.LastResultHash);
     }
 
     [TestMethod]
     public void Evaluate_Empty_Skips_AndKeepsTheLastHash()
     {
-        var decision = ScheduledTaskGate.Evaluate(Gate with { LastResultHash = "prev", ConsecutiveSkips = 1 }, "[]");
+        var decision = ScheduleGateRunner.Evaluate(Gate with { LastResultHash = "prev", ConsecutiveSkips = 1 }, "[]");
 
         Assert.IsFalse(decision.RunLlm);
-        Assert.AreEqual(ScheduledRunGateResult.Skipped, decision.Result);
+        Assert.AreEqual(ScheduleRunGateResult.Skipped, decision.Result);
         Assert.AreEqual(2, decision.ConsecutiveSkips);
         Assert.AreEqual("prev", decision.LastResultHash);
     }
@@ -167,11 +167,11 @@ public sealed class ScheduledTaskGateTests
     public void Evaluate_ChangedMode_SameResultsSkip_NewResultsPass()
     {
         const string output = """[{"id":"m1"}]""";
-        var gate = Gate with { Mode = TaskGateMode.Changed, LastResultHash = ScheduledTaskGate.OutputHash(output) };
+        var gate = Gate with { Mode = ScheduleGateMode.Changed, LastResultHash = ScheduleGateRunner.OutputHash(output) };
 
-        var same = ScheduledTaskGate.Evaluate(gate, "[{\"id\":\"m1\"}]\n");
-        var changed = ScheduledTaskGate.Evaluate(gate, """[{"id":"m1"},{"id":"m2"}]""");
-        var nonEmptyMode = ScheduledTaskGate.Evaluate(gate with { Mode = TaskGateMode.NonEmpty }, output);
+        var same = ScheduleGateRunner.Evaluate(gate, "[{\"id\":\"m1\"}]\n");
+        var changed = ScheduleGateRunner.Evaluate(gate, """[{"id":"m1"},{"id":"m2"}]""");
+        var nonEmptyMode = ScheduleGateRunner.Evaluate(gate with { Mode = ScheduleGateMode.NonEmpty }, output);
 
         Assert.IsFalse(same.RunLlm, "whitespace is folded");
         Assert.IsTrue(changed.RunLlm);
@@ -182,9 +182,9 @@ public sealed class ScheduledTaskGateTests
     public void Evaluate_ManySteps_EmptyOnlyWhenEveryStepIs()
     {
         // A mail search that found 3 messages, then a calendar step that found none.
-        var found = ScheduledTaskGate.Evaluate(Gate, ["""[{"id":"m1"},{"id":"m2"},{"id":"m3"}]""", "[]"]);
-        var nothing = ScheduledTaskGate.Evaluate(Gate, ["[]", """{"messages":[]}"""]);
-        var none = ScheduledTaskGate.Evaluate(Gate, Array.Empty<string>());
+        var found = ScheduleGateRunner.Evaluate(Gate, ["""[{"id":"m1"},{"id":"m2"},{"id":"m3"}]""", "[]"]);
+        var nothing = ScheduleGateRunner.Evaluate(Gate, ["[]", """{"messages":[]}"""]);
+        var none = ScheduleGateRunner.Evaluate(Gate, Array.Empty<string>());
 
         Assert.IsTrue(found.RunLlm, "an earlier step's results count");
         Assert.IsFalse(nothing.RunLlm);
@@ -195,28 +195,28 @@ public sealed class ScheduledTaskGateTests
     public void Evaluate_OneOutput_HashesAsBefore()
     {
         Assert.AreEqual(
-            ScheduledTaskGate.Evaluate(Gate, """[{"id":"m1"}]""").LastResultHash,
-            ScheduledTaskGate.Evaluate(Gate, ["""[{"id":"m1"}]""", "[]"]).LastResultHash,
+            ScheduleGateRunner.Evaluate(Gate, """[{"id":"m1"}]""").LastResultHash,
+            ScheduleGateRunner.Evaluate(Gate, ["""[{"id":"m1"}]""", "[]"]).LastResultHash,
             "empty steps don't move the hash");
     }
 
     [TestMethod]
     public void Evaluate_ChangedMode_FirstRun_Passes()
     {
-        Assert.IsTrue(ScheduledTaskGate.Evaluate(Gate with { Mode = TaskGateMode.Changed }, """[{"id":"m1"}]""").RunLlm);
+        Assert.IsTrue(ScheduleGateRunner.Evaluate(Gate with { Mode = ScheduleGateMode.Changed }, """[{"id":"m1"}]""").RunLlm);
     }
 
     [TestMethod]
     public void Evaluate_AfterMaxSkips_ForcesARun()
     {
-        var atLimit = ScheduledTaskGate.Evaluate(Gate with { MaxConsecutiveSkips = 2, ConsecutiveSkips = 1 }, "[]");
-        var overLimit = ScheduledTaskGate.Evaluate(Gate with { MaxConsecutiveSkips = 2, ConsecutiveSkips = 2 }, "[]");
-        var never = ScheduledTaskGate.Evaluate(Gate with { MaxConsecutiveSkips = 0, ConsecutiveSkips = 50 }, "[]");
+        var atLimit = ScheduleGateRunner.Evaluate(Gate with { MaxConsecutiveSkips = 2, ConsecutiveSkips = 1 }, "[]");
+        var overLimit = ScheduleGateRunner.Evaluate(Gate with { MaxConsecutiveSkips = 2, ConsecutiveSkips = 2 }, "[]");
+        var never = ScheduleGateRunner.Evaluate(Gate with { MaxConsecutiveSkips = 0, ConsecutiveSkips = 50 }, "[]");
 
         Assert.IsFalse(atLimit.RunLlm);
         Assert.AreEqual(2, atLimit.ConsecutiveSkips);
         Assert.IsTrue(overLimit.RunLlm);
-        Assert.AreEqual(ScheduledRunGateResult.ForcedRun, overLimit.Result);
+        Assert.AreEqual(ScheduleRunGateResult.ForcedRun, overLimit.Result);
         Assert.AreEqual(0, overLimit.ConsecutiveSkips);
         Assert.IsFalse(never.RunLlm, "zero never forces a run");
     }
@@ -227,7 +227,7 @@ public sealed class ScheduledTaskGateTests
         var body = """{"q":"after:{{last_run_date}}","since":"{{LAST_RUN_AT}}"}""";
         var lastFired = new DateTimeOffset(2026, 11, 9, 23, 30, 0, TimeSpan.FromHours(-6));
 
-        var filled = ScheduledTaskGate.FillPlaceholders(body, lastFired, DateTimeOffset.UtcNow);
+        var filled = ScheduleGateRunner.FillPlaceholders(body, lastFired, DateTimeOffset.UtcNow);
 
         Assert.AreEqual("""{"q":"after:2026/11/10","since":"2026-11-10T05:30:00Z"}""", filled);
     }
@@ -237,9 +237,9 @@ public sealed class ScheduledTaskGateTests
     {
         var now = new DateTimeOffset(2026, 11, 21, 12, 0, 0, TimeSpan.Zero);
 
-        var filled = ScheduledTaskGate.FillPlaceholders("{{last_run_date}} {{steps.a.result}}", null, now);
+        var filled = ScheduleGateRunner.FillPlaceholders("{{last_run_date}} {{steps.a.result}}", null, now);
 
         Assert.AreEqual("2026/10/22 {{steps.a.result}}", filled);
-        Assert.AreEqual("plain", ScheduledTaskGate.FillPlaceholders("plain", null, now));
+        Assert.AreEqual("plain", ScheduleGateRunner.FillPlaceholders("plain", null, now));
     }
 }

@@ -59,7 +59,7 @@ public class HostSplitTests
 
     private static readonly Type[] LoopServices =
     [
-        typeof(ScheduledTaskRunCosts), typeof(IAgentEventPublisher), typeof(IConsequentialActionGate),
+        typeof(ScheduleRunCosts), typeof(IAgentEventPublisher), typeof(IConsequentialActionGate),
         typeof(ToolEffectClassifier), typeof(ActionRuleStore), typeof(IActionRuleSource), typeof(ActionRuleSuggestionStore),
         typeof(ActionRuleTools), typeof(IDecisionService), typeof(CorrectionDetector), typeof(TrailingOfferStripper),
         typeof(CompletionCheckClassifier), typeof(TierRoutingRefiner), typeof(IncompleteReplyCheck), typeof(FollowUpGate),

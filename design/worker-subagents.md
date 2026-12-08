@@ -8,8 +8,8 @@ For a focused gather task ("list 6 calendar accounts, fetch events for each, sum
 
 Four reusable observations underlie this:
 
-1. **`SubagentRunner` routes through the primary-agent context builder.** `AgentContextBuilder.BuildAsync` is shared with `UserMessageHandler` and `ScheduledTaskHandler` and injects the full menu (LTM, episodic, identity, KG, skills, service hints, working memory, conversation history, model guardrails). The subagent path passes no override beyond `systemPromptOverride` and `workingMemoryNamespace`.
-2. **Subagents inherit the primary's tool surface.** `SubagentRunner` filters out `subagent`/`scheduling`/`a2a` sources and the MCP server-management tools, but every remaining tool — `save_memory`, `save_skill`, `promote_skill_asset`, `update_task_directive`, full registry — is exposed. The tool schemas themselves consume meaningful prompt budget on every turn.
+1. **`SubagentRunner` routes through the primary-agent context builder.** `AgentContextBuilder.BuildAsync` is shared with `UserMessageHandler` and `ScheduleHandler` and injects the full menu (LTM, episodic, identity, KG, skills, service hints, working memory, conversation history, model guardrails). The subagent path passes no override beyond `systemPromptOverride` and `workingMemoryNamespace`.
+2. **Subagents inherit the primary's tool surface.** `SubagentRunner` filters out `subagent`/`scheduling`/`a2a` sources and the MCP server-management tools, but every remaining tool — `save_memory`, `save_skill`, `promote_skill_asset`, `update_schedule_directive`, full registry — is exposed. The tool schemas themselves consume meaningful prompt budget on every turn.
 3. **Subagents inherit the primary's reasoning scaffolding.** `AgentLoopRunner` injects iteration-budget guidance, step-by-step planning prompts, and post-loop completion re-prompting. For a gather subagent this manifests as "did I really finish?" deliberation rounds that extend the loop past the point where the data is collected.
 4. **The ladder has a missing rung.** `spawn_wisps` covers deterministic tool sequences (no LLM). `spawn_subagent` covers open-ended deliberation (full LLM). There is no rung for "needs an LLM to interpret tool results and branch, but does not need to think." That rung is where ~80% of patrol work lives.
 
@@ -33,7 +33,7 @@ Four reusable observations underlie this:
 
 ```
                   ┌──────────────────────────────────────────────┐
-                  │       Primary agent (or scheduled task)       │
+                  │       Primary agent (or schedule)       │
                   └────────┬──────────────────────────┬──────────┘
                            │                          │
                   spawn_wisps               spawn_workers        spawn_subagent
@@ -84,7 +84,7 @@ Always present:
 Never present:
 - `spawn_workers`, `spawn_subagent` (workers are leaf nodes — closes fan-out blow-up; subagents may still spawn workers)
 - `save_memory`, `save_skill`, `promote_skill_asset` (workers don't curate long-term state — they record converged patterns in their result for the spawning agent to promote)
-- `update_task_directive` (workers don't write to scheduled-task playbooks)
+- `update_schedule_directive` (workers don't write to schedule playbooks)
 - `invoke_agent` (A2A; replies fold into a different session, useless here)
 - MCP server-management (`mcp_register_server`, `mcp_unregister_server`)
 
@@ -181,7 +181,7 @@ public sealed record WorkerResult(
 
 ### Phase 3: Migrate patrol
 
-1. Update the heartbeat-patrol directive (via `update_task_directive`, not a file edit — the live directive is in `scheduled-tasks.json` on the PVC) to call `spawn_workers` once with three definitions for the calendar / email / active-plans scans.
+1. Update the heartbeat-patrol directive (via `update_schedule_directive`, not a file edit — the live directive is in `scheduled-tasks.json` on the PVC) to call `spawn_workers` once with three definitions for the calendar / email / active-plans scans.
 2. Run one patrol cycle, compare wall-clock and LLM-turn count against a pre-migration baseline captured before phase 1 ships.
 3. Repeat for `daily-operational-brief` and `evening-calendar-summary` evidence-gathering slices.
 

@@ -54,7 +54,7 @@ public sealed class SavedResponseTools
     public bool ServedSavedContent { get; private set; }
 
     [Description("List saved results, newest first. Results of earlier work — subagent research, " +
-                 "scheduled-task reports, replies from other agents, long answers that used tools — are " +
+                 "schedule reports, replies from other agents, long answers that used tools — are " +
                  "saved automatically, and kept after the conversation history expires. Before redoing " +
                  "research or a report the user asked for earlier, check here: if a matching result exists, " +
                  "offer it (with its date) instead of starting over. Each line gives id, date, source and label.")]

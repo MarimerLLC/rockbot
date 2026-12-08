@@ -25,7 +25,7 @@ IMessagePipeline.DispatchAsync()
     ▼
 IMessageHandler<TMessage>.HandleAsync()
     │   UserMessageHandler — main LLM conversation loop
-    │   ScheduledTaskHandler — scheduled task delivery
+    │   ScheduleHandler — schedule delivery
     │   ConversationHistoryRequestHandler — history replay
     │
     ├── IConversationMemory — sliding window of turns
@@ -95,7 +95,7 @@ system prompt is the starting system message on every LLM request.
 ```csharp
 agent
     .HandleMessage<UserMessage, UserMessageHandler>()
-    .HandleMessage<ScheduledTaskMessage, ScheduledTaskHandler>()
+    .HandleMessage<ScheduleFiredMessage, ScheduleHandler>()
     .HandleMessage<ConversationHistoryRequest, ConversationHistoryRequestHandler>()
     .UseMiddleware<LoggingMiddleware>()
     .UseMiddleware<TracingMiddleware>()
@@ -254,28 +254,30 @@ rule that decided it (`TierClassification.Rule`, logged as `rule=` and stored as
 entries carry `routingRule` too, plus `parentSessionId` (the spawning session, e.g.
 `patrol/{task}`). Every routing-log entry also records the decision model's second opinion when
 it was asked (`refinement`: the keyword tier, the model's choice, confidence, threshold, and
-whether it was applied or capped). For **scheduled tasks** (#846):
+whether it was applied or capped). For **schedules** (#846):
 
-- A scheduled task's subagent can be moved up by the decision model to Balanced but not to High;
+- A schedule's subagent can be moved up by the decision model to Balanced but not to High;
   only the keyword score can send it to High (`refinement.capped` when the model wanted High).
 - A task's optional `maxTier` ceiling caps its patrol turn (normally Balanced) and every subagent
-  it spawns (rule `task-ceiling`). The dream's *scheduled-task tier* pass sets it to Balanced —
+  it spawns (rule `task-ceiling`). The dream's *schedule tier* pass sets it to Balanced —
   never Low, never lifted — when the task's recent runs show High runs costing at least
-  `ScheduledTaskCost:TierCeilingCostRatio` (2×) the median of at least
+  `ScheduleCost:TierCeilingCostRatio` (2×) the median of at least
   `TierCeilingMinBalancedRuns` (3) runs that finished on Balanced. It is deterministic (no LLM
-  call); `ScheduledTaskCost:AutoTierCeiling=false` turns it off. Rescheduling the task starts
+  call); `ScheduleCost:AutoTierCeiling=false` turns it off. Rescheduling the task starts
   it over without a ceiling.
 - Each run's cost (the patrol turn and everything it started, from the usage ledger) is kept
-  in `scheduled-task-runs.json`. A run costing at least `AnomalyMultiplier` (3×) the median of
+  in `scheduled-task-runs.json`. (Schedules were called scheduled tasks before #922; the files
+  on disk, `scheduled-tasks.json` and `scheduled-task-runs.json`, and their fields keep the old
+  names, as do the `patrol/{name}` and `scheduled` sessions.) A run costing at least `AnomalyMultiplier` (3×) the median of
   the task's last `BaselineRuns` (8) runs — once it has `MinBaselineRuns` (3), and above
   `MinAnomalyCostUsd` ($0.25) — gets a cost note on its saved response and a warning log line,
   and is marked on the Usage tab.
 - Each run also records how it ended (`Replied`, `Empty`, `GatedSkip`), a hash of its report,
   its tool calls, repeated fetches, the skills it loaded, and what its gate did (#848). The
-  dream's [scheduled-task efficiency](dream-service.md#scheduled-task-efficiency) pass reads them
+  dream's [schedule efficiency](dream-service.md#schedule-efficiency) pass reads them
   to pick tasks that cost real money while reporting the same thing.
 - A task may have a **gate**: a saved wisp that runs before the patrol turn and skips it when it
-  finds nothing new (`set_task_gate`; see [Wisps — Scheduled-task gates](wisps.md#scheduled-task-gates-848)).
+  finds nothing new (`set_schedule_gate`; see [Wisps — Schedule gates](wisps.md#schedule-gates-848)).
 
 A turn routed Low that makes a side-effecting tool call (by verb in the tool name — see
 `ToolSideEffects`) or hits two tool errors finishes its loop on Balanced
@@ -350,7 +352,7 @@ so routing decisions are visible in the pod logs.
 ## AgentLoopRunner
 
 `AgentLoopRunner` is the **single entry point for all LLM tool-calling interactions** in the
-agent process. Every message handler (`UserMessageHandler`, `ScheduledTaskHandler`,
+agent process. Every message handler (`UserMessageHandler`, `ScheduleHandler`,
 `SubagentRunner`, A2A handlers, etc.) calls `AgentLoopRunner.RunAsync` rather than
 `ILlmClient.GetResponseAsync` directly.
 
@@ -552,7 +554,7 @@ not lead to real calendar events, sent mail or uploads (#685). Before #685 the p
 **What is gated.** `ConsequentialActions.IsConsequential` — a call is consequential when
 `ToolSideEffects` says it writes **and** it reaches an MCP server (`mcp_invoke_tool`, judged by its
 `tool_name`, or a typed `{server}__{tool}` wrapper), or it creates or cancels one of the agent's
-scheduled tasks (`schedule_task`, `cancel_scheduled_task` — automation that would later act
+schedules (`create_schedule`, `cancel_schedule` — automation that would later act
 unasked), or it is listed in `AgentHost:ConsequentialActionGate:ExternalTools`. Everything else is
 agent-local and never gated: `file_*` on the agent's volume (`drafts/`), working and long-term
 memory, the plan, skills, rules, progress reports, sandboxed scripts, and delegation itself
@@ -566,7 +568,7 @@ flow by `RunAsync` (`ActionGateContext`):
 |---|---|---|
 | `UserTurn` | `UserMessageHandler`, `UserFeedbackHandler`; a synthesis turn (`SubagentResultHandler`) relaying a user-turn subagent | Only when the originating request is an `instruction` |
 | `SubagentOfUserTurn` | `SubagentManager` captures the spawning run's scope at spawn; `SubagentRunner` passes it on | Inherits the spawning turn's classification |
-| `Scheduled` | `ScheduledTaskHandler` (scheduled tasks, patrol) | Allowed — the user configured it |
+| `Scheduled` | `ScheduleHandler` (schedules, patrol) | Allowed — the user configured it |
 | `A2A` | `RockBotTaskHandler` (inbound tasks); the research server's runs (inbound MCP calls, which have no consequential tools) | Allowed |
 | `Unknown` | Any caller that passes nothing and is not nested in another run | Allowed (pre-#685 behaviour) |
 
@@ -694,7 +696,7 @@ Additional properties are configurable in `appsettings.json` under `ModelBehavio
 | `NudgeOnToolFailureGiveup` | bool? | true | Retry once when the model gives up after a tool returned an error (matches phrasings like "tool failure", "errored on both", "from the current tool state") instead of retrying the tool itself. General-purpose; on by default. Set to `false` to opt out for a specific model |
 | `MaxToolIterationsOverride` | int? | null (uses `AgentHost:MaxToolIterations`) | Override the per-request tool-loop iteration cap |
 | `ToolResultChunkingThreshold` | int? | null (uses 64 000) | Char count above which tool results are chunked into working memory instead of appended inline |
-| `ScheduledTaskResultMode` | enum | `Summarize` | How scheduled task output is presented (`Summarize`, `VerbatimOutput`, `SummarizeWithOutput`) |
+| `ScheduleResultMode` | enum | `Summarize` | How schedule output is presented (`Summarize`, `VerbatimOutput`, `SummarizeWithOutput`) |
 | `MaxCompletionRepromptsOverride` | int? | null (uses `AgentHost:MaxCompletionReprompts`) | Override the per-request completion-evaluator re-prompt cap |
 | `MaxFollowUpPassesOverride` | int? | null (uses `AgentHost:MaxFollowUpPasses`) | Override the per-request proactive follow-up pass cap |
 
@@ -737,12 +739,12 @@ is not judged unsupported.
 For the end-to-end setup (phone app, Recorder, the optional location MCP server and regions),
 see [User location](user-location.md).
 
-Each scheduled task carries a zone: `local` follows the user, `home` (or no zone, as on tasks
+Each schedule carries a zone: `local` follows the user, `home` (or no zone, as on tasks
 made before this existed) stays on home time, and an IANA id pins one zone. When the current
-zone changes, local tasks are re-armed. With location on, `schedule_task` requires the zone. A
+zone changes, local tasks are re-armed. With location on, `create_schedule` requires the zone. A
 one-time `local` task is pinned to the zone the user is in when it's scheduled. Location also
-adds `set_task_time_zone`, which changes only a task's zone. It also adds the zone, output format
-and run-once flag to `list_scheduled_tasks`, and a time-zones section to the scheduling tool guide.
+adds `set_schedule_time_zone`, which changes only a task's zone. It also adds the zone, output format
+and run-once flag to `list_schedules`, and a time-zones section to the scheduling tool guide.
 
 With no `BaseUrl` nothing is registered, and the clock, prompts, tool schemas and tool output are
 exactly as they are without location.
@@ -772,13 +774,13 @@ services.AddRockBotHost(agent =>
     // Message handlers
     agent.HandleMessage<UserMessage, UserMessageHandler>();
     agent.HandleMessage<ConversationHistoryRequest, ConversationHistoryRequestHandler>();
-    agent.HandleMessage<ScheduledTaskMessage, ScheduledTaskHandler>();
+    agent.HandleMessage<ScheduleFiredMessage, ScheduleHandler>();
 
     // Tool subsystems
     agent.AddToolHandler();              // Tool invocation dispatch
     agent.AddMcpToolProxy();             // MCP server bridge
     agent.AddWebTools(opts => { ... });  // Web search + browse
-    agent.AddSchedulingTools();          // Scheduled task tools
+    agent.AddSchedulingTools();          // Schedule tools
     agent.AddRemoteScriptRunner();       // Script execution via Scripts Manager
 
     // Subscriptions
@@ -799,7 +801,7 @@ services.AddRockBotHost(agent =>
 | Method | Registers | For |
 |--------|-----------|-----|
 | `AddRockBotCoreHost(configure)` | The builder (`configure`), the hosted `AgentHost` that consumes the agent's topics, the message pipeline and its middleware (tracing, work in progress), inbound notifications, store schema migrations, and the LLM plumbing a model call needs (cost estimator, usage ledger, gateway) | Every agent |
-| `AddRockBotAgentLoop()` | `AgentLoopRunner`, `AgentContextBuilder`, the consequential-action gate and autonomy rules, the decision model, the per-session stores the loop keeps (origins, tiers, client capabilities, work registry), scheduled-task run costs | Agents that run loop turns: the primary agent, research, the council |
+| `AddRockBotAgentLoop()` | `AgentLoopRunner`, `AgentContextBuilder`, the consequential-action gate and autonomy rules, the decision model, the per-session stores the loop keeps (origins, tiers, client capabilities, work registry), schedule run costs | Agents that run loop turns: the primary agent, research, the council |
 | `AddRockBotHost(configure)` | Both | The usual choice |
 
 An agent that only serves messages, such as the SampleAgent (one model call per A2A task) or the

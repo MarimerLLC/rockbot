@@ -262,7 +262,7 @@ public sealed class UserProxyServiceTests
         Assert.IsNotNull(p2pHandler, "P2P topic must be subscribed");
 
         // Sanity: a true unsolicited reply (no correlation id) on the broadcast
-        // topic still displays — this preserves subagent/scheduled-task UX.
+        // topic still displays — this preserves subagent/schedule UX.
         var unsolicited = new AgentReply
         {
             Content = "Subagent completed",

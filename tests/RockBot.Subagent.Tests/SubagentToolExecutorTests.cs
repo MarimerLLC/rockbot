@@ -268,7 +268,7 @@ public class SubagentToolExecutorTests
     }
 
     [TestMethod]
-    public async Task SpawnSubagentExecutor_ConsolidateFalse_InScheduledTaskSession_IsForcedTrue()
+    public async Task SpawnSubagentExecutor_ConsolidateFalse_InScheduleSession_IsForcedTrue()
     {
         // A scheduled briefing spawned three slices with consolidate=false and delivered two
         // separate full briefings. No user in a patrol session asked for results one at a time.

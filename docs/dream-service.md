@@ -573,11 +573,11 @@ The staleness check is the change gate, because a refreshed skill is no longer s
 
 Skill consolidation and optimization don't look at schemas, so they carry an `mcp/` skill's baseline forward instead of refreshing it.
 
-### Scheduled-task efficiency
+### Schedule efficiency
 
-Issue #848. This pass runs right after the scheduled-task tier pass. Every other self-improvement pass is triggered by a failure or a frequency, so a recurring task that succeeds every week at a high cost trips none of them. An example is re-reading a whole mailbox to report "nothing new".
+Issue #848. This pass runs right after the schedule tier pass. Every other self-improvement pass is triggered by a failure or a frequency, so a recurring task that succeeds every week at a high cost trips none of them. An example is re-reading a whole mailbox to report "nothing new".
 
-**Selection** (`ScheduledTaskEfficiencyAdvisor`, deterministic) picks a task when all of these hold:
+**Selection** (`ScheduleEfficiencyAdvisor`, deterministic) picks a task when all of these hold:
 - it is a recurring user task (not a system task, not run-once);
 - it has at least `EfficiencyMinRuns` (3) runs since it was created or last optimized, so each change is judged on runs made after it;
 - its median cost is at least `EfficiencyMinMedianCostUsd` ($0.10) a run;
@@ -602,9 +602,9 @@ At most `EfficiencyMaxTasksPerCycle` (3) tasks are reviewed per cycle, costliest
 - a new wisp for the fixed fetch steps, attached **provisional** with its shape hash so its own runs validate it;
 - a gate on a wisp.
 
-A gate is switched on only when its wisp is valid and known to only read, and the task has no gate the user set (see [Scheduled-task gates](wisps.md#scheduled-task-gates-848)). A valid wisp that may write is recorded as a suggestion for the user. A gate the user couldn't act on is only logged, and the task stays up for review. That covers a missing or invalid wisp, or the user's own gate already in place.
+A gate is switched on only when its wisp is valid and known to only read, and the task has no gate the user set (see [Schedule gates](wisps.md#schedule-gates-848)). A valid wisp that may write is recorded as a suggestion for the user. A gate the user couldn't act on is only logged, and the task stays up for review. That covers a missing or invalid wisp, or the user's own gate already in place.
 
-**Record:** each applied proposal adds a `ScheduledTaskOptimization` to the task's entry in `scheduled-task-runs.json` (the last 10 are kept). The entry holds:
+**Record:** each applied proposal adds a `ScheduleOptimization` to the task's entry in `scheduled-task-runs.json` (the last 10 are kept). The entry holds:
 - `at`;
 - `changes`;
 - `baselineMedianUsd`, the median before the change;
@@ -613,11 +613,11 @@ A gate is switched on only when its wisp is valid and known to only read, and th
 
 The Usage tab shows the median before and since the change.
 
-The change gate fingerprints the picked tasks' run counts and last runs, so the pass re-asks only after they run again. **Directive file:** `scheduled-task-efficiency.md`. Built-in fallback if not present. Requires the scheduled-task store and run history; the wisp and gate parts also need `ISavedWispRunner`. Enabled/disabled by `DreamOptions.ScheduledTaskEfficiencyEnabled`.
+The change gate fingerprints the picked tasks' run counts and last runs, so the pass re-asks only after they run again. **Directive file:** `schedule-efficiency.md` (for one release, `scheduled-task-efficiency.md` is read when it is missing). Built-in fallback if not present. Requires the schedule store and run history; the wisp and gate parts also need `ISavedWispRunner`. Enabled/disabled by `DreamOptions.ScheduleEfficiencyEnabled`.
 
 ### Action-rule suggestions
 
-Issue #880. This pass runs right after scheduled-task efficiency. It reads the approval gate's audit (`action-gate/audit.jsonl`, see [action-gate-approvals.md](../design/action-gate-approvals.md)) and proposes autonomy rules from the user's repeated decisions. It is deterministic: no LLM call. It reads the rules (`IActionRuleSource`) only to skip what they already cover, and **never writes a rule**. The user adopts a suggestion by asking for it, so `set_action_rule`'s direct-turn guard still decides.
+Issue #880. This pass runs right after schedule efficiency. It reads the approval gate's audit (`action-gate/audit.jsonl`, see [action-gate-approvals.md](../design/action-gate-approvals.md)) and proposes autonomy rules from the user's repeated decisions. It is deterministic: no LLM call. It reads the rules (`IActionRuleSource`) only to skip what they already cover, and **never writes a rule**. The user adopts a suggestion by asking for it, so `set_action_rule`'s direct-turn guard still decides.
 
 **Counting** (`ActionRuleSuggestionAnalyzer`):
 - Each action's lines collapse to one final outcome. An approval counts as approved even if its run then failed; otherwise the outcome is rejected or expired. Undecided actions and `reused` lines are ignored, so each action counts once.
@@ -630,12 +630,12 @@ Issue #880. This pass runs right after scheduled-task efficiency. It reads the a
 |---|---|
 | ≥ `ActionRuleSuggestionMinApprovals` (5) approvals, none rejected, current level `if-asked` or `ask` | one step looser: `ask` → `if-asked` for chat turns and their subagents; `ask` → `auto` for other origins; `if-asked` → `auto` |
 | ≥ `ActionRuleSuggestionMinRejections` (3) rejections, none approved | `never` |
-| ≥ `ActionRuleSuggestionMinExpirations` (3) expiries from scheduled, A2A or background runs, none approved | `never` for that origin; names the scheduled task most of them came from and offers "or turn that task off" |
+| ≥ `ActionRuleSuggestionMinExpirations` (3) expiries from scheduled, A2A or background runs, none approved | `never` for that origin; names the schedule most of them came from and offers "or turn that task off" |
 | approvals and rejections mixed | nothing |
 
-The rule is scoped narrowly: `tool` = the tool, `server` = the target when it is an MCP server (a scheduled-task change gives a tool-only rule), `origins` = [the origin]. Its id is a hash of the pattern and the suggested level, so the same pattern always has the same id.
+The rule is scoped narrowly: `tool` = the tool, `server` = the target when it is an MCP server (a schedule change gives a tool-only rule), `origins` = [the origin]. Its id is a hash of the pattern and the suggested level, so the same pattern always has the same id.
 
-**Delivery.** New suggestions go out together in one message on the `scheduled` session (channel `action-rule-suggestions`), recorded with `RecordBroadcastReplyAsync`. It goes to `scheduled`, where the user's own scheduled tasks report, and not to `scheduled-system`, because the default (Simple) chat view hides `scheduled-system` and a suggestion counts as offered once sent. The message says nothing was changed. Each suggestion gives the counts, the window, the last three calls, the exact rule, and its id. If publishing fails, nothing is recorded as offered and the next cycle tries again. `list_action_rules` lists open suggestions with their `set_action_rule` arguments, so "yes, do that" works in any conversation. `dismiss_rule_suggestion` records a "no".
+**Delivery.** New suggestions go out together in one message on the `scheduled` session (channel `action-rule-suggestions`), recorded with `RecordBroadcastReplyAsync`. It goes to `scheduled`, where the user's own schedules report, and not to `scheduled-system`, because the default (Simple) chat view hides `scheduled-system` and a suggestion counts as offered once sent. The message says nothing was changed. Each suggestion gives the counts, the window, the last three calls, the exact rule, and its id. If publishing fails, nothing is recorded as offered and the next cycle tries again. `list_action_rules` lists open suggestions with their `set_action_rule` arguments, so "yes, do that" works in any conversation. `dismiss_rule_suggestion` records a "no".
 
 **Repeats.** `action-gate/rule-suggestions.json` keeps each suggestion's status:
 - `open`: offered, not yet answered. It is re-sent only once `ActionRuleSuggestionRepeatAfter` (7 days) has passed **and** at least the threshold of new decisions came after the offer.
@@ -651,11 +651,11 @@ Requires `IActionRuleSource`, `ActionRuleSuggestionStore`, `IMessagePublisher` a
 
 ### Task domain-rules check
 
-Issue #910. Runs right after action-rule suggestions. A rule given during a scheduled task tends to land in that task's directive, where no other task, patrol or conversation sees it. This pass reads every recurring task's description, static `{TaskName}.md` file and stored directive, plus the skill index, and asks the model which lines are rules about a kind of work (which mail matters, how to file it, calendar conventions) rather than about this task's timing, order or report. Each finding names the task, quotes the text and names the skill it belongs in (an existing domain skill, or a new one).
+Issue #910. Runs right after action-rule suggestions. A rule given during a schedule tends to land in that task's directive, where no other task, patrol or conversation sees it. This pass reads every recurring task's description, static `{TaskName}.md` file and stored directive, plus the skill index, and asks the model which lines are rules about a kind of work (which mail matters, how to file it, calendar conventions) rather than about this task's timing, order or report. Each finding names the task, quotes the text and names the skill it belongs in (an existing domain skill, or a new one).
 
 Findings are checked in code: the task must exist, the quoted text must really be in it (whitespace aside), and the target must be an existing skill unless the model marks it new. The pass also lists, without an LLM, every `Requires` link and task `Skills` entry that names no skill.
 
-**It only proposes.** New findings go out in one message on the `scheduled` session (channel `task-domain-rules`), saying nothing was changed; the user asks for the move. Each finding is posted once, and each broken link once while it stays broken (fixed links are forgotten, so a link that breaks again is reported again); `task-domain-rules-offered.json` in the profile directory keeps that state, capped at the 500 most recent findings. The pass keeps its own change gate on the tasks' text and the skill names, so an unchanged agent costs no LLM call; it is recorded only after everything the model found has been posted, so a failed post or findings past the 10-per-message cap are asked for again on the next cycle. **Directive file:** `task-domain-rules.md`, built-in fallback if not present. Requires the scheduled-task store, the skill store, `IMessagePublisher` and `AgentIdentity`. Enabled/disabled by `DreamOptions.TaskDomainRulesCheckEnabled`.
+**It only proposes.** New findings go out in one message on the `scheduled` session (channel `task-domain-rules`), saying nothing was changed; the user asks for the move. Each finding is posted once, and each broken link once while it stays broken (fixed links are forgotten, so a link that breaks again is reported again); `task-domain-rules-offered.json` in the profile directory keeps that state, capped at the 500 most recent findings. The pass keeps its own change gate on the tasks' text and the skill names, so an unchanged agent costs no LLM call; it is recorded only after everything the model found has been posted, so a failed post or findings past the 10-per-message cap are asked for again on the next cycle. **Directive file:** `task-domain-rules.md`, built-in fallback if not present. Requires the schedule store, the skill store, `IMessagePublisher` and `AgentIdentity`. Enabled/disabled by `DreamOptions.TaskDomainRulesCheckEnabled`.
 
 Skill consolidation, optimization and skill gap keep `Requires` links (see [skills.md](skills.md)): a merged skill requires what its sources did, links to a merged-away name are pointed at the merged skill, and the stale-skill prune keeps any skill something requires.
 
@@ -675,8 +675,8 @@ entirely — write a complete replacement, not a diff.
 | `skill-optimize.md` | Skill optimization | How to improve skills from failure context |
 | `pref-dream.md` | Preference inference | How to infer and record preferences |
 | `mcp-skill-refresh-dream.md` | MCP skill refresh | How to reconcile a stale `mcp/{server}` skill with the live schemas |
-| `scheduled-task-efficiency.md` | Scheduled-task efficiency | How to make a costly recurring task's runs cheaper |
-| `task-domain-rules.md` | Task domain-rules check | Which rules in a scheduled task belong in a domain skill |
+| `schedule-efficiency.md` | Schedule efficiency | How to make a costly recurring task's runs cheaper |
+| `task-domain-rules.md` | Task domain-rules check | Which rules in a schedule belong in a domain skill |
 
 ---
 
@@ -708,10 +708,10 @@ public sealed class DreamOptions
     public string McpSkillRefreshDirectivePath { get; set; } = "mcp-skill-refresh-dream.md";
     public int McpSkillRefreshMaxPerCycle { get; set; } = 5;
 
-    // Scheduled tasks (#848)
+    // Schedules (#848)
     public TimeSpan ScheduledWispSuccessLookback { get; set; } = TimeSpan.FromDays(35);
-    public bool ScheduledTaskEfficiencyEnabled { get; set; } = true;
-    public string ScheduledTaskEfficiencyDirectivePath { get; set; } = "scheduled-task-efficiency.md";
+    public bool ScheduleEfficiencyEnabled { get; set; } = true;
+    public string ScheduleEfficiencyDirectivePath { get; set; } = "schedule-efficiency.md";
     public bool TaskDomainRulesCheckEnabled { get; set; } = true;          // #910
     public string TaskDomainRulesDirectivePath { get; set; } = "task-domain-rules.md";
     public double EfficiencyMinMedianCostUsd { get; set; } = 0.10;

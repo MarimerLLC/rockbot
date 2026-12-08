@@ -6,21 +6,21 @@ using RockBot.Tools;
 
 namespace RockBot.Host;
 
-// ── Scheduled-task efficiency (#848) ──────────────────────────────────────────
+// ── Schedule efficiency (#848) ──────────────────────────────────────────
 //
 // Every other self-improvement pass is triggered by a failure or a frequency, so a recurring task
 // that succeeds every week at a high cost — re-reading the same mailbox, re-judging the same items,
 // reporting "nothing new" — never trips any of them. This pass picks such tasks from their run
-// history (ScheduledTaskEfficiencyAdvisor, deterministic), shows the model what a run actually did,
+// history (ScheduleEfficiencyAdvisor, deterministic), shows the model what a run actually did,
 // and applies what it proposes: a tighter skill, a directive with a skip-list, a saved wisp for the
 // fixed fetch steps, and a gate that skips the LLM turn when that wisp finds nothing.
 internal sealed partial class DreamService
 {
     private readonly ISavedWispRunner? _savedWispRunner;
     private readonly ISavedResponseStore? _savedResponseStore;
-    private string? _scheduledTaskEfficiencyDirective;
+    private string? _scheduleEfficiencyDirective;
 
-    /// <summary>Who switched a gate on, for <see cref="TaskGate.EnabledBy"/>.</summary>
+    /// <summary>Who switched a gate on, for <see cref="ScheduleGate.EnabledBy"/>.</summary>
     internal const string OptimizerGateOwner = "optimizer";
 
     private const int EfficiencyMaxSkillChars = 8_000;
@@ -29,47 +29,60 @@ internal sealed partial class DreamService
     private const int EfficiencyMaxWispBodyChars = 2_000;
     private const int EfficiencyMaxSkillsPerTask = 3;
 
-    private void LoadScheduledTaskEfficiencyDirective()
+    internal void LoadScheduleEfficiencyDirective()
     {
-        if (!_options.ScheduledTaskEfficiencyEnabled || _scheduledTaskStore is null || _scheduledTaskRunCosts is null)
+        if (!_options.ScheduleEfficiencyEnabled || _scheduleStore is null || _scheduleRunCosts is null)
             return;
 
-        var path = ResolvePath(_options.ScheduledTaskEfficiencyDirectivePath, _profileOptions.BasePath);
-        _scheduledTaskEfficiencyDirective = File.Exists(path) ? File.ReadAllText(path) : null;
-        if (_scheduledTaskEfficiencyDirective is null)
-            _logger.LogDebug("DreamService: scheduled-task efficiency directive not found at {Path}; using built-in", path);
+        var path = ResolvePath(_options.ScheduleEfficiencyDirectivePath, _profileOptions.BasePath);
+        // #922: a profile still holding the directive under its old name keeps it for one release.
+        if (!File.Exists(path)
+            && _options.ScheduleEfficiencyDirectivePath == DreamOptions.DefaultScheduleEfficiencyDirectivePath)
+        {
+            var legacy = ResolvePath(DreamOptions.LegacyScheduleEfficiencyDirectivePath, _profileOptions.BasePath);
+            if (File.Exists(legacy))
+            {
+                _logger.LogWarning(
+                    "DreamService: schedule efficiency directive read from its old name {Path}; rename it to {NewName} (#922)",
+                    legacy, DreamOptions.DefaultScheduleEfficiencyDirectivePath);
+                path = legacy;
+            }
+        }
+        _scheduleEfficiencyDirective = File.Exists(path) ? File.ReadAllText(path) : null;
+        if (_scheduleEfficiencyDirective is null)
+            _logger.LogDebug("DreamService: schedule efficiency directive not found at {Path}; using built-in", path);
         else
-            _logger.LogDebug("DreamService: loaded scheduled-task efficiency directive from {Path}", path);
+            _logger.LogDebug("DreamService: loaded schedule efficiency directive from {Path}", path);
     }
 
     /// <summary>
-    /// Reviews the recurring tasks <see cref="ScheduledTaskEfficiencyAdvisor"/> picks, costliest
+    /// Reviews the recurring tasks <see cref="ScheduleEfficiencyAdvisor"/> picks, costliest
     /// first, and applies the model's proposals (see <see cref="ApplyEfficiencyProposalAsync"/>).
     /// Gated on the picked tasks' run counts and last runs, so it re-runs only after new runs.
     /// </summary>
-    internal async Task RunScheduledTaskEfficiencyPassAsync(CancellationToken ct)
+    internal async Task RunScheduleEfficiencyPassAsync(CancellationToken ct)
     {
-        if (!_options.ScheduledTaskEfficiencyEnabled || _scheduledTaskStore is null || _scheduledTaskRunCosts is null)
+        if (!_options.ScheduleEfficiencyEnabled || _scheduleStore is null || _scheduleRunCosts is null)
             return;
 
         await RunPassAsync("scheduled-task efficiency", async () =>
         {
-            var thresholds = new ScheduledTaskEfficiencyAdvisor.Thresholds(
+            var thresholds = new ScheduleEfficiencyAdvisor.Thresholds(
                 _options.EfficiencyMinRuns, _options.EfficiencyMinMedianCostUsd, _options.EfficiencyMinToolCalls);
 
-            var candidates = new List<ScheduledTaskEfficiencyAdvisor.Candidate>();
-            foreach (var task in await _scheduledTaskStore.ListAsync())
+            var candidates = new List<ScheduleEfficiencyAdvisor.Candidate>();
+            foreach (var task in await _scheduleStore.ListAsync())
             {
                 ct.ThrowIfCancellationRequested();
-                var runs = await _scheduledTaskRunCosts.GetRunsAsync(task.Name, ct);
-                var optimizations = await _scheduledTaskRunCosts.GetOptimizationsAsync(task.Name, ct);
-                if (ScheduledTaskEfficiencyAdvisor.Select(task, runs, optimizations.LastOrDefault(), thresholds) is { } candidate)
+                var runs = await _scheduleRunCosts.GetRunsAsync(task.Name, ct);
+                var optimizations = await _scheduleRunCosts.GetOptimizationsAsync(task.Name, ct);
+                if (ScheduleEfficiencyAdvisor.Select(task, runs, optimizations.LastOrDefault(), thresholds) is { } candidate)
                     candidates.Add(candidate);
             }
 
             if (candidates.Count == 0)
             {
-                _logger.LogDebug("DreamService: scheduled-task efficiency — no candidate tasks");
+                _logger.LogDebug("DreamService: schedule efficiency — no candidate tasks");
                 return;
             }
 
@@ -87,9 +100,9 @@ internal sealed partial class DreamService
             foreach (var candidate in picked)
                 shownSkills[candidate.Task.Name] = await AppendEfficiencyTaskAsync(userMessage, candidate, ct);
 
-            var result = await InvokeDreamPassAsync<ScheduledTaskEfficiencyResultDto>(
+            var result = await InvokeDreamPassAsync<ScheduleEfficiencyResultDto>(
                 "scheduled-task efficiency",
-                _scheduledTaskEfficiencyDirective ?? BuiltInScheduledTaskEfficiencyDirective,
+                _scheduleEfficiencyDirective ?? BuiltInScheduleEfficiencyDirective,
                 userMessage.ToString(),
                 ct,
                 EfficiencyFingerprint(picked));
@@ -103,7 +116,7 @@ internal sealed partial class DreamService
                     string.Equals(c.Task.Name, proposal.Task?.Trim(), StringComparison.OrdinalIgnoreCase));
                 if (candidate is null)
                 {
-                    _logger.LogDebug("DreamService: scheduled-task efficiency — proposal for unknown task '{Task}'", proposal.Task);
+                    _logger.LogDebug("DreamService: schedule efficiency — proposal for unknown task '{Task}'", proposal.Task);
                     continue;
                 }
 
@@ -112,7 +125,7 @@ internal sealed partial class DreamService
             }
 
             _logger.LogInformation(
-                "DreamService: scheduled-task efficiency pass complete — {Applied} of {Picked} task(s) changed",
+                "DreamService: schedule efficiency pass complete — {Applied} of {Picked} task(s) changed",
                 applied, picked.Count);
         });
     }
@@ -121,7 +134,7 @@ internal sealed partial class DreamService
     /// The change-gate fingerprint: each picked task's run count and last run. It moves only when a
     /// picked task runs again (or the set of picked tasks changes).
     /// </summary>
-    internal static string EfficiencyFingerprint(IEnumerable<ScheduledTaskEfficiencyAdvisor.Candidate> candidates) =>
+    internal static string EfficiencyFingerprint(IEnumerable<ScheduleEfficiencyAdvisor.Candidate> candidates) =>
         CorpusFingerprint(candidates
             .OrderBy(c => c.Task.Name, StringComparer.Ordinal)
             .Select(c => string.Create(CultureInfo.InvariantCulture,
@@ -132,10 +145,10 @@ internal sealed partial class DreamService
     /// only skills a proposal for this task may rewrite.
     /// </summary>
     private async Task<HashSet<string>> AppendEfficiencyTaskAsync(
-        StringBuilder sb, ScheduledTaskEfficiencyAdvisor.Candidate candidate, CancellationToken ct)
+        StringBuilder sb, ScheduleEfficiencyAdvisor.Candidate candidate, CancellationToken ct)
     {
         var task = candidate.Task;
-        var sessionId = WellKnownSessions.ScheduledTaskPrefix + task.Name;
+        var sessionId = WellKnownSessions.SchedulePrefix + task.Name;
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Task: {task.Name}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"- cron: `{task.CronExpression}`{(task.TimeZone is null ? "" : $" ({task.TimeZone})")}");
@@ -280,8 +293,8 @@ internal sealed partial class DreamService
     ///   a person set. Otherwise it is recorded as a suggestion.</item>
     /// </list>
     /// </remarks>
-    internal async Task<ScheduledTaskOptimization?> ApplyEfficiencyProposalAsync(
-        ScheduledTaskEfficiencyAdvisor.Candidate candidate,
+    internal async Task<ScheduleOptimization?> ApplyEfficiencyProposalAsync(
+        ScheduleEfficiencyAdvisor.Candidate candidate,
         TaskEfficiencyProposalDto proposal,
         IReadOnlySet<string> rewritableSkills,
         CancellationToken ct)
@@ -300,7 +313,7 @@ internal sealed partial class DreamService
             if (protectedNames.Contains(name))
                 LogCodeOwnedRefusal("scheduled-task efficiency", name);
             else if (!rewritableSkills.Contains(name))
-                _logger.LogDebug("DreamService: scheduled-task efficiency — '{Skill}' was not shown for '{Task}'; not rewritten",
+                _logger.LogDebug("DreamService: schedule efficiency — '{Skill}' was not shown for '{Task}'; not rewritten",
                     name, task.Name);
             else if (await _skillStore.GetAsync(name) is { } existing
                      && !string.Equals(existing.Content.Trim(), rewrite.Content.Trim(), StringComparison.Ordinal))
@@ -318,7 +331,7 @@ internal sealed partial class DreamService
         if (!string.IsNullOrWhiteSpace(proposal.Directive)
             && !string.Equals(proposal.Directive.Trim(), task.Directive?.Trim(), StringComparison.Ordinal))
         {
-            await _scheduledTaskStore!.UpdateDirectiveAsync(task.Name, proposal.Directive.Trim());
+            await _scheduleStore!.UpdateDirectiveAsync(task.Name, proposal.Directive.Trim());
             changes.Add("updated the task directive");
         }
 
@@ -327,30 +340,30 @@ internal sealed partial class DreamService
 
         if (proposal.Gate is { } gate && !string.IsNullOrWhiteSpace(gate.Skill) && !string.IsNullOrWhiteSpace(gate.Resource))
         {
-            var target = new TaskGate(gate.Skill.Trim(), gate.Resource.Trim()).Target;
+            var target = new ScheduleGate(gate.Skill.Trim(), gate.Resource.Trim()).Target;
             var (verdict, why) = await DecideEfficiencyGateAsync(task, gate);
             switch (verdict)
             {
                 case GateVerdict.Enable:
                     var mode = ParseGateMode(gate.Mode);
-                    var newGate = new TaskGate(gate.Skill.Trim(), gate.Resource.Trim(), mode,
+                    var newGate = new ScheduleGate(gate.Skill.Trim(), gate.Resource.Trim(), mode,
                         EnabledBy: OptimizerGateOwner,
                         Reason: Truncate(proposal.Rationale ?? "set by the dream's efficiency pass", 300));
-                    if (await _scheduledTaskStore!.UpdateGateAsync(task.Name, newGate))
-                        changes.Add($"gated on wisp {target} ({(mode == TaskGateMode.Changed ? "changed" : "nonEmpty")})");
+                    if (await _scheduleStore!.UpdateGateAsync(task.Name, newGate))
+                        changes.Add($"gated on wisp {target} ({(mode == ScheduleGateMode.Changed ? "changed" : "nonEmpty")})");
                     break;
                 case GateVerdict.Suggest:
-                    // A real wisp that may write: worth the user's look, and set_task_gate can switch it on.
+                    // A real wisp that may write: worth the user's look, and set_schedule_gate can switch it on.
                     suggestedGate = target;
                     _logger.LogInformation(
-                        "DreamService: scheduled-task efficiency — gate {Target} for '{Task}' only suggested: {Why}",
+                        "DreamService: schedule efficiency — gate {Target} for '{Task}' only suggested: {Why}",
                         target, task.Name, why);
                     break;
                 default:
                     // Nothing the user could act on (no such wisp, an invalid one, their own gate in
                     // place): not recorded, so it neither misleads the Usage tab nor benches the task.
                     _logger.LogInformation(
-                        "DreamService: scheduled-task efficiency — gate {Target} for '{Task}' refused: {Why}",
+                        "DreamService: schedule efficiency — gate {Target} for '{Task}' refused: {Why}",
                         target, task.Name, why);
                     break;
             }
@@ -359,16 +372,16 @@ internal sealed partial class DreamService
         if (changes.Count == 0 && suggestedGate is null)
             return null;
 
-        var record = new ScheduledTaskOptimization(
+        var record = new ScheduleOptimization(
             _clock.Now, changes, candidate.MedianCostUsd,
             Rationale: string.IsNullOrWhiteSpace(proposal.Rationale) ? null : Truncate(proposal.Rationale.Trim(), 500),
             SuggestedGate: suggestedGate);
-        await _scheduledTaskRunCosts!.RecordOptimizationAsync(task.Name, record, ct);
+        await _scheduleRunCosts!.RecordOptimizationAsync(task.Name, record, ct);
         return record;
     }
 
     /// <summary>Attaches a proposed wisp to its skill, provisional. Returns <c>skill/file</c>, or null when refused.</summary>
-    private async Task<string?> AttachEfficiencyWispAsync(ScheduledTask task, NewWispDto wisp)
+    private async Task<string?> AttachEfficiencyWispAsync(Schedule task, NewWispDto wisp)
     {
         var body = wisp.BodyText();
         if (_skillStore is null || _savedWispRunner is null
@@ -386,19 +399,19 @@ internal sealed partial class DreamService
         var check = _savedWispRunner.Inspect(body);
         if (!check.Valid)
         {
-            _logger.LogInformation("DreamService: scheduled-task efficiency — wisp {Skill}/{File} for '{Task}' is invalid: {Reason}",
+            _logger.LogInformation("DreamService: schedule efficiency — wisp {Skill}/{File} for '{Task}' is invalid: {Reason}",
                 skill, filename, task.Name, check.Reason);
             return null;
         }
 
         var description = string.IsNullOrWhiteSpace(wisp.Description)
-            ? $"Fetch step for scheduled task '{task.Name}'"
+            ? $"Fetch step for schedule '{task.Name}'"
             : wisp.Description.Trim();
         var fingerprints = WispToolFingerprints.Capture(body, _mcpToolDirectory);
         var entry = new SkillResource(filename, SkillResourceType.Wisp, description,
             Provisional: true,
             CreatedAt: DateTimeOffset.UtcNow,
-            VerifyHint: $"saved by the efficiency pass for scheduled task '{task.Name}'",
+            VerifyHint: $"saved by the efficiency pass for schedule '{task.Name}'",
             DefinitionHash: check.ShapeHash,
             ToolFingerprints: fingerprints);
         var input = new SkillResourceInput(filename, SkillResourceType.Wisp, description, body,
@@ -412,7 +425,7 @@ internal sealed partial class DreamService
     /// Whether a proposed gate is switched on (a valid wisp that only reads), only suggested to the
     /// user (a valid wisp that may write), or refused (anything the user could not act on), and why.
     /// </summary>
-    private async Task<(GateVerdict Verdict, string? Why)> DecideEfficiencyGateAsync(ScheduledTask task, GateProposalDto gate)
+    private async Task<(GateVerdict Verdict, string? Why)> DecideEfficiencyGateAsync(Schedule task, GateProposalDto gate)
     {
         if (task.Gate is { } current && !string.Equals(current.EnabledBy, OptimizerGateOwner, StringComparison.OrdinalIgnoreCase))
             return (GateVerdict.Refuse, "the task has a gate a person set");
@@ -431,12 +444,12 @@ internal sealed partial class DreamService
         return (GateVerdict.Enable, null);
     }
 
-    private static TaskGateMode ParseGateMode(string? mode) =>
-        string.Equals(mode?.Trim(), "changed", StringComparison.OrdinalIgnoreCase) ? TaskGateMode.Changed : TaskGateMode.NonEmpty;
+    private static ScheduleGateMode ParseGateMode(string? mode) =>
+        string.Equals(mode?.Trim(), "changed", StringComparison.OrdinalIgnoreCase) ? ScheduleGateMode.Changed : ScheduleGateMode.NonEmpty;
 
     // ── DTOs ──────────────────────────────────────────────────────────────────
 
-    internal sealed record ScheduledTaskEfficiencyResultDto
+    internal sealed record ScheduleEfficiencyResultDto
     {
         public List<TaskEfficiencyProposalDto>? Tasks { get; init; }
     }
@@ -482,8 +495,8 @@ internal sealed partial class DreamService
         public string? Mode { get; init; }
     }
 
-    internal const string BuiltInScheduledTaskEfficiencyDirective = """
-        You are reviewing recurring scheduled tasks that cost real money on every run while doing
+    internal const string BuiltInScheduleEfficiencyDirective = """
+        You are reviewing recurring schedules that cost real money on every run while doing
         little new: they report the same thing (or nothing) run after run, fetch the same data more
         than once, or make many tool calls. Your job is to make the next runs cheaper without making
         them miss anything the task exists to catch.

@@ -44,7 +44,7 @@ public enum PendingActionReason
 /// <summary>A call the gate wants queued for the user's approval (#871).</summary>
 public sealed record PendingActionRequest
 {
-    /// <summary>The tool name as called (<c>mcp_invoke_tool</c>, a typed <c>{server}__{tool}</c> wrapper, <c>schedule_task</c>…).</summary>
+    /// <summary>The tool name as called (<c>mcp_invoke_tool</c>, a typed <c>{server}__{tool}</c> wrapper, <c>create_schedule</c>…).</summary>
     public required string ToolName { get; init; }
 
     /// <summary>The effective tool (the generic proxy's target).</summary>

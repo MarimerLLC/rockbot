@@ -14,11 +14,11 @@ public static class WellKnownSessions
     /// <summary>
     /// Session carrying unsolicited output from system-owned scheduled work — system scheduled
     /// tasks and the memory audit's attention alerts. Frontends categorize this separately from
-    /// user-requested scheduled tasks so housekeeping does not read as a reply.
+    /// user-requested schedules so housekeeping does not read as a reply.
     /// </summary>
     public const string ScheduledSystem = "scheduled-system";
 
-    /// <summary>Session carrying the output of the user's own scheduled tasks.</summary>
+    /// <summary>Session carrying the output of the user's own schedules.</summary>
     public const string Scheduled = "scheduled";
 
     /// <summary>Session carrying the idle-flushed batch of inbound A2A notifications.</summary>
@@ -40,21 +40,21 @@ public static class WellKnownSessions
         || sessionId?.StartsWith(A2AInbound + "/", StringComparison.Ordinal) == true;
 
     /// <summary>
-    /// Prefix of the session a scheduled task's agent loop runs in (<c>patrol/{task name}</c>).
+    /// Prefix of the session a schedule's agent loop runs in (<c>patrol/{task name}</c>).
     /// </summary>
-    public const string ScheduledTaskPrefix = "patrol/";
+    public const string SchedulePrefix = "patrol/";
 
     /// <summary>
-    /// The scheduled task <paramref name="sessionId"/> belongs to (<c>patrol/{task}</c>, in either
-    /// session-id form), or null when it is not a scheduled task's session.
+    /// The schedule <paramref name="sessionId"/> belongs to (<c>patrol/{task}</c>, in either
+    /// session-id form), or null when it is not a schedule's session.
     /// </summary>
-    public static string? ScheduledTaskName(string? sessionId)
+    public static string? ScheduleName(string? sessionId)
     {
         if (string.IsNullOrEmpty(sessionId))
             return null;
         var raw = UserProxy.SessionIdForms.Raw(sessionId);
-        return raw.Length > ScheduledTaskPrefix.Length && raw.StartsWith(ScheduledTaskPrefix, StringComparison.Ordinal)
-            ? raw[ScheduledTaskPrefix.Length..]
+        return raw.Length > SchedulePrefix.Length && raw.StartsWith(SchedulePrefix, StringComparison.Ordinal)
+            ? raw[SchedulePrefix.Length..]
             : null;
     }
 }

@@ -66,7 +66,7 @@ public class SavedResponseRetentionTests
             .ToList();
 
         CollectionAssert.AreEqual(new[] { "brief-4", "brief-5" },
-            Pruned(entries, new SavedResponseOptions { MaxScheduledRunsPerTask = 3 }));
+            Pruned(entries, new SavedResponseOptions { MaxRunsPerSchedule = 3 }));
     }
 
     [TestMethod]
@@ -76,7 +76,7 @@ public class SavedResponseRetentionTests
             .Select(i => Entry($"mcp-{i}", TimeSpan.FromHours(i), source: SavedResponseSources.BackgroundTask, label: "research/deep_research result"))
             .ToList();
 
-        Assert.AreEqual(0, Pruned(entries, new SavedResponseOptions { MaxScheduledRunsPerTask = 3 }).Count);
+        Assert.AreEqual(0, Pruned(entries, new SavedResponseOptions { MaxRunsPerSchedule = 3 }).Count);
     }
 
     [TestMethod]

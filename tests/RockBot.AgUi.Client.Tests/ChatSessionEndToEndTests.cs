@@ -105,7 +105,7 @@ public sealed class ChatSessionEndToEndTests
         // shown before the subagent's end is. So wait for the whole end state, not the last reply.
         await UntilAsync(() => _chat.State.Messages.Any(m => m.Category == MessageCategory.ScheduledUser)
             && _chat.State.Plans.Count == 0
-            && _chat.State.ActiveStatusIndicators.Count == 0, "the scheduled task's report and the subagent's end");
+            && _chat.State.ActiveStatusIndicators.Count == 0, "the schedule's report and the subagent's end");
 
         var state = _chat.State;
         var result = state.Messages.Single(m => m.Category == MessageCategory.SubagentActivity && !m.IsActivityLog);
@@ -131,7 +131,7 @@ public sealed class ChatSessionEndToEndTests
         // still gets it, as the live one showed it.
         await ConnectAsync();
         await _session.SendAsync("Hello, and notify me");
-        await UntilAsync(() => _chat.State.Messages.Any(m => m.Category == MessageCategory.ScheduledUser), "the scheduled task's report");
+        await UntilAsync(() => _chat.State.Messages.Any(m => m.Category == MessageCategory.ScheduledUser), "the schedule's report");
         var live = _chat.State.Messages.Single(m => m.Category == MessageCategory.ScheduledUser);
 
         using var http = _proxy.CreateClient();

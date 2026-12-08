@@ -47,7 +47,7 @@ public sealed class ActionRuleTools
     public IList<AITool> Tools { get; }
 
     [Description("List the user's autonomy rules: which external changes (MCP writes such as calendar, mail and todo " +
-                 "changes, and scheduled-task changes) RockBot may make on its own, must ask approval for, or must never make. " +
+                 "changes, and schedule changes) RockBot may make on its own, must ask approval for, or must never make. " +
                  "Also lists open rule suggestions from the user's past approval decisions, which are not set.")]
     public async Task<string> ListActionRules()
     {
@@ -55,7 +55,7 @@ public sealed class ActionRuleTools
         var rules = ruleSet.Rules;
         var sb = new StringBuilder();
         sb.AppendLine("Defaults when no rule matches: if-asked for your chat turns (run when your message asked for it, " +
-                      "otherwise queue for your approval); auto for scheduled tasks, patrol, A2A and background runs.");
+                      "otherwise queue for your approval); auto for schedules, patrol, A2A and background runs.");
         if (rules.Count == 0)
         {
             sb.AppendLine("No autonomy rules are set.");

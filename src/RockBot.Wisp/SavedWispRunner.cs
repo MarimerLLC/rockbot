@@ -5,7 +5,7 @@ using RockBot.Tools;
 namespace RockBot.Wisp;
 
 /// <summary>
-/// Runs a saved wisp for a scheduled task's gate (#848). It goes through the same executor
+/// Runs a saved wisp for a schedule's gate (#848). It goes through the same executor
 /// path as <c>spawn_wisps</c>, so the run is logged, counts toward promotion, and is refused by
 /// the dispatch circuit breaker the same way.
 /// </summary>

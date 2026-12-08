@@ -45,6 +45,12 @@ builder.Configuration.AddUserSecrets<Program>();
         builder.Configuration.AddJsonFile(Path.Combine(pvcBase, "appsettings.json"), optional: true, reloadOnChange: false);
 }
 
+// #922: configuration keys named after schedules still work for one release, read under their
+// new names. Added after every other source and before any section is bound; logged once the host is built.
+var (legacyConfigValues, legacyConfigWarnings) = LegacyConfigKeys.Resolve(builder.Configuration);
+if (legacyConfigValues.Count > 0)
+    builder.Configuration.AddInMemoryCollection(legacyConfigValues);
+
 var agentName = builder.Configuration["Agent:Name"] ?? "RockBot";
 
 builder.Services.AddRockBotRabbitMq(opts => builder.Configuration.GetSection("RabbitMq").Bind(opts));
@@ -542,7 +548,9 @@ builder.Services.AddRockBotHost(agent =>
     agent.Services.AddScoped<IAgentTaskHandler, RockBot.Agent.A2A.RockBotTaskHandler>();
     agent.AddA2ACaller();
     agent.AddServiceSearch();
-    agent.HandleMessage<ScheduledTaskMessage, ScheduledTaskHandler>();
+    agent.HandleMessage<ScheduleFiredMessage, ScheduleHandler>();
+    // #922: a fire the previous release published as ScheduledTaskMessage, still in flight at the upgrade.
+    agent.AcceptMessageType<ScheduleFiredMessage>(ScheduleFiredMessage.LegacyMessageType);
     // #841: copies other sessions' results the user was shown into the session they reply in.
     agent.Services.AddSingleton<RelatedReplyImporter>();
     agent.HandleMessage<UserMessage, UserMessageHandler>();
@@ -622,8 +630,8 @@ builder.Services.Configure<WorkingMemoryOptions>(builder.Configuration.GetSectio
 // without rebuilding the image. LlmPricing__ConfigPath in the ConfigMap overrides the default.
 builder.Services.Configure<LlmPricingOptions>(builder.Configuration.GetSection("LlmPricing"));
 
-// #846: scheduled-task run costs — the cost guard's multiplier and the dream's tier-ceiling thresholds.
-builder.Services.Configure<ScheduledTaskCostOptions>(builder.Configuration.GetSection("ScheduledTaskCost"));
+// #846: schedule run costs — the cost guard's multiplier and the dream's tier-ceiling thresholds.
+builder.Services.Configure<ScheduleCostOptions>(builder.Configuration.GetSection("ScheduleCost"));
 
 // Shared attachments storage — the filesystem facade over ${ROCKBOT_SHARED_PATH}/attachments.
 // Used by the attach_image reply tool to validate model-named files before referencing them.
@@ -718,6 +726,13 @@ builder.Services.AddRemoteScriptRunner("RockBot");
 }
 
 var app = builder.Build();
+
+if (legacyConfigWarnings.Count > 0)
+{
+    var configLogger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("RockBot.Agent.Configuration");
+    foreach (var warning in legacyConfigWarnings)
+        configLogger.LogWarning("{Warning}", warning);
+}
 
 // Wire the deferred behavior provider for the per-model prompt wrappers (#730).
 modelBehaviorProvider = app.Services.GetService<IModelBehaviorProvider>();

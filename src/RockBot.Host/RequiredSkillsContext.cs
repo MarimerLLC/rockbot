@@ -10,7 +10,7 @@ namespace RockBot.Host;
 /// already in context. Each further call to those tools keeps them loaded
 /// (<see cref="RefreshNamesFor"/>); skill-body aging unloads them once the work moves on.
 /// <para>
-/// Bound in <see cref="AgentLoopRunner"/> for every run, so user turns, scheduled tasks, patrols,
+/// Bound in <see cref="AgentLoopRunner"/> for every run, so user turns, schedules, patrols,
 /// subagents and workers all get it, and a nested run never shares its parent's state.
 /// </para>
 /// </summary>

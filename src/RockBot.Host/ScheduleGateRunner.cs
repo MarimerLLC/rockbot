@@ -6,25 +6,25 @@ using System.Text.RegularExpressions;
 
 namespace RockBot.Host;
 
-/// <summary>What a scheduled task's gate decided for one run (#848).</summary>
+/// <summary>What a schedule's gate decided for one run (#848).</summary>
 /// <param name="RunLlm">True when the LLM turn should run.</param>
 /// <param name="Result">What the gate did, for the run record.</param>
 /// <param name="LastResultHash">The hash to store as the gate's last result.</param>
 /// <param name="ConsecutiveSkips">The skip count to store.</param>
 /// <param name="Reason">A short explanation for the log.</param>
-public sealed record ScheduledTaskGateDecision(
+public sealed record ScheduleGateDecision(
     bool RunLlm,
-    ScheduledRunGateResult Result,
+    ScheduleRunGateResult Result,
     string? LastResultHash,
     int ConsecutiveSkips,
     string Reason);
 
 /// <summary>
-/// The deterministic part of a scheduled task's gate (#848): filling the wisp's date placeholders,
+/// The deterministic part of a schedule's gate (#848): filling the wisp's date placeholders,
 /// deciding from its output whether there is anything new, and the skip limit. Pure, so the handler
 /// that runs the wisp stays thin.
 /// </summary>
-public static partial class ScheduledTaskGate
+public static partial class ScheduleGateRunner
 {
     /// <summary>Placeholder for the previous fire as ISO 8601 (UTC).</summary>
     public const string LastRunAtPlaceholder = "{{last_run_at}}";
@@ -60,36 +60,36 @@ public static partial class ScheduledTaskGate
 
     /// <summary>
     /// Decides whether the LLM turn runs, given the wisp's <paramref name="output"/> and the gate's
-    /// stored state. A gate that has skipped <see cref="TaskGate.MaxConsecutiveSkips"/> runs in a
+    /// stored state. A gate that has skipped <see cref="ScheduleGate.MaxConsecutiveSkips"/> runs in a
     /// row runs anyway, so a wrong gate cannot silence a task for good.
     /// </summary>
-    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, string? output) =>
+    public static ScheduleGateDecision Evaluate(ScheduleGate gate, string? output) =>
         Evaluate(gate, output is null ? Array.Empty<string>() : [output]);
 
     /// <summary>
-    /// <see cref="Evaluate(TaskGate, string?)"/> over every step's output: the wisp found nothing
+    /// <see cref="Evaluate(ScheduleGate, string?)"/> over every step's output: the wisp found nothing
     /// only when every step did, so a multi-step wisp whose last step comes back empty still passes
     /// when an earlier one found something. The hash covers every non-empty output.
     /// </summary>
-    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<string> outputs) =>
+    public static ScheduleGateDecision Evaluate(ScheduleGate gate, IReadOnlyList<string> outputs) =>
         EvaluateCore(gate, outputs.Select(o => (o, IsEmpty(o))).ToList());
 
     /// <summary>
-    /// <see cref="Evaluate(TaskGate, IReadOnlyList{string})"/> over a saved wisp's step outputs. A
+    /// <see cref="Evaluate(ScheduleGate, IReadOnlyList{string})"/> over a saved wisp's step outputs. A
     /// step whose tool returned <c>structuredContent</c> (#877) is judged on that typed value, so a
     /// server that sends a summary line plus the data is judged on the data; one without it is
     /// judged on its text as before. The hash covers the text and, when present, the typed value's
     /// JSON, so a summary that stays the same while the data changes still counts as changed. (A
     /// gate's first run after this started hashing structured content may pass once on a hash change.)
     /// </summary>
-    public static ScheduledTaskGateDecision Evaluate(TaskGate gate, IReadOnlyList<SavedWispStepOutput> outputs) =>
+    public static ScheduleGateDecision Evaluate(ScheduleGate gate, IReadOnlyList<SavedWispStepOutput> outputs) =>
         EvaluateCore(gate, outputs
             .Select(o => o.StructuredContent is { } structured
                 ? ($"{o.Content}\n\u001e\n{structured.GetRawText()}", IsEmpty(structured))
                 : (o.Content, IsEmpty(o.Content)))
             .ToList());
 
-    private static ScheduledTaskGateDecision EvaluateCore(TaskGate gate, IReadOnlyList<(string HashInput, bool Empty)> outputs)
+    private static ScheduleGateDecision EvaluateCore(ScheduleGate gate, IReadOnlyList<(string HashInput, bool Empty)> outputs)
     {
         var found = outputs.Where(o => !o.Empty).Select(o => o.HashInput).ToList();
         var empty = found.Count == 0;
@@ -98,20 +98,20 @@ public static partial class ScheduledTaskGate
         string? quiet = null;
         if (empty)
             quiet = "the gate wisp found nothing";
-        else if (gate.Mode == TaskGateMode.Changed && gate.LastResultHash is not null
+        else if (gate.Mode == ScheduleGateMode.Changed && gate.LastResultHash is not null
                  && string.Equals(hash, gate.LastResultHash, StringComparison.Ordinal))
             quiet = "the gate wisp found the same results as last run";
 
         if (quiet is null)
-            return new ScheduledTaskGateDecision(true, ScheduledRunGateResult.Passed, hash, 0,
+            return new ScheduleGateDecision(true, ScheduleRunGateResult.Passed, hash, 0,
                 "the gate wisp found new results");
 
         var skips = gate.ConsecutiveSkips + 1;
         if (gate.MaxConsecutiveSkips > 0 && skips > gate.MaxConsecutiveSkips)
-            return new ScheduledTaskGateDecision(true, ScheduledRunGateResult.ForcedRun, hash, 0,
+            return new ScheduleGateDecision(true, ScheduleRunGateResult.ForcedRun, hash, 0,
                 $"{quiet}, but the task has skipped {gate.ConsecutiveSkips} runs in a row, so it runs anyway");
 
-        return new ScheduledTaskGateDecision(false, ScheduledRunGateResult.Skipped, hash, skips, quiet);
+        return new ScheduleGateDecision(false, ScheduleRunGateResult.Skipped, hash, skips, quiet);
     }
 
     /// <summary>

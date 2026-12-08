@@ -508,7 +508,7 @@ path, not base64), is never elided, and is carried whatever the server's `struct
 setting, which governs only what the model sees. A value over 1 MiB of JSON (as the bus writes
 it, escapes included) is not carried, and a warning is logged; so is one that still carries
 base64 or binary strings, which a capture rule would save to a file instead. A wisp's single
-direct step keeps it on its step result, and a scheduled task's gate judges "nothing new" on it
+direct step keeps it on its step result, and a schedule's gate judges "nothing new" on it
 when present (looking inside the SDKs' `{"result": …}` wrapper), so a server that sends a summary
 line plus `{"messages":[]}` lets the gate skip. The gate's change hash covers the text and the
 structured JSON, so a summary that stays the same while the data changes still counts as new.
@@ -661,7 +661,7 @@ Behavior:
   and `mcp_answer` returns its result.
   - It applies only to servers on the 2026-07-28 protocol, and only to calls from a run that has
     `mcp_answer`: the primary agent's conversation, and subagents.
-    - Scheduled tasks, workers and wisps get the server's `responder` instead, as do older
+    - Schedules, workers and wisps get the server's `responder` instead, as do older
       servers.
     - A subagent answers from its task's context. It can't ask the user, so it declines
       decisions and reports them in its result.
@@ -745,7 +745,7 @@ What happens:
   task's result still arrives later. Subagents' tasks get the server's responder instead.
 - **Who gets a task.** Only a run whose session a later result can reach: a user conversation
   (`session/{id}`) or a subagent (`subagent/{id}`). The agent side marks those calls with the
-  `rb-mcp-tasks` header. Wisps, workers, scheduled tasks and patrols make an ordinary synchronous
+  `rb-mcp-tasks` header. Wisps, workers, schedules and patrols make an ordinary synchronous
   call, even to a server with `tasks` on.
 - **Restarts.** A task lives on its server, so it survives a restart of the agent. Each task is
   written to a ledger, `McpBridge:TaskLedgerPath` (default `mcp/tasks.json` beside `mcp.json`),
@@ -1226,17 +1226,17 @@ recovery as a safety net.
 
 ## Scheduling tools (`RockBot.Tools.Scheduling`)
 
-Three tools for managing recurring and one-time scheduled tasks.
+Tools for managing recurring and one-time schedules. The tools' names before #922 (`schedule_task`, `cancel_scheduled_task`, `list_scheduled_tasks`, `set_task_gate`, `set_task_skills`, `set_task_time_zone`, `edit_task_directive`, `update_task_directive`) still run the new tools for one release, as hidden aliases.
 
 ### Tools
 
 | Tool | Purpose |
 |---|---|
-| `schedule_task(name, cron, description, run_once?, timeZone)` | Create or replace a scheduled task. `timeZone` exists only when the agent follows the user's location, and is then required |
-| `list_scheduled_tasks()` | Markdown table of all tasks with next-fire times |
-| `cancel_scheduled_task(name)` | Remove a task by name |
-| `set_task_gate(name, skill, resource, mode?, maxConsecutiveSkips?, clear?)` | Put a saved wisp in front of an existing task (or remove it): the wisp runs first on every fire and the LLM turn is skipped when it finds nothing new. Keeps everything else about the task. See [Scheduled-task gates](wisps.md#scheduled-task-gates-848) |
-| `set_task_time_zone(name, timeZone)` | Change only an existing task's zone, keeping its cron, description, output format and directive. Registered only when the agent follows the user's location |
+| `create_schedule(name, cron, description, run_once?, timeZone)` | Create or replace a schedule. `timeZone` exists only when the agent follows the user's location, and is then required |
+| `list_schedules()` | Markdown table of all schedules with next-fire times |
+| `cancel_schedule(name)` | Remove a schedule by name |
+| `set_schedule_gate(name, skill, resource, mode?, maxConsecutiveSkips?, clear?)` | Put a saved wisp in front of an existing schedule (or remove it): the wisp runs first on every fire and the LLM turn is skipped when it finds nothing new. Keeps everything else about the schedule. See [Schedule gates](wisps.md#schedule-gates-848) |
+| `set_schedule_time_zone(name, timeZone)` | Change only an existing schedule's zone, keeping its cron, description, output format and directive. Registered only when the agent follows the user's location |
 
 ### Cron format
 
@@ -1251,17 +1251,17 @@ Both 5-field (minute precision) and 6-field (second precision) cron expressions 
 0 0 9 * * 1-5      # 9:00:00 AM every weekday
 ```
 
-**One-time tasks:** Set `run_once: true`. Pin all time fields to the exact target time; use `*`
-for day-of-week. The scheduler automatically removes the task after it fires.
+**One-time schedules:** Set `run_once: true`. Pin all time fields to the exact target time; use `*`
+for day-of-week. The scheduler automatically removes the schedule after it fires.
 
-**Relative times:** The scheduler always shows current time and timezone in `list_scheduled_tasks`
+**Relative times:** The scheduler always shows current time and timezone in `list_schedules`
 output so the agent can compute correct cron expressions from requests like "remind me in 2 hours".
 
 **Home vs local:** On an agent with `WithUserLocation`, every task is marked `local` (follows the
 user as they travel, e.g. a morning brief), `home` (home-office hours), or a fixed IANA id, and
-the cron fields are read in that zone. `list_scheduled_tasks` then also shows each task's zone, output
-format and run-once flag, so the agent can re-create a task with `schedule_task` without losing anything,
-and `set_task_time_zone` moves a task between zones without re-creating it. See
+the cron fields are read in that zone. `list_schedules` then also shows each task's zone, output
+format and run-once flag, so the agent can re-create a task with `create_schedule` without losing anything,
+and `set_schedule_time_zone` moves a task between zones without re-creating it. See
 [User location and timezones](agent-host.md#user-location-and-timezones).
 
 ### DI registration
@@ -1411,7 +1411,7 @@ services.AddRockBotHost(agent =>
     agent.AddMcpTools(opts => ...);     // stdio servers registered in-process; no bridge
 
     agent.AddWebTools(opts => ...);     // web_search + web_browse
-    agent.AddSchedulingTools();         // schedule_task + list/cancel
+    agent.AddSchedulingTools();         // create_schedule + list/cancel
     agent.AddSubagents();               // spawn_subagent + cancel/list + whiteboard
     agent.AddWisps(opts => ...);        // spawn_wisps (lightweight procedural pipelines, parallel batches)
     agent.AddRemoteScriptRunner();      // execute_python_script (Kubernetes)

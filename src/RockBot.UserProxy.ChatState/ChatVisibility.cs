@@ -5,7 +5,7 @@ public enum ChatDetailLevel
 {
     /// <summary>
     /// What is meant for the person: their messages, RockBot's final replies, results of their
-    /// own scheduled tasks, errors, saved references and MCP questions. The default.
+    /// own schedules, errors, saved references and MCP questions. The default.
     /// </summary>
     Simple,
 

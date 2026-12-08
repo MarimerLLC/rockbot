@@ -62,7 +62,7 @@ internal static class ActionRuleSuggestionAnalyzer
         /// <summary>The decisions that count for <see cref="Kind"/>, oldest first.</summary>
         public required IReadOnlyList<Decision> Evidence { get; init; }
 
-        /// <summary>For <see cref="ActionRuleSuggestionKind.ExpiryNoise"/>: the scheduled task most of them came from.</summary>
+        /// <summary>For <see cref="ActionRuleSuggestionKind.ExpiryNoise"/>: the schedule most of them came from.</summary>
         public string? TaskName { get; init; }
 
         /// <summary>One-line description of the evidence and the offer.</summary>
@@ -91,7 +91,7 @@ internal static class ActionRuleSuggestionAnalyzer
 
         var candidates = new List<Candidate>();
         foreach (var group in decided
-                     .GroupBy(d => (Tool: d.Tool.ToLowerInvariant(), Target: d.Target.ToLowerInvariant(), d.Origin))
+                     .GroupBy(d => (Tool: CurrentToolName(d.Tool).ToLowerInvariant(), Target: d.Target.ToLowerInvariant(), d.Origin))
                      .OrderBy(g => g.Key.Tool, StringComparer.Ordinal)
                      .ThenBy(g => g.Key.Target, StringComparer.Ordinal)
                      .ThenBy(g => g.Key.Origin, StringComparer.Ordinal))
@@ -99,7 +99,7 @@ internal static class ActionRuleSuggestionAnalyzer
             var first = group.First();
             if (ActionGateScope.ParseOrigin(first.Origin) is not { } origin) continue;
             var decisions = group.Select(g => g.Decision).OrderBy(d => d.At).ToList();
-            if (Judge(first.Tool, first.Target, first.Origin, origin, decisions, rules, thresholds, window) is { } candidate)
+            if (Judge(CurrentToolName(first.Tool), first.Target, first.Origin, origin, decisions, rules, thresholds, window) is { } candidate)
                 candidates.Add(candidate);
         }
 
@@ -133,6 +133,12 @@ internal static class ActionRuleSuggestionAnalyzer
         var edited = ordered.Any(l => l.WasEdited);
         return (tool, target, origin.Trim().ToLowerInvariant(), new Decision(line.At, decisive.Item2, summary, session, edited));
     }
+
+    /// <summary>
+    /// The tool's current name: decisions recorded under a renamed tool's old name
+    /// (<c>schedule_task</c>, #922) count with the tool's later ones and suggest a rule for its new name.
+    /// </summary>
+    private static string CurrentToolName(string tool) => ToolNameAliases.NewName(tool) ?? tool;
 
     private static Candidate? Judge(string tool, string target, string originName, RunOrigin origin,
         IReadOnlyList<Decision> decisions, ActionRuleSet rules, Thresholds thresholds, TimeSpan window)
@@ -184,7 +190,7 @@ internal static class ActionRuleSuggestionAnalyzer
 
         var server = ConsequentialActions.IsServerTarget(target) ? target : null;
         var taskName = kind == ActionRuleSuggestionKind.ExpiryNoise
-            ? evidence.Select(d => WellKnownSessions.ScheduledTaskName(d.SessionId)).OfType<string>()
+            ? evidence.Select(d => WellKnownSessions.ScheduleName(d.SessionId)).OfType<string>()
                 .GroupBy(n => n, StringComparer.Ordinal).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault()
             : null;
 
@@ -231,7 +237,7 @@ internal static class ActionRuleSuggestionAnalyzer
     {
         RunOrigin.UserTurn => "your chat turns",
         RunOrigin.SubagentOfUserTurn => "subagents of your chat turns",
-        RunOrigin.Scheduled => "scheduled tasks and patrols",
+        RunOrigin.Scheduled => "schedules and patrols",
         RunOrigin.A2A => "requests from other agents (A2A)",
         RunOrigin.Background => "background runs",
         _ => "runs of unknown origin",
@@ -250,7 +256,7 @@ internal static class ActionRuleSuggestionAnalyzer
         var days = Math.Max(1, (int)Math.Round(window.TotalDays));
         var where = c.Server is null ? $"`{c.Tool}`" : $"{c.Server} `{c.Tool}`";
         var from = DescribeOrigin(c.Origin);
-        var target = c.Server ?? (c.Target == ConsequentialActions.AutomationTarget ? "your scheduled tasks" : "an external system");
+        var target = c.Server ?? (c.Target == ConsequentialActions.AutomationTarget ? "your schedules" : "an external system");
         var counted = c.Kind switch
         {
             ActionRuleSuggestionKind.Loosen =>
@@ -259,7 +265,7 @@ internal static class ActionRuleSuggestionAnalyzer
                 $"You rejected `{c.Tool}` on {target} {c.Rejections} time(s) in the last {days} days ({c.Approvals} approved), from {from}.",
             _ =>
                 $"`{c.Tool}` on {target} from {from} waited for your approval and expired {c.Expirations} time(s) in the last {days} days " +
-                $"({c.Approvals} approved)" + (c.TaskName is null ? "." : $", mostly from the scheduled task '{c.TaskName}'."),
+                $"({c.Approvals} approved)" + (c.TaskName is null ? "." : $", mostly from the schedule '{c.TaskName}'."),
         };
         var offer = $"Want {where} from {from} to {DescribeLevel(c.Level)}?";
         if (c.Kind == ActionRuleSuggestionKind.ExpiryNoise && c.TaskName is not null)

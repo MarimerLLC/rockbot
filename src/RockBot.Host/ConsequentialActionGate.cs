@@ -19,7 +19,7 @@ public enum RunOrigin
     UserTurn,
     /// <summary>A subagent spawned from a user turn. It inherits that turn's <see cref="UserRequestKind"/>.</summary>
     SubagentOfUserTurn,
-    /// <summary>A scheduled task or patrol the user configured. External changes are allowed.</summary>
+    /// <summary>A schedule or patrol the user configured. External changes are allowed.</summary>
     Scheduled,
     /// <summary>A task another agent sent in over A2A. External changes are allowed.</summary>
     A2A,
@@ -47,8 +47,8 @@ public sealed record ActionGateScope(RunOrigin Origin, UserRequestKind? UserAske
     /// </summary>
     public static ActionGateScope ForUserMessage { get; } = new(RunOrigin.UserTurn) { DirectUserMessage = true };
 
-    /// <summary>A scheduled task or patrol run.</summary>
-    public static ActionGateScope ForScheduledTask { get; } = new(RunOrigin.Scheduled);
+    /// <summary>A schedule or patrol run.</summary>
+    public static ActionGateScope ForSchedule { get; } = new(RunOrigin.Scheduled);
 
     /// <summary>A task received from another agent over A2A.</summary>
     public static ActionGateScope ForA2AInbound { get; } = new(RunOrigin.A2A);
@@ -316,7 +316,7 @@ public sealed class ApprovalPushOptions
 /// <list type="bullet">
 ///   <item>it reaches an MCP server (<c>mcp_invoke_tool</c> or a typed <c>{server}__{tool}</c>
 ///   wrapper) — calendar, mail, todo, file-share and every other MCP server live outside the agent;</item>
-///   <item>it creates or cancels one of the agent's scheduled tasks — automation that would later
+///   <item>it creates or cancels one of the agent's schedules — automation that would later
 ///   run with <see cref="RunOrigin.Scheduled"/> and act without a request; or</item>
 ///   <item>it is listed in <see cref="ConsequentialActionGateOptions.ExternalTools"/>.</item>
 /// </list>
@@ -333,9 +333,9 @@ public static partial class ConsequentialActions
     /// <summary>Tools that create or cancel the agent's own scheduled automation.</summary>
     private static readonly HashSet<string> AutomationTools = new(StringComparer.OrdinalIgnoreCase)
     {
-        "schedule_task", "cancel_scheduled_task",
+        "create_schedule", "cancel_schedule",
         // #848: a gate decides whether a task's LLM turn runs at all.
-        "set_task_gate",
+        "set_schedule_gate",
     };
 
     private const string TypedToolSeparator = "__";
@@ -456,7 +456,7 @@ public static partial class ConsequentialActions
 
     /// <summary>
     /// The system a consequential call would change: the MCP server (the <c>server_name</c>
-    /// argument, or the server part of a typed wrapper), "your scheduled tasks", or a generic phrase.
+    /// argument, or the server part of a typed wrapper), "your schedules", or a generic phrase.
     /// </summary>
     public static string DescribeTarget(string toolName, string? arguments)
     {
@@ -467,6 +467,10 @@ public static partial class ConsequentialActions
     }
 
     /// <summary>What <see cref="DescribeTarget"/> returns for a change to the agent's own scheduled automation.</summary>
+    /// <remarks>
+    /// Stored with every pending action and compared by value, and a rule's server glob may match it,
+    /// so the text keeps its wording from before schedules were renamed (#922).
+    /// </remarks>
     public const string AutomationTarget = "the agent's scheduled tasks (automation that would later act without the user)";
 
     /// <summary>What <see cref="DescribeTarget"/> returns when the call names no MCP server.</summary>
@@ -586,7 +590,7 @@ public interface IConsequentialActionGate
 /// The default <see cref="IConsequentialActionGate"/>. For each consequential call
 /// (<see cref="ConsequentialActions.IsConsequential"/>) it looks up the autonomy level (#871): the
 /// most specific user-set rule (<see cref="IActionRuleSource"/>), else the origin's default —
-/// <c>if-asked</c> for runs that trace back to a user message, <c>auto</c> for scheduled tasks,
+/// <c>if-asked</c> for runs that trace back to a user message, <c>auto</c> for schedules,
 /// patrol, A2A tasks and background work (#685's behaviour).
 /// <list type="bullet">
 ///   <item><c>auto</c> runs the call.</item>

@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace RockBot.Host.Tests;
 
 [TestClass]
-public sealed class FileScheduledTaskStoreTests
+public sealed class FileScheduleStoreTests
 {
     private string _tempDir = string.Empty;
 
@@ -21,13 +21,13 @@ public sealed class FileScheduledTaskStoreTests
             Directory.Delete(_tempDir, recursive: true);
     }
 
-    private FileScheduledTaskStore CreateStore()
+    private FileScheduleStore CreateStore()
     {
         var filePath = Path.Combine(_tempDir, "scheduled-tasks.json");
-        return new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        return new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
     }
 
-    private static ScheduledTask MakeTask(string name, string cron = "0 8 * * *", string description = "Do something") =>
+    private static Schedule MakeTask(string name, string cron = "0 8 * * *", string description = "Do something") =>
         new(name, cron, description, DateTimeOffset.UtcNow);
 
     // ── UpdateMaxTierAsync (#846) ─────────────────────────────────────────────
@@ -68,7 +68,7 @@ public sealed class FileScheduledTaskStoreTests
         var store = CreateStore();
         var original = MakeTask("weekly") with { Directive = "checklist", MaxTier = ModelTier.Balanced, TimeZone = "home" };
         await store.SaveAsync(original);
-        var gate = new TaskGate("mail", "new.json", TaskGateMode.Changed, 4, "optimizer", "nothing new for weeks");
+        var gate = new ScheduleGate("mail", "new.json", ScheduleGateMode.Changed, 4, "optimizer", "nothing new for weeks");
 
         Assert.IsTrue(await store.UpdateGateAsync("weekly", gate));
         var reloaded = (await CreateStore().GetAsync("weekly"))!;
@@ -104,7 +104,7 @@ public sealed class FileScheduledTaskStoreTests
     public async Task RecordGateResultAsync_UpdatesOnlyTheGateState()
     {
         var store = CreateStore();
-        var gate = new TaskGate("mail", "new.json", EnabledBy: "user");
+        var gate = new ScheduleGate("mail", "new.json", EnabledBy: "user");
         await store.SaveAsync(MakeTask("weekly") with { Directive = "checklist", Gate = gate });
         await store.SaveAsync(MakeTask("ungated"));
 
@@ -192,7 +192,7 @@ public sealed class FileScheduledTaskStoreTests
     public async Task SaveAsync_PreservesClientCapabilities()
     {
         var store = CreateStore();
-        var task = new ScheduledTask(
+        var task = new Schedule(
             Name: "rich-summary",
             CronExpression: "0 8 * * *",
             Description: "Daily summary with charts",
@@ -211,7 +211,7 @@ public sealed class FileScheduledTaskStoreTests
     {
         // Files persisted before the ClientCapabilities field was added should round-trip
         // with the default value, not blow up deserialization. The on-disk format is a
-        // JSON array of tasks (see FileScheduledTaskStore.WriteAllAsync).
+        // JSON array of tasks (see FileScheduleStore.WriteAllAsync).
         var filePath = Path.Combine(_tempDir, "scheduled-tasks.json");
         await File.WriteAllTextAsync(filePath,
             """
@@ -228,7 +228,7 @@ public sealed class FileScheduledTaskStoreTests
               }
             ]
             """);
-        var store = new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        var store = new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
 
         var retrieved = await store.GetAsync("legacy-task");
 
@@ -328,12 +328,12 @@ public sealed class FileScheduledTaskStoreTests
     public async Task SaveAsync_WithDirective_RoundTripsAcrossRestarts()
     {
         var filePath = Path.Combine(_tempDir, "scheduled-tasks.json");
-        var store1 = new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        var store1 = new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
 
         var task = MakeTask("with-directive") with { Directive = "## Checklist\n- one\n- two" };
         await store1.SaveAsync(task);
 
-        var store2 = new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        var store2 = new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
         var retrieved = await store2.GetAsync("with-directive");
 
         Assert.IsNotNull(retrieved);
@@ -461,11 +461,11 @@ public sealed class FileScheduledTaskStoreTests
         var filePath = Path.Combine(_tempDir, "scheduled-tasks.json");
 
         // Write with first instance
-        var store1 = new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        var store1 = new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
         await store1.SaveAsync(MakeTask("persisted-task"));
 
         // Read with second instance (simulates restart)
-        var store2 = new FileScheduledTaskStore(filePath, NullLogger<FileScheduledTaskStore>.Instance);
+        var store2 = new FileScheduleStore(filePath, NullLogger<FileScheduleStore>.Instance);
         var retrieved = await store2.GetAsync("persisted-task");
 
         Assert.IsNotNull(retrieved);

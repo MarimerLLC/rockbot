@@ -175,8 +175,8 @@ public class A2AResultTurnTests
             return new Slot();
         }
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
-            Task.FromResult<IScheduledTaskSlot?>(null);
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+            Task.FromResult<IScheduledSlot?>(null);
 
         private sealed class Slot : IAsyncDisposable
         {

@@ -56,7 +56,7 @@ internal static class A2AResultTurn
         {
             try
             {
-                // Without preempting: a scheduled task that holds the slot finishes first rather
+                // Without preempting: a schedule that holds the slot finishes first rather
                 // than being cut short by a result or a status update.
                 await using var slot = workSerializer is null ? null : await workSerializer.AcquireWithoutPreemptingAsync(holder, ct);
                 await deliver(ct);

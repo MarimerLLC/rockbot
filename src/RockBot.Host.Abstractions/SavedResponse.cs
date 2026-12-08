@@ -34,7 +34,7 @@ public static class SavedResponseSources
     /// <summary>A consolidated subagent result.</summary>
     public const string Subagent = "subagent";
 
-    /// <summary>A scheduled task's report.</summary>
+    /// <summary>A schedule's report.</summary>
     public const string Scheduled = "scheduled";
 
     /// <summary>The agent's reply to a result from another agent (A2A).</summary>

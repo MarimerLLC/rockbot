@@ -106,12 +106,12 @@ public sealed class IntrospectionTextTests
         StringAssert.Contains(text, "  This session (cli-session)");
         StringAssert.Contains(text, "  By model, last 30 days");
         StringAssert.Contains(text, "    claude-haiku-5-5");
-        StringAssert.Contains(text, "    Scheduled tasks");
+        StringAssert.Contains(text, "    Schedules");
         StringAssert.Contains(text, "3 request(s) in the last 30 days matched no pricing row");
     }
 
     [TestMethod]
-    public void Usage_ScheduledTask_ShowsGateAndOptimization()
+    public void Usage_Schedule_ShowsGateAndOptimization()
     {
         // #848
         var totals = new UsageTotalsIntrospection();
@@ -124,9 +124,9 @@ public sealed class IntrospectionTextTests
                 TodayTotals = totals,
                 Last7Days = totals,
                 Last30Days = totals,
-                ScheduledTasks =
+                Schedules =
                 [
-                    new ScheduledTaskUsageIntrospection
+                    new ScheduleUsageIntrospection
                     {
                         TaskName = "weekly", Runs = 5, LastRunAt = DateTimeOffset.UtcNow, LastCostUsd = 0.02,
                         MedianCostUsd = 0.9, LastRunTier = "Balanced",
@@ -135,7 +135,7 @@ public sealed class IntrospectionTextTests
                         OptimizationNote = "gated on wisp mail/new.json (nonEmpty)",
                         Gate = "mail/new.json", GatedSkips = 2,
                     },
-                    new ScheduledTaskUsageIntrospection
+                    new ScheduleUsageIntrospection
                     {
                         TaskName = "daily", Runs = 3, LastRunAt = DateTimeOffset.UtcNow, LastCostUsd = 1,
                         LastOptimizedAt = new DateTimeOffset(2026, 11, 14, 9, 0, 0, TimeSpan.Zero),

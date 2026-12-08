@@ -5,18 +5,18 @@ using Microsoft.Extensions.Options;
 namespace RockBot.Host;
 
 /// <summary>
-/// Registers the heartbeat-patrol scheduled task on startup if it does not
+/// Registers the heartbeat-patrol schedule on startup if it does not
 /// already exist. Idempotent — safe to run on every pod restart.
 ///
 /// Also performs a one-time migration: if a legacy <c>patrol/proactive-actions</c> skill
 /// exists in the skill store (the previous home for the patrol's evolving checklist), its
-/// content is copied into the heartbeat-patrol task's <see cref="ScheduledTask.Directive"/>
+/// content is copied into the heartbeat-patrol task's <see cref="Schedule.Directive"/>
 /// and the skill is removed. After migration the heartbeat patrol updates itself via the
-/// <c>update_task_directive</c> tool instead of the skill store.
+/// <c>update_schedule_directive</c> tool instead of the skill store.
 /// </summary>
 internal sealed class HeartbeatBootstrapService(
     ISchedulerService scheduler,
-    IScheduledTaskStore taskStore,
+    IScheduleStore taskStore,
     ISkillStore skillStore,
     IOptions<HeartbeatBootstrapOptions> options,
     ILogger<HeartbeatBootstrapService> logger) : IHostedService
@@ -61,13 +61,13 @@ internal sealed class HeartbeatBootstrapService(
         }
         else
         {
-            await scheduler.ScheduleAsync(new ScheduledTask(
+            await scheduler.ScheduleAsync(new Schedule(
                 Name: TaskName,
                 CronExpression: options.Value.CronExpression,
-                Description: "Run the heartbeat patrol: check calendar, email, active plans, and scheduled task health.",
+                Description: "Run the heartbeat patrol: check calendar, email, active plans, and schedule health.",
                 CreatedAt: patrol?.CreatedAt ?? DateTimeOffset.UtcNow,
                 RunOnce: false,
-                IsSystemTask: true,
+                IsSystem: true,
                 Directive: directiveSeed), ct);
 
             var action = patrol is null ? "Registered" : "Updated";

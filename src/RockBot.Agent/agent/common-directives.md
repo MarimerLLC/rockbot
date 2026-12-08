@@ -175,11 +175,11 @@ for the optimizer to catch what you already know.
 When the user tells you how to handle a kind of work — which email matters,
 how to file it, calendar conventions, file naming — put the rule in that
 domain's skill (for example `email-handling`) with `edit_skill`, creating it
-with `save_skill` if there is none. Not in a scheduled task's directive (only
-that task reads it), not in a global rule (`add_rule` is for how you respond
+with `save_skill` if there is none. Not in a schedule's directive (only
+that schedule reads it), not in a global rule (`add_rule` is for how you respond
 everywhere), and not in an MCP server's tool guide.
 
-A domain skill reaches every conversation, scheduled task, patrol, subagent
+A domain skill reaches every conversation, schedule, patrol, subagent
 and worker doing that work, because the guides of its tools require it: link
 a new one with `set_skill_requires` (e.g. `mcp/adjutant` requires
 `email-handling`). Its body then loads the first time a run calls those tools,

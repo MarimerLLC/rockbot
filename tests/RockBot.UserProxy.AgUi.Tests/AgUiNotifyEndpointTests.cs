@@ -218,7 +218,7 @@ public sealed class AgUiNotifyEndpointTests
         Assert.AreEqual(TurnEventMapper.CustomNames.McpSignInStatus, frames[1].Name);
         Assert.AreEqual("Your morning summary.", Sse.Str(frames[3].Event, "delta"));
         // The thread's stream carries other sessions' output too, so the origin says which
-        // session each reply was sent in: the only way to tell a scheduled task's from a system job's.
+        // session each reply was sent in: the only way to tell a schedule's from a system job's.
         Assert.AreEqual(TurnEventMapper.CustomNames.Origin, frames[5].Name);
         Assert.AreEqual("scheduled", frames[5].Value.GetProperty("sessionId").GetString());
         // Nothing was skipped in the numbering either: the other session's reply never got a number.

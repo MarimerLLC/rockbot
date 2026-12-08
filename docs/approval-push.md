@@ -3,7 +3,7 @@
 When the consequential-action gate holds a tool call for your approval (see
 [design/action-gate-approvals.md](../design/action-gate-approvals.md)), every open frontend shows
 it: Blazor shows a card, the CLI prints a line, and AG-UI emits an event. An approval queued by a
-scheduled task, a patrol run or another agent usually arrives when no frontend is open, and it
+schedule, a patrol run or another agent usually arrives when no frontend is open, and it
 expires undecided after `PendingTtlHours` (24 hours by default).
 
 Approval push sends those approvals to your phone through [ntfy](https://ntfy.sh). It is off by
@@ -27,7 +27,7 @@ the fallback for the ntfy sink's server, token and approval topic. Two things mo
 - **What it says.** For each action, one line:
   - the deterministic summary built from the call, never text the model wrote:
     `create_event on calendar: title=Lunch with Ana, start=2026-11-29T12:00`;
-  - where the call came from (`scheduled task inbox`, `another agent's request`, `a background run`);
+  - where the call came from (`schedule inbox`, `another agent's request`, `a background run`);
   - when it expires, in your time zone.
 - **What it never says.** The raw arguments and any credential.
 - **The link.** It opens `{LinkUrl}/?approvals=1`, which shows the Blazor activity panel with the

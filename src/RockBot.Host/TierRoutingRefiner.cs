@@ -36,7 +36,7 @@ public sealed class TierRoutingRefiner(
     /// </summary>
     /// <param name="promotionCeiling">
     /// The highest tier the model may move a request <em>up</em> to. A keyword tier already above
-    /// it stands. Subagents of scheduled tasks pass <see cref="ModelTier.Balanced"/>: recurring work
+    /// it stands. Subagents of schedules pass <see cref="ModelTier.Balanced"/>: recurring work
     /// whose needs are known should not reach High on a near-tie (#846).
     /// </param>
     public async Task<TierClassification> RefineAsync(

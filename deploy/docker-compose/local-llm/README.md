@@ -55,7 +55,7 @@ Probed against the live server before and after bringing the stack up:
 
 - **Native tool calling** — real `tool_calls` with valid JSON arguments. No
   text-based tool-call fallback needed, unlike Euryale/Hermes in the sibling stack.
-- **End-to-end turn** — `SaveMemory` and `list_scheduled_tasks` both dispatched
+- **End-to-end turn** — `SaveMemory` and `list_schedules` both dispatched
   and folded into a correct final reply.
 - **Reasoning isolation** — thinking goes to `reasoning_content`, so no `<think>`
   blocks leak into replies. Confirmed: content came back as exactly `"OK"`.

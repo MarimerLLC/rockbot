@@ -1,11 +1,11 @@
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// #846: per-run cost of scheduled tasks — the cost guard (a run far above the task's trailing
+/// #846: per-run cost of schedules — the cost guard (a run far above the task's trailing
 /// median is flagged) and the run history the dream's tier pass reads.
 /// </summary>
 [TestClass]
-public sealed class ScheduledTaskRunCostsTests
+public sealed class ScheduleRunCostsTests
 {
     private string _dir = "";
     private readonly Dictionary<string, double> _ledger = new();
@@ -21,13 +21,13 @@ public sealed class ScheduledTaskRunCostsTests
             Directory.Delete(_dir, recursive: true);
     }
 
-    private ScheduledTaskRunCosts Create(ScheduledTaskCostOptions? options = null) =>
-        new(task => _ledger.GetValueOrDefault(task), options ?? new ScheduledTaskCostOptions(),
+    private ScheduleRunCosts Create(ScheduleCostOptions? options = null) =>
+        new(task => _ledger.GetValueOrDefault(task), options ?? new ScheduleCostOptions(),
             Path.Combine(_dir, "scheduled-task-runs.json"), null, () => _now);
 
     /// <summary>One run of <paramref name="task"/> costing <paramref name="cost"/>.</summary>
-    private async Task<ScheduledRunCostCheck?> RunAsync(
-        ScheduledTaskRunCosts costs, string task, double cost, ModelTier tier = ModelTier.Balanced)
+    private async Task<ScheduleRunCostCheck?> RunAsync(
+        ScheduleRunCosts costs, string task, double cost, ModelTier tier = ModelTier.Balanced)
     {
         costs.BeginRun(task, ModelTier.Balanced);
         if (tier != ModelTier.Balanced)
@@ -79,7 +79,7 @@ public sealed class ScheduledTaskRunCostsTests
         Assert.IsFalse((await RunAsync(costs, "a", 1))!.Anomalous);
         Assert.IsFalse((await RunAsync(costs, "a", 50))!.Anomalous, "one prior run is no baseline");
 
-        var cheap = Create(new ScheduledTaskCostOptions { MinBaselineRuns = 1 });
+        var cheap = Create(new ScheduleCostOptions { MinBaselineRuns = 1 });
         foreach (var cost in new[] { 0.01, 0.01, 0.01 })
             await RunAsync(cheap, "tiny", cost);
         var check = await RunAsync(cheap, "tiny", 0.10);
@@ -103,7 +103,7 @@ public sealed class ScheduledTaskRunCostsTests
     [TestMethod]
     public async Task NoLedger_DoesNothing()
     {
-        var costs = new ScheduledTaskRunCosts(null, new ScheduledTaskCostOptions(),
+        var costs = new ScheduleRunCosts(null, new ScheduleCostOptions(),
             Path.Combine(_dir, "runs.json"), null, () => _now);
 
         costs.BeginRun("t", ModelTier.Balanced);
@@ -113,7 +113,7 @@ public sealed class ScheduledTaskRunCostsTests
     [TestMethod]
     public async Task History_SurvivesARestart_AndIsCappedPerTask()
     {
-        var costs = Create(new ScheduledTaskCostOptions { MaxRunsPerTask = 3 });
+        var costs = Create(new ScheduleCostOptions { MaxRunsPerTask = 3 });
         foreach (var cost in new[] { 1.0, 2.0, 3.0, 4.0 })
             await RunAsync(costs, "weekly", cost);
 
@@ -131,9 +131,9 @@ public sealed class ScheduledTaskRunCostsTests
     [TestMethod]
     public void Median_OddEvenEmpty()
     {
-        Assert.AreEqual(2.0, ScheduledTaskRunCosts.Median([3, 1, 2]));
-        Assert.AreEqual(2.5, ScheduledTaskRunCosts.Median([4, 1, 2, 3]));
-        Assert.IsNull(ScheduledTaskRunCosts.Median([]));
+        Assert.AreEqual(2.0, ScheduleRunCosts.Median([3, 1, 2]));
+        Assert.AreEqual(2.5, ScheduleRunCosts.Median([4, 1, 2, 3]));
+        Assert.IsNull(ScheduleRunCosts.Median([]));
     }
 
     // ── #848: what a run did, and the efficiency pass's changes ───────────────
@@ -143,21 +143,21 @@ public sealed class ScheduledTaskRunCostsTests
     {
         var costs = Create();
         costs.BeginRun("weekly", ModelTier.Balanced);
-        costs.NoteActivity("weekly", new ScheduledRunActivity(ToolCalls: 31, DuplicateFetches: 4, SkillsUsed: ["concert-sweep"]));
-        costs.NoteGate("weekly", ScheduledRunGateResult.ForcedRun);
+        costs.NoteActivity("weekly", new ScheduleRunActivity(ToolCalls: 31, DuplicateFetches: 4, SkillsUsed: ["concert-sweep"]));
+        costs.NoteGate("weekly", ScheduleRunGateResult.ForcedRun);
         costs.NoteDelegated("weekly");
         _ledger["weekly"] = 2.0;
-        await costs.EndRunAsync("weekly", ScheduledRunOutcome.Replied, "Nothing new  this week (Nov 16).");
+        await costs.EndRunAsync("weekly", ScheduleRunOutcome.Replied, "Nothing new  this week (Nov 16).");
 
         var run = (await Create().GetRunsAsync("weekly")).Single();
 
-        Assert.AreEqual(ScheduledRunOutcome.Replied, run.Outcome);
-        Assert.AreEqual(ScheduledTaskRunCosts.ReportHash("nothing new this week (nov 9)."), run.ReplyHash);
+        Assert.AreEqual(ScheduleRunOutcome.Replied, run.Outcome);
+        Assert.AreEqual(ScheduleRunCosts.ReportHash("nothing new this week (nov 9)."), run.ReplyHash);
         Assert.IsTrue(run.Delegated);
         Assert.AreEqual(31, run.ToolCalls);
         Assert.AreEqual(4, run.DuplicateFetches);
         CollectionAssert.AreEqual(new[] { "concert-sweep" }, run.SkillsUsed!.ToArray());
-        Assert.AreEqual(ScheduledRunGateResult.ForcedRun, run.Gate);
+        Assert.AreEqual(ScheduleRunGateResult.ForcedRun, run.Gate);
         StringAssert.Contains(File.ReadAllText(Path.Combine(_dir, "scheduled-task-runs.json")), "\"outcome\":\"Replied\"");
     }
 
@@ -192,23 +192,23 @@ public sealed class ScheduledTaskRunCostsTests
             await RunAsync(costs, "weekly", cost);
 
         var at = _now.AddMinutes(1);
-        for (var i = 0; i < ScheduledTaskRunCosts.MaxOptimizationsPerTask + 2; i++)
+        for (var i = 0; i < ScheduleRunCosts.MaxOptimizationsPerTask + 2; i++)
             await costs.RecordOptimizationAsync("weekly",
-                new ScheduledTaskOptimization(at, [$"change {i}"], 1.5, "why", i == 0 ? "mail/send.json" : null));
+                new ScheduleOptimization(at, [$"change {i}"], 1.5, "why", i == 0 ? "mail/send.json" : null));
 
         // Two cheap runs after the change, one of them skipped by the gate.
         _now = at.AddMinutes(1);
         await RunAsync(costs, "weekly", 0.10);
         costs.BeginRun("weekly", ModelTier.Balanced);
         _now = _now.AddDays(7);
-        await costs.EndRunAsync("weekly", ScheduledRunOutcome.GatedSkip, null);
+        await costs.EndRunAsync("weekly", ScheduleRunOutcome.GatedSkip, null);
 
         var optimizations = await Create().GetOptimizationsAsync("weekly");
         var summary = (await Create().GetSummariesAsync()).Single();
 
-        Assert.AreEqual(ScheduledTaskRunCosts.MaxOptimizationsPerTask, optimizations.Count);
+        Assert.AreEqual(ScheduleRunCosts.MaxOptimizationsPerTask, optimizations.Count);
         Assert.AreEqual("change 2", optimizations[0].Changes.Single(), "the oldest are dropped");
-        Assert.AreEqual($"change {ScheduledTaskRunCosts.MaxOptimizationsPerTask + 1}", summary.LastOptimization!.Changes.Single());
+        Assert.AreEqual($"change {ScheduleRunCosts.MaxOptimizationsPerTask + 1}", summary.LastOptimization!.Changes.Single());
         Assert.AreEqual(0.05, summary.MedianSinceOptimizationUsd!.Value, 1e-9, "median of $0.10 and the $0 skip");
         Assert.AreEqual(1, summary.GatedSkips);
         Assert.AreEqual(0, (await costs.GetOptimizationsAsync("other")).Count);
@@ -224,7 +224,7 @@ public sealed class ScheduledTaskRunCostsTests
         {
             costs.BeginRun("weekly", ModelTier.Balanced);
             _now = _now.AddDays(7);
-            var skip = await costs.EndRunAsync("weekly", ScheduledRunOutcome.GatedSkip, null);
+            var skip = await costs.EndRunAsync("weekly", ScheduleRunOutcome.GatedSkip, null);
             Assert.IsFalse(skip!.Anomalous);
         }
 
@@ -234,60 +234,60 @@ public sealed class ScheduledTaskRunCostsTests
         Assert.AreEqual(0.40, check.BaselineMedianUsd!.Value, 1e-9);
         Assert.AreEqual(3, check.BaselineRuns);
         Assert.IsTrue((await costs.GetRunsAsync("weekly"))
-            .Where(r => r.Outcome == ScheduledRunOutcome.GatedSkip).All(r => r.HighestTier is null));
+            .Where(r => r.Outcome == ScheduleRunOutcome.GatedSkip).All(r => r.HighestTier is null));
     }
 
     [TestMethod]
     public void TierAdvisor_IgnoresGatedSkips()
     {
         var now = new DateTimeOffset(2026, 11, 17, 3, 0, 0, TimeSpan.Zero);
-        var task = new ScheduledTask("weekly", "0 7 * * 1", "sweep mail", now.AddDays(-60));
-        ScheduledRunRecord Skip(int i) => new(now.AddDays(-i), now.AddDays(-i), 0, ModelTier.Balanced,
-            Outcome: ScheduledRunOutcome.GatedSkip);
-        var runs = new List<ScheduledRunRecord>
+        var task = new Schedule("weekly", "0 7 * * 1", "sweep mail", now.AddDays(-60));
+        ScheduleRunRecord Skip(int i) => new(now.AddDays(-i), now.AddDays(-i), 0, ModelTier.Balanced,
+            Outcome: ScheduleRunOutcome.GatedSkip);
+        var runs = new List<ScheduleRunRecord>
         {
             Skip(9), Skip(8), Skip(7),
             new(now.AddDays(-6), now.AddDays(-6), 0.30, ModelTier.Balanced),
             new(now.AddDays(-1), now.AddDays(-1), 1.20, ModelTier.High),
         };
 
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(task, runs, new ScheduledTaskCostOptions(), now),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(task, runs, new ScheduleCostOptions(), now),
             "one real Balanced run is not enough evidence, however many skips sit beside it");
     }
 
     [TestMethod]
     public void ReportHash_FoldsCaseWhitespaceAndDigits()
     {
-        Assert.IsNull(ScheduledTaskRunCosts.ReportHash(null));
-        Assert.IsNull(ScheduledTaskRunCosts.ReportHash("  "));
+        Assert.IsNull(ScheduleRunCosts.ReportHash(null));
+        Assert.IsNull(ScheduleRunCosts.ReportHash("  "));
         Assert.AreEqual(
-            ScheduledTaskRunCosts.ReportHash("No new tickets since 2026-11-09.\n\n0 emails checked."),
-            ScheduledTaskRunCosts.ReportHash("  no new tickets  since 2026-11-16. 12 emails checked.  "));
+            ScheduleRunCosts.ReportHash("No new tickets since 2026-11-09.\n\n0 emails checked."),
+            ScheduleRunCosts.ReportHash("  no new tickets  since 2026-11-16. 12 emails checked.  "));
         Assert.AreNotEqual(
-            ScheduledTaskRunCosts.ReportHash("No new tickets."),
-            ScheduledTaskRunCosts.ReportHash("Two new tickets."));
-        Assert.AreEqual(16, ScheduledTaskRunCosts.ReportHash("x")!.Length);
+            ScheduleRunCosts.ReportHash("No new tickets."),
+            ScheduleRunCosts.ReportHash("Two new tickets."));
+        Assert.AreEqual(16, ScheduleRunCosts.ReportHash("x")!.Length);
     }
 }
 
 /// <summary>#846: when the dream caps a recurring task at Balanced.</summary>
 [TestClass]
-public sealed class ScheduledTaskTierAdvisorTests
+public sealed class ScheduleTierAdvisorTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 17, 3, 0, 0, TimeSpan.Zero);
-    private static readonly ScheduledTaskCostOptions Options = new();
+    private static readonly ScheduleCostOptions Options = new();
 
-    private static ScheduledTask Task(string name = "weekly") => new(name, "0 7 * * 1", "sweep mail", Now.AddDays(-60));
+    private static Schedule Task(string name = "weekly") => new(name, "0 7 * * 1", "sweep mail", Now.AddDays(-60));
 
-    private static List<ScheduledRunRecord> Runs(params (double Cost, ModelTier? Tier)[] runs) =>
-        [.. runs.Select((r, i) => new ScheduledRunRecord(Now.AddDays(-7 * (runs.Length - i)), Now.AddDays(-7 * (runs.Length - i)), r.Cost, r.Tier))];
+    private static List<ScheduleRunRecord> Runs(params (double Cost, ModelTier? Tier)[] runs) =>
+        [.. runs.Select((r, i) => new ScheduleRunRecord(Now.AddDays(-7 * (runs.Length - i)), Now.AddDays(-7 * (runs.Length - i)), r.Cost, r.Tier))];
 
     [TestMethod]
     public void HighRunsCostingFarMoreThanBalanced_CapsAtBalanced()
     {
         var runs = Runs((1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (1.2, ModelTier.Balanced), (12.74, ModelTier.High));
 
-        var advice = ScheduledTaskTierAdvisor.Advise(Task(), runs, Options, Now);
+        var advice = ScheduleTierAdvisor.Advise(Task(), runs, Options, Now);
 
         Assert.AreEqual(ModelTier.Balanced, advice!.Value.MaxTier);
         StringAssert.Contains(advice.Value.Reason, "1 of its last 4 runs used High");
@@ -299,18 +299,18 @@ public sealed class ScheduledTaskTierAdvisorTests
     {
         var costly = Runs((1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (1.2, ModelTier.Balanced), (12.74, ModelTier.High));
 
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task() with { MaxTier = ModelTier.High }, costly, Options, Now),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task() with { MaxTier = ModelTier.High }, costly, Options, Now),
             "a ceiling already set (here, deliberately High) is never replaced");
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task() with { RunOnce = true }, costly, Options, Now));
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task(),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task() with { RunOnce = true }, costly, Options, Now));
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task(),
             Runs((1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (12.74, ModelTier.High)), Options, Now),
             "two Balanced runs are not enough evidence Balanced does the job");
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task(),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task(),
             Runs((1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (1.2, ModelTier.Balanced), (1.4, ModelTier.Balanced)), Options, Now));
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task(),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task(),
             Runs((1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (1.2, ModelTier.Balanced), (2.0, ModelTier.High)), Options, Now),
             "High at 1.7x Balanced is under the 2x ratio");
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task(),
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task(),
             Runs((1.1, null), (1.3, null), (1.2, null), (12.74, ModelTier.High)), Options, Now),
             "runs of unknown tier are not evidence");
     }
@@ -324,6 +324,6 @@ public sealed class ScheduledTaskTierAdvisorTests
             (1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced), (1.2, ModelTier.Balanced),
             (1.1, ModelTier.Balanced), (1.3, ModelTier.Balanced));
 
-        Assert.IsNull(ScheduledTaskTierAdvisor.Advise(Task(), runs, Options, Now));
+        Assert.IsNull(ScheduleTierAdvisor.Advise(Task(), runs, Options, Now));
     }
 }

@@ -390,7 +390,7 @@ reusing it means changing `inputs`, not re-authoring step params.
 - The execution log and `WispExecutionResult.Definition` keep the definition as authored, with
   its `inputs` and references.
 
-A scheduled-task gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
+A schedule gate's `{{last_run_at}}` and `{{last_run_date}}` are filled by the scheduler
 before the wisp is parsed, so they can also appear inside an input's value.
 
 ### Conditions (`when`)
@@ -466,7 +466,7 @@ they did.
   elements per `for_each` step. The batch summary in working memory has `skippedByWhen` per
   wisp. `WispExecutionRecord.GuardSkippedSteps` holds the skipped step
   ids, and `WispIteratedStepSummary.Filtered` the filtered count; both are left out when empty.
-- A scheduled-task gate ignores the output of a `for_each` step whose guard filtered out every
+- A schedule gate ignores the output of a `for_each` step whose guard filtered out every
   element: nothing was found.
 - Hashes: `when` is in the definition hash and, re-serialized so spacing doesn't matter, in
   the shape hash. Both leave it out when absent.
@@ -523,7 +523,7 @@ step's inputs can still be traced to the steps that produced them.
   `{ "count": 5 }` is data, not the `count` operator. `{ "$literal": ... }` can also be written
   by hand, for a literal object that would otherwise read as an operator. A whole `when` can't
   come from an input.
-- A Set step counts as read-only when a saved wisp is checked for use as a scheduled-task gate,
+- A Set step counts as read-only when a saved wisp is checked for use as a schedule gate,
   and its value is not one of the outputs the gate judges: a count of 0 is not a finding.
 - Hashes: `value` is in the definition hash and, re-serialized, in the shape hash.
 
@@ -544,7 +544,7 @@ Two things let a wisp hand data on by name, both done by the harness with no LLM
   as `<spawning session> via wisp/{wispId}`. A step that failed or was skipped saves nothing; one
   that returned no content saves an empty entry.
 - A wisp with a `save_as` step is not read-only, so the dream won't switch it on as a
-  scheduled-task gate by itself.
+  schedule gate by itself.
 - If working memory refuses the entry, the step fails (External) with its output and calls
   kept: the step's work did happen.
 - The entry lives `save_ttl_minutes` (default 60, at most `WispOptions.SaveAsMaxTtlMinutes`).
@@ -713,7 +713,7 @@ circuit breaker and execution log.
   validation the same as a run of the full definition.
 - It also records a skill invocation for the session and sets the skill's `LastUsedAt`, as
   `get_skill` does, since a run by reference never calls `get_skill`.
-- Its `WispExecutionRecord` carries `SavedFrom` (`<skill>/<file>`). Eager scheduled-task
+- Its `WispExecutionRecord` carries `SavedFrom` (`<skill>/<file>`). Eager schedule
   promotion and the dream's wisp-success pass leave such runs alone: they are uses of an
   existing resource, not a new pattern, and the session's latest skill invocation need not be
   the skill the wisp came from.
@@ -914,28 +914,28 @@ The `DreamService` includes a `RunWispFailureAnalysisPassAsync()` pass that:
 Configuration: `DreamOptions.WispFailureAnalysisEnabled` (default `true`) and
 `DreamOptions.WispFailureDirectivePath` (default `wisp-failure-dream.md`).
 
-### Wisps run by scheduled tasks (#848)
+### Wisps run by schedules (#848)
 
 The success pass reads the last 7 days of wisp runs, but a weekly task makes one run a week and
-would never reach the frequency threshold. Runs from a scheduled task's `patrol/{task}` session
+would never reach the frequency threshold. Runs from a schedule's `patrol/{task}` session
 are read over `DreamOptions.ScheduledWispSuccessLookback` (default 35 days) instead.
 
 Promotion counts distinct runs, not records. That normally means distinct sessions, but every run
-of a scheduled task shares one session id, so a patrol wisp could never validate. For a
+of a schedule shares one session id, so a patrol wisp could never validate. For a
 `patrol/` session each UTC day the task ran counts as one run.
 
 ---
 
-## Scheduled-task gates (#848)
+## Schedule gates (#848)
 
 A recurring task that checks "is there anything new?" pays for a full LLM turn even when the
 answer is no. A **gate** is a saved wisp (a skill's `Wisp` resource) that runs first, with no LLM:
 
-1. On each fire, `ScheduledTaskHandler` loads `skill/resource`, fills `{{last_run_at}}` (ISO 8601,
+1. On each fire, `ScheduleHandler` loads `skill/resource`, fills `{{last_run_at}}` (ISO 8601,
    UTC) and `{{last_run_date}}` (`yyyy/MM/dd`) from the task's previous fire (30 days back when it
    has never fired), and runs it through `ISavedWispRunner`. The run is logged like any other wisp
    run, so it counts toward promotion.
-2. `ScheduledTaskGate.Evaluate` decides from every step's output. The wisp found nothing only when every step did, so a mail search that found messages still passes when a later calendar step comes back empty:
+2. `ScheduleGateRunner.Evaluate` decides from every step's output. The wisp found nothing only when every step did, so a mail search that found messages still passes when a later calendar step comes back empty:
    - **Empty** means blank output; JSON `null`, `[]` or `{}`; an object whose result arrays
      (`results`, `items`, `messages`, `value`, …) are all empty or whose count (`count`, `total`,
      `resultSizeEstimate`, …) is 0; an MCP text envelope around any of those; or a short
@@ -963,9 +963,9 @@ Safety:
   no gate (`FailedOpen`, logged as a warning).
 - **Forced run.** After `MaxConsecutiveSkips` (default 6) skipped runs in a row the task runs
   anyway (`ForcedRun`), so a wrong gate cannot silence it for good. 0 never forces a run.
-- **Who can switch it on.** The user (through the agent's `set_task_gate` tool, an automation change
+- **Who can switch it on.** The user (through the agent's `set_schedule_gate` tool, an automation change
   under the consequential-action gate), or the dream's
-  [scheduled-task efficiency pass](dream-service.md#scheduled-task-efficiency), which switches a gate
+  [schedule efficiency pass](dream-service.md#schedule-efficiency), which switches a gate
   on only when `ISavedWispRunner.Inspect` finds every step known to only read. That means an `Mcp` step
   whose tool name starts with a read verb (`get_`, `list_`, `search_`, …) with no write verb after
   it, or a `Web` step (`web_search` / `web_browse`). Unknown names, `Script`, `A2A` and LLM steps don't
@@ -973,7 +973,7 @@ Safety:
   not recorded at all. It never replaces a gate the user set.
 
 The gate's state (`lastResultHash`, `consecutiveSkips`) lives on the task's `gate` in
-`scheduled-tasks.json`. `schedule_task` with the same name replaces the task and drops its gate.
+`scheduled-tasks.json`. `create_schedule` with the same name replaces the task and drops its gate.
 
 ---
 

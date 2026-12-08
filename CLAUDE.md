@@ -60,7 +60,7 @@ Topics use hierarchical dot-separated naming: `agent.task.*`, `llm.request`, `to
 - Context overflow trimming
 - Token and tool-call metrics recording
 
-`RunAsync` handles both native (FunctionInvokingChatClient) and text-based tool-calling paths. Every handler — `UserMessageHandler`, `ScheduledTaskHandler`, `SubagentRunner`, A2A handlers — routes through it.
+`RunAsync` handles both native (FunctionInvokingChatClient) and text-based tool-calling paths. Every handler — `UserMessageHandler`, `ScheduleHandler`, `SubagentRunner`, A2A handlers — routes through it.
 
 ### Key Conventions
 

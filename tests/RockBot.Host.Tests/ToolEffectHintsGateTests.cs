@@ -79,7 +79,7 @@ public class ToolEffectHintsGateTests
     {
         var native = new FixedHints(new() { ["x/send_sms"] = ToolEffect.ReadOnly });
         Assert.IsTrue(ConsequentialActions.IsConsequential("send_sms", null, ["send_sms"], native));
-        Assert.IsTrue(ConsequentialActions.IsConsequential("schedule_task", null, null, Hints));
+        Assert.IsTrue(ConsequentialActions.IsConsequential("create_schedule", null, null, Hints));
     }
 
     [TestMethod]
@@ -175,7 +175,7 @@ public class ToolEffectHintsGateTests
         var queue = new PendingApprovalGateTests.FakeQueue();
 
         Assert.IsNull(await Gate(queue: queue, hints: Hints)
-            .CheckAsync(new GateCall(Typed, "task=post", """{"task":"post"}"""), ActionGateScope.ForScheduledTask));
+            .CheckAsync(new GateCall(Typed, "task=post", """{"task":"post"}"""), ActionGateScope.ForSchedule));
         Assert.AreEqual(0, queue.Requests.Count);
     }
 

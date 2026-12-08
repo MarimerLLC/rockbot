@@ -367,7 +367,7 @@ internal sealed class SpawnWispsExecutor(
     }
 
     /// <summary>
-    /// When a scheduled-task wisp succeeds and the same shape has already
+    /// When a schedule wisp succeeds and the same shape has already
     /// succeeded enough times, attach its body to the originating skill as a
     /// provisional <c>Wisp</c> resource. Bypasses the slower dream-pass promotion
     /// path so daily/weekly scheduled work captures a reusable asset after only
@@ -377,7 +377,7 @@ internal sealed class SpawnWispsExecutor(
     /// </summary>
     private async Task TryEagerPromoteAsync(WispExecutionRecord record, CancellationToken ct)
     {
-        if (!options.EagerScheduledTaskPromotionEnabled
+        if (!options.EagerSchedulePromotionEnabled
             || skillStore is null
             || executionLog is null
             || string.IsNullOrEmpty(record.SessionId)
@@ -385,7 +385,7 @@ internal sealed class SpawnWispsExecutor(
             || string.IsNullOrEmpty(record.DefinitionBody))
             return;
 
-        if (!record.SessionId.StartsWith(options.ScheduledTaskSessionPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!record.SessionId.StartsWith(options.ScheduleSessionPrefix, StringComparison.OrdinalIgnoreCase))
             return;
 
         // Run by reference (#899): already a saved resource, and the session's latest skill
@@ -405,7 +405,7 @@ internal sealed class SpawnWispsExecutor(
                 .Where(r => r.Succeeded && string.Equals(r.ShapeHash, record.ShapeHash, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
-            var threshold = Math.Max(1, options.EagerScheduledTaskPromotionThreshold);
+            var threshold = Math.Max(1, options.EagerSchedulePromotionThreshold);
             if (sameShape.Count < threshold)
                 return;
 
@@ -423,14 +423,14 @@ internal sealed class SpawnWispsExecutor(
                 return;
 
             var filename = $"eager-{record.ShapeHash[..Math.Min(8, record.ShapeHash.Length)]}.json";
-            var description = $"Scheduled-task pattern: {record.Description}";
+            var description = $"Pattern from schedule runs: {record.Description}";
             var entry = new SkillResource(
                 Filename: filename,
                 Type: SkillResourceType.Wisp,
                 Description: description,
                 Provisional: true,
                 CreatedAt: DateTimeOffset.UtcNow,
-                VerifyHint: $"Repeats shape {record.ShapeHash} from scheduled-task session {record.SessionId}",
+                VerifyHint: $"Repeats shape {record.ShapeHash} from the schedule run session {record.SessionId}",
                 DefinitionHash: record.ShapeHash);
             // The MCP tools it was proven against, so a later change to one flags it (#647).
             var fingerprints = WispToolFingerprints.Capture(record.DefinitionBody, mcpToolDirectory);

@@ -8,8 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace RockBot.Host;
 
-/// <summary>Options for <see cref="ScheduledTaskRunCosts"/> and the dream's scheduled-task tier pass (#846).</summary>
-public sealed class ScheduledTaskCostOptions
+/// <summary>Options for <see cref="ScheduleRunCosts"/> and the dream's schedule tier pass (#846).</summary>
+public sealed class ScheduleCostOptions
 {
     /// <summary>The run-history file. When relative, resolved under <see cref="AgentProfileOptions.BasePath"/>.</summary>
     public string FilePath { get; set; } = "scheduled-task-runs.json";
@@ -29,7 +29,7 @@ public sealed class ScheduledTaskCostOptions
     /// <summary>Runs cheaper than this are never flagged, however they compare to a tiny baseline.</summary>
     public double MinAnomalyCostUsd { get; set; } = 0.25;
 
-    /// <summary>Whether the dream may set a task's <see cref="ScheduledTask.MaxTier"/> from its run history.</summary>
+    /// <summary>Whether the dream may set a task's <see cref="Schedule.MaxTier"/> from its run history.</summary>
     public bool AutoTierCeiling { get; set; } = true;
 
     /// <summary>Runs that finished on Balanced or lower a task needs before the dream will cap it.</summary>
@@ -39,8 +39,8 @@ public sealed class ScheduledTaskCostOptions
     public double TierCeilingCostRatio { get; set; } = 2.0;
 }
 
-/// <summary>How a scheduled-task run ended (#848).</summary>
-public enum ScheduledRunOutcome
+/// <summary>How a schedule run ended (#848).</summary>
+public enum ScheduleRunOutcome
 {
     /// <summary>The run produced a report.</summary>
     Replied,
@@ -53,7 +53,7 @@ public enum ScheduledRunOutcome
 }
 
 /// <summary>What a task's gate wisp did on a run (#848).</summary>
-public enum ScheduledRunGateResult
+public enum ScheduleRunGateResult
 {
     /// <summary>The wisp found something, so the LLM turn ran with its output.</summary>
     Passed,
@@ -72,12 +72,12 @@ public enum ScheduledRunGateResult
 /// <param name="ToolCalls">Tool calls the patrol turn made.</param>
 /// <param name="DuplicateFetches">Read-only calls that repeated one the run had already made.</param>
 /// <param name="SkillsUsed">Skills the patrol turn loaded.</param>
-public sealed record ScheduledRunActivity(
+public sealed record ScheduleRunActivity(
     int? ToolCalls = null,
     int? DuplicateFetches = null,
     IReadOnlyList<string>? SkillsUsed = null);
 
-/// <summary>One finished run of a scheduled task.</summary>
+/// <summary>One finished run of a schedule.</summary>
 /// <param name="HighestTier">The highest tier the run's patrol turn or any of its subagents ran on; null when unknown.</param>
 /// <param name="Anomalous">True when the run was flagged as unusually expensive.</param>
 /// <param name="Outcome">How the run ended; null for runs recorded before #848.</param>
@@ -87,22 +87,22 @@ public sealed record ScheduledRunActivity(
 /// <param name="DuplicateFetches">Read-only calls that repeated an earlier call of the run; null when unknown.</param>
 /// <param name="SkillsUsed">Skills the patrol turn loaded; null when unknown.</param>
 /// <param name="Gate">What the task's gate wisp did; null when the task has no gate.</param>
-public sealed record ScheduledRunRecord(
+public sealed record ScheduleRunRecord(
     DateTimeOffset StartedAt,
     DateTimeOffset EndedAt,
     double CostUsd,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] ModelTier? HighestTier,
     bool Anomalous = false,
-    [property: JsonConverter(typeof(JsonStringEnumConverter))] ScheduledRunOutcome? Outcome = null,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ScheduleRunOutcome? Outcome = null,
     string? ReplyHash = null,
     bool Delegated = false,
     int? ToolCalls = null,
     int? DuplicateFetches = null,
     IReadOnlyList<string>? SkillsUsed = null,
-    [property: JsonConverter(typeof(JsonStringEnumConverter))] ScheduledRunGateResult? Gate = null);
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ScheduleRunGateResult? Gate = null);
 
 /// <summary>
-/// A change the dream's efficiency pass made to a scheduled task (#848), kept with the task's runs
+/// A change the dream's efficiency pass made to a schedule (#848), kept with the task's runs
 /// so the Usage tab can show its cost per run before and after.
 /// </summary>
 /// <param name="At">When the change was made.</param>
@@ -110,7 +110,7 @@ public sealed record ScheduledRunRecord(
 /// <param name="BaselineMedianUsd">The task's median cost per run before the change; null with no priced runs.</param>
 /// <param name="Rationale">Why the pass made it.</param>
 /// <param name="SuggestedGate">A gate the pass proposed but did not switch on (its wisp is not read-only), as <c>skill/resource</c>.</param>
-public sealed record ScheduledTaskOptimization(
+public sealed record ScheduleOptimization(
     DateTimeOffset At,
     IReadOnlyList<string> Changes,
     double? BaselineMedianUsd,
@@ -122,7 +122,7 @@ public sealed record ScheduledTaskOptimization(
 /// <param name="BaselineMedianUsd">The median cost of the runs before it; null with too few runs.</param>
 /// <param name="BaselineRuns">How many runs the median is over.</param>
 /// <param name="Anomalous">True when the run cost far more than the baseline.</param>
-public sealed record ScheduledRunCostCheck(double CostUsd, double? BaselineMedianUsd, int BaselineRuns, bool Anomalous)
+public sealed record ScheduleRunCostCheck(double CostUsd, double? BaselineMedianUsd, int BaselineRuns, bool Anomalous)
 {
     /// <summary>A line for the run's saved response when it was flagged; otherwise null.</summary>
     public string? Note => Anomalous && BaselineMedianUsd is { } median
@@ -139,28 +139,28 @@ public sealed record ScheduledRunCostCheck(double CostUsd, double? BaselineMedia
 /// <param name="LastOptimization">The efficiency pass's latest change to the task, or null (#848).</param>
 /// <param name="MedianSinceOptimizationUsd">The median cost of the runs since <paramref name="LastOptimization"/>; null with none.</param>
 /// <param name="GatedSkips">Kept runs whose LLM turn the task's gate wisp skipped.</param>
-public sealed record ScheduledTaskCostSummary(
+public sealed record ScheduleCostSummary(
     string TaskName,
     int Runs,
-    ScheduledRunRecord LastRun,
+    ScheduleRunRecord LastRun,
     double? MedianCostUsd,
-    ScheduledTaskOptimization? LastOptimization = null,
+    ScheduleOptimization? LastOptimization = null,
     double? MedianSinceOptimizationUsd = null,
     int GatedSkips = 0);
 
 /// <summary>
-/// The cost of each scheduled-task run (#846). A run starts when the task fires and ends when its
+/// The cost of each schedule run (#846). A run starts when the task fires and ends when its
 /// report is saved — after its subagents' synthesis when it delegated. Its cost is the difference
-/// in <see cref="LlmUsageLedger.ScheduledTaskCostToDate"/> across the run, so it covers the patrol
+/// in <see cref="LlmUsageLedger.ScheduleCostToDate"/> across the run, so it covers the patrol
 /// turn and everything it started. Finished runs are kept per task in a small JSON file, so a run
 /// can be compared with the task's trailing median (the cost guard) and the dream can see which
-/// tier each run used (<see cref="ScheduledTaskTierAdvisor"/>).
+/// tier each run used (<see cref="ScheduleTierAdvisor"/>).
 /// </summary>
 /// <remarks>
 /// Open runs live in memory only. A restart mid-run, or a delegated run whose synthesis never
 /// happens, loses that run; the next fire starts a fresh one.
 /// </remarks>
-public sealed class ScheduledTaskRunCosts
+public sealed class ScheduleRunCosts
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -170,7 +170,7 @@ public sealed class ScheduledTaskRunCosts
     };
 
     private readonly Func<string, double>? _costToDate;
-    private readonly ScheduledTaskCostOptions _options;
+    private readonly ScheduleCostOptions _options;
     private readonly string _path;
     private readonly ILogger _logger;
     private readonly Func<DateTimeOffset> _now;
@@ -181,19 +181,19 @@ public sealed class ScheduledTaskRunCosts
     /// <summary>Optimization records kept per task.</summary>
     internal const int MaxOptimizationsPerTask = 10;
 
-    public ScheduledTaskRunCosts(
-        IOptions<ScheduledTaskCostOptions> options,
+    public ScheduleRunCosts(
+        IOptions<ScheduleCostOptions> options,
         IOptions<AgentProfileOptions> profileOptions,
-        ILogger<ScheduledTaskRunCosts> logger,
+        ILogger<ScheduleRunCosts> logger,
         LlmUsageLedger? ledger = null)
-        : this(ledger is null ? null : ledger.ScheduledTaskCostToDate, options.Value,
+        : this(ledger is null ? null : ledger.ScheduleCostToDate, options.Value,
             ResolvePath(options.Value.FilePath, profileOptions.Value.BasePath), logger, () => DateTimeOffset.UtcNow)
     {
     }
 
-    internal ScheduledTaskRunCosts(
+    internal ScheduleRunCosts(
         Func<string, double>? costToDate,
-        ScheduledTaskCostOptions options,
+        ScheduleCostOptions options,
         string path,
         ILogger? logger,
         Func<DateTimeOffset> now)
@@ -221,14 +221,14 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>Notes what the open run of <paramref name="taskName"/>'s patrol turn did (#848).</summary>
-    public void NoteActivity(string taskName, ScheduledRunActivity activity)
+    public void NoteActivity(string taskName, ScheduleRunActivity activity)
     {
         if (_open.TryGetValue(taskName, out var run))
             run.Activity = activity;
     }
 
     /// <summary>Notes what the task's gate wisp did on the open run of <paramref name="taskName"/> (#848).</summary>
-    public void NoteGate(string taskName, ScheduledRunGateResult gate)
+    public void NoteGate(string taskName, ScheduleRunGateResult gate)
     {
         if (_open.TryGetValue(taskName, out var run))
             run.Gate = gate;
@@ -245,15 +245,15 @@ public sealed class ScheduledTaskRunCosts
     /// Ends the open run of <paramref name="taskName"/>, records it, and compares its cost with the
     /// task's trailing median. Null when no run was open (or there is no ledger).
     /// </summary>
-    public Task<ScheduledRunCostCheck?> EndRunAsync(string taskName, CancellationToken ct = default) =>
+    public Task<ScheduleRunCostCheck?> EndRunAsync(string taskName, CancellationToken ct = default) =>
         EndRunAsync(taskName, outcome: null, report: null, ct);
 
     /// <summary>
     /// <see cref="EndRunAsync(string, CancellationToken)"/>, recording how the run ended and a hash of
     /// its <paramref name="report"/> so the dream can see a task reporting the same thing run after run.
     /// </summary>
-    public async Task<ScheduledRunCostCheck?> EndRunAsync(
-        string taskName, ScheduledRunOutcome? outcome, string? report, CancellationToken ct = default)
+    public async Task<ScheduleRunCostCheck?> EndRunAsync(
+        string taskName, ScheduleRunOutcome? outcome, string? report, CancellationToken ct = default)
     {
         if (_costToDate is null || !_open.TryRemove(taskName, out var run))
             return null;
@@ -269,12 +269,12 @@ public sealed class ScheduledTaskRunCosts
                 history[taskName] = runs = [];
 
             // #848: a gated skip ran no LLM turn. It is not compared with real runs, and it has no tier.
-            var skipped = outcome == ScheduledRunOutcome.GatedSkip;
+            var skipped = outcome == ScheduleRunOutcome.GatedSkip;
             var check = skipped
-                ? new ScheduledRunCostCheck(cost, null, 0, Anomalous: false)
+                ? new ScheduleRunCostCheck(cost, null, 0, Anomalous: false)
                 : Evaluate(cost, runs, _options);
             var activity = run.Activity;
-            runs.Add(new ScheduledRunRecord(run.StartedAt, _now(), cost, skipped ? null : run.HighestTier, check.Anomalous,
+            runs.Add(new ScheduleRunRecord(run.StartedAt, _now(), cost, skipped ? null : run.HighestTier, check.Anomalous,
                 Outcome: outcome,
                 ReplyHash: ReportHash(report),
                 Delegated: run.Delegated,
@@ -288,13 +288,13 @@ public sealed class ScheduledTaskRunCosts
 
             if (check.Anomalous)
                 _logger.LogWarning(
-                    "Scheduled task '{Task}' run cost ${Cost:F2}, {Ratio:F1}x its median ${Median:F2} over {Runs} runs (highest tier {Tier})",
+                    "Schedule '{Task}' run cost ${Cost:F2}, {Ratio:F1}x its median ${Median:F2} over {Runs} runs (highest tier {Tier})",
                     taskName, cost, cost / check.BaselineMedianUsd!.Value, check.BaselineMedianUsd, check.BaselineRuns, run.HighestTier);
             else if (skipped)
-                _logger.LogInformation("Scheduled task '{Task}' run cost ${Cost:F2} (gated skip, no LLM turn)",
+                _logger.LogInformation("Schedule '{Task}' run cost ${Cost:F2} (gated skip, no LLM turn)",
                     taskName, cost);
             else
-                _logger.LogInformation("Scheduled task '{Task}' run cost ${Cost:F2} (highest tier {Tier})",
+                _logger.LogInformation("Schedule '{Task}' run cost ${Cost:F2} (highest tier {Tier})",
                     taskName, cost, run.HighestTier);
             return check;
         }
@@ -305,7 +305,7 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>The recorded runs of <paramref name="taskName"/>, oldest first.</summary>
-    public async Task<IReadOnlyList<ScheduledRunRecord>> GetRunsAsync(string taskName, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ScheduleRunRecord>> GetRunsAsync(string taskName, CancellationToken ct = default)
     {
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -320,7 +320,7 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>The efficiency pass's changes to <paramref name="taskName"/>, oldest first (#848).</summary>
-    public async Task<IReadOnlyList<ScheduledTaskOptimization>> GetOptimizationsAsync(string taskName, CancellationToken ct = default)
+    public async Task<IReadOnlyList<ScheduleOptimization>> GetOptimizationsAsync(string taskName, CancellationToken ct = default)
     {
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -335,7 +335,7 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>Records a change the efficiency pass made to <paramref name="taskName"/> (#848).</summary>
-    public async Task RecordOptimizationAsync(string taskName, ScheduledTaskOptimization optimization, CancellationToken ct = default)
+    public async Task RecordOptimizationAsync(string taskName, ScheduleOptimization optimization, CancellationToken ct = default)
     {
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -347,7 +347,7 @@ public sealed class ScheduledTaskRunCosts
             if (list.Count > MaxOptimizationsPerTask)
                 list.RemoveRange(0, list.Count - MaxOptimizationsPerTask);
             await SaveAsync(file, ct).ConfigureAwait(false);
-            _logger.LogInformation("Scheduled task '{Task}' optimized: {Changes} (median before ${Median:F2})",
+            _logger.LogInformation("Schedule '{Task}' optimized: {Changes} (median before ${Median:F2})",
                 taskName, string.Join("; ", optimization.Changes), optimization.BaselineMedianUsd ?? 0);
         }
         finally
@@ -357,7 +357,7 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>Each task's latest run and trailing median, most recently run first.</summary>
-    public async Task<IReadOnlyList<ScheduledTaskCostSummary>> GetSummariesAsync(CancellationToken ct = default)
+    public async Task<IReadOnlyList<ScheduleCostSummary>> GetSummariesAsync(CancellationToken ct = default)
     {
         await _fileLock.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -378,16 +378,16 @@ public sealed class ScheduledTaskRunCosts
         }
     }
 
-    private ScheduledTaskCostSummary Summarize(string taskName, List<ScheduledRunRecord> runs, ScheduledTaskOptimization? last)
+    private ScheduleCostSummary Summarize(string taskName, List<ScheduleRunRecord> runs, ScheduleOptimization? last)
     {
         double? since = null;
         if (last is not null)
             since = Median(runs.Where(r => r.StartedAt >= last.At).Select(r => r.CostUsd));
-        return new ScheduledTaskCostSummary(
+        return new ScheduleCostSummary(
             taskName, runs.Count, runs[^1],
             Median(runs.TakeLast(_options.BaselineRuns).Select(r => r.CostUsd)),
             last, since,
-            runs.Count(r => r.Outcome == ScheduledRunOutcome.GatedSkip));
+            runs.Count(r => r.Outcome == ScheduleRunOutcome.GatedSkip));
     }
 
     /// <summary>
@@ -421,22 +421,22 @@ public sealed class ScheduledTaskRunCosts
     }
 
     /// <summary>How <paramref name="cost"/> compares with the latest <paramref name="prior"/> runs.</summary>
-    internal static ScheduledRunCostCheck Evaluate(double cost, IReadOnlyList<ScheduledRunRecord> prior, ScheduledTaskCostOptions options)
+    internal static ScheduleRunCostCheck Evaluate(double cost, IReadOnlyList<ScheduleRunRecord> prior, ScheduleCostOptions options)
     {
         // Gated skips (#848) cost nothing because no LLM turn ran; counting them would make every
         // real run look expensive.
-        var baseline = prior.Where(r => r.Outcome != ScheduledRunOutcome.GatedSkip)
+        var baseline = prior.Where(r => r.Outcome != ScheduleRunOutcome.GatedSkip)
             .TakeLast(options.BaselineRuns).Select(r => r.CostUsd).ToList();
         if (baseline.Count < options.MinBaselineRuns)
-            return new ScheduledRunCostCheck(cost, null, baseline.Count, Anomalous: false);
+            return new ScheduleRunCostCheck(cost, null, baseline.Count, Anomalous: false);
 
         // A zero median (unpriced or free runs) gives nothing to compare against.
         var median = Median(baseline)!.Value;
         if (median <= 0)
-            return new ScheduledRunCostCheck(cost, null, baseline.Count, Anomalous: false);
+            return new ScheduleRunCostCheck(cost, null, baseline.Count, Anomalous: false);
 
         var anomalous = cost >= options.MinAnomalyCostUsd && cost >= options.AnomalyMultiplier * median;
-        return new ScheduledRunCostCheck(cost, median, baseline.Count, anomalous);
+        return new ScheduleRunCostCheck(cost, median, baseline.Count, anomalous);
     }
 
     internal static double? Median(IEnumerable<double> values)
@@ -461,9 +461,9 @@ public sealed class ScheduledTaskRunCosts
                 var file = await JsonSerializer.DeserializeAsync<HistoryFile>(stream, JsonOptions, ct).ConfigureAwait(false);
                 return _history = new HistoryFile
                 {
-                    Tasks = new Dictionary<string, List<ScheduledRunRecord>>(file?.Tasks ?? [], StringComparer.Ordinal),
+                    Tasks = new Dictionary<string, List<ScheduleRunRecord>>(file?.Tasks ?? [], StringComparer.Ordinal),
                     // Additive (#848): a file written before optimizations were recorded has none.
-                    Optimizations = new Dictionary<string, List<ScheduledTaskOptimization>>(
+                    Optimizations = new Dictionary<string, List<ScheduleOptimization>>(
                         file?.Optimizations ?? [], StringComparer.Ordinal),
                 };
             }
@@ -471,7 +471,7 @@ public sealed class ScheduledTaskRunCosts
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // An estimate for display and the dream; a bad file is set aside rather than failing a run.
-            _logger.LogWarning(ex, "Could not read scheduled-task run costs at {Path}; starting a new history", _path);
+            _logger.LogWarning(ex, "Could not read schedule run costs at {Path}; starting a new history", _path);
             try { File.Move(_path, _path + ".corrupt", overwrite: true); } catch { /* best effort */ }
         }
 
@@ -492,7 +492,7 @@ public sealed class ScheduledTaskRunCosts
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _logger.LogWarning(ex, "Could not write scheduled-task run costs to {Path}", _path);
+            _logger.LogWarning(ex, "Could not write schedule run costs to {Path}", _path);
         }
     }
 
@@ -502,16 +502,16 @@ public sealed class ScheduledTaskRunCosts
     private sealed class HistoryFile
     {
         public int SchemaVersion { get; set; } = 1;
-        public Dictionary<string, List<ScheduledRunRecord>> Tasks { get; set; } = new(StringComparer.Ordinal);
-        public Dictionary<string, List<ScheduledTaskOptimization>> Optimizations { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, List<ScheduleRunRecord>> Tasks { get; set; } = new(StringComparer.Ordinal);
+        public Dictionary<string, List<ScheduleOptimization>> Optimizations { get; set; } = new(StringComparer.Ordinal);
     }
 
     private sealed class OpenRun(DateTimeOffset startedAt, double startCost, ModelTier tier)
     {
         private int _highest = (int)tier;
 
-        public ScheduledRunActivity? Activity { get; set; }
-        public ScheduledRunGateResult? Gate { get; set; }
+        public ScheduleRunActivity? Activity { get; set; }
+        public ScheduleRunGateResult? Gate { get; set; }
         public bool Delegated { get; set; }
 
         public DateTimeOffset StartedAt { get; } = startedAt;

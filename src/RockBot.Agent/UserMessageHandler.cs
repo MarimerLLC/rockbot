@@ -74,7 +74,7 @@ internal sealed class UserMessageHandler(
     RockBot.Tools.FileSystem.FileSystemOptions? fileSystemOptions = null,
     RelatedReplyImporter? relatedReplyImporter = null,
     IMcpToolDirectory? mcpToolDirectory = null,
-    IScheduledTaskStore? scheduledTaskStore = null) : IMessageHandler<UserMessage>
+    IScheduleStore? scheduleStore = null) : IMessageHandler<UserMessage>
 {
     private static readonly TimeSpan ProgressMessageThreshold = TimeSpan.FromSeconds(5);
 
@@ -299,7 +299,7 @@ internal sealed class UserMessageHandler(
             // Per-session skill tools with usage tracking
             var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, message.SessionId, skillUsageStore,
                 enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory,
-                scheduledTaskStore: scheduledTaskStore);
+                scheduleStore: scheduleStore);
 
             var batchId = Guid.NewGuid().ToString("N")[..12];
             var registryTools = toolRegistry.BuildAgentToolFunctions(

@@ -2,7 +2,7 @@ namespace RockBot.Host;
 
 /// <summary>
 /// Outcome of a partial, exact-match edit applied inside a store — long-term memory,
-/// working memory, a skill body, a scheduled-task directive, or a rule.
+/// working memory, a skill body, a schedule directive, or a rule.
 /// </summary>
 /// <param name="IsSuccess">Whether the edit was applied and persisted.</param>
 /// <param name="Error">

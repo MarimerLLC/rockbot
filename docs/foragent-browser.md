@@ -72,7 +72,7 @@ The bridge picks up an edited `mcp.json` on its own.
 ## 2. What the user sees
 
 - **A takeover** (sign-in, captcha, 2FA): an **Open** card in the chat that asked (Blazor), or
-  `CUSTOM rockbot.mcp_url` (AG-UI), or a line with the link (CLI). From a scheduled task or patrol
+  `CUSTOM rockbot.mcp_url` (AG-UI), or a line with the link (CLI). From a schedule or patrol
   it lands in **Background tasks**, the session every client shows. The card closes when Foragent
   reports the step done. The link opens in a new tab; RockBot never opens it.
 - **A confirmation** ("Post this?"): a question form in the chat, as for any MCP question. A run
@@ -117,6 +117,6 @@ Add `origins: "scheduled"` to make only scheduled and patrol runs ask.
 
 1. Ask for a login-gated task from Blazor, with a test credential configured in Foragent. Expect
    an Open card, then the result once you've signed in.
-2. Do the same from a scheduled task. The card arrives in Background tasks.
+2. Do the same from a schedule. The card arrives in Background tasks.
 3. Grep the agent's logs and traces for the credential value and the takeover URL; neither
    appears. The bridge logs only the link's host and elicitation id.

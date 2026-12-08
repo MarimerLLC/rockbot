@@ -1,7 +1,7 @@
 namespace RockBot.Host;
 
 /// <summary>
-/// Runs a saved wisp (a skill's wisp resource) outside any LLM turn, for a scheduled task's gate
+/// Runs a saved wisp (a skill's wisp resource) outside any LLM turn, for a schedule's gate
 /// (#848). Implemented by the wisp subsystem; absent when wisps are not registered.
 /// </summary>
 public interface ISavedWispRunner

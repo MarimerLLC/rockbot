@@ -340,7 +340,7 @@ public sealed class AgentHostOptions
     public int ToolResultStashTtlMinutes { get; set; } = 60;
 
     /// <summary>
-    /// When true, a subagent or scheduled-task run that makes several direct calls a wisp could
+    /// When true, a subagent or schedule run that makes several direct calls a wisp could
     /// have made (three to one tool, or five in all) without using <c>spawn_wisps</c> gets one
     /// system note in a tool result saying so (#908). Defaults to true.
     /// </summary>

@@ -11,7 +11,7 @@ namespace RockBot.Host;
 
 /// <summary>
 /// Builds the LLM chat message context (system prompt, history, memories, skills, working memory)
-/// for a given session and user turn. Shared by UserMessageHandler, ScheduledTaskHandler, and SubagentRunner.
+/// for a given session and user turn. Shared by UserMessageHandler, ScheduleHandler, and SubagentRunner.
 /// </summary>
 // CS9113: <c>clock</c> is unread since datetime injection moved to AgentLoopRunner.EnsureDateTimeContext
 // (see the note in BuildAsync). The parameter is kept because this is a public constructor on a shipped
@@ -66,7 +66,7 @@ public sealed class AgentContextBuilder(
     /// <summary>
     /// Forgets which skills, the skill index and which memories have been injected for
     /// <paramref name="sessionId"/>. Call it when that session's context starts empty again
-    /// (each fire of a scheduled task, which reuses its <c>patrol/{name}</c> session id):
+    /// (each fire of a schedule, which reuses its <c>patrol/{name}</c> session id):
     /// otherwise anything injected on an earlier run is suppressed, though the model no longer
     /// has it in context (#909).
     /// </summary>
@@ -238,7 +238,7 @@ public sealed class AgentContextBuilder(
     /// <param name="workingMemoryNamespace">
     /// The working memory namespace to inject as the own-session inventory.
     /// Defaults to <c>session/{sessionId}</c> when <c>null</c>.
-    /// Pass <c>patrol/{taskName}</c> for scheduled tasks or <c>subagent/{runId}</c> for subagents.
+    /// Pass <c>patrol/{taskName}</c> for schedules or <c>subagent/{runId}</c> for subagents.
     /// </param>
     /// <param name="systemPromptOverride">
     /// When provided, used as the system prompt instead of building one from the agent profile.

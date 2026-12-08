@@ -5,9 +5,9 @@ using RockBot.Tools;
 namespace RockBot.Tools.Scheduling;
 
 /// <summary>
-/// Executes the <c>cancel_scheduled_task</c> tool: removes a scheduled task by name.
+/// Executes the <c>cancel_schedule</c> tool: removes a schedule by name.
 /// </summary>
-internal sealed class CancelScheduledTaskExecutor(ISchedulerService scheduler) : IToolExecutor
+internal sealed class CancelScheduleExecutor(ISchedulerService scheduler) : IToolExecutor
 {
     public async Task<ToolInvokeResponse> ExecuteAsync(ToolInvokeRequest request, CancellationToken ct)
     {
@@ -28,8 +28,8 @@ internal sealed class CancelScheduledTaskExecutor(ISchedulerService scheduler) :
         {
             var cancelled = await scheduler.CancelAsync(name, ct);
             var content = cancelled
-                ? $"Cancelled scheduled task '{name}'."
-                : $"No scheduled task named '{name}' was found.";
+                ? $"Cancelled schedule '{name}'."
+                : $"No schedule named '{name}' was found.";
 
             return new ToolInvokeResponse
             {
@@ -41,7 +41,7 @@ internal sealed class CancelScheduledTaskExecutor(ISchedulerService scheduler) :
         }
         catch (Exception ex)
         {
-            return Error(request, $"Failed to cancel task: {ex.Message}");
+            return Error(request, $"Failed to cancel schedule: {ex.Message}");
         }
     }
 

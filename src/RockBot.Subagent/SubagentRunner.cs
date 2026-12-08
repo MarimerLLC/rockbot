@@ -45,8 +45,8 @@ internal sealed class SubagentRunner(
     IOptions<SubagentOptions>? subagentOptions = null,
     TrailingOfferStripper? offerStripper = null,
     TierRoutingRefiner? tierRefiner = null,
-    IScheduledTaskStore? scheduledTaskStore = null,
-    ScheduledTaskRunCosts? runCosts = null,
+    IScheduleStore? scheduleStore = null,
+    ScheduleRunCosts? runCosts = null,
     ToolEffectClassifier? toolEffects = null)
 {
     /// <summary>
@@ -65,12 +65,12 @@ internal sealed class SubagentRunner(
     /// <summary>
     /// The subagent's tier. Keyword score, then the decision model on a near-tie. #846: a scheduled
     /// task's subagent is not promoted to High on a near-tie (only the keyword score can send it
-    /// there), and the task's <see cref="ScheduledTask.MaxTier"/> ceiling, when set, caps it.
+    /// there), and the task's <see cref="Schedule.MaxTier"/> ceiling, when set, caps it.
     /// </summary>
     internal async Task<TierClassification> ClassifyAsync(string description, string primarySessionId, CancellationToken ct)
     {
         var classification = tierSelector.Classify(description, new TierRoutingContext(Origin: "subagent"));
-        var taskName = WellKnownSessions.ScheduledTaskName(primarySessionId);
+        var taskName = WellKnownSessions.ScheduleName(primarySessionId);
 
         if (tierRefiner is not null)
             classification = await tierRefiner.RefineAsync(description, "subagent", classification, ct,
@@ -79,11 +79,11 @@ internal sealed class SubagentRunner(
         if (taskName is null)
             return classification;
 
-        var task = scheduledTaskStore is null ? null : await scheduledTaskStore.GetAsync(taskName);
+        var task = scheduleStore is null ? null : await scheduleStore.GetAsync(taskName);
         if (task?.Cap(classification.Tier) is { } capped && capped != classification.Tier)
         {
             logger.LogInformation(
-                "Subagent of scheduled task '{Task}' capped at {MaxTier} (routed {Tier}): {Reason}",
+                "Subagent of schedule '{Task}' capped at {MaxTier} (routed {Tier}): {Reason}",
                 taskName, capped, classification.Tier, task.MaxTierReason);
             classification = classification with
             {
@@ -211,7 +211,7 @@ internal sealed class SubagentRunner(
         // MemoryTools is a singleton — safe to use directly.
 
         // Skill tools (get_skill, list_skills, save_skill, promote_skill_asset). Subagents
-        // get promote_skill_asset, as the primary agent and scheduled tasks do — they
+        // get promote_skill_asset, as the primary agent and schedules do — they
         // perform the exploratory tool-call discovery whose result is worth capturing
         // as a typed asset.
         var skillTools = new SkillTools(skillStore, llmClient, logger, subagentSessionId,
@@ -226,7 +226,7 @@ internal sealed class SubagentRunner(
         // Registry tools — include MCP data tools and web/script tools.
         // Excluded:
         //   "subagent"           — no spawning nested subagents
-        //   "scheduling"         — no creating new scheduled tasks
+        //   "scheduling"         — no creating new schedules
         //   register_agent / unregister_agent / refresh_agent_card — the agent directory is
         //                          the primary's to change
         //   mcp_register_server / mcp_unregister_server — infrastructure-only; subagents

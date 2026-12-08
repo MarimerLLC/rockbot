@@ -3,12 +3,12 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// Verifies <see cref="TaskDirectiveTools.UpdateTaskDirective"/> writes through to the store
+/// Verifies <see cref="ScheduleDirectiveTools.UpdateScheduleDirective"/> writes through to the store
 /// for the task it was constructed against, and surfaces the new body on subsequent reads —
-/// the round-trip the next fire of the scheduled task depends on.
+/// the round-trip the next fire of the schedule depends on.
 /// </summary>
 [TestClass]
-public sealed class TaskDirectiveToolsTests
+public sealed class ScheduleDirectiveToolsTests
 {
     private string _tempDir = string.Empty;
 
@@ -27,15 +27,15 @@ public sealed class TaskDirectiveToolsTests
     }
 
     [TestMethod]
-    public async Task UpdateTaskDirective_WritesContentVisibleOnNextRead()
+    public async Task UpdateScheduleDirective_WritesContentVisibleOnNextRead()
     {
         var store = CreateStore();
-        await store.SaveAsync(new ScheduledTask(
-            "patrol", "0 8 * * *", "do stuff", DateTimeOffset.UtcNow, IsSystemTask: true));
+        await store.SaveAsync(new Schedule(
+            "patrol", "0 8 * * *", "do stuff", DateTimeOffset.UtcNow, IsSystem: true));
 
-        var tools = new TaskDirectiveTools(store, "patrol", NullLogger<TaskDirectiveTools>.Instance);
+        var tools = new ScheduleDirectiveTools(store, "patrol", NullLogger<ScheduleDirectiveTools>.Instance);
 
-        var result = await tools.UpdateTaskDirective("- check email\n- check calendar");
+        var result = await tools.UpdateScheduleDirective("- check email\n- check calendar");
 
         var retrieved = await store.GetAsync("patrol");
         Assert.IsNotNull(retrieved);
@@ -44,16 +44,16 @@ public sealed class TaskDirectiveToolsTests
     }
 
     [TestMethod]
-    public async Task UpdateTaskDirective_OnlyAffectsTheBoundTask()
+    public async Task UpdateScheduleDirective_OnlyAffectsTheBoundTask()
     {
         var store = CreateStore();
-        await store.SaveAsync(new ScheduledTask(
-            "patrol", "0 8 * * *", "do stuff", DateTimeOffset.UtcNow, IsSystemTask: true));
-        await store.SaveAsync(new ScheduledTask(
+        await store.SaveAsync(new Schedule(
+            "patrol", "0 8 * * *", "do stuff", DateTimeOffset.UtcNow, IsSystem: true));
+        await store.SaveAsync(new Schedule(
             "weekly-report", "0 9 * * 1", "report", DateTimeOffset.UtcNow));
 
-        var tools = new TaskDirectiveTools(store, "patrol", NullLogger<TaskDirectiveTools>.Instance);
-        await tools.UpdateTaskDirective("patrol body");
+        var tools = new ScheduleDirectiveTools(store, "patrol", NullLogger<ScheduleDirectiveTools>.Instance);
+        await tools.UpdateScheduleDirective("patrol body");
 
         Assert.AreEqual("patrol body", (await store.GetAsync("patrol"))!.Directive);
         Assert.IsNull((await store.GetAsync("weekly-report"))!.Directive,
@@ -61,12 +61,12 @@ public sealed class TaskDirectiveToolsTests
     }
 
     [TestMethod]
-    public async Task UpdateTaskDirective_UnknownTask_DoesNotThrow()
+    public async Task UpdateScheduleDirective_UnknownTask_DoesNotThrow()
     {
         var store = CreateStore();
-        var tools = new TaskDirectiveTools(store, "missing", NullLogger<TaskDirectiveTools>.Instance);
+        var tools = new ScheduleDirectiveTools(store, "missing", NullLogger<ScheduleDirectiveTools>.Instance);
 
-        var result = await tools.UpdateTaskDirective("ignored");
+        var result = await tools.UpdateScheduleDirective("ignored");
 
         // Underlying UpdateDirectiveAsync is a no-op; the tool returns its acknowledgement
         // string but no task was written.
@@ -79,9 +79,9 @@ public sealed class TaskDirectiveToolsTests
     [TestMethod]
     public void DirectiveTools_SendDomainRulesToTheDomainSkill()
     {
-        var tools = new TaskDirectiveTools(CreateStore(), "patrol", NullLogger<TaskDirectiveTools>.Instance);
+        var tools = new ScheduleDirectiveTools(CreateStore(), "patrol", NullLogger<ScheduleDirectiveTools>.Instance);
 
-        foreach (var name in new[] { "update_task_directive", "edit_task_directive" })
+        foreach (var name in new[] { "update_schedule_directive", "edit_schedule_directive" })
         {
             var tool = tools.Tools.Single(t => t.Name == name);
             StringAssert.Contains(tool.Description, "domain's skill", $"{name} must say where domain rules go");
@@ -89,39 +89,39 @@ public sealed class TaskDirectiveToolsTests
     }
 
     [TestMethod]
-    public async Task TaskSkillInjection_InjectsNamedSkillsAndTheirRequirements()
+    public async Task ScheduleSkillInjection_InjectsNamedSkillsAndTheirRequirements()
     {
         var skills = new SkillBodyApplierTests.InMemorySkillStore();
         await skills.SaveAsync(new Skill("briefing-format", "format", "# Briefing format\nThree bullets.",
             DateTimeOffset.UtcNow, Requires: ["tone"]));
         await skills.SaveAsync(new Skill("tone", "tone", "# Tone\nPlain words.", DateTimeOffset.UtcNow));
-        var task = new ScheduledTask("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow,
+        var task = new Schedule("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow,
             Skills: ["briefing-format", "gone"]);
 
-        var messages = await TaskSkillInjection.BuildAsync(skills, task, [], NullLogger.Instance);
+        var messages = await ScheduleSkillInjection.BuildAsync(skills, task, [], NullLogger.Instance);
 
         Assert.AreEqual(3, messages.Count);
         Assert.IsTrue(messages[0].Text!.StartsWith("Skill: briefing-format\n", StringComparison.Ordinal));
-        StringAssert.Contains(messages[0].Text, "the scheduled task 'brief' requires it");
+        StringAssert.Contains(messages[0].Text, "the schedule 'brief' requires it");
         Assert.IsTrue(messages[1].Text!.StartsWith("Skill: tone\n", StringComparison.Ordinal));
         StringAssert.Contains(messages[2].Text, "'gone', which does not exist");
     }
 
     [TestMethod]
-    public async Task TaskSkillInjection_SkipsBodiesAlreadyInContext()
+    public async Task ScheduleSkillInjection_SkipsBodiesAlreadyInContext()
     {
         var skills = new SkillBodyApplierTests.InMemorySkillStore();
         await skills.SaveAsync(new Skill("briefing-format", "format", "# format", DateTimeOffset.UtcNow));
-        var task = new ScheduledTask("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow, Skills: ["briefing-format"]);
+        var task = new Schedule("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow, Skills: ["briefing-format"]);
 
-        var messages = await TaskSkillInjection.BuildAsync(skills, task,
+        var messages = await ScheduleSkillInjection.BuildAsync(skills, task,
             [new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.System, "Skill: briefing-format\n# recalled")],
             NullLogger.Instance);
 
         Assert.AreEqual(0, messages.Count);
     }
 
-    private FileScheduledTaskStore CreateStore() =>
+    private FileScheduleStore CreateStore() =>
         new(Path.Combine(_tempDir, "scheduled-tasks.json"),
-            NullLogger<FileScheduledTaskStore>.Instance);
+            NullLogger<FileScheduleStore>.Instance);
 }

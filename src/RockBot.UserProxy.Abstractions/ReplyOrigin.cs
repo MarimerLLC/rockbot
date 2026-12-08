@@ -2,7 +2,7 @@ namespace RockBot.UserProxy;
 
 /// <summary>
 /// Provenance for an <b>unsolicited</b> agent reply — one produced without an immediately
-/// preceding user turn in the receiving client (a subagent completion, scheduled task,
+/// preceding user turn in the receiving client (a subagent completion, schedule,
 /// A2A result, idle inbox batch). Lets a frontend render a short anchor preamble so the
 /// user can see what the message is about, when the work started, and where it came from.
 /// </summary>

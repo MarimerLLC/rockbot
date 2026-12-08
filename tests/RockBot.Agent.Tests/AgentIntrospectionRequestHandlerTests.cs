@@ -147,7 +147,7 @@ public sealed class AgentIntrospectionRequestHandlerTests
     }
 
     [TestMethod]
-    public async Task ScheduledTaskUsage_RunCostCoversThePatrolTurnAndItsSubagents_WithTheTaskCeiling()
+    public async Task ScheduleUsage_RunCostCoversThePatrolTurnAndItsSubagents_WithTheTaskCeiling()
     {
         // #846: a run's cost is everything charged to the task while it ran — the patrol turn (run
         // session patrol/{task}) and its subagents (thread patrol/{task}) — and nothing else.
@@ -158,8 +158,8 @@ public sealed class AgentIntrospectionRequestHandlerTests
             var profile = Options.Create(new AgentProfileOptions { BasePath = dir });
             using var ledger = new LlmUsageLedger(estimator, Options.Create(new LlmUsageOptions()), profile,
                 NullLogger<LlmUsageLedger>.Instance);
-            var runCosts = new ScheduledTaskRunCosts(Options.Create(new ScheduledTaskCostOptions()), profile,
-                NullLogger<ScheduledTaskRunCosts>.Instance, ledger);
+            var runCosts = new ScheduleRunCosts(Options.Create(new ScheduleCostOptions()), profile,
+                NullLogger<ScheduleRunCosts>.Instance, ledger);
             var usage = new Microsoft.Extensions.AI.UsageDetails { InputTokenCount = 1_000_000, OutputTokenCount = 1_000_000 };
 
             ledger.Record("patrol/weekly", "scheduled", "claude-haiku-5-5", usage); // an earlier run
@@ -170,12 +170,12 @@ public sealed class AgentIntrospectionRequestHandlerTests
             runCosts.NoteTier("weekly", ModelTier.High);
             var check = await runCosts.EndRunAsync("weekly");
 
-            Assert.AreEqual(1.80, ledger.ScheduledTaskCostToDate("weekly"), 1e-9);
+            Assert.AreEqual(1.80, ledger.ScheduleCostToDate("weekly"), 1e-9);
             Assert.AreEqual(1.20, check!.CostUsd, 1e-9, "the turn and its subagent, at $0.60 each");
 
-            var store = new InMemoryTaskStore(new ScheduledTask("weekly", "0 7 * * 1", "sweep", DateTimeOffset.UtcNow,
+            var store = new InMemoryTaskStore(new Schedule("weekly", "0 7 * * 1", "sweep", DateTimeOffset.UtcNow,
                 MaxTier: ModelTier.Balanced, MaxTierReason: "High runs cost 5x"));
-            var row = (await AgentIntrospectionRequestHandler.ScheduledTaskUsageAsync(runCosts, store)).Single();
+            var row = (await AgentIntrospectionRequestHandler.ScheduleUsageAsync(runCosts, store)).Single();
 
             Assert.AreEqual("weekly", row.TaskName);
             Assert.AreEqual(1, row.Runs);
@@ -192,7 +192,7 @@ public sealed class AgentIntrospectionRequestHandlerTests
     }
 
     [TestMethod]
-    public async Task ScheduledTaskUsage_ShowsTheLastOptimization_AndTheGate()
+    public async Task ScheduleUsage_ShowsTheLastOptimization_AndTheGate()
     {
         // #848: the efficiency pass's change, the median before it and since, and the gate's skips.
         using var estimator = Estimator();
@@ -202,26 +202,26 @@ public sealed class AgentIntrospectionRequestHandlerTests
             var profile = Options.Create(new AgentProfileOptions { BasePath = dir });
             using var ledger = new LlmUsageLedger(estimator, Options.Create(new LlmUsageOptions()), profile,
                 NullLogger<LlmUsageLedger>.Instance);
-            var runCosts = new ScheduledTaskRunCosts(Options.Create(new ScheduledTaskCostOptions()), profile,
-                NullLogger<ScheduledTaskRunCosts>.Instance, ledger);
+            var runCosts = new ScheduleRunCosts(Options.Create(new ScheduleCostOptions()), profile,
+                NullLogger<ScheduleRunCosts>.Instance, ledger);
             var usage = new Microsoft.Extensions.AI.UsageDetails { InputTokenCount = 1_000_000, OutputTokenCount = 1_000_000 };
 
             runCosts.BeginRun("weekly", ModelTier.Balanced);
             ledger.Record("patrol/weekly", "scheduled", "claude-haiku-5-5", usage);
-            await runCosts.EndRunAsync("weekly", ScheduledRunOutcome.Replied, "Nothing new.");
+            await runCosts.EndRunAsync("weekly", ScheduleRunOutcome.Replied, "Nothing new.");
 
             var at = DateTimeOffset.UtcNow;
             await runCosts.RecordOptimizationAsync("weekly",
-                new ScheduledTaskOptimization(at, ["gated on wisp mail/new.json (nonEmpty)"], 0.60,
+                new ScheduleOptimization(at, ["gated on wisp mail/new.json (nonEmpty)"], 0.60,
                     SuggestedGate: "mail/send.json"));
             await Task.Delay(5);
 
             runCosts.BeginRun("weekly", ModelTier.Balanced);
-            await runCosts.EndRunAsync("weekly", ScheduledRunOutcome.GatedSkip, null);
+            await runCosts.EndRunAsync("weekly", ScheduleRunOutcome.GatedSkip, null);
 
-            var store = new InMemoryTaskStore(new ScheduledTask("weekly", "0 7 * * 1", "sweep", DateTimeOffset.UtcNow,
-                Gate: new TaskGate("mail", "new.json", EnabledBy: "optimizer")));
-            var row = (await AgentIntrospectionRequestHandler.ScheduledTaskUsageAsync(runCosts, store)).Single();
+            var store = new InMemoryTaskStore(new Schedule("weekly", "0 7 * * 1", "sweep", DateTimeOffset.UtcNow,
+                Gate: new ScheduleGate("mail", "new.json", EnabledBy: "optimizer")));
+            var row = (await AgentIntrospectionRequestHandler.ScheduleUsageAsync(runCosts, store)).Single();
 
             Assert.AreEqual(at, row.LastOptimizedAt);
             Assert.AreEqual(0.60, row.MedianBeforeOptimizationUsd!.Value, 1e-9);
@@ -229,7 +229,7 @@ public sealed class AgentIntrospectionRequestHandlerTests
             Assert.AreEqual("mail/new.json", row.Gate);
             Assert.AreEqual(1, row.GatedSkips);
             Assert.AreEqual(
-                "gated on wisp mail/new.json (nonEmpty); suggested gate mail/send.json (its wisp may write, so it was not switched on; set_task_gate can)",
+                "gated on wisp mail/new.json (nonEmpty); suggested gate mail/send.json (its wisp may write, so it was not switched on; set_schedule_gate can)",
                 row.OptimizationNote);
         }
         finally
@@ -243,14 +243,14 @@ public sealed class AgentIntrospectionRequestHandlerTests
     {
         Assert.IsNull(AgentIntrospectionRequestHandler.OptimizationNote(null));
         Assert.IsNull(AgentIntrospectionRequestHandler.OptimizationNote(
-            new ScheduledTaskOptimization(DateTimeOffset.UtcNow, [], 1.0)));
+            new ScheduleOptimization(DateTimeOffset.UtcNow, [], 1.0)));
     }
 
-    private sealed class InMemoryTaskStore(params ScheduledTask[] tasks) : IScheduledTaskStore
+    private sealed class InMemoryTaskStore(params Schedule[] tasks) : IScheduleStore
     {
-        public Task SaveAsync(ScheduledTask task) => Task.CompletedTask;
-        public Task<ScheduledTask?> GetAsync(string name) => Task.FromResult(tasks.FirstOrDefault(t => t.Name == name));
-        public Task<IReadOnlyList<ScheduledTask>> ListAsync() => Task.FromResult<IReadOnlyList<ScheduledTask>>(tasks);
+        public Task SaveAsync(Schedule task) => Task.CompletedTask;
+        public Task<Schedule?> GetAsync(string name) => Task.FromResult(tasks.FirstOrDefault(t => t.Name == name));
+        public Task<IReadOnlyList<Schedule>> ListAsync() => Task.FromResult<IReadOnlyList<Schedule>>(tasks);
         public Task<bool> DeleteAsync(string name) => Task.FromResult(false);
         public Task UpdateLastFiredAsync(string name, DateTimeOffset firedAt) => Task.CompletedTask;
         public Task UpdateDirectiveAsync(string name, string directive) => Task.CompletedTask;

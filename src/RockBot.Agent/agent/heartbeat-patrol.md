@@ -68,7 +68,7 @@ Convert it, one slice per fire so a mistake stays small:
 2. When it succeeds, save it with `promote_skill_asset` as a `Wisp` resource on the
    skill that covers that data source (the calendar or mail skill, not a `patrol/*`
    skill). Create the skill with `save_skill` first if none fits.
-3. Call `update_task_directive` so the slice names the saved wisp
+3. Call `update_schedule_directive` so the slice names the saved wisp
    (`<skill>/<file>`) and the inputs to pass. The next fire then runs it by reference.
 
 If a saved wisp fails or is gone, do the slice the old way for this fire, then fix the
@@ -78,7 +78,7 @@ Workers return `converged_patterns`. Save the ones worth keeping the same way, w
 `promote_skill_asset`. The three-rung ladder and "Wisps first" in `common-directives` apply here
 too.
 
-`update_task_directive` updates the live checklist; the static markdown here is only
+`update_schedule_directive` updates the live checklist; the static markdown here is only
 the seed for fresh deployments.
 
 ---
@@ -103,14 +103,14 @@ Your evolving patrol checklist is delivered to you automatically as the next sys
 message after this one — there is nothing to load. **Execute everything in it.**
 
 If no checklist has been delivered (first run, post-migration), build a sensible starting
-checklist covering: active plans, upcoming calendar, recent email, scheduled task health,
+checklist covering: active plans, upcoming calendar, recent email, schedule health,
 and pending work queues. For the active-plans slice, retrieve plans **deterministically** by
 searching the `active-plans/` long-term memory category (entries are tagged `active-plan`) —
 do not rely on auto-recalled memories to surface them — then advance, update, or close each
 plan per the active-plans lifecycle in `directives.md`. Save the checklist with:
 
 ```
-update_task_directive(content: "<your starting checklist as markdown>")
+update_schedule_directive(content: "<your starting checklist as markdown>")
 ```
 
 Then execute it.
@@ -119,7 +119,7 @@ Then execute it.
 
 ## Skills are optional, never required
 
-The patrol's playbook lives in your task directive (the next system message), **not**
+The patrol's playbook lives in your schedule directive (the next system message), **not**
 in the skill store. Do not pre-flight `get_skill("patrol/...")` to "set up" the run,
 and do not call `save_skill` to make a missing patrol skill exist before proceeding —
 nothing is gated on it.
@@ -127,13 +127,13 @@ nothing is gated on it.
 If the skill index or BM25 recall surfaces a `patrol/*` skill, treat it as optional
 reference material, not a precondition. If you find yourself codifying a useful
 recurring **patrol step** (what to check, in what order, what to report), the right home
-is `update_task_directive`, which the next run will see. Saving a skill is fine but is
+is `update_schedule_directive`, which the next run will see. Saving a skill is fine but is
 documentation, not setup.
 
 A rule about **how to handle a kind of work** — which mail matters, how to file it,
 calendar conventions — is different: it belongs in that domain's skill (for example
 `email-handling`, updated with `edit_skill`), not in this checklist. The checklist is
-read by this patrol alone; the domain skill loads in every task, patrol, subagent and
+read by this patrol alone; the domain skill loads in every schedule, patrol, subagent and
 conversation that uses those tools. Rules marked "Required skill" in your context came
 in that way; follow them.
 
@@ -146,7 +146,7 @@ the ones your checklist names without loading the skill first.
 ## After the Patrol
 
 If you discovered a new recurring pattern or check that belongs in future patrols,
-call `update_task_directive` with the revised checklist body — it replaces the entire
+call `update_schedule_directive` with the revised checklist body — it replaces the entire
 directive, so include the existing items plus your additions. Only add patterns that
 recur — not one-offs. Rules about handling a kind of work go to the domain's skill
 instead (see above).

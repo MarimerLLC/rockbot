@@ -140,6 +140,40 @@ public class AgentLoopRunnerPlanHandOffTests
         StringAssert.StartsWith(results["c2"], "Step 1");
     }
 
+    // #922: the scheduled-task tools' old names are hidden aliases of the schedule tools for one release.
+    [TestMethod]
+    [DataRow(false, DisplayName = "native (function-invoking client)")]
+    [DataRow(true, DisplayName = "the loop's own dispatch")]
+    public async Task OldScheduleToolName_RunsTheScheduleTool_UnderTheSameCallId(bool loopDispatch)
+    {
+        var created = new List<string>();
+        var createSchedule = AIFunctionFactory.Create(
+            (string name) => { created.Add(name); return $"Created schedule '{name}'."; }, "create_schedule");
+        var model = new ScriptedChatClient(
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("c1", "schedule_task", new Dictionary<string, object?> { ["name"] = "brief" }),
+            ]),
+            new ChatMessage(ChatRole.Assistant, "Done."));
+        var runner = CreateRunner(model, new PlanHandOffs(), new RecordingEventPublisher(),
+            loopDispatch ? new ModelBehavior { UseTextBasedToolCalling = true } : null);
+
+        using (ToolProgressNotifier.SetContext(Context("turn-1")))
+        {
+            await runner.RunAsync(
+                [new(ChatRole.System, "You are a test agent."), new(ChatRole.User, "Brief me every morning")],
+                new ChatOptions { Tools = [createSchedule] }, "s1",
+                enableFollowUp: false, enableCompletionEval: false, enableReasoningScaffolding: false,
+                cancellationToken: CancellationToken.None);
+        }
+
+        CollectionAssert.AreEqual(new[] { "brief" }, created);
+        CollectionAssert.DoesNotContain(model.ToolNames.First(), "schedule_task", "the old name is never offered");
+        var results = model.LastMessages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .ToDictionary(r => r.CallId, r => r.Result?.ToString() ?? "");
+        StringAssert.Contains(results["c1"], "Created schedule 'brief'.");
+    }
+
     private static ToolProgressContext Context(string? correlationId) => new()
     {
         SessionId = "s1",

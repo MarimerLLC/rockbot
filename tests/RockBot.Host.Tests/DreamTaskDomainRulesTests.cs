@@ -34,18 +34,18 @@ public sealed class DreamTaskDomainRulesTests
             Directory.Delete(_dir, recursive: true);
     }
 
-    private static ScheduledTask Patrol() =>
+    private static Schedule Patrol() =>
         new("patrol", "0 * * * *", "Patrol.", DateTimeOffset.UtcNow, Directive: "- Never archive mail from Kelly.");
 
     private DreamService Service(
-        ISkillStore skills, IScheduledTaskStore tasks, ILlmClient llm, IMessagePublisher publisher) =>
+        ISkillStore skills, IScheduleStore tasks, ILlmClient llm, IMessagePublisher publisher) =>
         new(new EmptyMemory(), [skills], llm, new AgentWorkSerializer(), new IdleMonitor(),
             new AgentClock(new ConfigurationBuilder().Build(), Options.Create(new AgentProfileOptions()),
                 NullLogger<AgentClock>.Instance),
             Options.Create(new DreamOptions { Enabled = false }),
             Options.Create(new AgentProfileOptions { BasePath = _dir }),
             NullLogger<DreamService>.Instance,
-            scheduledTaskStore: tasks,
+            scheduleStore: tasks,
             publisher: publisher,
             agentIdentity: new AgentIdentity("TestBot"));
 
@@ -65,7 +65,7 @@ public sealed class DreamTaskDomainRulesTests
     {
         var skills = await Skills(S("email-handling"));
         var tasks = new SkillRequiresTests.InMemoryTaskStore(Patrol());
-        var llm = new DreamScheduledTaskEfficiencyTests.ScriptedLlm(Finding);
+        var llm = new DreamScheduleEfficiencyTests.ScriptedLlm(Finding);
         var failing = new Publisher { Fail = true };
 
         await Service(skills, tasks, llm, failing).RunTaskDomainRulesPassAsync(CancellationToken.None);
@@ -85,7 +85,7 @@ public sealed class DreamTaskDomainRulesTests
     public async Task FixedBrokenLink_IsReportedAgainWhenItBreaksAgain()
     {
         var tasks = new SkillRequiresTests.InMemoryTaskStore();
-        var llm = new DreamScheduledTaskEfficiencyTests.ScriptedLlm("""{ "findings": [] }""");
+        var llm = new DreamScheduleEfficiencyTests.ScriptedLlm("""{ "findings": [] }""");
         var publisher = new Publisher();
 
         var broken = await Skills(S("mcp/adjutant", "email-rules"));

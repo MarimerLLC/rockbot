@@ -26,8 +26,8 @@ internal sealed class AgentIntrospectionRequestHandler(
     TierRoutingLogger? routingLog = null,
     IOptions<MemoryAuditOptions>? auditOptions = null,
     IOptions<AgentProfileOptions>? profileOptions = null,
-    ScheduledTaskRunCosts? runCosts = null,
-    IScheduledTaskStore? scheduledTaskStore = null) : IMessageHandler<AgentIntrospectionRequest>
+    ScheduleRunCosts? runCosts = null,
+    IScheduleStore? scheduleStore = null) : IMessageHandler<AgentIntrospectionRequest>
 {
     private static readonly DateTimeOffset ProcessStartedAt = GetProcessStart();
 
@@ -69,12 +69,12 @@ internal sealed class AgentIntrospectionRequestHandler(
     {
         var wanted = Wanted(request);
 
-        // #846: scheduled-task run costs ride with the usage section.
+        // #846: schedule run costs ride with the usage section.
         if (response.Usage is { } usage && runCosts is not null)
         {
-            var tasks = await TryAsync("scheduled-task usage", () => ScheduledTaskUsageAsync(runCosts, scheduledTaskStore));
+            var tasks = await TryAsync("schedule usage", () => ScheduleUsageAsync(runCosts, scheduleStore));
             if (tasks is not null)
-                response = response with { Usage = usage with { ScheduledTasks = tasks } };
+                response = response with { Usage = usage with { Schedules = tasks } };
         }
 
         if (wanted.Contains(IntrospectionSections.Mcp) && mcpBridge is not null)
@@ -202,16 +202,16 @@ internal sealed class AgentIntrospectionRequestHandler(
             : null,
     };
 
-    /// <summary>Each scheduled task's latest run against its recent median, with its tier ceiling (#846).</summary>
-    internal static async Task<IReadOnlyList<ScheduledTaskUsageIntrospection>> ScheduledTaskUsageAsync(
-        ScheduledTaskRunCosts runCosts, IScheduledTaskStore? store)
+    /// <summary>Each schedule's latest run against its recent median, with its tier ceiling (#846).</summary>
+    internal static async Task<IReadOnlyList<ScheduleUsageIntrospection>> ScheduleUsageAsync(
+        ScheduleRunCosts runCosts, IScheduleStore? store)
     {
         var summaries = await runCosts.GetSummariesAsync();
         if (summaries.Count == 0)
             return [];
 
         var tasks = store is null
-            ? new Dictionary<string, ScheduledTask>()
+            ? new Dictionary<string, Schedule>()
             : (await store.ListAsync()).ToDictionary(t => t.Name, StringComparer.Ordinal);
 
         return
@@ -219,7 +219,7 @@ internal sealed class AgentIntrospectionRequestHandler(
             .. summaries.Select(s =>
             {
                 var task = tasks.GetValueOrDefault(s.TaskName);
-                return new ScheduledTaskUsageIntrospection
+                return new ScheduleUsageIntrospection
                 {
                     TaskName = s.TaskName,
                     Runs = s.Runs,
@@ -242,13 +242,13 @@ internal sealed class AgentIntrospectionRequestHandler(
     }
 
     /// <summary>One line for an efficiency change (#848): what it changed, and any gate it only suggested.</summary>
-    internal static string? OptimizationNote(ScheduledTaskOptimization? optimization)
+    internal static string? OptimizationNote(ScheduleOptimization? optimization)
     {
         if (optimization is null)
             return null;
         var parts = new List<string>(optimization.Changes);
         if (optimization.SuggestedGate is { } suggested)
-            parts.Add($"suggested gate {suggested} (its wisp may write, so it was not switched on; set_task_gate can)");
+            parts.Add($"suggested gate {suggested} (its wisp may write, so it was not switched on; set_schedule_gate can)");
         return parts.Count == 0 ? null : string.Join("; ", parts);
     }
 

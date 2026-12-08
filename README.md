@@ -28,7 +28,7 @@ RockBot is one part of a family of projects that work together. Each runs as its
 
 | Project | What it is |
 |---|---|
-| [`RockBot.Agent`](src/RockBot.Agent) | The primary RockBot agent: chat, memory, skills, scheduled tasks, subagents and the dream service |
+| [`RockBot.Agent`](src/RockBot.Agent) | The primary RockBot agent: chat, memory, skills, schedules, subagents and the dream service |
 | [`RockBot.ResearchAgent`](src/RockBot.ResearchAgent) | Research agent served as an MCP server with one `research` tool: scoped, multi-source research with a source log |
 | [`RockBot.AdvisorCouncil`](src/RockBot.AdvisorCouncil) | Advisor council served as an MCP server with one `advise` tool: several advisor personas deliberate on a decision |
 | [`RockBot.SampleAgent`](src/RockBot.SampleAgent) / [`RockBot.SampleAgent.Http`](src/RockBot.SampleAgent.Http) | Minimal A2A agents, over the message bus and over HTTP, to start your own agent from |
@@ -66,7 +66,7 @@ RockBot is one part of a family of projects that work together. Each runs as its
 | `RockBot.Tools` | Tool registry, invocation dispatch, and tool-guide discovery |
 | `RockBot.Tools.Mcp` | MCP (Model Context Protocol) server proxy — discovery, inspection, and invocation |
 | `RockBot.Tools.Web` | Web search (Brave API) and web browsing with GitHub API routing and auto-chunking |
-| `RockBot.Tools.Scheduling` | Scheduled task execution with configurable result presentation |
+| `RockBot.Tools.Scheduling` | Schedule execution with configurable result presentation |
 | `RockBot.Scripts.Remote` | Agent-side script delegation over the message bus |
 | `RockBot.Scripts.Manager` | Trusted sidecar that creates ephemeral Kubernetes pods for script execution |
 | `RockBot.Scripts.Container` | Kubernetes container runner — isolated Python pods with resource limits |
@@ -177,7 +177,7 @@ The agent can spawn isolated in-process subagents to handle long-running or comp
 - **Data handoff** — the primary agent and subagent share the same long-term memory store. Structured data is exchanged using the category convention `subagent-whiteboards/{task_id}`, which is automatically cleaned up by the result handler after the primary agent processes the result.
 - **Concurrency limits** — configurable maximum concurrent subagents (default 3) with graceful rejection when the limit is reached.
 
-### Scheduled tasks
+### Schedules
 
 The agent can schedule tasks for future execution. Results are delivered back through the message bus, with configurable presentation modes per model (summarize vs. verbatim output).
 
@@ -242,7 +242,7 @@ The agent's personality and behavior are defined by markdown documents on the da
 
 Want to try RockBot without setting up Kubernetes? The [Docker Desktop getting started guide](docs/getting-started-docker-desktop.md) gets you chatting with the agent in minutes using just Docker Compose, an LLM API key, and a Brave Search key.
 
-After that, use the [Getting started with RockBot](docs/getting-started-rockbot.md) guide to customize the agent's identity, memory behavior, MCP integrations, and scheduled tasks.
+After that, use the [Getting started with RockBot](docs/getting-started-rockbot.md) guide to customize the agent's identity, memory behavior, MCP integrations, and schedules.
 
 ### Prerequisites
 

@@ -17,7 +17,7 @@ public static class TranscriptFilters
 
     /// <summary>
     /// Filter that keeps only user-authored turns and the agent's
-    /// user-facing replies. Excludes scheduled-task and heartbeat activity
+    /// user-facing replies. Excludes schedule and heartbeat activity
     /// (the user never sees those — they aren't user signal) and excludes
     /// any tool-call / tool-result turns.
     /// </summary>

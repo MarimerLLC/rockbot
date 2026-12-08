@@ -76,6 +76,19 @@ public sealed class AgentHostBuilder
     }
 
     /// <summary>
+    /// Dispatch envelopes typed <paramref name="messageTypeKey"/> as <typeparamref name="TMessage"/>,
+    /// to the handler <see cref="HandleMessage{TMessage, THandler}"/> registered for it. For a
+    /// message type that was renamed: an envelope published under the old name before an upgrade is
+    /// still handled.
+    /// </summary>
+    public AgentHostBuilder AcceptMessageType<TMessage>(string messageTypeKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(messageTypeKey);
+        _resolver.Register<TMessage>(messageTypeKey);
+        return this;
+    }
+
+    /// <summary>
     /// Add middleware to the pipeline. Middleware executes in registration order.
     /// </summary>
     public AgentHostBuilder UseMiddleware<T>() where T : class, IMiddleware

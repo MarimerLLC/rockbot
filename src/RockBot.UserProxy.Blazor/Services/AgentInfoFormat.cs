@@ -73,7 +73,7 @@ public static class AgentInfoFormat
         "session" => "Conversations",
         "subagent" => "Subagents",
         "worker" => "Workers",
-        "patrol" => "Scheduled tasks",
+        "patrol" => "Schedules",
         "background" => "Background (dreams, memory audits)",
         _ => "Other",
     };

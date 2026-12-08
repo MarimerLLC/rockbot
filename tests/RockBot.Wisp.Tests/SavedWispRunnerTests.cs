@@ -4,7 +4,7 @@ using RockBot.Tools;
 namespace RockBot.Wisp.Tests;
 
 /// <summary>
-/// #848: a saved wisp may be switched on as a scheduled task's gate without a person asking only
+/// #848: a saved wisp may be switched on as a schedule's gate without a person asking only
 /// when every step is a direct call that only reads.
 /// </summary>
 [TestClass]
@@ -123,7 +123,7 @@ public sealed class SavedWispRunnerTests
         Assert.IsTrue(run.Succeeded, run.Error);
         var output = run.Outputs.Single();
         Assert.IsTrue(System.Text.Json.JsonElement.DeepEquals(structured, output.StructuredContent!.Value));
-        Assert.IsFalse(ScheduledTaskGate.Evaluate(new TaskGate("mail", "new.json"), run.Outputs).RunLlm);
+        Assert.IsFalse(ScheduleGateRunner.Evaluate(new ScheduleGate("mail", "new.json"), run.Outputs).RunLlm);
     }
 
     [TestMethod]
@@ -177,7 +177,7 @@ public sealed class SavedWispRunnerTests
 
         Assert.IsTrue(run.Succeeded, run.Error);
         CollectionAssert.AreEqual(new[] { "search" }, run.Outputs.Select(o => o.StepId).ToArray());
-        Assert.IsFalse(ScheduledTaskGate.Evaluate(new TaskGate("mail", "new.json"), run.Outputs).RunLlm);
+        Assert.IsFalse(ScheduleGateRunner.Evaluate(new ScheduleGate("mail", "new.json"), run.Outputs).RunLlm);
     }
 
     [TestMethod]

@@ -288,7 +288,7 @@ public sealed class AgUiEventMapperTests
                 typeof(ActivityReported),         // content.done: its log closes
                 typeof(ReplyReceived),            // its result
                 typeof(SubagentRunFinished),
-                typeof(ReplyReceived),            // the scheduled task's report
+                typeof(ReplyReceived),            // the schedule's report
             },
             events.Select(e => e.GetType()).ToArray());
 
@@ -349,7 +349,7 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual(1, state.Messages[0].ActivityLogEntries.Count(e => e.Content == "Reading the price list"));
         Assert.AreEqual("Vendor B is the cheapest by 12%.", state.Messages[1].Content);
         Assert.AreEqual("cd433eaf", state.Messages[1].MessageId);
-        Assert.IsTrue(state.Messages[2].IsExpanded, "the user's own scheduled task is shown open");
+        Assert.IsTrue(state.Messages[2].IsExpanded, "the user's own schedule is shown open");
     }
 
     [TestMethod]

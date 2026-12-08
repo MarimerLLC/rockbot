@@ -5,7 +5,7 @@ namespace RockBot.Tools;
 /// <summary>
 /// A named, in-code allow/deny policy over the tool registry, used to scope the tool
 /// surface advertised to the LLM for a particular in-process role (main turn, subagent,
-/// scheduled task, A2A result synthesis).
+/// schedule, A2A result synthesis).
 /// </summary>
 /// <remarks>
 /// Profiles are intentionally <b>not</b> hot-reloadable. They are a safety boundary —
@@ -83,7 +83,7 @@ public static class ToolProfiles
     /// Subagent surface. Mirrors the long-standing <c>SubagentRunner</c> predicate:
     /// <list type="bullet">
     ///   <item><c>subagent</c> — no spawning nested subagents.</item>
-    ///   <item><c>scheduling</c> — no creating new scheduled tasks.</item>
+    ///   <item><c>scheduling</c> — no creating new schedules.</item>
     ///   <item><c>a2a</c> — except <c>invoke_agent</c>, <c>list_known_agents</c> and
     ///   <c>get_agent_details</c>, allowed by name (#916): a subagent's <c>invoke_agent</c> waits for
     ///   the agent and returns its answer as the tool result (<c>SubagentRunner</c> runs it under the
@@ -104,11 +104,11 @@ public static class ToolProfiles
         .DenyingToolNames("mcp_register_server", "mcp_unregister_server");
 
     /// <summary>
-    /// Scheduled-task surface. Denies MCP bridge reconfiguration, and <c>mcp_answer</c> because
-    /// nobody is there to answer a handed-back question — scheduled tasks
+    /// Schedule surface. Denies MCP bridge reconfiguration, and <c>mcp_answer</c> because
+    /// nobody is there to answer a handed-back question — schedules
     /// (e.g. the heartbeat patrol) legitimately spawn subagents, so source <c>subagent</c>
     /// is intentionally <b>not</b> denied here despite the originating issue's table:
-    /// <c>ScheduledTaskHandler</c> tracks <c>spawn_subagent</c> invocations and denying the
+    /// <c>ScheduleHandler</c> tracks <c>spawn_subagent</c> invocations and denying the
     /// source would silently disable that path.
     /// </summary>
     public static ToolProfile Scheduled { get; } = ToolProfile.All

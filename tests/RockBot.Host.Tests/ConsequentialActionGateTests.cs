@@ -34,8 +34,8 @@ public class ConsequentialActionGateTests
     [DataRow("todo__complete_task", null, true)]
     [DataRow("mcp_invoke_tool", "server_name=calendar-mcp, tool_name=create_event, arguments={}", true)]
     [DataRow("mcp_invoke_tool", """{"server_name":"mail","tool_name":"forward_message"}""", true)]
-    [DataRow("schedule_task", null, true)]
-    [DataRow("cancel_scheduled_task", null, true)]
+    [DataRow("create_schedule", null, true)]
+    [DataRow("cancel_schedule", null, true)]
     [DataRow("calendar-mcp__list_events", null, false)]
     [DataRow("mcp_invoke_tool", "server_name=calendar-mcp, tool_name=get_event", false)]
     [DataRow("file_write", "path=drafts/talk.md", false)]
@@ -90,7 +90,7 @@ public class ConsequentialActionGateTests
 
         Assert.AreEqual(RunOrigin.SubagentOfUserTurn,
             new ActionGateScope(RunOrigin.UserTurn, UserRequestKind.InformationOnly).ForSubagent().Origin);
-        Assert.AreEqual(RunOrigin.Scheduled, ActionGateScope.ForScheduledTask.ForSubagent().Origin);
+        Assert.AreEqual(RunOrigin.Scheduled, ActionGateScope.ForSchedule.ForSubagent().Origin);
     }
 
     [TestMethod]
@@ -125,7 +125,7 @@ public class ConsequentialActionGateTests
         Assert.IsFalse(ActionGateScope.ForUserMessage.ForSubagent().IsDirectUserTurn, "a subagent's run isn't");
         Assert.IsFalse(ActionGateScope.FromRelayed("user-turn", "instruction")!.IsDirectUserTurn, "a relayed watch update or result isn't");
         Assert.IsFalse(ActionGateScope.FromRelayedResults([Result("user-turn", "instruction")])!.IsDirectUserTurn);
-        Assert.IsFalse(ActionGateScope.ForScheduledTask.IsDirectUserTurn);
+        Assert.IsFalse(ActionGateScope.ForSchedule.IsDirectUserTurn);
         Assert.IsFalse(ActionGateScope.ForA2AInbound.IsDirectUserTurn);
         Assert.IsFalse(ActionGateScope.Unknown.IsDirectUserTurn);
         Assert.IsFalse(new ActionGateScope(RunOrigin.Background).IsDirectUserTurn);
@@ -311,7 +311,7 @@ public class ConsequentialActionGateTests
         Assert.IsTrue(Build(UserRequestKind.InformationOnly, true, write).Contains("External changes the user did not ask for"));
         Assert.IsFalse(Build(UserRequestKind.Instruction, true, write).Contains("External changes the user did not ask for"));
         Assert.IsFalse(Build(UserRequestKind.InformationOnly, false, write).Contains("External changes the user did not ask for"),
-            "a scheduled task's own prompt can read as information-only and still legitimately write");
+            "a schedule's own prompt can read as information-only and still legitimately write");
         Assert.IsFalse(Build(UserRequestKind.InformationOnly, true, refused).Contains("External changes the user did not ask for"),
             "a call the gate refused changed nothing");
     }

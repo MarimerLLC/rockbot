@@ -259,7 +259,7 @@ public static class TypedToolSurfaceContext
 /// a family, or a call to one of its tools, adds that family's tools before the loop dispatches.
 /// </para>
 /// <para>
-/// It also renames calls to the plan tools' old names (<see cref="PlanToolAliases"/>, #921), so the
+/// It also renames calls to the plan tools' old names (<see cref="ToolNameAliases"/>, #921), so the
 /// loop runs <c>plan_set</c> / <c>plan_update</c> for a model that still says <c>task_create</c> /
 /// <c>task_update</c>. That part runs on every request, streamed or not, typed tools or not.
 /// </para>
@@ -274,7 +274,7 @@ internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogge
 
         var response = await base.GetResponseAsync(messages, options, cancellationToken);
 
-        PlanToolAliases.RewriteCalls(response.Messages, options, logger);
+        ToolNameAliases.RewriteCalls(response.Messages, options, logger);
 
         if (options?.Tools is { Count: > 0 } tools)
         {
@@ -306,6 +306,6 @@ internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogge
         IAsyncEnumerable<ChatResponseUpdate> updates, ChatOptions? options)
     {
         await foreach (var update in updates.ConfigureAwait(false))
-            yield return PlanToolAliases.RewriteCalls(update, options, logger);
+            yield return ToolNameAliases.RewriteCalls(update, options, logger);
     }
 }

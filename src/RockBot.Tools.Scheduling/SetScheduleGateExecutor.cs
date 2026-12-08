@@ -5,21 +5,21 @@ using RockBot.Tools;
 namespace RockBot.Tools.Scheduling;
 
 /// <summary>
-/// Executes the <c>set_task_gate</c> tool (#848): switches a saved wisp on (or off) as an existing
+/// Executes the <c>set_schedule_gate</c> tool (#848): switches a saved wisp on (or off) as an existing
 /// task's gate. On every fire the wisp runs first, with no LLM; when it finds nothing new the LLM
 /// turn is skipped. Everything else about the task is kept, which re-scheduling it with
-/// <c>schedule_task</c> would not do.
+/// <c>create_schedule</c> would not do.
 /// </summary>
 /// <param name="store">
-/// Writes only the gate (<see cref="IScheduledTaskStore.UpdateGateAsync"/>). Re-saving the task through
+/// Writes only the gate (<see cref="IScheduleStore.UpdateGateAsync"/>). Re-saving the task through
 /// the scheduler would re-arm its timer, dropping a pending retry, and overwrite fields another
 /// writer changed meanwhile.
 /// </param>
 /// <param name="skills">Checks the wisp resource exists. Optional: without it the check is skipped.</param>
 /// <param name="wisps">Checks the resource is a valid wisp. Optional: without it the check is skipped.</param>
-internal sealed class SetTaskGateExecutor(
+internal sealed class SetScheduleGateExecutor(
     ISchedulerService scheduler,
-    IScheduledTaskStore store,
+    IScheduleStore store,
     ISkillStore? skills = null,
     ISavedWispRunner? wisps = null) : IToolExecutor
 {
@@ -57,17 +57,17 @@ internal sealed class SetTaskGateExecutor(
             if (task is null)
             {
                 var known = tasks.Count == 0 ? "none" : string.Join(", ", tasks.Select(t => t.Name));
-                return Response(request, $"No scheduled task named '{name}'. Scheduled tasks: {known}.", isError: true);
+                return Response(request, $"No schedule named '{name}'. Schedules: {known}.", isError: true);
             }
 
             if (clear)
             {
                 if (task.Gate is null)
-                    return Response(request, $"Task '{task.Name}' has no gate; nothing changed.", isError: false);
+                    return Response(request, $"Schedule '{task.Name}' has no gate; nothing changed.", isError: false);
                 if (!await store.UpdateGateAsync(task.Name, null))
-                    return Response(request, $"Could not remove the gate from task '{task.Name}'.", isError: true);
+                    return Response(request, $"Could not remove the gate from schedule '{task.Name}'.", isError: true);
                 return Response(request,
-                    $"Removed the gate ({task.Gate.Target}) from task '{task.Name}'. It runs its full LLM turn on every fire again.",
+                    $"Removed the gate ({task.Gate.Target}) from schedule '{task.Name}'. It runs its full LLM turn on every fire again.",
                     isError: false);
             }
 
@@ -76,9 +76,9 @@ internal sealed class SetTaskGateExecutor(
                     "Missing required arguments: skill and resource name the saved wisp to run (or pass clear: true).",
                     isError: true);
 
-            TaskGateMode mode;
+            ScheduleGateMode mode;
             if (string.IsNullOrWhiteSpace(modeText))
-                mode = TaskGateMode.NonEmpty;
+                mode = ScheduleGateMode.NonEmpty;
             else if (!TryParseMode(modeText, out mode))
                 return Response(request, $"Unknown mode '{modeText}'. Use 'nonEmpty' or 'changed'.", isError: true);
 
@@ -101,32 +101,32 @@ internal sealed class SetTaskGateExecutor(
                 }
             }
 
-            var gate = new TaskGate(
+            var gate = new ScheduleGate(
                 skill.Trim(), resource.Trim(), mode,
-                maxSkips ?? TaskGate.DefaultMaxConsecutiveSkips,
+                maxSkips ?? ScheduleGate.DefaultMaxConsecutiveSkips,
                 EnabledBy: "user",
-                Reason: "set with set_task_gate");
+                Reason: "set with set_schedule_gate");
             if (!await store.UpdateGateAsync(task.Name, gate))
-                return Response(request, $"Could not set the gate on task '{task.Name}'.", isError: true);
+                return Response(request, $"Could not set the gate on schedule '{task.Name}'.", isError: true);
 
             var forced = gate.MaxConsecutiveSkips > 0
                 ? $" After {gate.MaxConsecutiveSkips} skipped runs in a row it runs anyway."
                 : " It never forces a run.";
-            var when = mode == TaskGateMode.Changed
+            var when = mode == ScheduleGateMode.Changed
                 ? "the wisp's results differ from the last run's"
                 : "the wisp returns any results";
             return Response(request,
-                $"Task '{task.Name}' now runs the wisp {gate.Target} first on every fire, and its LLM turn runs only when {when}." +
+                $"Schedule '{task.Name}' now runs the wisp {gate.Target} first on every fire, and its LLM turn runs only when {when}." +
                 forced + " A failed wisp lets the turn run. Cron, description, directive and output format are unchanged." + note,
                 isError: false);
         }
         catch (Exception ex)
         {
-            return Response(request, $"Failed to set the task's gate: {ex.Message}", isError: true);
+            return Response(request, $"Failed to set the schedule's gate: {ex.Message}", isError: true);
         }
     }
 
-    internal static bool TryParseMode(string text, out TaskGateMode mode)
+    internal static bool TryParseMode(string text, out ScheduleGateMode mode)
     {
         var normalized = text.Replace("-", "").Replace("_", "").Trim();
         return Enum.TryParse(normalized, ignoreCase: true, out mode) && Enum.IsDefined(mode);

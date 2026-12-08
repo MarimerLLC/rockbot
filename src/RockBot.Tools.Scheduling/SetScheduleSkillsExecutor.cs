@@ -5,15 +5,15 @@ using RockBot.Tools;
 namespace RockBot.Tools.Scheduling;
 
 /// <summary>
-/// Executes the <c>set_task_skills</c> tool (#910): sets the skills an existing scheduled task loads
+/// Executes the <c>set_schedule_skills</c> tool (#910): sets the skills an existing schedule loads
 /// in full on every fire, keeping everything else about the task, which re-scheduling it with
-/// <c>schedule_task</c> would not do.
+/// <c>create_schedule</c> would not do.
 /// </summary>
-/// <param name="store">Writes only the skills (<see cref="IScheduledTaskStore.UpdateSkillsAsync"/>).</param>
+/// <param name="store">Writes only the skills (<see cref="IScheduleStore.UpdateSkillsAsync"/>).</param>
 /// <param name="skills">Checks each name is a stored skill. Optional: without it the check is skipped.</param>
-internal sealed class SetTaskSkillsExecutor(
+internal sealed class SetScheduleSkillsExecutor(
     ISchedulerService scheduler,
-    IScheduledTaskStore store,
+    IScheduleStore store,
     ISkillStore? skills = null) : IToolExecutor
 {
     public async Task<ToolInvokeResponse> ExecuteAsync(ToolInvokeRequest request, CancellationToken ct)
@@ -26,7 +26,7 @@ internal sealed class SetTaskSkillsExecutor(
                 ? []
                 : JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(request.Arguments) ?? [];
             name = args.TryGetValue("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-            names = ScheduleTaskExecutor.GetOptionalStringList(args, "skills");
+            names = CreateScheduleExecutor.GetOptionalStringList(args, "skills");
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
         {
@@ -41,7 +41,7 @@ internal sealed class SetTaskSkillsExecutor(
         if (task is null)
         {
             var known = tasks.Count == 0 ? "none" : string.Join(", ", tasks.Select(t => t.Name));
-            return Response(request, $"No scheduled task named '{name}'. Scheduled tasks: {known}.", isError: true);
+            return Response(request, $"No schedule named '{name}'. Schedules: {known}.", isError: true);
         }
 
         var resolved = new List<string>();
@@ -61,11 +61,11 @@ internal sealed class SetTaskSkillsExecutor(
                 "or use the exact name from list_skills. Nothing was changed.", isError: true);
 
         if (!await store.UpdateSkillsAsync(task.Name, resolved))
-            return Response(request, $"Could not update the skills of task '{task.Name}'.", isError: true);
+            return Response(request, $"Could not update the skills of schedule '{task.Name}'.", isError: true);
 
         return Response(request, resolved.Count == 0
-            ? $"Task '{task.Name}' no longer loads skills of its own. Everything else about it is unchanged."
-            : $"Task '{task.Name}' now loads {string.Join(", ", resolved)} on every fire. Everything else about it is unchanged.",
+            ? $"Schedule '{task.Name}' no longer loads skills of its own. Everything else about it is unchanged."
+            : $"Schedule '{task.Name}' now loads {string.Join(", ", resolved)} on every fire. Everything else about it is unchanged.",
             isError: false);
     }
 

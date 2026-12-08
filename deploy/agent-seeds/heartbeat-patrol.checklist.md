@@ -1,11 +1,11 @@
 # Heartbeat Patrol Checklist (worker-aware)
 
-This is the dynamic checklist seed for the `heartbeat-patrol` scheduled task. It
+This is the dynamic checklist seed for the `heartbeat-patrol` schedule. It
 is the body of the task's `Directive` field on the agent PVC — the live working
 playbook delivered as the next system message after `heartbeat-patrol.md` on
 every fire.
 
-Refine it via `update_task_directive` when you find a recurring check worth
+Refine it via `update_schedule_directive` when you find a recurring check worth
 keeping. The static framing (mindset, output rule, "fetch with saved wisps,
 interpret with workers" guidance,
 working-memory key rules) lives in `heartbeat-patrol.md` — do not duplicate it
@@ -16,7 +16,7 @@ skill (e.g. `email-handling`), which loads whenever its tools are used.
 ## Scope
 
 Used by the periodic patrol to scan calendar, email, active plans, tasks, and
-scheduled-task health for issues that can be advanced without waiting for the
+schedule health for issues that can be advanced without waiting for the
 user.
 
 If the user has said to stop scanning a source (e.g. email), treat that as a
@@ -121,7 +121,7 @@ For each fire:
    worth keeping (genuinely reusable, not a one-off), as a resource on the
    skill for its data source. Use `promote_skill_asset`; create the skill
    with `save_skill` first if none fits.
-   Then name the saved wisp in this checklist with `update_task_directive`.
+   Then name the saved wisp in this checklist with `update_schedule_directive`.
    Skip what is single-use or already covered by an existing asset.
 
 7. **Consolidate `shared/patrol/*-latest`** — if a worker did not directly
@@ -150,7 +150,7 @@ proxies such as `mcp_invoke_tool`.
 ## After the patrol
 
 If you discovered a new recurring pattern or check that belongs in future
-patrols, call `update_task_directive` with the revised checklist body — it
+patrols, call `update_schedule_directive` with the revised checklist body — it
 replaces the entire directive, so include the existing items plus your
 additions. Only add patterns that recur, not one-offs. A rule about handling
 a kind of work goes to the domain's skill with `edit_skill`, not here.

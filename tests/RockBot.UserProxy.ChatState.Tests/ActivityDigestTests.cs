@@ -322,7 +322,7 @@ public class ActivityDigestTests
     }
 
     [TestMethod]
-    public void ARunningUserScheduledTask_LightsTheBackgroundIndicator()
+    public void ARunningUserSchedule_LightsTheBackgroundIndicator()
     {
         var state = ChatReducer.Replay(
         [

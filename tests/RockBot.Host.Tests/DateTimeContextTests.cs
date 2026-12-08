@@ -54,7 +54,7 @@ public sealed class DateTimeContextTests
         StringAssert.StartsWith(text,
             "The user's local date and time is: Friday, October 30, 2026 11:03 +01:00 (Europe/Amsterdam).");
         StringAssert.Contains(text,
-            "The user's home timezone is America/Chicago; scheduled tasks marked \"home\" run on home time.");
+            "The user's home timezone is America/Chicago; schedules marked \"home\" run on home time.");
     }
 
     [TestMethod]

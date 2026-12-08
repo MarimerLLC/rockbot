@@ -30,7 +30,7 @@ public sealed record WispStepResult
     /// <summary>
     /// The tool's typed result (#877) for a successful direct step whose tool returned
     /// <c>structuredContent</c>; null otherwise, and always null for a <c>for_each</c> step, whose
-    /// <see cref="Content"/> aggregates several calls. Lets a reader such as a scheduled task's gate
+    /// <see cref="Content"/> aggregates several calls. Lets a reader such as a schedule's gate
     /// judge the data instead of parsing <see cref="Content"/>, which may hold only a summary and
     /// an elided rendering.
     /// </summary>

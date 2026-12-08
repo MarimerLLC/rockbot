@@ -36,7 +36,7 @@ internal sealed class SpawnSubagentExecutor(
         // consolidate=false exists for a user who asks for results as they come in. A scheduled
         // task has no such user, and each unbatched result writes its own full report — a
         // briefing that fans out to three subagents would deliver up to three overlapping briefings.
-        if (!consolidate && primarySessionId.StartsWith(WellKnownSessions.ScheduledTaskPrefix, StringComparison.Ordinal))
+        if (!consolidate && primarySessionId.StartsWith(WellKnownSessions.SchedulePrefix, StringComparison.Ordinal))
             consolidate = true;
 
         // #666: the user request the spawning loop serves (set by AgentLoopRunner.RunAsync on this

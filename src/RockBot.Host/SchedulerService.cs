@@ -6,14 +6,14 @@ using RockBot.Messaging;
 namespace RockBot.Host;
 
 /// <summary>
-/// Hosted service that loads persisted scheduled tasks at startup, arms per-task timers,
-/// and dispatches <see cref="ScheduledTaskMessage"/> through the agent pipeline when
+/// Hosted service that loads persisted schedules at startup, arms per-task timers,
+/// and dispatches <see cref="ScheduleFiredMessage"/> through the agent pipeline when
 /// a cron fires. Also implements <see cref="ISchedulerService"/> so tool executors can
 /// schedule and cancel tasks at runtime.
 /// </summary>
 internal sealed class SchedulerService : IHostedService, ISchedulerService
 {
-    private readonly IScheduledTaskStore _store;
+    private readonly IScheduleStore _store;
     private readonly IMessagePipeline _pipeline;
     private readonly AgentClock _clock;
     private readonly AgentIdentity _identity;
@@ -32,7 +32,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
     private CancellationTokenSource _cts = new();
 
     public SchedulerService(
-        IScheduledTaskStore store,
+        IScheduleStore store,
         IMessagePipeline pipeline,
         AgentClock clock,
         AgentIdentity identity,
@@ -58,7 +58,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         foreach (var task in tasks)
         {
             ArmTimer(task);
-            _logger.LogInformation("Loaded scheduled task '{Name}' ({Cron})", task.Name, task.CronExpression);
+            _logger.LogInformation("Loaded schedule '{Name}' ({Cron})", task.Name, task.CronExpression);
         }
 
         _logger.LogInformation("Scheduler started with {Count} task(s)", tasks.Count);
@@ -82,12 +82,12 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
 
     // ── ISchedulerService ─────────────────────────────────────────────────────
 
-    public async Task ScheduleAsync(ScheduledTask task, CancellationToken ct = default)
+    public async Task ScheduleAsync(Schedule task, CancellationToken ct = default)
     {
         await _store.SaveAsync(task);
         ArmTimer(task);
         _logger.LogInformation(
-            "Scheduled task '{Name}' with cron '{Cron}'", task.Name, task.CronExpression);
+            "Scheduled '{Name}' with cron '{Cron}'", task.Name, task.CronExpression);
     }
 
     public async Task<bool> CancelAsync(string name, CancellationToken ct = default)
@@ -105,14 +105,14 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
             }
         }
 
-        _logger.LogInformation("Cancelled scheduled task '{Name}'", name);
+        _logger.LogInformation("Cancelled schedule '{Name}'", name);
         return true;
     }
 
-    public Task<IReadOnlyList<ScheduledTask>> ListAsync(CancellationToken ct = default)
+    public Task<IReadOnlyList<Schedule>> ListAsync(CancellationToken ct = default)
         => _store.ListAsync();
 
-    public DateTimeOffset? GetNextOccurrence(ScheduledTask task)
+    public DateTimeOffset? GetNextOccurrence(Schedule task)
     {
         try
         {
@@ -171,7 +171,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
     // We cap at 24 hours and re-arm in the callback when the target time hasn't been reached.
     private static readonly TimeSpan MaxTimerDelay = TimeSpan.FromHours(24);
 
-    private void ArmTimer(ScheduledTask task)
+    private void ArmTimer(Schedule task)
     {
         CronExpression cron;
         try
@@ -199,7 +199,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         ArmTimerForTarget(task, next.Value);
     }
 
-    private void ArmTimerForTarget(ScheduledTask task, DateTimeOffset target)
+    private void ArmTimerForTarget(Schedule task, DateTimeOffset target)
     {
         var now = _clock.Now;
         var delay = target - now;
@@ -225,7 +225,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
             task.Name, target, timerDelay);
     }
 
-    private async Task OnTimerTickAsync(ScheduledTask task, DateTimeOffset target)
+    private async Task OnTimerTickAsync(Schedule task, DateTimeOffset target)
     {
         if (_cts.IsCancellationRequested) return;
 
@@ -239,7 +239,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         await FireTaskAsync(task);
     }
 
-    private async Task FireTaskAsync(ScheduledTask task)
+    private async Task FireTaskAsync(Schedule task)
     {
         if (_cts.IsCancellationRequested) return;
 
@@ -247,11 +247,11 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         // background work already holds it, we'd only have dispatched a message
         // that the handler would immediately skip — so retry in a few minutes instead.
         var slot = await _workSerializer.TryAcquireForScheduledAsync(
-            $"scheduled task '{task.Name}'", _cts.Token);
+            $"schedule '{task.Name}'", _cts.Token);
         if (slot is null)
         {
             _logger.LogInformation(
-                "Scheduled task '{Name}' deferred: agent busy with {Holder} — scheduling retry",
+                "Schedule '{Name}' deferred: agent busy with {Holder} — scheduling retry",
                 task.Name, _workSerializer.CurrentHolder ?? "other work");
             ScheduleRetry(task);
             return;
@@ -263,10 +263,10 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
 
         await using (slot)
         {
-            _logger.LogInformation("Firing scheduled task '{Name}'", task.Name);
+            _logger.LogInformation("Firing schedule '{Name}'", task.Name);
             try
             {
-                var message = new ScheduledTaskMessage(task.Name, task.Description, task.IsSystemTask, task.ClientCapabilities);
+                var message = new ScheduleFiredMessage(task.Name, task.Description, task.IsSystem, task.ClientCapabilities);
                 var envelope = message.ToEnvelope(source: _identity.Name);
                 // Pass the slot's cancellation token so the handler (and the LLM
                 // loop it drives) stops cleanly when a user message arrives.
@@ -285,7 +285,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error executing scheduled task '{Name}'", task.Name);
+                _logger.LogError(ex, "Error executing schedule '{Name}'", task.Name);
                 // Treat errors as "ran" so we don't loop on a broken task — the next
                 // cron occurrence will try again.
                 handlerCompleted = true;
@@ -295,7 +295,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         if (preempted)
         {
             _logger.LogInformation(
-                "Scheduled task '{Name}' preempted mid-run — scheduling retry", task.Name);
+                "Schedule '{Name}' preempted mid-run — scheduling retry", task.Name);
             ScheduleRetry(task);
             return;
         }
@@ -319,7 +319,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
         ArmTimer(updated);
     }
 
-    private void ScheduleRetry(ScheduledTask task)
+    private void ScheduleRetry(Schedule task)
     {
         int attempt;
         lock (_timerLock)
@@ -330,7 +330,7 @@ internal sealed class SchedulerService : IHostedService, ISchedulerService
             {
                 _retryAttempts.Remove(task.Name);
                 _logger.LogWarning(
-                    "Scheduled task '{Name}' exceeded retry budget ({Max}); falling back to next cron occurrence",
+                    "Schedule '{Name}' exceeded retry budget ({Max}); falling back to next cron occurrence",
                     task.Name, MaxRetryAttempts);
                 ArmTimer(task);
                 return;

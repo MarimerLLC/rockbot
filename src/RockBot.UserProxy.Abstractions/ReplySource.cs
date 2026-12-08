@@ -46,7 +46,7 @@ public static class ReplySourceKind
     /// <summary>A remote agent reached over A2A, or an inbound notification.</summary>
     public const string A2A = "a2a";
 
-    /// <summary>A scheduled task or a background system job.</summary>
+    /// <summary>A schedule or a background system job.</summary>
     public const string Scheduled = "scheduled";
 
     /// <summary>The MCP bridge (forms, restart notices).</summary>

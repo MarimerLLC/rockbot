@@ -178,7 +178,7 @@ internal sealed class PresentationsSkillProvider : IToolSkillProvider
         Attached files are kept for about 30 days. For anything the user wants to keep,
         also upload it to their storage.
 
-        If `attach_file` is not in your tool list (a subagent or a scheduled task), return
+        If `attach_file` is not in your tool list (a subagent or a schedule), return
         the shared-volume path in your result so the primary agent can attach it.
 
 

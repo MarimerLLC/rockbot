@@ -268,7 +268,7 @@ public class RequiredSkillsContextTests
     {
         var loaded = new LoadedSkillsContext.State();
         var pinned = new ChatMessage(ChatRole.System,
-            RequiredSkillFraming.Wrap(S("briefing-format"), "the scheduled task 'brief'", pinned: true));
+            RequiredSkillFraming.Wrap(S("briefing-format"), "the schedule 'brief'", pinned: true));
         var messages = new List<ChatMessage> { new(ChatRole.System, "prompt"), pinned };
 
         var removed = 0;

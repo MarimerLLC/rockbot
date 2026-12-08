@@ -57,7 +57,7 @@ ID to a pending `TaskCompletionSource<AgentReply>`. Unmatched replies (unsolicit
 messages) are routed to `IUserFrontend.DisplayReplyAsync`.
 
 The Blazor UI shows every unsolicited result, whatever session it came from: a subagent started
-from the CLI, a scheduled task. When the user then writes in Blazor, the proxy attaches references
+from the CLI, a schedule. When the user then writes in Blazor, the proxy attaches references
 to the results from other sessions shown since the last message (`UserMessage.RelatedReplies`, at
 most five), and the agent copies those results into `blazor-session` before answering. So "summarize
 that" after a CLI subagent's result has the result as context. A result whose origin the agent no
@@ -166,7 +166,7 @@ without calling its LLM, so it works while the LLM is failing and costs no token
   `llm-pricing.json` or the agent's built-in table.
 - **Usage**: estimated cost and tokens for today, the last 7 and 30 days and this chat (with the
   subagents and workers it started), then by day, by model and by workload (conversations,
-  scheduled tasks, subagents, workers, the agent's background work). Requests on a model no pricing row matches are
+  schedules, subagents, workers, the agent's background work). Requests on a model no pricing row matches are
   called out, since they are counted at $0. The Agent tab also shows today's cost.
 - **MCP**: each configured MCP server, with its state in words (connected, needs sign-in, failed
   to connect and why), host, OAuth, version and tool count.

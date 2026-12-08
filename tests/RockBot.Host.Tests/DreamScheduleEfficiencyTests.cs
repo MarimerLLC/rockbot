@@ -6,17 +6,17 @@ using Microsoft.Extensions.Options;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// #848: the dream's scheduled-task efficiency pass. Selection is deterministic
-/// (<see cref="ScheduledTaskEfficiencyAdvisor"/>); the pass shows the model what the runs did and
+/// #848: the dream's schedule efficiency pass. Selection is deterministic
+/// (<see cref="ScheduleEfficiencyAdvisor"/>); the pass shows the model what the runs did and
 /// applies its proposal: a skill rewrite, a directive, a saved wisp, and a gate, switched on only
 /// when its wisp only reads.
 /// </summary>
 [TestClass]
-public sealed class DreamScheduledTaskEfficiencyTests
+public sealed class DreamScheduleEfficiencyTests
 {
     private const string TaskName = "concert-sweep";
     private const string SkillName = "concert-email-sweep";
-    private static readonly ScheduledTaskEfficiencyAdvisor.Thresholds Defaults = new();
+    private static readonly ScheduleEfficiencyAdvisor.Thresholds Defaults = new();
     private static readonly DateTimeOffset T0 = new(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
 
     private string _dir = "";
@@ -33,20 +33,20 @@ public sealed class DreamScheduledTaskEfficiencyTests
 
     // ── Selection ─────────────────────────────────────────────────────────────
 
-    private static ScheduledTask Weekly(bool system = false, bool runOnce = false) =>
+    private static Schedule Weekly(bool system = false, bool runOnce = false) =>
         new(TaskName, "0 9 * * 1", "Sweep my mail for concert tickets and add them to my calendar.", T0.AddDays(-60),
-            IsSystemTask: system, RunOnce: runOnce);
+            IsSystem: system, RunOnce: runOnce);
 
-    private static ScheduledRunRecord Run(int week, double cost = 1.5, string? hash = "same",
-        ScheduledRunOutcome outcome = ScheduledRunOutcome.Replied, int? toolCalls = 5, int? duplicates = 0) =>
+    private static ScheduleRunRecord Run(int week, double cost = 1.5, string? hash = "same",
+        ScheduleRunOutcome outcome = ScheduleRunOutcome.Replied, int? toolCalls = 5, int? duplicates = 0) =>
         new(T0.AddDays(7 * week), T0.AddDays(7 * week).AddMinutes(5), cost, ModelTier.Balanced,
-            Outcome: outcome, ReplyHash: outcome == ScheduledRunOutcome.Replied ? hash : null,
+            Outcome: outcome, ReplyHash: outcome == ScheduleRunOutcome.Replied ? hash : null,
             ToolCalls: toolCalls, DuplicateFetches: duplicates);
 
     [TestMethod]
     public void Select_SameReportThreeTimes_IsACandidate()
     {
-        var candidate = ScheduledTaskEfficiencyAdvisor.Select(Weekly(), [Run(0), Run(1), Run(2)], null, Defaults);
+        var candidate = ScheduleEfficiencyAdvisor.Select(Weekly(), [Run(0), Run(1), Run(2)], null, Defaults);
 
         Assert.IsNotNull(candidate);
         Assert.AreEqual(1.5, candidate.MedianCostUsd, 1e-9);
@@ -57,8 +57,8 @@ public sealed class DreamScheduledTaskEfficiencyTests
     [TestMethod]
     public void Select_EmptyRunsCountWithSameReports()
     {
-        var candidate = ScheduledTaskEfficiencyAdvisor.Select(Weekly(),
-            [Run(0, hash: "a"), Run(1, outcome: ScheduledRunOutcome.Empty), Run(2, outcome: ScheduledRunOutcome.Empty)],
+        var candidate = ScheduleEfficiencyAdvisor.Select(Weekly(),
+            [Run(0, hash: "a"), Run(1, outcome: ScheduleRunOutcome.Empty), Run(2, outcome: ScheduleRunOutcome.Empty)],
             null, Defaults);
 
         Assert.IsNotNull(candidate);
@@ -68,9 +68,9 @@ public sealed class DreamScheduledTaskEfficiencyTests
     [TestMethod]
     public void Select_DuplicateFetches_OrManyToolCalls_AreSignals()
     {
-        var dup = ScheduledTaskEfficiencyAdvisor.Select(Weekly(),
+        var dup = ScheduleEfficiencyAdvisor.Select(Weekly(),
             [Run(0, hash: "a"), Run(1, hash: "b", duplicates: 3), Run(2, hash: "c")], null, Defaults);
-        var heavy = ScheduledTaskEfficiencyAdvisor.Select(Weekly(),
+        var heavy = ScheduleEfficiencyAdvisor.Select(Weekly(),
             [Run(0, hash: "a", toolCalls: 40), Run(1, hash: "b", toolCalls: 20), Run(2, hash: "c", toolCalls: 2)], null, Defaults);
 
         StringAssert.Contains(dup!.Signals.Single(), "3 repeated fetch(es) across 1 run(s)");
@@ -80,24 +80,24 @@ public sealed class DreamScheduledTaskEfficiencyTests
     [TestMethod]
     public void Select_NoSignal_Cheap_TooFewRuns_System_RunOnce_AreSkipped()
     {
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(),
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(),
             [Run(0, hash: "a"), Run(1, hash: "b"), Run(2, hash: "c")], null, Defaults), "nothing wasteful");
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(),
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(),
             [Run(0, 0.05), Run(1, 0.05), Run(2, 0.05)], null, Defaults), "under the cost floor");
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(), [Run(0), Run(1)], null, Defaults), "two runs");
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(system: true), [Run(0), Run(1), Run(2)], null, Defaults));
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(runOnce: true), [Run(0), Run(1), Run(2)], null, Defaults));
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(), [Run(0), Run(1)], null, Defaults), "two runs");
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(system: true), [Run(0), Run(1), Run(2)], null, Defaults));
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(runOnce: true), [Run(0), Run(1), Run(2)], null, Defaults));
     }
 
     [TestMethod]
     public void Select_CountsOnlyRunsSinceTheLastOptimization()
     {
         var runs = new[] { Run(0), Run(1), Run(2), Run(3), Run(4) };
-        var optimized = new ScheduledTaskOptimization(T0.AddDays(7 * 3 - 1), ["rewrote skill"], 1.5);
+        var optimized = new ScheduleOptimization(T0.AddDays(7 * 3 - 1), ["rewrote skill"], 1.5);
 
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(), runs, optimized, Defaults),
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(), runs, optimized, Defaults),
             "only two runs since the change");
-        Assert.AreEqual(3, ScheduledTaskEfficiencyAdvisor.Select(Weekly(), [.. runs, Run(5)], optimized, Defaults)!.Runs.Count);
+        Assert.AreEqual(3, ScheduleEfficiencyAdvisor.Select(Weekly(), [.. runs, Run(5)], optimized, Defaults)!.Runs.Count);
     }
 
     [TestMethod]
@@ -106,17 +106,46 @@ public sealed class DreamScheduledTaskEfficiencyTests
         var runs = new[]
         {
             Run(0, hash: "a"),
-            Run(1, outcome: ScheduledRunOutcome.GatedSkip),
-            Run(2, outcome: ScheduledRunOutcome.GatedSkip),
-            Run(3, outcome: ScheduledRunOutcome.GatedSkip),
+            Run(1, outcome: ScheduleRunOutcome.GatedSkip),
+            Run(2, outcome: ScheduleRunOutcome.GatedSkip),
+            Run(3, outcome: ScheduleRunOutcome.GatedSkip),
         };
 
-        Assert.IsNull(ScheduledTaskEfficiencyAdvisor.Select(Weekly(), runs, null, Defaults));
+        Assert.IsNull(ScheduleEfficiencyAdvisor.Select(Weekly(), runs, null, Defaults));
     }
 
     // ── The pass ──────────────────────────────────────────────────────────────
 
     private const string ReadOnlyWisp = """{"description":"new ticket mail","steps":[{"id":"search","mode":"direct","gateway":"mcp","server":"mail","tool":"search_messages","params":{"after":"{{last_run_date}}"}}]}""";
+
+    [TestMethod]
+    public async Task Pass_ReadsTheDirectiveUnderItsOldName_WhenTheNewFileIsMissing()
+    {
+        // #922: a profile still holding scheduled-task-efficiency.md keeps its directive for one release.
+        Directory.CreateDirectory(_dir);
+        await File.WriteAllTextAsync(Path.Combine(_dir, DreamOptions.LegacyScheduleEfficiencyDirectivePath), "LEGACY EFFICIENCY DIRECTIVE");
+        var (service, llm, _, _, _) = await ArrangeAsync("""{ "tasks": [] }""");
+        service.LoadScheduleEfficiencyDirective(); // what StartAsync and each cycle do
+
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
+
+        StringAssert.Contains(llm.Calls.Single(), "LEGACY EFFICIENCY DIRECTIVE");
+    }
+
+    [TestMethod]
+    public async Task Pass_PrefersTheDirectiveUnderItsNewName()
+    {
+        Directory.CreateDirectory(_dir);
+        await File.WriteAllTextAsync(Path.Combine(_dir, DreamOptions.LegacyScheduleEfficiencyDirectivePath), "LEGACY EFFICIENCY DIRECTIVE");
+        await File.WriteAllTextAsync(Path.Combine(_dir, DreamOptions.DefaultScheduleEfficiencyDirectivePath), "CURRENT EFFICIENCY DIRECTIVE");
+        var (service, llm, _, _, _) = await ArrangeAsync("""{ "tasks": [] }""");
+        service.LoadScheduleEfficiencyDirective(); // what StartAsync and each cycle do
+
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
+
+        StringAssert.Contains(llm.Calls.Single(), "CURRENT EFFICIENCY DIRECTIVE");
+        Assert.IsFalse(llm.Calls.Single().Contains("LEGACY EFFICIENCY DIRECTIVE", StringComparison.Ordinal));
+    }
 
     [TestMethod]
     public async Task Pass_PromptShowsTheRuns_AndAppliesRewriteDirectiveWispAndReadOnlyGate()
@@ -135,7 +164,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
             }
             """);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         var prompt = llm.Calls.Single();
         StringAssert.Contains(prompt, $"## Task: {TaskName}");
@@ -156,7 +185,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
 
         var task = (await store.GetAsync(TaskName))!;
         Assert.AreEqual("Skip: msg-1, msg-2", task.Directive);
-        Assert.AreEqual(new TaskGate(SkillName, "new-ticket-mail.json", TaskGateMode.NonEmpty,
+        Assert.AreEqual(new ScheduleGate(SkillName, "new-ticket-mail.json", ScheduleGateMode.NonEmpty,
             EnabledBy: DreamService.OptimizerGateOwner, Reason: "Every run re-read the whole inbox and found nothing new."), task.Gate);
 
         var optimization = (await costs.GetOptimizationsAsync(TaskName)).Single();
@@ -178,7 +207,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
             { "tasks": [{ "task": "{{TaskName}}", "gate": { "skill": "{{SkillName}}", "resource": "writes.json" } }] }
             """);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.IsNull((await store.GetAsync(TaskName))!.Gate);
         var optimization = (await costs.GetOptimizationsAsync(TaskName)).Single();
@@ -192,10 +221,10 @@ public sealed class DreamScheduledTaskEfficiencyTests
         var (service, _, store, _, costs) = await ArrangeAsync($$"""
             { "tasks": [{ "task": "{{TaskName}}", "gate": { "skill": "{{SkillName}}", "resource": "old.json" } }] }
             """);
-        var userGate = new TaskGate(SkillName, "mine.json", EnabledBy: "user");
+        var userGate = new ScheduleGate(SkillName, "mine.json", EnabledBy: "user");
         await store.UpdateGateAsync(TaskName, userGate);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.AreEqual(userGate, (await store.GetAsync(TaskName))!.Gate);
         Assert.AreEqual(0, (await costs.GetOptimizationsAsync(TaskName)).Count,
@@ -209,7 +238,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
             { "tasks": [{ "task": "{{TaskName}}", "gate": { "skill": "{{SkillName}}", "resource": "no-such.json" } }] }
             """);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.IsNull((await store.GetAsync(TaskName))!.Gate);
         Assert.AreEqual(0, (await costs.GetOptimizationsAsync(TaskName)).Count);
@@ -225,7 +254,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
                           "skillRewrite": { "name": "unrelated", "content": "# hijacked" } }] }
             """, codeOwned: true);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.AreEqual("Read every message in the inbox.", (await skills.GetAsync(SkillName))!.Content);
         Assert.AreEqual("# Unrelated", (await skills.GetAsync("unrelated"))!.Content);
@@ -239,8 +268,8 @@ public sealed class DreamScheduledTaskEfficiencyTests
             { "tasks": [{ "task": "{{TaskName}}", "directive": "Skip: msg-1" }] }
             """);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.AreEqual(1, llm.Calls.Count, "the change resets the task's run count");
     }
@@ -250,19 +279,19 @@ public sealed class DreamScheduledTaskEfficiencyTests
     {
         var (service, llm, _, _, _) = await ArrangeAsync("{}", runs: 2);
 
-        await service.RunScheduledTaskEfficiencyPassAsync(CancellationToken.None);
+        await service.RunScheduleEfficiencyPassAsync(CancellationToken.None);
 
         Assert.AreEqual(0, llm.Calls.Count);
     }
 
     // ── Arrangement ───────────────────────────────────────────────────────────
 
-    private async Task<(DreamService Service, ScriptedLlm Llm, FileScheduledTaskStore Store,
-        InMemorySkillResourceStore Skills, ScheduledTaskRunCosts Costs)> ArrangeAsync(
+    private async Task<(DreamService Service, ScriptedLlm Llm, FileScheduleStore Store,
+        InMemorySkillResourceStore Skills, ScheduleRunCosts Costs)> ArrangeAsync(
         string llmResponse, int runs = 4, bool codeOwned = false)
     {
         Directory.CreateDirectory(_dir);
-        var store = new FileScheduledTaskStore(Path.Combine(_dir, "tasks.json"), NullLogger<FileScheduledTaskStore>.Instance);
+        var store = new FileScheduleStore(Path.Combine(_dir, "tasks.json"), NullLogger<FileScheduleStore>.Instance);
         await store.SaveAsync(Weekly());
 
         var skills = new InMemorySkillResourceStore();
@@ -276,7 +305,7 @@ public sealed class DreamScheduledTaskEfficiencyTests
         // comes after all of them.
         var now = DateTimeOffset.UtcNow.AddDays(-7 * runs - 1);
         var ledger = 0.0;
-        var costs = new ScheduledTaskRunCosts(_ => ledger, new ScheduledTaskCostOptions(),
+        var costs = new ScheduleRunCosts(_ => ledger, new ScheduleCostOptions(),
             Path.Combine(_dir, "runs.json"), null, () => now);
         var calls = new List<ToolCallEvent>();
         var replies = new List<SavedResponse>();
@@ -284,12 +313,12 @@ public sealed class DreamScheduledTaskEfficiencyTests
         {
             now = now.AddDays(7);
             costs.BeginRun(TaskName, ModelTier.Balanced);
-            calls.Add(new ToolCallEvent(WellKnownSessions.ScheduledTaskPrefix + TaskName, "search_messages",
+            calls.Add(new ToolCallEvent(WellKnownSessions.SchedulePrefix + TaskName, "search_messages",
                 "query=concert", true, 10, now.AddMinutes(1)));
-            costs.NoteActivity(TaskName, new ScheduledRunActivity(ToolCalls: 25, DuplicateFetches: 0, SkillsUsed: [SkillName]));
+            costs.NoteActivity(TaskName, new ScheduleRunActivity(ToolCalls: 25, DuplicateFetches: 0, SkillsUsed: [SkillName]));
             ledger += 1.5;
             now = now.AddMinutes(5);
-            await costs.EndRunAsync(TaskName, ScheduledRunOutcome.Replied, "Nothing new this week.");
+            await costs.EndRunAsync(TaskName, ScheduleRunOutcome.Replied, "Nothing new this week.");
             replies.Add(new SavedResponse($"r{i}", TaskName, "Nothing new this week.", "agent",
                 "session", now, SavedResponseSources.Scheduled, AutoSaved: true));
         }
@@ -307,8 +336,8 @@ public sealed class DreamScheduledTaskEfficiencyTests
             Options.Create(new AgentProfileOptions { BasePath = _dir }),
             NullLogger<DreamService>.Instance,
             toolCallLog: new ToolCalls(calls),
-            scheduledTaskStore: store,
-            scheduledTaskRunCosts: costs,
+            scheduleStore: store,
+            scheduleRunCosts: costs,
             savedWispRunner: new FakeWisps(),
             savedResponseStore: new Responses(replies));
         return (service, llm, store, skills, costs);

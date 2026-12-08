@@ -177,29 +177,29 @@ public class SkillRequiresTests
     }
 
     [TestMethod]
-    public async Task ScheduledTaskSkills_Rewrite_FollowsRenameAndDelete()
+    public async Task ScheduleSkills_Rewrite_FollowsRenameAndDelete()
     {
         var tasks = new InMemoryTaskStore(
-            new ScheduledTask("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow, Skills: ["briefing-format", "x"]),
-            new ScheduledTask("other", "0 9 * * *", "other", DateTimeOffset.UtcNow));
+            new Schedule("brief", "0 8 * * *", "brief me", DateTimeOffset.UtcNow, Skills: ["briefing-format", "x"]),
+            new Schedule("other", "0 9 * * *", "other", DateTimeOffset.UtcNow));
 
-        var renamed = await ScheduledTaskSkills.RewriteReferencesAsync(tasks, "briefing-format", "brief-format");
+        var renamed = await ScheduleSkills.RewriteReferencesAsync(tasks, "briefing-format", "brief-format");
         CollectionAssert.AreEqual(new[] { "brief" }, renamed.ToArray());
         CollectionAssert.AreEqual(new[] { "brief-format", "x" }, (await tasks.GetAsync("brief"))!.Skills!.ToArray());
 
-        await ScheduledTaskSkills.RewriteReferencesAsync(tasks, "x", null);
+        await ScheduleSkills.RewriteReferencesAsync(tasks, "x", null);
         CollectionAssert.AreEqual(new[] { "brief-format" }, (await tasks.GetAsync("brief"))!.Skills!.ToArray());
     }
 
-    internal sealed class InMemoryTaskStore(params ScheduledTask[] tasks) : IScheduledTaskStore
+    internal sealed class InMemoryTaskStore(params Schedule[] tasks) : IScheduleStore
     {
-        private readonly Dictionary<string, ScheduledTask> _tasks =
+        private readonly Dictionary<string, Schedule> _tasks =
             tasks.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
 
-        public Task SaveAsync(ScheduledTask task) { _tasks[task.Name] = task; return Task.CompletedTask; }
-        public Task<ScheduledTask?> GetAsync(string name) => Task.FromResult(_tasks.GetValueOrDefault(name));
-        public Task<IReadOnlyList<ScheduledTask>> ListAsync() =>
-            Task.FromResult<IReadOnlyList<ScheduledTask>>(_tasks.Values.OrderBy(t => t.Name).ToList());
+        public Task SaveAsync(Schedule task) { _tasks[task.Name] = task; return Task.CompletedTask; }
+        public Task<Schedule?> GetAsync(string name) => Task.FromResult(_tasks.GetValueOrDefault(name));
+        public Task<IReadOnlyList<Schedule>> ListAsync() =>
+            Task.FromResult<IReadOnlyList<Schedule>>(_tasks.Values.OrderBy(t => t.Name).ToList());
         public Task<bool> DeleteAsync(string name) => Task.FromResult(_tasks.Remove(name));
         public Task UpdateLastFiredAsync(string name, DateTimeOffset firedAt) => Task.CompletedTask;
         public Task UpdateDirectiveAsync(string name, string directive)

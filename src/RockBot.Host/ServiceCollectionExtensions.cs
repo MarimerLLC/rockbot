@@ -96,7 +96,7 @@ public static class ServiceCollectionExtensions
     /// Registers the agent loop on top of <see cref="AddRockBotCoreHost"/>: <see cref="AgentLoopRunner"/>,
     /// <see cref="AgentContextBuilder"/>, the consequential-action gate and the user's autonomy
     /// rules, the decision model, the per-session stores the loop keeps (origins, tiers, client
-    /// capabilities, work registry), and scheduled-task run costs.
+    /// capabilities, work registry), and schedule run costs.
     /// <para>
     /// The loop also needs what the agent registers through its builder: a profile
     /// (<c>WithProfile</c>), working memory, conversation memory, feedback, skills and a chat
@@ -121,9 +121,9 @@ public static class ServiceCollectionExtensions
         // an agent that builds its own TieredChatClientRegistry, as AddRockBotHost always did.
         services.AddRockBotLlmClient();
 
-        // #846: per-run cost of scheduled tasks — the cost guard and the dream's tier-ceiling pass.
-        services.Configure<ScheduledTaskCostOptions>(_ => { });
-        services.TryAddSingleton<ScheduledTaskRunCosts>();
+        // #846: per-run cost of schedules — the cost guard and the dream's tier-ceiling pass.
+        services.Configure<ScheduleCostOptions>(_ => { });
+        services.TryAddSingleton<ScheduleRunCosts>();
         // #795: structured run, plan and subagent events for user proxies.
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.

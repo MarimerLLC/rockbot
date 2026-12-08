@@ -67,7 +67,7 @@ public sealed record UserNotification
     /// <summary>What started the run that sent it: <c>user-turn</c>, <c>scheduled</c>, <c>a2a</c>…</summary>
     public string? RunOrigin { get; init; }
 
-    /// <summary>Where it came from, in words: "scheduled task inbox", "watch calendar/…", "a conversation".</summary>
+    /// <summary>Where it came from, in words: "schedule inbox", "watch calendar/…", "a conversation".</summary>
     public string? Source { get; init; }
 
     /// <summary>The session the run served, when there is one.</summary>

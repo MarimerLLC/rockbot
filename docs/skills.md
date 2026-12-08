@@ -116,7 +116,7 @@ Required bodies are loaded in four places:
 | Up-front recall picks a skill (main path), or recalls any skill (worker path) | `AgentContextBuilder` |
 | Completion re-prompt injects a skill | `AgentLoopRunner.EnrichContextForRepromptAsync` |
 | A run's first call to a guide's tools | `RequiredSkillsContext` (native loop and text loop) |
-| A scheduled task names skills in `ScheduledTask.Skills` | `TaskSkillInjection`, every fire |
+| A schedule names skills in `Schedule.Skills` | `ScheduleSkillInjection`, every fire |
 
 Tool-triggered loading maps a call to guides with `ToolGuideResolver`: `mcp_invoke_tool` /
 `mcp_get_service_details` / the other `mcp_*` server tools and typed `{server}__{tool}` calls map to
@@ -135,8 +135,8 @@ Loading a required skill counts as use (`LastUsedAt`), and the stale-skill prune
 something requires.
 
 Links are kept pointing at real skills: `delete_skill` removes the deleted name from every
-requires list (and, where the run has the task store — conversations and scheduled tasks — from
-scheduled tasks' skills lists) and says where; dream merges carry the sources' links onto the
+requires list (and, where the run has the task store — conversations and schedules — from
+schedules' skills lists) and says where; dream merges carry the sources' links onto the
 merged skill and point links to a merged-away name at it; the optimize and skill-gap passes keep a
 rewritten skill's links; the `mcp/` name migration rewrites links on rename. The dream's task
 domain-rules check lists any link that still dangles.
@@ -151,11 +151,11 @@ The LLM can call these tools (registered via `SkillTools`):
 |---|---|
 | `get_skill(name)` | Load full skill content; records usage for dream optimization |
 | `save_skill(name, content, resources?)` | Create or update a skill. `resources` omitted keeps the current ones, `[]` removes them all, a list replaces them |
-| `remove_skill_resource(skillName, filename)` | Remove one resource from a skill. Warns when a scheduled task gates on it (that task then runs its LLM turn every fire until `set_task_gate` clears or moves the gate); reports text that still mentions it |
+| `remove_skill_resource(skillName, filename)` | Remove one resource from a skill. Warns when a schedule gates on it (that task then runs its LLM turn every fire until `set_schedule_gate` clears or moves the gate); reports text that still mentions it |
 | `list_skills()` | List all skills with summaries |
 | `delete_skill(name)` | Remove a skill; unlinks it from requires lists (and task skills where the run has the task store) |
 | `set_skill_requires(name, requires)` | Set the skills loaded in full with this one (allowed on code-owned guides) |
-| `promote_skill_asset(skillName, filename, type, description, content)` | Add one working asset (wisp, script, schema) to a skill as a provisional resource. Offered to the primary agent, scheduled tasks and subagents |
+| `promote_skill_asset(skillName, filename, type, description, content)` | Add one working asset (wisp, script, schema) to a skill as a provisional resource. Offered to the primary agent, schedules and subagents |
 
 When `save_skill` is called, a background task immediately generates a one-sentence summary (≤15
 words) for the skill index. The skill is persisted first; summary generation never blocks the
@@ -175,10 +175,10 @@ response.
 Each event records: `skillName`, `sessionId`, `timestamp`.
 
 The file name is the session id with `/` turned into `~`, so the directory stays flat: a
-scheduled task's session `patrol/{task}` writes `patrol~{task}.jsonl`. `~`, `%`, `\` and any
+schedule's session `patrol/{task}` writes `patrol~{task}.jsonl`. `~`, `%`, `\` and any
 character a file name can't hold become `%XX`, so two session ids never share a file. The tool-call log names its files the same way. Before #848 these
 two logs tried to write `patrol/{task}.jsonl` into a subdirectory that did not exist, so no
-scheduled task's skill use or tool calls were ever recorded.
+schedule's skill use or tool calls were ever recorded.
 
 The dream cycle queries the last 30 days of events to:
 - Annotate skills with usage counts in the consolidation prompt

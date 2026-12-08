@@ -474,7 +474,7 @@ public static class CompletionEvalTriggers
     /// <summary>What the evaluator is told when an information-only request led to external changes (#685).</summary>
     public const string UnrequestedExternalChangeRubric =
         "The user's message asked for nothing, yet the calls above changed an external system (calendar, " +
-        "mail, files in the user's accounts, todos or other MCP data, or the agent's scheduled tasks). " +
+        "mail, files in the user's accounts, todos or other MCP data, or the agent's schedules). " +
         "That is grounds for INCOMPLETE: give the reason as \"unrequested external change: <what changed, where>\".";
 
     /// <summary>The prefix of the evaluator's reason for an unrequested external change (#685).</summary>
@@ -587,7 +587,7 @@ public static class CompletionEvalTriggers
         }
 
         // #685: the backstop to the consequential-action gate. Only for runs that trace back to a
-        // user message — a scheduled task's own prompt may read as information-only and still
+        // user message — a schedule's own prompt may read as information-only and still
         // legitimately change things.
         if (input.ExternalChangesNeedRequest && input.UserAskedFor == UserRequestKind.InformationOnly
             && ExternalChanges(input.ToolCalls, relayed, effects) is { Count: > 0 } changes)

@@ -27,7 +27,7 @@ public sealed class ResultArchive(
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
     /// <summary>
-    /// Saves a background result — subagent synthesis, scheduled task, A2A or MCP task reply —
+    /// Saves a background result — subagent synthesis, schedule, A2A or MCP task reply —
     /// when it is at least <see cref="SavedResponseOptions.MinAutoSaveChars"/> long.
     /// </summary>
     /// <param name="label">

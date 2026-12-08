@@ -6,7 +6,7 @@ namespace RockBot.Skills;
 /// Tracks which sessions have already received the skill index injection,
 /// so it is only injected once per session rather than on every turn.
 /// Registered as a singleton. Callers that start a session's context from empty again (a cleared
-/// conversation, each fire of a scheduled task) must also <see cref="Clear"/> it.
+/// conversation, each fire of a schedule) must also <see cref="Clear"/> it.
 /// </summary>
 public sealed class SkillIndexTracker
 {

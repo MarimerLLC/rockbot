@@ -10,7 +10,7 @@ namespace RockBot.Tools.Tests;
 
 /// <summary>
 /// Per-task zones on the scheduling tools (#740). With location off every tool must look and
-/// behave exactly as it did before; with it on, <c>schedule_task</c> requires a zone.
+/// behave exactly as it did before; with it on, <c>create_schedule</c> requires a zone.
 /// </summary>
 [TestClass]
 public sealed class SchedulingTimeZoneTests
@@ -30,11 +30,11 @@ public sealed class SchedulingTimeZoneTests
     private static ToolInvokeRequest Request(string json) => new()
     {
         ToolCallId = "call-1",
-        ToolName = "schedule_task",
+        ToolName = "create_schedule",
         Arguments = json
     };
 
-    // ── schedule_task registration ────────────────────────────────────────────
+    // ── create_schedule registration ────────────────────────────────────────────
 
     private static async Task<ToolRegistration> RegisteredScheduleTask(UserLocationState? location)
     {
@@ -43,7 +43,7 @@ public sealed class SchedulingTimeZoneTests
             registry, new FakeScheduler(), MakeClock(),
             NullLogger<SchedulingToolRegistrar>.Instance, location);
         await registrar.StartAsync(CancellationToken.None);
-        return registry.Registrations.Single(r => r.Name == "schedule_task");
+        return registry.Registrations.Single(r => r.Name == "create_schedule");
     }
 
     [TestMethod]
@@ -76,13 +76,13 @@ public sealed class SchedulingTimeZoneTests
         StringAssert.Contains(reg.Description, "TIME ZONE (required)");
     }
 
-    // ── schedule_task execution ───────────────────────────────────────────────
+    // ── create_schedule execution ───────────────────────────────────────────────
 
     [TestMethod]
     public async Task Execute_WithoutLocation_NoTimeZone_StoresNullAndKeepsOldConfirmation()
     {
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, MakeClock());
+        var executor = new CreateScheduleExecutor(scheduler, MakeClock());
 
         var result = await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 8 * * *","description":"d","timeZone":"local"}"""), CancellationToken.None);
@@ -90,7 +90,7 @@ public sealed class SchedulingTimeZoneTests
         Assert.IsFalse(result.IsError, result.Content);
         Assert.IsNull(scheduler.Saved!.TimeZone, "Without location a timeZone argument is ignored");
         StringAssert.Matches(result.Content!, new System.Text.RegularExpressions.Regex(
-            @"^Scheduled task 't' with cron '0 8 \* \* \*'\. Next fire: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(America/Chicago\)\. Current time: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.$"));
+            @"^Created schedule 't' with cron '0 8 \* \* \*'\. Next fire: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d \(America/Chicago\)\. Current time: \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.$"));
     }
 
     [TestMethod]
@@ -98,7 +98,7 @@ public sealed class SchedulingTimeZoneTests
     {
         // #910: skills loaded on every fire; a list or a comma-separated string.
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, MakeClock());
+        var executor = new CreateScheduleExecutor(scheduler, MakeClock());
 
         await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 8 * * *","description":"d","skills":["briefing-format"," tone "]}"""),
@@ -124,7 +124,7 @@ public sealed class SchedulingTimeZoneTests
     public async Task Execute_WithLocation_MissingTimeZone_IsError()
     {
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, MakeClock(), locationEnabled: true);
+        var executor = new CreateScheduleExecutor(scheduler, MakeClock(), locationEnabled: true);
 
         var result = await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 8 * * *","description":"d"}"""), CancellationToken.None);
@@ -138,7 +138,7 @@ public sealed class SchedulingTimeZoneTests
     [TestMethod]
     public async Task Execute_WithLocation_UnknownTimeZone_IsError()
     {
-        var executor = new ScheduleTaskExecutor(new FakeScheduler(), MakeClock(), locationEnabled: true);
+        var executor = new CreateScheduleExecutor(new FakeScheduler(), MakeClock(), locationEnabled: true);
 
         var result = await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 8 * * *","description":"d","timeZone":"Mars/Olympus"}"""), CancellationToken.None);
@@ -153,7 +153,7 @@ public sealed class SchedulingTimeZoneTests
         var clock = MakeClock();
         clock.SetCurrentZone(Amsterdam);
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, clock, locationEnabled: true);
+        var executor = new CreateScheduleExecutor(scheduler, clock, locationEnabled: true);
 
         var result = await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"30 14 30 10 *","description":"d","runOnce":true,"timeZone":"local"}"""),
@@ -169,7 +169,7 @@ public sealed class SchedulingTimeZoneTests
         var clock = MakeClock();
         clock.SetCurrentZone(Amsterdam);
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, clock, locationEnabled: true);
+        var executor = new CreateScheduleExecutor(scheduler, clock, locationEnabled: true);
 
         var result = await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 7 * * *","description":"d","timeZone":"Local"}"""), CancellationToken.None);
@@ -183,7 +183,7 @@ public sealed class SchedulingTimeZoneTests
     public async Task Execute_Home_StoresHome()
     {
         var scheduler = new FakeScheduler();
-        var executor = new ScheduleTaskExecutor(scheduler, MakeClock(), locationEnabled: true);
+        var executor = new CreateScheduleExecutor(scheduler, MakeClock(), locationEnabled: true);
 
         await executor.ExecuteAsync(
             Request("""{"name":"t","cron":"0 7 * * 1","description":"d","timeZone":"home"}"""), CancellationToken.None);
@@ -191,9 +191,9 @@ public sealed class SchedulingTimeZoneTests
         Assert.AreEqual("home", scheduler.Saved!.TimeZone);
     }
 
-    // ── list_scheduled_tasks ──────────────────────────────────────────────────
+    // ── list_schedules ──────────────────────────────────────────────────
 
-    private static readonly ScheduledTask[] Tasks =
+    private static readonly Schedule[] Tasks =
     [
         new("brief", "0 7 * * 1-5", "brief", DateTimeOffset.UtcNow, TimeZone: "local",
             ClientCapabilities: ClientCapabilityPresets.Blazor, Directive: "keep it short",
@@ -206,7 +206,7 @@ public sealed class SchedulingTimeZoneTests
     [TestMethod]
     public async Task List_WithoutLocation_HasNoZoneLines()
     {
-        var executor = new ListScheduledTasksExecutor(new FakeScheduler(Tasks), MakeClock());
+        var executor = new ListSchedulesExecutor(new FakeScheduler(Tasks), MakeClock());
 
         var result = await executor.ExecuteAsync(Request("{}"), CancellationToken.None);
 
@@ -220,7 +220,7 @@ public sealed class SchedulingTimeZoneTests
     [TestMethod]
     public async Task List_WithLocation_ShowsOutputFormatAndRunOnce()
     {
-        var executor = new ListScheduledTasksExecutor(new FakeScheduler(Tasks), MakeClock(), locationEnabled: true);
+        var executor = new ListSchedulesExecutor(new FakeScheduler(Tasks), MakeClock(), locationEnabled: true);
 
         var result = await executor.ExecuteAsync(Request("{}"), CancellationToken.None);
 
@@ -235,19 +235,19 @@ public sealed class SchedulingTimeZoneTests
     {
         foreach (var name in new[] { "plain", "markdown", "rich" })
             Assert.AreEqual(name,
-                ScheduleTaskExecutor.DescribeOutputFormat(ScheduleTaskExecutor.ParseOutputFormat(name)));
+                CreateScheduleExecutor.DescribeOutputFormat(CreateScheduleExecutor.ParseOutputFormat(name)));
 
         // What "rich" stored before the preset gained image attachments and forms; live tasks hold it.
-        Assert.AreEqual("rich", ScheduleTaskExecutor.DescribeOutputFormat((ClientCapabilities)196863));
-        Assert.AreEqual("plain", ScheduleTaskExecutor.DescribeOutputFormat(ClientCapabilities.Text));
-        Assert.AreEqual("markdown", ScheduleTaskExecutor.DescribeOutputFormat(
+        Assert.AreEqual("rich", CreateScheduleExecutor.DescribeOutputFormat((ClientCapabilities)196863));
+        Assert.AreEqual("plain", CreateScheduleExecutor.DescribeOutputFormat(ClientCapabilities.Text));
+        Assert.AreEqual("markdown", CreateScheduleExecutor.DescribeOutputFormat(
             ClientCapabilities.Text | ClientCapabilities.MarkdownTables));
     }
 
-    // ── set_task_time_zone ────────────────────────────────────────────────────
+    // ── set_schedule_time_zone ────────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task SetTaskTimeZone_RegisteredOnlyWithLocation()
+    public async Task SetScheduleTimeZone_RegisteredOnlyWithLocation()
     {
         var without = new CapturingRegistry();
         await new SchedulingToolRegistrar(without, new FakeScheduler(), MakeClock(),
@@ -259,28 +259,28 @@ public sealed class SchedulingTimeZoneTests
             new UserLocationState(Options.Create(new UserLocationOptions()))).StartAsync(CancellationToken.None);
 
         CollectionAssert.AreEqual(
-            new[] { "schedule_task", "cancel_scheduled_task", "list_scheduled_tasks" },
+            new[] { "create_schedule", "cancel_schedule", "list_schedules" },
             without.Registrations.Select(r => r.Name).ToArray());
-        Assert.IsTrue(with.Registrations.Any(r => r.Name == "set_task_time_zone"));
-        Assert.AreEqual("scheduling", with.Registrations.Single(r => r.Name == "set_task_time_zone").Source);
-        Assert.AreEqual("scheduling", RockBot.Host.DeferredToolFamilies.FamilyOf("set_task_time_zone"));
+        Assert.IsTrue(with.Registrations.Any(r => r.Name == "set_schedule_time_zone"));
+        Assert.AreEqual("scheduling", with.Registrations.Single(r => r.Name == "set_schedule_time_zone").Source);
+        Assert.AreEqual("scheduling", RockBot.Host.DeferredToolFamilies.FamilyOf("set_schedule_time_zone"));
     }
 
     private static ToolInvokeRequest SetZoneRequest(string json) => new()
     {
         ToolCallId = "call-2",
-        ToolName = "set_task_time_zone",
+        ToolName = "set_schedule_time_zone",
         Arguments = json
     };
 
     [TestMethod]
-    public async Task SetTaskTimeZone_ChangesOnlyTheZone()
+    public async Task SetScheduleTimeZone_ChangesOnlyTheZone()
     {
         var clock = MakeClock();
         clock.SetCurrentZone(Amsterdam);
         var original = Tasks[0] with { TimeZone = null };
         var scheduler = new FakeScheduler(original);
-        var executor = new SetTaskTimeZoneExecutor(scheduler, clock);
+        var executor = new SetScheduleTimeZoneExecutor(scheduler, clock);
 
         var result = await executor.ExecuteAsync(
             SetZoneRequest("""{"name":"BRIEF","timeZone":"local"}"""), CancellationToken.None);
@@ -292,12 +292,12 @@ public sealed class SchedulingTimeZoneTests
     }
 
     [TestMethod]
-    public async Task SetTaskTimeZone_RunOnceLocal_PinsCurrentZone()
+    public async Task SetScheduleTimeZone_RunOnceLocal_PinsCurrentZone()
     {
         var clock = MakeClock();
         clock.SetCurrentZone(Amsterdam);
         var scheduler = new FakeScheduler(Tasks[3] with { TimeZone = "home" });
-        var executor = new SetTaskTimeZoneExecutor(scheduler, clock);
+        var executor = new SetScheduleTimeZoneExecutor(scheduler, clock);
 
         await executor.ExecuteAsync(SetZoneRequest("""{"name":"reminder","timeZone":"local"}"""), CancellationToken.None);
 
@@ -305,10 +305,10 @@ public sealed class SchedulingTimeZoneTests
     }
 
     [TestMethod]
-    public async Task SetTaskTimeZone_UnknownTask_IsErrorNamingTheTasks()
+    public async Task SetScheduleTimeZone_UnknownTask_IsErrorNamingTheTasks()
     {
         var scheduler = new FakeScheduler(Tasks);
-        var executor = new SetTaskTimeZoneExecutor(scheduler, MakeClock());
+        var executor = new SetScheduleTimeZoneExecutor(scheduler, MakeClock());
 
         var result = await executor.ExecuteAsync(
             SetZoneRequest("""{"name":"nope","timeZone":"local"}"""), CancellationToken.None);
@@ -319,10 +319,10 @@ public sealed class SchedulingTimeZoneTests
     }
 
     [TestMethod]
-    public async Task SetTaskTimeZone_MissingOrInvalidZone_IsError()
+    public async Task SetScheduleTimeZone_MissingOrInvalidZone_IsError()
     {
         var scheduler = new FakeScheduler(Tasks);
-        var executor = new SetTaskTimeZoneExecutor(scheduler, MakeClock());
+        var executor = new SetScheduleTimeZoneExecutor(scheduler, MakeClock());
 
         var missing = await executor.ExecuteAsync(SetZoneRequest("""{"name":"brief"}"""), CancellationToken.None);
         var invalid = await executor.ExecuteAsync(
@@ -344,21 +344,21 @@ public sealed class SchedulingTimeZoneTests
 
         Assert.AreEqual(SchedulingToolSkillProvider.Document, provider.GetDocument());
         Assert.AreEqual(
-            "Schedule one-time or recurring tasks with cron expressions (schedule_task, cancel_scheduled_task, list_scheduled_tasks, set_task_gate).",
+            "Create one-time or recurring schedules with cron expressions (create_schedule, cancel_schedule, list_schedules, set_schedule_gate).",
             provider.Summary);
-        Assert.IsFalse(provider.GetDocument().Contains("set_task_time_zone"));
+        Assert.IsFalse(provider.GetDocument().Contains("set_schedule_time_zone"));
         StringAssert.Contains(provider.GetDocument(), SchedulingToolSkillProvider.ZoneAnchor);
     }
 
     [TestMethod]
-    public void Guide_WithLocation_ExplainsZonesAndSetTaskTimeZone()
+    public void Guide_WithLocation_ExplainsZonesAndSetScheduleTimeZone()
     {
         var doc = new SchedulingToolSkillProvider(
             new UserLocationState(Options.Create(new UserLocationOptions()))).GetDocument();
 
         StringAssert.Contains(doc, "Five tools let you");
         Assert.IsFalse(doc.Contains(SchedulingToolSkillProvider.ZoneAnchor), "the old one-zone sentence must go");
-        StringAssert.Contains(doc, "### set_task_time_zone");
+        StringAssert.Contains(doc, "### set_schedule_time_zone");
         StringAssert.Contains(doc, "| `local`");
         StringAssert.Contains(doc, "| `home`");
         Assert.IsTrue(doc.IndexOf("## Time Zones", StringComparison.Ordinal)
@@ -370,7 +370,7 @@ public sealed class SchedulingTimeZoneTests
     {
         var clock = MakeClock();
         clock.SetCurrentZone(Amsterdam);
-        var executor = new ListScheduledTasksExecutor(new FakeScheduler(Tasks), clock, locationEnabled: true);
+        var executor = new ListSchedulesExecutor(new FakeScheduler(Tasks), clock, locationEnabled: true);
 
         var result = await executor.ExecuteAsync(Request("{}"), CancellationToken.None);
 
@@ -381,11 +381,11 @@ public sealed class SchedulingTimeZoneTests
 
     // ── Fakes ─────────────────────────────────────────────────────────────────
 
-    private sealed class FakeScheduler(params ScheduledTask[] tasks) : ISchedulerService
+    private sealed class FakeScheduler(params Schedule[] tasks) : ISchedulerService
     {
-        public ScheduledTask? Saved { get; private set; }
+        public Schedule? Saved { get; private set; }
 
-        public Task ScheduleAsync(ScheduledTask task, CancellationToken ct = default)
+        public Task ScheduleAsync(Schedule task, CancellationToken ct = default)
         {
             Saved = task;
             return Task.CompletedTask;
@@ -393,10 +393,10 @@ public sealed class SchedulingTimeZoneTests
 
         public Task<bool> CancelAsync(string name, CancellationToken ct = default) => Task.FromResult(false);
 
-        public Task<IReadOnlyList<ScheduledTask>> ListAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<ScheduledTask>>(tasks);
+        public Task<IReadOnlyList<Schedule>> ListAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<Schedule>>(tasks);
 
-        public DateTimeOffset? GetNextOccurrence(ScheduledTask task) => DateTimeOffset.UtcNow.AddHours(1);
+        public DateTimeOffset? GetNextOccurrence(Schedule task) => DateTimeOffset.UtcNow.AddHours(1);
     }
 
     private sealed class CapturingRegistry : IToolRegistry
