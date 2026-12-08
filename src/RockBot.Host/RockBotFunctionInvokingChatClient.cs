@@ -129,6 +129,11 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         // InvokeFunctionAsync. Callers may ask for any budget (a subagent's max_iterations),
         // so there is no fixed highest value to use instead (#757).
         MaximumIterationsPerRequest = int.MaxValue;
+
+        // A failed call tells the model why ("Error: Function failed. Exception: <message>"), as
+        // AgentLoopRunner's own dispatch paths already do with "Error: <message>". A bare
+        // "Function failed." left the model to retry blind.
+        IncludeDetailedErrors = true;
     }
 
     /// <summary>
@@ -187,6 +192,13 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
                 callContent.Name, callContent.CallId, budget);
             return $"Not run: the tool-iteration budget for this request ({budget}) has been reached.";
         }
+
+        // A string sent for a typed parameter ("false" for a boolean) is given the schema's type
+        // before the function binds it: a model calling a tool it hasn't seen the schema of yet
+        // (a deferred family's tool called by name) guesses the types.
+        if (ToolArgumentCoercion.Coerce(context.Arguments, context.Function.JsonSchema) is { Count: > 0 } coerced)
+            _logger.LogInformation("Tool {Name}(callId={CallId}): coerced argument(s) {Args} to the schema's types",
+                callContent.Name, callContent.CallId, string.Join(", ", coerced));
 
         var argsSummary = callContent.Arguments is { Count: > 0 }
             ? string.Join(", ", callContent.Arguments.Select(a => $"{a.Key}={a.Value}"))
@@ -352,6 +364,10 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         catch (Exception ex)
         {
             sw.Stop();
+            // The base class turns the exception into the tool result; without this line a failed
+            // call left no trace of why in the log.
+            _logger.LogWarning(ex, "Tool {Name}(callId={CallId}) threw after {ElapsedMs}ms",
+                callContent.Name, callContent.CallId, sw.ElapsedMilliseconds);
             status = ex switch
             {
                 TimeoutException => ToolError.Codes.Timeout,
