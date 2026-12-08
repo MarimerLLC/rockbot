@@ -32,8 +32,8 @@ public static class RockBotEvents
     /// <summary>The <c>ACTIVITY_SNAPSHOT</c> activity type for progress text.</summary>
     public const string ProgressActivityType = "rockbot.progress";
 
-    /// <summary>The task-list key of the primary turn in the <c>STATE_*</c> state.</summary>
-    public const string PrimaryTaskListKey = "primary";
+    /// <summary>The plan key of the primary turn in the <c>STATE_*</c> state.</summary>
+    public const string PrimaryPlanKey = "primary";
 
     /// <summary><c>RUN_ERROR</c> codes the mapping tells apart; any other code is a failed turn.</summary>
     public static class ErrorCodes

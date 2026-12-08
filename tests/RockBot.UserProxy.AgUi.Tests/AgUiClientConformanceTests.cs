@@ -96,10 +96,10 @@ public sealed class AgUiClientConformanceTests
             await agent.ReplyAsync(received, "Calling web_search…", isFinal: false, toolCall: call);
             await agent.ReplyAsync(received, "done", isFinal: false,
                 toolCall: call with { Phase = ToolCallPhase.Finished, Result = "3 results", DurationMs = 120 });
-            await agent.SendAsync(received, new TaskListSnapshot
+            await agent.SendAsync(received, new PlanSnapshot
             {
                 ThreadId = Thread, Source = ReplySource.Primary,
-                Items = [new TaskListItem { Id = "1", Description = "search", Status = "completed" }],
+                Items = [new PlanItem { Id = "1", Description = "search", Status = "completed" }],
             });
             await agent.ReplyAsync(received, "Found it.");
             await agent.RunFinishedAsync(received, RunOutcome.Success);

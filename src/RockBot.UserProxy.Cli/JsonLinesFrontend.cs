@@ -4,7 +4,7 @@ namespace RockBot.UserProxy.Cli;
 
 /// <summary>
 /// The frontend for <c>rockbot chat --output jsonl</c> (#797). Broadcast and uncorrelated traffic
-/// (subagent lifecycle and progress, subagent task lists, subagent results and other unsolicited
+/// (subagent lifecycle and progress, subagent plans, subagent results and other unsolicited
 /// replies) for the turn's session goes to the <see cref="JsonLinesTurnWriter"/>; everything else
 /// is dropped, so nothing reaches stdout outside the JSON-lines contract.
 /// </summary>
@@ -54,17 +54,17 @@ internal sealed class JsonLinesFrontend(JsonLinesTurnWriter writer) : IUserFront
 
     // Only a subagent's or worker's list: the turn's own list reaches the writer as its observer,
     // and a primary list here belongs to some other turn.
-    public Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default)
+    public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         if (IsThisSession(snapshot.ThreadId) && IsBackgroundWork(snapshot.Source))
-            writer.OnTaskListSnapshot(snapshot);
+            writer.OnPlanSnapshot(snapshot);
         return Task.CompletedTask;
     }
 
-    public Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default)
+    public Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default)
     {
         if (IsThisSession(delta.ThreadId) && IsBackgroundWork(delta.Source))
-            writer.OnTaskListDelta(delta);
+            writer.OnPlanDelta(delta);
         return Task.CompletedTask;
     }
 

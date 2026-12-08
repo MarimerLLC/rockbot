@@ -55,9 +55,9 @@ public static class ChatReducer
         ToolCallReported x => OnToolCallReported(state, x),
         SubagentRunStarted x => Accept(OnSubagentRunStarted(state, x)),
         SubagentRunFinished x => Accept(OnSubagentRunFinished(state, x)),
-        TaskListSnapshotReceived x => OnTaskListSnapshot(state, x),
-        TaskListDeltaReceived x => OnTaskListDelta(state, x),
-        TaskListDismissed x => Accept(state with { TaskLists = state.TaskLists.Remove(x.Key) }),
+        PlanSnapshotReceived x => OnPlanSnapshot(state, x),
+        PlanDeltaReceived x => OnPlanDelta(state, x),
+        PlanDismissed x => Accept(state with { Plans = state.Plans.Remove(x.Key) }),
         McpQuestionReceived x => OnMcpQuestionReceived(state, x),
         McpQuestionStatusChanged x => OnMcpQuestionStatusChanged(state, x.Status),
         McpAnswerSubmitted x => OnMcpAnswerSubmitted(state, x),
@@ -241,7 +241,7 @@ public static class ChatReducer
             CurrentTurn = new TurnState(e.TurnId, e.Timestamp),
             ThinkingMessage = null,
             OpenActivityLogs = state.OpenActivityLogs.Remove(ActivityLogKey(MessageCategory.PrimaryProgress, null)),
-            TaskLists = state.TaskLists.Remove(ReplySourceKind.Primary),
+            Plans = state.Plans.Remove(ReplySourceKind.Primary),
         };
 
     private static ChatReduction OnTurnHeartbeat(ChatViewState state, TurnHeartbeat e)
@@ -340,7 +340,7 @@ public static class ChatReducer
         var formWaits = state.FormWaits;
         var logs = state.OpenActivityLogs;
         var turn = state.CurrentTurn;
-        var taskLists = state.TaskLists;
+        var plans = state.Plans;
 
         // The follow-up to a form answer ends that answer's wait (and only that one).
         if (reply.FollowsQuestionId is { } answered)
@@ -360,8 +360,8 @@ public static class ChatReducer
             turn = null;
 
             // A plan with every step done has served its purpose once the answer is here (#893).
-            if (taskLists.TryGetValue(ReplySourceKind.Primary, out var plan) && IsDone(plan))
-                taskLists = taskLists.Remove(ReplySourceKind.Primary);
+            if (plans.TryGetValue(ReplySourceKind.Primary, out var plan) && IsDone(plan))
+                plans = plans.Remove(ReplySourceKind.Primary);
         }
         else if (closesSource)
             logs = logs.Remove(ActivityLogKey(category, LogAgentName(reply.Source, reply.AgentName)));
@@ -378,7 +378,7 @@ public static class ChatReducer
             FormWaits = formWaits,
             OpenActivityLogs = logs,
             CurrentTurn = turn,
-            TaskLists = taskLists,
+            Plans = plans,
             Messages = alreadyShown ? state.Messages : state.Messages.Add(new ChatMessage
             {
                 MessageId = messageId,
@@ -532,16 +532,16 @@ public static class ChatReducer
 
         // Plans of subagents that are no longer running go with them. Only an agent that lists
         // its workers too can say which ones those are.
-        var taskLists = state.TaskLists;
+        var plans = state.Plans;
         if (status.Work is not null)
         {
             var runningIds = running.Select(w => w.RunId).ToHashSet(StringComparer.Ordinal);
-            taskLists = taskLists.RemoveRange(taskLists.Keys
+            plans = plans.RemoveRange(plans.Keys
                 .Where(k => k != ReplySourceKind.Primary && !runningIds.Contains(k))
                 .ToList());
         }
 
-        return state with { CurrentTurn = turn, OpenActivityLogs = logs, Messages = messages, TaskLists = taskLists };
+        return state with { CurrentTurn = turn, OpenActivityLogs = logs, Messages = messages, Plans = plans };
     }
 
     /// <summary>
@@ -700,7 +700,7 @@ public static class ChatReducer
         var key = ActivityLogKey(MessageCategory.SubagentActivity, agentName);
         var finishedRuns = (state.FinishedRuns.Count >= MaxFinishedRuns ? state.FinishedRuns.Clear() : state.FinishedRuns)
             .Add(agentName);
-        state = state with { TaskLists = state.TaskLists.Remove(f.SubagentRunId), FinishedRuns = finishedRuns };
+        state = state with { Plans = state.Plans.Remove(f.SubagentRunId), FinishedRuns = finishedRuns };
 
         // Its log already closed (its result arrived first): nothing more to show.
         if (!state.OpenActivityLogs.ContainsKey(key))
@@ -718,15 +718,15 @@ public static class ChatReducer
     }
 
     /// <summary>
-    /// Whether a task list may be shown, and under which key. A subagent's or worker's list is
+    /// Whether a plan may be shown, and under which key. A subagent's or worker's list is
     /// keyed by its task id. Anything else is shown as the user's plan, so it must belong to a
     /// turn of this view: the running one, the reconciled one, or (with nothing running) the
     /// last one. A list with no run id, or from an older turn, is turned away, so a late event
     /// can't replace or check off the plan of the turn that followed.
     /// </summary>
-    private static string? TaskListKey(ChatViewState state, ReplySource source, string? runId)
+    private static string? PlanKey(ChatViewState state, ReplySource source, string? runId)
     {
-        var key = TaskListStatus.KeyFor(source);
+        var key = PlanItemStatus.KeyFor(source);
         if (key != ReplySourceKind.Primary)
             return key;
 
@@ -740,18 +740,18 @@ public static class ChatReducer
             : null;
     }
 
-    private static ChatReduction OnTaskListSnapshot(ChatViewState state, TaskListSnapshotReceived e)
+    private static ChatReduction OnPlanSnapshot(ChatViewState state, PlanSnapshotReceived e)
     {
         var s = e.Snapshot;
-        if (TaskListKey(state, s.Source, s.RunId) is not { } key)
+        if (PlanKey(state, s.Source, s.RunId) is not { } key)
             return Reject(state);
 
         // An empty list takes the plan away: the agent cleared it, or its run ended with steps
         // still open that nothing will check off now.
         if (s.Items.Count == 0)
-            return Accept(state with { TaskLists = state.TaskLists.Remove(key) });
+            return Accept(state with { Plans = state.Plans.Remove(key) });
 
-        return Accept(Show(state, new TaskListView(key, s.Source, s.RunId, [.. s.Items], e.Timestamp)));
+        return Accept(Show(state, new PlanView(key, s.Source, s.RunId, [.. s.Items], e.Timestamp)));
     }
 
     /// <summary>
@@ -759,27 +759,27 @@ public static class ChatReducer
     /// no turn is running: then its work is over, and it goes (#893). That is a plan the agent
     /// checks off while relaying a subagent's results. A turn's own plan goes with its reply.
     /// </summary>
-    private static ChatViewState Show(ChatViewState state, TaskListView list) =>
+    private static ChatViewState Show(ChatViewState state, PlanView list) =>
         state with
         {
-            TaskLists = list.Key == ReplySourceKind.Primary && IsDone(list) && state.CurrentTurn is null
-                ? state.TaskLists.Remove(list.Key)
-                : state.TaskLists.SetItem(list.Key, list),
+            Plans = list.Key == ReplySourceKind.Primary && IsDone(list) && state.CurrentTurn is null
+                ? state.Plans.Remove(list.Key)
+                : state.Plans.SetItem(list.Key, list),
         };
 
-    private static bool IsDone(TaskListView list) =>
+    private static bool IsDone(PlanView list) =>
         list.Items.Count > 0 && list.CompletedCount == list.Items.Count;
 
-    private static ChatReduction OnTaskListDelta(ChatViewState state, TaskListDeltaReceived e)
+    private static ChatReduction OnPlanDelta(ChatViewState state, PlanDeltaReceived e)
     {
         var d = e.Delta;
-        if (TaskListKey(state, d.Source, d.RunId) is not { } key)
+        if (PlanKey(state, d.Source, d.RunId) is not { } key)
             return Reject(state);
 
         // A delta for another run than the list on show starts that run's list afresh.
-        var list = state.TaskLists.TryGetValue(key, out var existing) && existing.RunId == d.RunId
+        var list = state.Plans.TryGetValue(key, out var existing) && existing.RunId == d.RunId
             ? existing
-            : new TaskListView(key, d.Source, d.RunId, [], e.Timestamp);
+            : new PlanView(key, d.Source, d.RunId, [], e.Timestamp);
 
         var index = list.Items.FindIndex(i => i.Id == d.Item.Id);
         var items = index >= 0 ? list.Items.SetItem(index, d.Item) : list.Items.Add(d.Item);

@@ -4,7 +4,7 @@ using RockBot.Messaging;
 namespace RockBot.UserProxy.Tests;
 
 /// <summary>
-/// Run lifecycle, task lists and broadcast events (#795) as the proxy sees them.
+/// Run lifecycle, plans and broadcast events (#795) as the proxy sees them.
 /// </summary>
 [TestClass]
 public sealed class UserProxyServiceTurnEventsTests
@@ -251,15 +251,15 @@ public sealed class UserProxyServiceTurnEventsTests
 
         await SendToP2P(Started(id), id);
         await SendToP2P(Heartbeat(id, "Calling web_search"), id);
-        await SendToP2P(new TaskListSnapshot
+        await SendToP2P(new PlanSnapshot
         {
             ThreadId = "s1", RunId = id, Source = ReplySource.Primary,
-            Items = [new TaskListItem { Id = "1", Description = "Search", Status = "pending" }],
+            Items = [new PlanItem { Id = "1", Description = "Search", Status = "pending" }],
         }, id);
-        await SendToP2P(new TaskListDelta
+        await SendToP2P(new PlanDelta
         {
             ThreadId = "s1", RunId = id, Source = ReplySource.Primary,
-            Item = new TaskListItem { Id = "1", Description = "Search", Status = "completed" },
+            Item = new PlanItem { Id = "1", Description = "Search", Status = "completed" },
         }, id);
         await SendToP2P(Reply("Calling web_search…", isFinal: false) with
         {
@@ -274,7 +274,7 @@ public sealed class UserProxyServiceTurnEventsTests
         Assert.AreEqual("completed", observer.Deltas.Single().Item.Status);
         Assert.AreEqual("c1", progress.Single().ToolCall?.ToolCallId);
         Assert.AreEqual(0, _frontend.RunsStarted.Count, "the turn's own events don't reach the frontend");
-        Assert.AreEqual(0, _frontend.TaskListSnapshots.Count);
+        Assert.AreEqual(0, _frontend.PlanSnapshots.Count);
     }
 
     [TestMethod]
@@ -339,7 +339,7 @@ public sealed class UserProxyServiceTurnEventsTests
         {
             Subagents = [], IsProcessing = false, Work = [],
         }), CancellationToken.None);
-        await Events(TestEnvelopeHelper.CreateEnvelope(new TaskListSnapshot
+        await Events(TestEnvelopeHelper.CreateEnvelope(new PlanSnapshot
         {
             ThreadId = "s1", Source = ReplySource.Subagent("t2"), Items = [],
         }), CancellationToken.None);
@@ -351,7 +351,51 @@ public sealed class UserProxyServiceTurnEventsTests
         Assert.AreEqual(ReplySourceKind.Worker, _frontend.SubagentsStarted.Single().Kind);
         Assert.AreEqual(SubagentOutcome.Success, _frontend.SubagentsFinished.Single().Outcome);
         Assert.AreEqual(1, _frontend.WorkSnapshots.Count);
-        Assert.AreEqual("t2", _frontend.TaskListSnapshots.Single().Source.RunId);
+        Assert.AreEqual("t2", _frontend.PlanSnapshots.Single().Source.RunId);
+    }
+
+    // #921: an agent of the release that renamed the records still publishes under the old names.
+    [TestMethod]
+    public async Task EventTopic_PlanEvents_UnderTheLegacyAndTheNewTypeNames_ReachTheFrontend()
+    {
+        var snapshot = new PlanSnapshot
+        {
+            ThreadId = "s1", Source = ReplySource.Subagent("t2"),
+            Items = [new PlanItem { Id = "1", Description = "Search", Status = "pending" }],
+        };
+        var delta = new PlanDelta
+        {
+            ThreadId = "s1", Source = ReplySource.Subagent("t2"),
+            Item = new PlanItem { Id = "1", Description = "Search", Status = "completed" },
+        };
+
+        foreach (var envelope in new[]
+        {
+            TestEnvelopeHelper.CreateEnvelope(snapshot) with { MessageType = PlanEventTypes.LegacySnapshot },
+            TestEnvelopeHelper.CreateEnvelope(delta) with { MessageType = PlanEventTypes.LegacyDelta },
+            TestEnvelopeHelper.CreateEnvelope(snapshot),
+            TestEnvelopeHelper.CreateEnvelope(delta),
+        })
+        {
+            Assert.AreEqual(MessageResult.Ack, await Events(envelope, CancellationToken.None));
+        }
+        await Task.Delay(20);
+
+        Assert.AreEqual(2, _frontend.PlanSnapshots.Count);
+        Assert.AreEqual(2, _frontend.PlanDeltas.Count);
+        Assert.IsTrue(_frontend.PlanDeltas.All(d => d.Item.Status == "completed"));
+    }
+
+    [TestMethod]
+    [DataRow("RockBot.UserProxy.TaskListSnapshot", true, false)]
+    [DataRow("RockBot.UserProxy.PlanSnapshot", true, false)]
+    [DataRow("RockBot.UserProxy.TaskListDelta", false, true)]
+    [DataRow("RockBot.UserProxy.PlanDelta", false, true)]
+    [DataRow("RockBot.UserProxy.RunHeartbeat", false, false)]
+    public void PlanEventTypes_AcceptBothNames(string messageType, bool snapshot, bool delta)
+    {
+        Assert.AreEqual(snapshot, PlanEventTypes.IsSnapshot(messageType));
+        Assert.AreEqual(delta, PlanEventTypes.IsDelta(messageType));
     }
 
     [TestMethod]
@@ -368,13 +412,13 @@ public sealed class UserProxyServiceTurnEventsTests
     {
         public List<RunStarted> Started { get; } = [];
         public List<RunHeartbeat> Heartbeats { get; } = [];
-        public List<TaskListSnapshot> Snapshots { get; } = [];
-        public List<TaskListDelta> Deltas { get; } = [];
+        public List<PlanSnapshot> Snapshots { get; } = [];
+        public List<PlanDelta> Deltas { get; } = [];
 
         public void OnRunStarted(RunStarted run) => Started.Add(run);
         public void OnRunHeartbeat(RunHeartbeat heartbeat) => Heartbeats.Add(heartbeat);
-        public void OnTaskListSnapshot(TaskListSnapshot snapshot) => Snapshots.Add(snapshot);
-        public void OnTaskListDelta(TaskListDelta delta) => Deltas.Add(delta);
+        public void OnPlanSnapshot(PlanSnapshot snapshot) => Snapshots.Add(snapshot);
+        public void OnPlanDelta(PlanDelta delta) => Deltas.Add(delta);
     }
 
     private sealed class SyncProgress<T>(Action<T> report) : IProgress<T>

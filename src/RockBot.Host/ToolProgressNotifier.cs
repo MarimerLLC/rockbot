@@ -24,7 +24,7 @@ public sealed class ToolProgressContext
 
     /// <summary>
     /// The originating proxy advertised <see cref="ClientCapabilities.AgentEvents"/>, so
-    /// correlated events (run lifecycle, task lists) may go to <see cref="ReplyTo"/>.
+    /// correlated events (run lifecycle, plans) may go to <see cref="ReplyTo"/>.
     /// </summary>
     public bool EventsEnabled { get; init; }
 

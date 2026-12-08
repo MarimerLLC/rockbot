@@ -14,8 +14,8 @@ internal static class Recorded
 {
     public const string Thread = "agui-session";
 
-    /// <summary>A run with progress, a tool call, a task list that is then completed, and the reply.</summary>
-    public const string RunWithToolCallAndTaskList = """
+    /// <summary>A run with progress, a tool call, a plan that is then completed, and the reply.</summary>
+    public const string RunWithToolCallAndPlan = """
         data: {"type":"RUN_STARTED","threadId":"agui-session","runId":"run-1","protocolVersion":"1.0","timestamp":1794689046142}
 
         data: {"type":"CUSTOM","name":"rockbot.agent_run_started","value":{"agentName":"RockBot","heartbeatIntervalSeconds":10},"timestamp":1794689046161}
@@ -64,7 +64,7 @@ internal static class Recorded
 
     /// <summary>
     /// Composed: what the notify stream carries for that run afterwards. The agent starts on it
-    /// late, reports a task list and a heartbeat, replies, and finishes.
+    /// late, reports a plan and a heartbeat, replies, and finishes.
     /// </summary>
     public const string NotifyLateReply = """
         id: 5f0c-1

@@ -63,7 +63,7 @@ public class HostSplitTests
         typeof(ToolEffectClassifier), typeof(ActionRuleStore), typeof(IActionRuleSource), typeof(ActionRuleSuggestionStore),
         typeof(ActionRuleTools), typeof(IDecisionService), typeof(CorrectionDetector), typeof(TrailingOfferStripper),
         typeof(CompletionCheckClassifier), typeof(TierRoutingRefiner), typeof(IncompleteReplyCheck), typeof(FollowUpGate),
-        typeof(SkillRecallPicker), typeof(AgentLoopRunner), typeof(TaskListHandOffs), typeof(DeferredToolActivations),
+        typeof(SkillRecallPicker), typeof(AgentLoopRunner), typeof(PlanHandOffs), typeof(DeferredToolActivations),
         typeof(AgentContextBuilder), typeof(SessionStartTracker), typeof(SessionClientCapabilityStore),
         typeof(ReplyAttachmentBuffer), typeof(SessionOriginStore), typeof(SessionClearTimes), typeof(SessionTierHistory),
         typeof(ISessionWorkRegistry), typeof(ILlmClient),

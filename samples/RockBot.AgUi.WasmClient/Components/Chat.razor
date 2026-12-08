@@ -157,10 +157,10 @@ else
             </main>
         </div>
 
-        @if (state.TaskLists.Count > 0)
+        @if (state.Plans.Count > 0)
         {
             <aside class="plans">
-                @foreach (var plan in state.TaskLists.Values.OrderBy(p => p.Key == ReplySourceKind.Primary ? 0 : 1))
+                @foreach (var plan in state.Plans.Values.OrderBy(p => p.Key == ReplySourceKind.Primary ? 0 : 1))
                 {
                     <section class="plan">
                         <h2>@(plan.Key == ReplySourceKind.Primary ? "Plan" : $"Plan of {plan.Source.Kind} {plan.Key}") <small>@plan.CompletedCount/@plan.Items.Count</small></h2>

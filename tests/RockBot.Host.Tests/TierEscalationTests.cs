@@ -44,7 +44,8 @@ public class TierEscalationTests
     // Agent bookkeeping is exempt even though its names carry write verbs.
     [DataRow("save_memory")]
     [DataRow("save_to_working_memory")]
-    [DataRow("task_update")]
+    [DataRow("plan_update")]
+    [DataRow("task_update")] // #921 alias, while it lasts
     [DataRow("spawn_subagent")]
     [DataRow("set_timezone")]
     public void ReadOnlyOrExempt_ToolNames(string name)

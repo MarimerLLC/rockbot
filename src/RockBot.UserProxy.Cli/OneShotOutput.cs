@@ -29,7 +29,7 @@ internal interface IOneShotOutput
 
 /// <summary>
 /// <c>--output text</c>: the final reply (and a placeholder line per attachment) on stdout, and
-/// progress and the task list on stderr, so a caller piping stdout gets only the reply.
+/// progress and the plan on stderr, so a caller piping stdout gets only the reply.
 /// </summary>
 internal sealed class TextOneShotOutput : IOneShotOutput
 {

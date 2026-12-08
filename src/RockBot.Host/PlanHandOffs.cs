@@ -7,22 +7,22 @@ namespace RockBot.Host;
 /// is checked off, or taken away, when the results come back.
 ///
 /// A newer user turn in the conversation supersedes the plan: from then on the relaying run's
-/// list stays private, so it can't replace or clear the newer turn's plan.
+/// plan stays private, so it can't replace or clear the newer turn's plan.
 /// Held in memory only; a restart drops plans in flight.
 /// </summary>
-public sealed class TaskListHandOffs
+public sealed class PlanHandOffs
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, HandedOffTaskList> _byThread = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HandedOffPlan> _byThread = new(StringComparer.Ordinal);
 
-    /// <summary>Records a plan the turn on <see cref="HandedOffTaskList.ThreadId"/> left open.</summary>
-    internal void HandOff(HandedOffTaskList plan)
+    /// <summary>Records a plan the turn on <see cref="HandedOffPlan.ThreadId"/> left open.</summary>
+    internal void HandOff(HandedOffPlan plan)
     {
         lock (_gate) _byThread[plan.ThreadId] = plan;
     }
 
     /// <summary>The conversation's open plan, if a turn handed one off and nothing superseded it.</summary>
-    internal HandedOffTaskList? Find(string threadId)
+    internal HandedOffPlan? Find(string threadId)
     {
         lock (_gate) return _byThread.GetValueOrDefault(threadId);
     }
@@ -34,13 +34,13 @@ public sealed class TaskListHandOffs
     }
 
     /// <summary>Whether <paramref name="plan"/> is still its conversation's open plan.</summary>
-    internal bool IsCurrent(HandedOffTaskList plan)
+    internal bool IsCurrent(HandedOffPlan plan)
     {
         lock (_gate) return _byThread.TryGetValue(plan.ThreadId, out var current) && ReferenceEquals(current, plan);
     }
 
     /// <summary>The run that took <paramref name="plan"/> over is done with it.</summary>
-    internal void Release(HandedOffTaskList plan)
+    internal void Release(HandedOffPlan plan)
     {
         lock (_gate)
         {
@@ -54,4 +54,4 @@ public sealed class TaskListHandOffs
 /// A plan left open by the turn <paramref name="RunId"/> on <paramref name="ThreadId"/>, as it stood
 /// when that turn ended.
 /// </summary>
-internal sealed record HandedOffTaskList(string ThreadId, string RunId, IReadOnlyList<AgentTaskList.TaskItem> Items);
+internal sealed record HandedOffPlan(string ThreadId, string RunId, IReadOnlyList<AgentPlan.Step> Items);

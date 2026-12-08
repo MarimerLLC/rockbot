@@ -12,7 +12,7 @@ public sealed record TurnOptions
     /// <summary>Receives the turn's non-final replies (tool calls, status text).</summary>
     public IProgress<AgentReply>? Progress { get; init; }
 
-    /// <summary>Receives the turn's structured events (run lifecycle, task list).</summary>
+    /// <summary>Receives the turn's structured events (run lifecycle, plan).</summary>
     public ITurnObserver? Observer { get; init; }
 
     /// <summary>
@@ -84,6 +84,6 @@ public interface ITurnObserver
     void OnRunStarted(RunStarted run) { }
     void OnRunHeartbeat(RunHeartbeat heartbeat) { }
     void OnRunFinished(RunFinished run) { }
-    void OnTaskListSnapshot(TaskListSnapshot snapshot) { }
-    void OnTaskListDelta(TaskListDelta delta) { }
+    void OnPlanSnapshot(PlanSnapshot snapshot) { }
+    void OnPlanDelta(PlanDelta delta) { }
 }

@@ -549,7 +549,7 @@ rest could be tidied so each word means one thing.
 | MCP background task (`McpTaskEntry`, `McpTaskLedger`, `mcp_cancel_task`) | Outbound remote work | **Operation.** The types become the MCP adapter's internals; the tool becomes `cancel_operation` | Part of this work |
 | A2A outbound task (`PendingA2ATask`, `A2ATaskTracker`) | Outbound remote work | **Operation.** Adapter internals | Part of this work |
 | Subagent task id (`subagent/{taskId}`, `SubagentEntry.TaskId`) | One run of a subagent | **Run** (`runId`) | Small; mostly internal. The session prefix stays |
-| Per-run plan list (`AgentTaskList`, `task_create`, `task_update`) | The agent's checklist for the current turn | **Plan** (`plan_add`, `plan_update`) | Medium. Tool names appear in prompts and learned skills; Blazor and AG-UI show "tasks" |
+| Per-run plan list (`AgentTaskList`, `task_create`, `task_update`) | The agent's checklist for the current turn | **Plan** (`plan_set`, `plan_update`) | Medium. Tool names appear in prompts and learned skills; Blazor and AG-UI show "tasks" |
 | Scheduled task (`ScheduledTask`, `schedule_task`, `scheduled-tasks.json`) | A stored schedule that fires a prompt | **Schedule**, or leave as is | Large. Tool names, a persisted file (migration), UI text, and many of the agent's memories and skills say "scheduled task" |
 | A2A protocol records (`AgentTaskRequest`, `AgentTaskState`, `IAgentTaskHandler`, the gateway's task store) | The A2A specification's own Task | **Leave.** They mirror the spec | None |
 | MCP protocol terms (`tasks/get`, `"tasks": true` in `mcp.json`) | The MCP specification's own Tasks | **Leave**, for the same reason | None |
@@ -558,7 +558,7 @@ All five renames are agreed. The first two happen inside the operations work. Th
 do not depend on it and are tracked on their own:
 
 - #920: a subagent's task id becomes its run id.
-- #921: the per-turn task list becomes the agent's plan.
+- #921: the per-turn task list becomes the agent's plan. Done: the tools are `plan_set` (it replaces the whole plan) and `plan_update`; the old names stay as hidden aliases, and the AG-UI state carries `taskLists` beside `plans`, for one release.
 - #922: scheduled tasks become schedules.
 
 #921 and #922 change tool names that a running agent's learned skills and memories refer to, so

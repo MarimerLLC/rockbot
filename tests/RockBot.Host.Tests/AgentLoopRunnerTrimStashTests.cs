@@ -251,19 +251,19 @@ public class AgentLoopRunnerTrimStashTests
     }
 
     [TestMethod]
-    public void TakeTaskListUpdate_RendersOnlyOnChange()
+    public void TakePlanUpdate_RendersOnlyOnChange()
     {
-        var taskList = new AgentTaskList();
-        Assert.IsNull(ContextNotes.TakeTaskListUpdate(taskList), "An empty list that was never shown adds nothing.");
+        var plan = new AgentPlan();
+        Assert.IsNull(ContextNotes.TakePlanUpdate(plan), "An empty list that was never shown adds nothing.");
 
-        taskList.CreateOrReplace(["first step"]);
-        var first = ContextNotes.TakeTaskListUpdate(taskList);
+        plan.CreateOrReplace(["first step"]);
+        var first = ContextNotes.TakePlanUpdate(plan);
         Assert.IsNotNull(first);
         StringAssert.Contains(first.Text, "first step");
-        Assert.IsNull(ContextNotes.TakeTaskListUpdate(taskList), "An unchanged list adds no note.");
+        Assert.IsNull(ContextNotes.TakePlanUpdate(plan), "An unchanged list adds no note.");
 
-        taskList.CreateOrReplace(["first step", "second step"]);
-        var second = ContextNotes.TakeTaskListUpdate(taskList);
+        plan.CreateOrReplace(["first step", "second step"]);
+        var second = ContextNotes.TakePlanUpdate(plan);
         Assert.IsNotNull(second);
         StringAssert.Contains(second.Text, "second step");
         StringAssert.Contains(second.Text, "supersedes");

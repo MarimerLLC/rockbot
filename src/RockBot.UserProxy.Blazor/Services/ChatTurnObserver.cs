@@ -20,11 +20,11 @@ public sealed class ChatTurnObserver(ChatStateService chatState, string turnId) 
     public void OnRunHeartbeat(RunHeartbeat heartbeat) =>
         chatState.Apply(new TurnHeartbeat(turnId, heartbeat.Status));
 
-    public void OnTaskListSnapshot(TaskListSnapshot snapshot) =>
-        chatState.Apply(new TaskListSnapshotReceived(snapshot));
+    public void OnPlanSnapshot(PlanSnapshot snapshot) =>
+        chatState.Apply(new PlanSnapshotReceived(snapshot));
 
-    public void OnTaskListDelta(TaskListDelta delta) =>
-        chatState.Apply(new TaskListDeltaReceived(delta));
+    public void OnPlanDelta(PlanDelta delta) =>
+        chatState.Apply(new PlanDeltaReceived(delta));
 
     /// <summary>Maps how the proxy saw the turn end onto the chat's <see cref="TurnEnded"/>.</summary>
     public static TurnEnded ToTurnEnded(string turnId, TurnResult result) => result.Outcome switch

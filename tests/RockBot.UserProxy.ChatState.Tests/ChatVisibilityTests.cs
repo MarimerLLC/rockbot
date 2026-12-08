@@ -9,8 +9,8 @@ public class ChatVisibilityTests
     private static AgentReply SubagentResult(string runId, string content) =>
         Reply(content) with { Source = ReplySource.Subagent(runId) };
 
-    private static TaskListItem Item(string id, string description) =>
-        new() { Id = id, Description = description, Status = TaskListStatus.Pending };
+    private static PlanItem Item(string id, string description) =>
+        new() { Id = id, Description = description, Status = PlanItemStatus.Pending };
 
     /// <summary>A turn that spawns a subagent, with all the kinds of output around it.</summary>
     private static ChatViewState FullTurn() => ChatReducer.Replay(
@@ -142,23 +142,23 @@ public class ChatVisibilityTests
     }
 
     [TestMethod]
-    public void VisibleTaskLists_SimpleShowsOnlyThePrimaryPlan()
+    public void VisiblePlans_SimpleShowsOnlyThePrimaryPlan()
     {
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, Source = ReplySource.Subagent("abc"), Items = [Item("a", "Read docs")],
             }) { Timestamp = At(1) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Search")],
             }) { Timestamp = At(2) },
         ]);
 
-        var simple = ChatVisibility.VisibleTaskLists(state, ChatDetailLevel.Simple);
-        var detailed = ChatVisibility.VisibleTaskLists(state, ChatDetailLevel.Detailed);
+        var simple = ChatVisibility.VisiblePlans(state, ChatDetailLevel.Simple);
+        var detailed = ChatVisibility.VisiblePlans(state, ChatDetailLevel.Detailed);
 
         CollectionAssert.AreEqual(new[] { ReplySourceKind.Primary }, simple.Select(l => l.Key).ToArray());
         CollectionAssert.AreEqual(new[] { ReplySourceKind.Primary, "abc" }, detailed.Select(l => l.Key).ToArray(), "the primary plan first");

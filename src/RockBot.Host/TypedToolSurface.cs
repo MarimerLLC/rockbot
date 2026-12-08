@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging;
 
 namespace RockBot.Host;
 
@@ -257,8 +258,13 @@ public static class TypedToolSurfaceContext
 /// It does the same for the run's deferred tool families (#670): a <c>get_tool_guide</c> call for
 /// a family, or a call to one of its tools, adds that family's tools before the loop dispatches.
 /// </para>
+/// <para>
+/// It also renames calls to the plan tools' old names (<see cref="PlanToolAliases"/>, #921), so the
+/// loop runs <c>plan_set</c> / <c>plan_update</c> for a model that still says <c>task_create</c> /
+/// <c>task_update</c>. That part runs on every request, streamed or not, typed tools or not.
+/// </para>
 /// </summary>
-internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient) : DelegatingChatClient(innerClient)
+internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogger? logger = null) : DelegatingChatClient(innerClient)
 {
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -267,6 +273,8 @@ internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient) : Dele
         DeferredToolContext.AddActivated(options);
 
         var response = await base.GetResponseAsync(messages, options, cancellationToken);
+
+        PlanToolAliases.RewriteCalls(response.Messages, options, logger);
 
         if (options?.Tools is { Count: > 0 } tools)
         {
@@ -290,6 +298,14 @@ internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient) : Dele
     {
         TypedToolSurfaceContext.AddActivated(options);
         DeferredToolContext.AddActivated(options);
-        return base.GetStreamingResponseAsync(messages, options, cancellationToken);
+        return RewritePlanAliases(base.GetStreamingResponseAsync(messages, options, cancellationToken), options);
+    }
+
+    // #921: the plan tools' old names, renamed in streamed calls as in GetResponseAsync.
+    private async IAsyncEnumerable<ChatResponseUpdate> RewritePlanAliases(
+        IAsyncEnumerable<ChatResponseUpdate> updates, ChatOptions? options)
+    {
+        await foreach (var update in updates.ConfigureAwait(false))
+            yield return PlanToolAliases.RewriteCalls(update, options, logger);
     }
 }

@@ -100,7 +100,7 @@ public sealed class UserProxyService(
 
     /// <summary>
     /// Broadcast topic for structured events not tied to one turn: subagent and worker
-    /// lifecycle, active-work snapshots, subagent task lists.
+    /// lifecycle, active-work snapshots, subagent plans.
     /// </summary>
     internal string UserEventTopic => $"{UserProxyTopics.UserEvent}.{options.AgentName}";
 
@@ -840,7 +840,7 @@ public sealed class UserProxyService(
             return Task.FromResult(MessageResult.Ack);
         }
 
-        // Correlated run events and task lists (#795), sent because this proxy set
+        // Correlated run events and plans (#795), sent because this proxy set
         // ClientCapabilities.AgentEvents on the message.
         if (TryHandleTurnEvent(envelope, ct))
             return Task.FromResult(MessageResult.Ack);
@@ -915,7 +915,7 @@ public sealed class UserProxyService(
     // ── Structured agent events (#795) ─────────────────────────────────────────
 
     /// <summary>
-    /// Handles a run event or task list arriving on a reply topic. One for a pending turn goes
+    /// Handles a run event or plan arriving on a reply topic. One for a pending turn goes
     /// to that turn; one for a turn that already ended is dropped; anything else (a turn this
     /// proxy gave up on, or sent fire-and-forget) goes to the frontend.
     /// </summary>
@@ -948,19 +948,21 @@ public sealed class UserProxyService(
             return true;
         }
 
-        if (type == typeof(TaskListSnapshot).FullName)
+        // #921: plan events arrive under their new type names or, from an agent of the release
+        // that renamed them, under the old TaskList* names (PlanEventTypes).
+        if (PlanEventTypes.IsSnapshot(type))
         {
-            DispatchTurnEvent<TaskListSnapshot>(envelope,
-                (turn, e) => turn.Observer?.OnTaskListSnapshot(e),
-                e => frontend.OnTaskListSnapshotAsync(e, ct));
+            DispatchTurnEvent<PlanSnapshot>(envelope,
+                (turn, e) => turn.Observer?.OnPlanSnapshot(e),
+                e => frontend.OnPlanSnapshotAsync(e, ct));
             return true;
         }
 
-        if (type == typeof(TaskListDelta).FullName)
+        if (PlanEventTypes.IsDelta(type))
         {
-            DispatchTurnEvent<TaskListDelta>(envelope,
-                (turn, e) => turn.Observer?.OnTaskListDelta(e),
-                e => frontend.OnTaskListDeltaAsync(e, ct));
+            DispatchTurnEvent<PlanDelta>(envelope,
+                (turn, e) => turn.Observer?.OnPlanDelta(e),
+                e => frontend.OnPlanDeltaAsync(e, ct));
             return true;
         }
 
@@ -1032,7 +1034,7 @@ public sealed class UserProxyService(
 
     /// <summary>
     /// Handles the broadcast <c>user.event.{agent}</c> topic: subagent and worker lifecycle,
-    /// active-work snapshots and subagent task lists. Unknown types are acknowledged and ignored.
+    /// active-work snapshots and subagent plans. Unknown types are acknowledged and ignored.
     /// </summary>
     internal Task<MessageResult> HandleEventAsync(MessageEnvelope envelope, CancellationToken ct)
     {
@@ -1045,10 +1047,10 @@ public sealed class UserProxyService(
                 _ = SafeFrontendCallAsync(() => frontend.OnSubagentFinishedAsync(finished, ct), nameof(SubagentFinished));
             else if (type == typeof(ActiveStatusResponse).FullName && envelope.GetPayload<ActiveStatusResponse>() is { } snapshot)
                 _ = SafeFrontendCallAsync(() => frontend.OnActiveWorkSnapshotAsync(snapshot, ct), nameof(ActiveStatusResponse));
-            else if (type == typeof(TaskListSnapshot).FullName && envelope.GetPayload<TaskListSnapshot>() is { } list)
-                _ = SafeFrontendCallAsync(() => frontend.OnTaskListSnapshotAsync(list, ct), nameof(TaskListSnapshot));
-            else if (type == typeof(TaskListDelta).FullName && envelope.GetPayload<TaskListDelta>() is { } delta)
-                _ = SafeFrontendCallAsync(() => frontend.OnTaskListDeltaAsync(delta, ct), nameof(TaskListDelta));
+            else if (PlanEventTypes.IsSnapshot(type) && envelope.GetPayload<PlanSnapshot>() is { } list)
+                _ = SafeFrontendCallAsync(() => frontend.OnPlanSnapshotAsync(list, ct), nameof(PlanSnapshot));
+            else if (PlanEventTypes.IsDelta(type) && envelope.GetPayload<PlanDelta>() is { } delta)
+                _ = SafeFrontendCallAsync(() => frontend.OnPlanDeltaAsync(delta, ct), nameof(PlanDelta));
             else
                 logger.LogDebug("Ignoring event of type {MessageType}", type);
         }

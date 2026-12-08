@@ -145,8 +145,8 @@ internal sealed class StubUserFrontend : IUserFrontend
     public List<SubagentStarted> SubagentsStarted { get; } = [];
     public List<SubagentFinished> SubagentsFinished { get; } = [];
     public List<ActiveStatusResponse> WorkSnapshots { get; } = [];
-    public List<TaskListSnapshot> TaskListSnapshots { get; } = [];
-    public List<TaskListDelta> TaskListDeltas { get; } = [];
+    public List<PlanSnapshot> PlanSnapshots { get; } = [];
+    public List<PlanDelta> PlanDeltas { get; } = [];
 
     public Task OnRunStartedAsync(RunStarted run, CancellationToken cancellationToken = default) => Add(RunsStarted, run);
     public Task OnRunHeartbeatAsync(RunHeartbeat heartbeat, CancellationToken cancellationToken = default) => Add(RunHeartbeats, heartbeat);
@@ -154,8 +154,8 @@ internal sealed class StubUserFrontend : IUserFrontend
     public Task OnSubagentStartedAsync(SubagentStarted started, CancellationToken cancellationToken = default) => Add(SubagentsStarted, started);
     public Task OnSubagentFinishedAsync(SubagentFinished finished, CancellationToken cancellationToken = default) => Add(SubagentsFinished, finished);
     public Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default) => Add(WorkSnapshots, snapshot);
-    public Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default) => Add(TaskListSnapshots, snapshot);
-    public Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default) => Add(TaskListDeltas, delta);
+    public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) => Add(PlanSnapshots, snapshot);
+    public Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default) => Add(PlanDeltas, delta);
 
     private static Task Add<T>(List<T> list, T item)
     {

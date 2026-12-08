@@ -46,7 +46,7 @@ public sealed class JsonLinesTurnWriterTests
         Content = content, SessionId = Session, AgentName = "RockBot", Attachments = attachments,
     };
 
-    private static TaskListItem Item(string id, string status) => new() { Id = id, Description = $"step {id}", Status = status };
+    private static PlanItem Item(string id, string status) => new() { Id = id, Description = $"step {id}", Status = status };
 
     [TestMethod]
     public void SuccessfulTurn_StartsWithRunStarted_EndsWithRunFinished()
@@ -79,7 +79,7 @@ public sealed class JsonLinesTurnWriterTests
         {
             ToolCallId = "c1", ToolCallName = "web_search", Phase = ToolCallPhase.Started, ArgsSummary = "query: rockbot",
         }));
-        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, Source = ReplySource.Primary, Items = [Item("1", "pending")] });
+        _writer.OnPlanSnapshot(new PlanSnapshot { ThreadId = Session, Source = ReplySource.Primary, Items = [Item("1", "pending")] });
         _writer.OnRunHeartbeat(new RunHeartbeat { ThreadId = Session, RunId = Run, Timestamp = DateTimeOffset.UtcNow, ElapsedSeconds = 5 });
         _writer.Finish(new TurnResult { Outcome = TurnResultOutcome.Cancelled, CorrelationId = Run });
 
@@ -165,20 +165,20 @@ public sealed class JsonLinesTurnWriterTests
     }
 
     [TestMethod]
-    public void TaskList_SnapshotThenDeltas_ArePatchesAgainstTheState()
+    public void Plan_SnapshotThenDeltas_ArePatchesAgainstTheState()
     {
-        _writer.OnTaskListSnapshot(new TaskListSnapshot
+        _writer.OnPlanSnapshot(new PlanSnapshot
         {
             ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [Item("1", "pending"), Item("2", "pending")],
         });
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("2", "completed") });
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("3", "pending") });
-        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, Source = ReplySource.Subagent("a/b"), Items = [Item("1", "pending")] });
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Subagent("a/b"), Item = Item("1", "completed") });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("2", "completed") });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("3", "pending") });
+        _writer.OnPlanSnapshot(new PlanSnapshot { ThreadId = Session, Source = ReplySource.Subagent("a/b"), Items = [Item("1", "pending")] });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Subagent("a/b"), Item = Item("1", "completed") });
 
         var lines = Lines().Skip(1).ToList();
 
-        var snapshot = lines[0].GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary");
+        var snapshot = lines[0].GetProperty("snapshot").GetProperty("plans").GetProperty("primary");
         Assert.AreEqual("STATE_SNAPSHOT", Type(lines[0]));
         Assert.AreEqual(2, snapshot.GetArrayLength());
         Assert.AreEqual("pending", snapshot[1].GetProperty("status").GetString());
@@ -187,54 +187,61 @@ public sealed class JsonLinesTurnWriterTests
 
         Assert.AreEqual("STATE_DELTA", Type(lines[1]));
         Assert.AreEqual("replace", Str(Op(lines[1]), "op"));
-        Assert.AreEqual("/taskLists/primary/1", Str(Op(lines[1]), "path"));
+        Assert.AreEqual("/plans/primary/1", Str(Op(lines[1]), "path"));
         Assert.AreEqual("completed", Op(lines[1]).GetProperty("value").GetProperty("status").GetString());
 
+        // #921: for one release the state carries the plans under "taskLists" too, and every patch
+        // makes the same change there.
+        Assert.AreEqual(2, lines[0].GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary").GetArrayLength());
+        Assert.AreEqual(2, lines[1].GetProperty("delta").GetArrayLength());
+        Assert.AreEqual("replace", Str(lines[1].GetProperty("delta")[1], "op"));
+        Assert.AreEqual("/taskLists/primary/1", Str(lines[1].GetProperty("delta")[1], "path"));
+
         Assert.AreEqual("add", Str(Op(lines[2]), "op"));
-        Assert.AreEqual("/taskLists/primary/-", Str(Op(lines[2]), "path"));
+        Assert.AreEqual("/plans/primary/-", Str(Op(lines[2]), "path"));
 
         // A second list joins the state; its key is escaped as a JSON Pointer segment in patches.
         Assert.AreEqual("STATE_SNAPSHOT", Type(lines[3]));
-        Assert.AreEqual(3, lines[3].GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary").GetArrayLength());
+        Assert.AreEqual(3, lines[3].GetProperty("snapshot").GetProperty("plans").GetProperty("primary").GetArrayLength());
         Assert.AreEqual("replace", Str(Op(lines[4]), "op"));
-        Assert.AreEqual("/taskLists/a~1b/0", Str(Op(lines[4]), "path"));
+        Assert.AreEqual("/plans/a~1b/0", Str(Op(lines[4]), "path"));
     }
 
     [TestMethod]
-    public void TaskList_EmptySnapshot_EmptiesTheListInTheState()
+    public void Plan_EmptySnapshot_EmptiesTheListInTheState()
     {
         // The agent sends an empty list when a run ends with steps it never checked off.
-        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [Item("1", "pending")] });
-        _writer.OnTaskListSnapshot(new TaskListSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [] });
+        _writer.OnPlanSnapshot(new PlanSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [Item("1", "pending")] });
+        _writer.OnPlanSnapshot(new PlanSnapshot { ThreadId = Session, RunId = Run, Source = ReplySource.Primary, Items = [] });
 
         var last = Lines().Last();
         Assert.AreEqual("STATE_SNAPSHOT", Type(last));
-        Assert.AreEqual(0, last.GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary").GetArrayLength());
+        Assert.AreEqual(0, last.GetProperty("snapshot").GetProperty("plans").GetProperty("primary").GetArrayLength());
     }
 
     [TestMethod]
-    public void TaskList_DeltaForAListNeverShown_IsASnapshot()
+    public void Plan_DeltaForAListNeverShown_IsASnapshot()
     {
-        // With no prior state event, the consumer has no /taskLists to patch: RFC 6902 'add'
+        // With no prior state event, the consumer has no /plans to patch: RFC 6902 'add'
         // needs the parent to exist, so the stream gives the whole state instead.
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("1", "in_progress") });
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Worker("w1"), Item = Item("1", "pending") });
-        _writer.OnTaskListDelta(new TaskListDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("1", "completed") });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("1", "in_progress") });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Worker("w1"), Item = Item("1", "pending") });
+        _writer.OnPlanDelta(new PlanDelta { ThreadId = Session, Source = ReplySource.Primary, Item = Item("1", "completed") });
 
         var lines = Lines().Skip(1).ToList();
         CollectionAssert.AreEqual(
             new[] { "STATE_SNAPSHOT", "STATE_SNAPSHOT", "STATE_DELTA" },
             lines.Select(Type).ToArray());
 
-        var first = lines[0].GetProperty("snapshot").GetProperty("taskLists");
+        var first = lines[0].GetProperty("snapshot").GetProperty("plans");
         Assert.AreEqual("in_progress", first.GetProperty("primary")[0].GetProperty("status").GetString());
 
         // The worker's list joins the state without losing the turn's.
-        var second = lines[1].GetProperty("snapshot").GetProperty("taskLists");
+        var second = lines[1].GetProperty("snapshot").GetProperty("plans");
         Assert.IsTrue(second.TryGetProperty("primary", out _));
         Assert.AreEqual("pending", second.GetProperty("w1")[0].GetProperty("status").GetString());
 
-        Assert.AreEqual("/taskLists/primary/0", Str(lines[2].GetProperty("delta")[0], "path"));
+        Assert.AreEqual("/plans/primary/0", Str(lines[2].GetProperty("delta")[0], "path"));
     }
 
     [TestMethod]
@@ -399,9 +406,9 @@ public sealed class JsonLinesTurnWriterTests
         frontend.DisplayStatusAsync(Progress("other") with { SessionId = "blazor-session" });
         frontend.DisplayReplyAsync(Final("subagent result") with { Source = ReplySource.Subagent("mine"), Origin = null });
         frontend.DisplayReplyAsync(Final("other result") with { SessionId = "blazor-session" });
-        // A primary task list reaching the frontend belongs to some other turn.
-        frontend.OnTaskListSnapshotAsync(new TaskListSnapshot { ThreadId = Session, Source = ReplySource.Primary, Items = [] });
-        frontend.OnTaskListSnapshotAsync(new TaskListSnapshot { ThreadId = Session, Source = ReplySource.Subagent("mine"), Items = [] });
+        // A primary plan reaching the frontend belongs to some other turn.
+        frontend.OnPlanSnapshotAsync(new PlanSnapshot { ThreadId = Session, Source = ReplySource.Primary, Items = [] });
+        frontend.OnPlanSnapshotAsync(new PlanSnapshot { ThreadId = Session, Source = ReplySource.Subagent("mine"), Items = [] });
         frontend.DisplayErrorAsync("not part of the run");
 
         var lines = Lines().Skip(1).ToList();

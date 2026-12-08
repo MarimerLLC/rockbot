@@ -30,13 +30,13 @@ internal static class ChatExitCodes
 
 /// <summary>
 /// Follows one turn for the CLI: formats its progress lines (structured tool calls when the
-/// agent sends them) and keeps its task list, heartbeat status and latest progress for a spinner.
+/// agent sends them) and keeps its plan, heartbeat status and latest progress for a spinner.
 /// Thread-safe: the proxy calls it from its message-handling thread while the spinner reads it.
 /// </summary>
 internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnObserver, IProgress<AgentReply>
 {
     private readonly Lock _lock = new();
-    private readonly List<TaskListItem> _tasks = [];
+    private readonly List<PlanItem> _tasks = [];
     private string? _status;
 
     /// <summary>The latest heartbeat status or progress text.</summary>
@@ -45,8 +45,8 @@ internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnO
         get { lock (_lock) return _status; }
     }
 
-    /// <summary>The compact task-list line (<c>[2/5] current item</c>), or null without a task list.</summary>
-    public string? TaskLine
+    /// <summary>The compact plan line (<c>[2/5] current item</c>), or null without a plan.</summary>
+    public string? PlanLine
     {
         get { lock (_lock) return FormatTaskLine(_tasks); }
     }
@@ -64,7 +64,7 @@ internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnO
             lock (_lock) _status = heartbeat.Status;
     }
 
-    public void OnTaskListSnapshot(TaskListSnapshot snapshot)
+    public void OnPlanSnapshot(PlanSnapshot snapshot)
     {
         string? line;
         lock (_lock)
@@ -77,7 +77,7 @@ internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnO
             writeLine?.Invoke(line);
     }
 
-    public void OnTaskListDelta(TaskListDelta delta)
+    public void OnPlanDelta(PlanDelta delta)
     {
         string? line;
         lock (_lock)
@@ -116,7 +116,7 @@ internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnO
     }
 
     /// <summary><c>[done/total] current item</c>, or null for an empty list.</summary>
-    public static string? FormatTaskLine(IReadOnlyList<TaskListItem> tasks)
+    public static string? FormatTaskLine(IReadOnlyList<PlanItem> tasks)
     {
         if (tasks.Count == 0)
             return null;

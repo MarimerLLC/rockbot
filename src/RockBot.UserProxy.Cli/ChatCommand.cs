@@ -267,7 +267,7 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
                 ChannelName = "cli"
             };
 
-            // No line writer: the spinner shows the latest status and the task list instead.
+            // No line writer: the spinner shows the latest status and the plan instead.
             var reporter = new CliTurnReporter();
 
             TurnResult? result = null;
@@ -295,7 +295,7 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
                                 < 30 => $"Still thinking... ({elapsed}s)",
                                 _    => $"Complex request, please wait... ({elapsed}s)"
                             };
-                        if (reporter.TaskLine is { } tasks)
+                        if (reporter.PlanLine is { } tasks)
                             status = $"[dim]{Markup.Escape(tasks)}[/] {status}";
                         ctx.Status(status);
 

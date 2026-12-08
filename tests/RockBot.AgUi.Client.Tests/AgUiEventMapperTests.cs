@@ -37,21 +37,21 @@ public sealed class AgUiEventMapperTests
     // ── A run ────────────────────────────────────────────────────────────────
 
     [TestMethod]
-    public async Task Run_WithAToolCallAndATaskList_MapsToTheTurnsChatEvents()
+    public async Task Run_WithAToolCallAndAPlan_MapsToTheTurnsChatEvents()
     {
-        var (events, _) = await RunAsync("run-1", "Hello", Recorded.RunWithToolCallAndTaskList);
+        var (events, _) = await RunAsync("run-1", "Hello", Recorded.RunWithToolCallAndPlan);
 
         CollectionAssert.AreEqual(
             new[]
             {
                 typeof(TurnHeartbeat),            // rockbot.agent_run_started
                 typeof(TurnProgress),             // ACTIVITY_SNAPSHOT
-                typeof(TaskListSnapshotReceived), // STATE_SNAPSHOT
+                typeof(PlanSnapshotReceived), // STATE_SNAPSHOT
                 typeof(ToolCallReported),         // TOOL_CALL_START
                 typeof(ToolCallReported),         // TOOL_CALL_ARGS: the same call, with its arguments
                 typeof(ToolCallReported),         // TOOL_CALL_RESULT
-                typeof(TaskListDeltaReceived),    // STATE_DELTA replace
-                typeof(TaskListDeltaReceived),    // STATE_DELTA add
+                typeof(PlanDeltaReceived),    // STATE_DELTA replace
+                typeof(PlanDeltaReceived),    // STATE_DELTA add
                 typeof(TurnEnded),                // the reply, its attachments and RUN_FINISHED, as one event
             },
             events.Select(e => e.GetType()).ToArray());
@@ -60,9 +60,9 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual("run-1", progress.TurnId);
         Assert.AreEqual("Thinking…", progress.Content);
 
-        var snapshot = events.OfType<TaskListSnapshotReceived>().Single().Snapshot;
+        var snapshot = events.OfType<PlanSnapshotReceived>().Single().Snapshot;
         Assert.AreEqual(ReplySourceKind.Primary, snapshot.Source.Kind);
-        Assert.AreEqual("run-1", snapshot.RunId, "the chat state only shows a primary task list that names its run");
+        Assert.AreEqual("run-1", snapshot.RunId, "the chat state only shows a primary plan that names its run");
         Assert.AreEqual(2, snapshot.Items.Count);
 
         var calls = events.OfType<ToolCallReported>().ToList();
@@ -74,7 +74,7 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual("3 results", calls[2].ToolCall.Result);
         Assert.AreEqual(150, calls[2].ToolCall.DurationMs);
 
-        var deltas = events.OfType<TaskListDeltaReceived>().Select(d => d.Delta).ToList();
+        var deltas = events.OfType<PlanDeltaReceived>().Select(d => d.Delta).ToList();
         Assert.AreEqual(("1", "completed"), (deltas[0].Item.Id, deltas[0].Item.Status));
         Assert.AreEqual(("3", "pending"), (deltas[1].Item.Id, deltas[1].Item.Status));
         Assert.IsTrue(deltas.All(d => d.RunId == "run-1"));
@@ -92,9 +92,9 @@ public sealed class AgUiEventMapperTests
     }
 
     [TestMethod]
-    public async Task Run_WithAToolCallAndATaskList_ReducesToTheChatAViewShows()
+    public async Task Run_WithAToolCallAndAPlan_ReducesToTheChatAViewShows()
     {
-        var (_, state) = await RunAsync("run-1", "Hello", Recorded.RunWithToolCallAndTaskList);
+        var (_, state) = await RunAsync("run-1", "Hello", Recorded.RunWithToolCallAndPlan);
 
         Assert.IsNull(state.CurrentTurn, "the run ended, so the chat is no longer busy");
         Assert.IsFalse(state.HasOpenActivityLog);
@@ -111,7 +111,7 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual("query: Hello", call.ArgsSummary, "the arguments from the call's start are kept on its result");
         Assert.AreEqual("web_search finished (150 ms)", log.ActivityLogEntries[1].Content);
 
-        var plan = state.TaskLists[ReplySourceKind.Primary];
+        var plan = state.Plans[ReplySourceKind.Primary];
         CollectionAssert.AreEqual(
             new[] { "1:completed", "2:pending", "3:pending" },
             plan.Items.Select(i => $"{i.Id}:{i.Status}").ToArray());
@@ -121,11 +121,56 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual("image/png", reply.Attachments!.Single().Mime);
     }
 
+    // ── #921: plans under "plans", and "taskLists" for one release ─────────────
+
+    [TestMethod]
+    public void Plan_FromTheProxy_IsReadFromPlans_AndEachDualPatchIsTakenOnce()
+    {
+        // What the proxy sends today: the same plans under both keys, and two ops per patch.
+        var proxy = new RockBot.UserProxy.AgUi.TurnEventMapper(Thread, "run-1");
+        var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
+        mapper.Map(new RunStartedEvent { ThreadId = Thread, RunId = "run-1" });
+
+        var set = mapper.Map(proxy.PlanSnapshot(new PlanSnapshot
+        {
+            ThreadId = Thread, RunId = "run-1", Source = ReplySource.Primary,
+            Items = [PlanStep("1", "pending"), PlanStep("2", "pending")],
+        }));
+        var done = mapper.Map(proxy.PlanDelta(new PlanDelta
+        {
+            ThreadId = Thread, RunId = "run-1", Source = ReplySource.Primary, Item = PlanStep("1", "completed"),
+        }));
+
+        Assert.AreEqual(2, set.OfType<PlanSnapshotReceived>().Single().Snapshot.Items.Count, "one per plan, not one per state key");
+        Assert.AreEqual("completed", done.OfType<PlanDeltaReceived>().Single().Delta.Item.Status, "one per change, not one per op");
+    }
+
+    [TestMethod]
+    public void Plan_FromAProxyBeforeTheRename_IsReadFromTaskLists()
+    {
+        var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
+        mapper.Map(new RunStartedEvent { ThreadId = Thread, RunId = "run-1" });
+
+        var set = mapper.Map(new StateSnapshotEvent
+        {
+            Snapshot = JsonDocument.Parse("""{"taskLists":{"primary":[{"id":"1","description":"Read","status":"pending"}]}}""").RootElement.Clone(),
+        });
+        var done = mapper.Map(new StateDeltaEvent
+        {
+            Delta = JsonDocument.Parse("""[{"op":"replace","path":"/taskLists/primary/0","value":{"id":"1","description":"Read","status":"completed"}}]""").RootElement.Clone(),
+        });
+
+        Assert.AreEqual("Read", set.OfType<PlanSnapshotReceived>().Single().Snapshot.Items.Single().Description);
+        Assert.AreEqual("completed", done.OfType<PlanDeltaReceived>().Single().Delta.Item.Status);
+    }
+
+    private static PlanItem PlanStep(string id, string status) => new() { Id = id, Description = "Step " + id, Status = status };
+
     [TestMethod]
     public async Task Run_RemembersTheUrlOfEachAttachment()
     {
         var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
-        await MapAsync(mapper, Recorded.RunWithToolCallAndTaskList);
+        await MapAsync(mapper, Recorded.RunWithToolCallAndPlan);
 
         Assert.AreEqual("/attachments/charts/q3%20sales.png", mapper.AttachmentUrls["charts/q3 sales.png"]);
     }
@@ -144,7 +189,7 @@ public sealed class AgUiEventMapperTests
         Assert.IsNull(state.CurrentTurn, "the user can type again");
         Assert.AreEqual("No reply received (timeout)", state.Messages[^1].Content);
 
-        // The session tells the notify mapper which run that was; the stream's task list for it
+        // The session tells the notify mapper which run that was; the stream's plan for it
         // is keyed "primary" and doesn't say.
         var notify = AgUiEventMapper.ForNotify(Thread);
         notify.LateRunId = "run-silent";
@@ -153,15 +198,15 @@ public sealed class AgUiEventMapperTests
         CollectionAssert.AreEqual(
             new[]
             {
-                typeof(TurnHeartbeat), typeof(TaskListSnapshotReceived), typeof(TurnHeartbeat),
+                typeof(TurnHeartbeat), typeof(PlanSnapshotReceived), typeof(TurnHeartbeat),
                 typeof(ReplyReceived), typeof(LateRunFinished),
             },
             late.Select(e => e.GetType()).ToArray());
-        Assert.AreEqual("run-silent", late.OfType<TaskListSnapshotReceived>().Single().Snapshot.RunId);
+        Assert.AreEqual("run-silent", late.OfType<PlanSnapshotReceived>().Single().Snapshot.RunId);
 
         var working = ChatReducer.Replay(late.Take(3), state);
         Assert.AreEqual("Reading the report", working.ThinkingMessage, "the agent is still at it, and says what it is doing");
-        Assert.AreEqual(1, working.TaskLists[ReplySourceKind.Primary].Items.Count);
+        Assert.AreEqual(1, working.Plans[ReplySourceKind.Primary].Items.Count);
 
         var done = ChatReducer.Replay(late.Skip(3), working);
         Assert.IsNull(done.ThinkingMessage);
@@ -218,7 +263,7 @@ public sealed class AgUiEventMapperTests
     public async Task ARunThatEnded_MapsNothingMore()
     {
         var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
-        await MapAsync(mapper, Recorded.RunWithToolCallAndTaskList);
+        await MapAsync(mapper, Recorded.RunWithToolCallAndPlan);
 
         Assert.IsTrue(mapper.Ended);
         Assert.AreEqual(0, mapper.StreamEnded().Count);
@@ -239,7 +284,7 @@ public sealed class AgUiEventMapperTests
             {
                 typeof(ActivityReported),         // the subagent's progress
                 typeof(SubagentRunStarted),
-                typeof(TaskListSnapshotReceived), // its task list
+                typeof(PlanSnapshotReceived), // its plan
                 typeof(ActivityReported),         // content.done: its log closes
                 typeof(ReplyReceived),            // its result
                 typeof(SubagentRunFinished),
@@ -256,7 +301,7 @@ public sealed class AgUiEventMapperTests
         var started = ((SubagentRunStarted)events[1]).Started;
         Assert.AreEqual(("t36d90f", "subagent", "Research the vendors"), (started.SubagentRunId, started.Kind, started.Description));
 
-        var list = ((TaskListSnapshotReceived)events[2]).Snapshot;
+        var list = ((PlanSnapshotReceived)events[2]).Snapshot;
         Assert.AreEqual((ReplySourceKind.Subagent, "t36d90f"), (list.Source.Kind, list.Source.RunId));
 
         Assert.IsTrue(((ActivityReported)events[3]).IsCompletion);
@@ -290,12 +335,12 @@ public sealed class AgUiEventMapperTests
         var working = ChatReducer.Replay(events.Take(3));
         var indicator = working.ActiveStatusIndicators.Single();
         Assert.AreEqual("subagent-t36d90f", indicator.AgentName);
-        Assert.AreEqual("Compare prices", working.TaskLists["t36d90f"].CurrentItem!.Description);
+        Assert.AreEqual("Compare prices", working.Plans["t36d90f"].CurrentItem!.Description);
 
         var state = ChatReducer.Replay(events);
         Assert.AreEqual(0, state.ActiveStatusIndicators.Count, "nothing is left spinning");
         Assert.IsFalse(state.HasOpenActivityLog);
-        Assert.AreEqual(0, state.TaskLists.Count, "the finished subagent's plan goes with it");
+        Assert.AreEqual(0, state.Plans.Count, "the finished subagent's plan goes with it");
 
         CollectionAssert.AreEqual(
             new[] { MessageCategory.SubagentActivity, MessageCategory.SubagentActivity, MessageCategory.ScheduledUser },
@@ -611,7 +656,7 @@ public sealed class AgUiEventMapperTests
         }
 
         Assert.AreEqual(TurnEventMapper.ProgressActivityType, RockBotEvents.ProgressActivityType);
-        Assert.AreEqual(TurnEventMapper.PrimaryTaskListKey, RockBotEvents.PrimaryTaskListKey);
+        Assert.AreEqual(TurnEventMapper.PrimaryPlanKey, RockBotEvents.PrimaryPlanKey);
         Assert.AreEqual(TurnEventMapper.ErrorCodes.AgentLost, RockBotEvents.ErrorCodes.AgentLost);
         Assert.AreEqual(TurnEventMapper.ErrorCodes.Error, RockBotEvents.ErrorCodes.Error);
         Assert.AreEqual(RockBot.Host.WellKnownSessions.ScheduledSystem, RockBotEvents.Sessions.ScheduledSystem);

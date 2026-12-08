@@ -5,7 +5,7 @@ namespace RockBot.Host;
 
 /// <summary>
 /// System notes the loop adds to a conversation while it runs: the stash registry (keys for
-/// elided tool results) and the task list. Both are append-only (#710). Rewriting an earlier
+/// elided tool results) and the plan. Both are append-only (#710). Rewriting an earlier
 /// note, or inserting one ahead of the turn's user message, changed history the provider had
 /// already cached, so every call after it re-sent the whole loop uncached. Now each change
 /// becomes a new note at the end of the conversation and earlier notes stay as they were.
@@ -15,8 +15,8 @@ internal static class ContextNotes
     /// <summary>Prefix every stash-registry note starts with.</summary>
     internal const string StashRegistryMarker = "[stash-registry] ";
 
-    /// <summary>Prefix every task-list note starts with.</summary>
-    internal const string TaskListMarker = "Current task list";
+    /// <summary>Prefix every plan note starts with.</summary>
+    internal const string PlanMarker = "Current plan";
 
     /// <summary>A note placed inside the native loop, and the message it follows.</summary>
     internal sealed record Placed(ChatMessage Anchor, ChatMessage Note);
@@ -68,38 +68,38 @@ internal static class ContextNotes
     }
 
     /// <summary>
-    /// A note with the current task list when it differs from the last one rendered, or null
-    /// when it is unchanged. An emptied list is reported once, and only if a list was shown.
+    /// A note with the current plan when it differs from the last one rendered, or null
+    /// when it is unchanged. An emptied plan is reported once, and only if a plan was shown.
     /// Issue #336: the plan stays visible even after the tool results that built it are trimmed.
     /// </summary>
-    internal static ChatMessage? TakeTaskListUpdate(AgentTaskList taskList)
+    internal static ChatMessage? TakePlanUpdate(AgentPlan plan)
     {
         string text;
-        if (taskList.IsEmpty)
+        if (plan.IsEmpty)
         {
-            if (taskList.LastRendered is null)
+            if (plan.LastRendered is null)
                 return null;
-            text = $"{TaskListMarker}: (cleared — no tasks).";
+            text = $"{PlanMarker}: (cleared — no steps).";
         }
         else
         {
             var sb = new StringBuilder();
-            sb.AppendLine($"{TaskListMarker} (supersedes any earlier task list):");
-            foreach (var item in taskList.Snapshot())
+            sb.AppendLine($"{PlanMarker} (supersedes any earlier plan):");
+            foreach (var item in plan.Snapshot())
                 sb.AppendLine($"  {item.Id}. [{item.Status}] {item.Description}");
             // #893: the plan of the turn that handed this work off; the user is watching it.
-            if (taskList.HandedOver)
+            if (plan.HandedOver)
                 sb.AppendLine(
                     "This is the plan of the turn that handed this work to a subagent, and the user sees it. " +
-                    "Mark each step the results complete with task_update (in the same response as your next " +
+                    "Mark each step the results complete with plan_update (in the same response as your next " +
                     "tool call, or alongside your answer); steps left open are taken off when you answer.");
             text = sb.ToString().TrimEnd();
         }
 
-        if (string.Equals(text, taskList.LastRendered, StringComparison.Ordinal))
+        if (string.Equals(text, plan.LastRendered, StringComparison.Ordinal))
             return null;
-        taskList.LastRendered = taskList.IsEmpty ? null : text;
-        return new ChatMessage(ChatRole.System, text).Tag(ContextCategory.TaskList);
+        plan.LastRendered = plan.IsEmpty ? null : text;
+        return new ChatMessage(ChatRole.System, text).Tag(ContextCategory.Plan);
     }
 
     /// <summary>

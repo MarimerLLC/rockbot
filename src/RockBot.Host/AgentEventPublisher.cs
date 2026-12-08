@@ -5,7 +5,7 @@ using RockBot.UserProxy;
 namespace RockBot.Host;
 
 /// <summary>
-/// Publishes structured events for user proxies (#795): run lifecycle, task lists, subagent
+/// Publishes structured events for user proxies (#795): run lifecycle, plans, subagent
 /// lifecycle and active-work snapshots.
 /// </summary>
 public interface IAgentEventPublisher
@@ -47,14 +47,31 @@ public sealed class AgentEventPublisher(
         if (!context.EventsEnabled)
             return;
 
-        await PublishAsync(context.ReplyTo, evt.ToEnvelope<T>(source: agent.Name, correlationId: context.CorrelationId), ct);
+        await PublishAsync(context.ReplyTo, ToEnvelope(evt, context.CorrelationId), ct);
     }
 
     public Task PublishForRunAsync<T>(T evt, CancellationToken ct = default) where T : class =>
         ToolProgressNotifier.Current is { } context ? PublishForRunAsync(evt, context, ct) : Task.CompletedTask;
 
     public Task BroadcastAsync<T>(T evt, CancellationToken ct = default) where T : class =>
-        PublishAsync($"{UserProxyTopics.UserEvent}.{agent.Name}", evt.ToEnvelope<T>(source: agent.Name), ct);
+        PublishAsync($"{UserProxyTopics.UserEvent}.{agent.Name}", ToEnvelope(evt, correlationId: null), ct);
+
+    /// <summary>
+    /// The event's envelope. #921: plan events go out under the message types they had before the
+    /// rename (<see cref="PlanEventTypes.LegacySnapshot"/>, <see cref="PlanEventTypes.LegacyDelta"/>)
+    /// for one release, so a proxy that predates it still takes them; the payload JSON is unchanged.
+    /// The follow-up issue switches to the new names once every proxy accepts both.
+    /// </summary>
+    private MessageEnvelope ToEnvelope<T>(T evt, string? correlationId) where T : class
+    {
+        var envelope = evt.ToEnvelope<T>(source: agent.Name, correlationId: correlationId);
+        return evt switch
+        {
+            PlanSnapshot => envelope with { MessageType = PlanEventTypes.LegacySnapshot },
+            PlanDelta => envelope with { MessageType = PlanEventTypes.LegacyDelta },
+            _ => envelope,
+        };
+    }
 
     private async Task PublishAsync(string topic, MessageEnvelope envelope, CancellationToken ct)
     {

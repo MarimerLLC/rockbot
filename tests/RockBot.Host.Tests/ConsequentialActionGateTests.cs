@@ -43,6 +43,7 @@ public class ConsequentialActionGateTests
     [DataRow("save_memory", null, false)]
     [DataRow("save_to_working_memory", null, false)]
     [DataRow("save_skill", null, false)]
+    [DataRow("plan_set", null, false)]
     [DataRow("task_create", null, false)]
     [DataRow("report_progress", null, false)]
     [DataRow("spawn_subagent", null, false)]

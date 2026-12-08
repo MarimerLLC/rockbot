@@ -82,7 +82,7 @@ public interface IUserFrontend
         Task.CompletedTask;
 
     // ── Structured agent events (#795) ──────────────────────────────────────────
-    // A run event or task list for a turn whose SendTurnAsync is still waiting goes to that
+    // A run event or plan for a turn whose SendTurnAsync is still waiting goes to that
     // turn's observer; these methods get the ones that arrive after it gave up, or for a turn
     // sent some other way.
 
@@ -110,11 +110,11 @@ public interface IUserFrontend
     Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    /// <summary>A task list was created or replaced.</summary>
-    Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default) =>
+    /// <summary>A plan was created or replaced.</summary>
+    Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
-    /// <summary>One item of a task list changed.</summary>
-    Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default) =>
+    /// <summary>One step of a plan changed.</summary>
+    Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 }

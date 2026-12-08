@@ -1,13 +1,13 @@
 namespace RockBot.Host;
 
 /// <summary>
-/// Per-<see cref="AgentLoopRunner.RunAsync"/> in-memory task list. Holds the agent's
-/// committed plan as structured state so it survives context trimming — the list is
+/// Per-<see cref="AgentLoopRunner.RunAsync"/> in-memory plan: the agent's committed
+/// steps as structured state, so they survive context trimming. The plan is
 /// rendered into a system message that <see cref="AgentLoopRunner"/> refreshes from
 /// this state on each iteration, rather than living only in the chat history where
 /// trimming or aging can degrade it.
 /// </summary>
-internal sealed class AgentTaskList
+internal sealed class AgentPlan
 {
     public const string StatusPending = "pending";
     public const string StatusInProgress = "in_progress";
@@ -19,24 +19,24 @@ internal sealed class AgentTaskList
     };
 
     private readonly Lock _gate = new();
-    private readonly List<TaskItem> _items = [];
+    private readonly List<Step> _items = [];
 
-    public sealed record TaskItem(int Id, string Description, string Status);
+    public sealed record Step(int Id, string Description, string Status);
 
     /// <summary>
-    /// Text of the last task-list note added to the conversation, or null when none is
-    /// showing. Lets <see cref="ContextNotes.TakeTaskListUpdate"/> add a note only on change.
+    /// Text of the last plan note added to the conversation, or null when none is
+    /// showing. Lets <see cref="ContextNotes.TakePlanUpdate"/> add a note only on change.
     /// </summary>
     public string? LastRendered { get; set; }
 
     /// <summary>
-    /// True when the list is the plan of an earlier turn that handed its work to a subagent, taken
-    /// over by the run relaying the results (<see cref="TaskListHandOffs"/>).
+    /// True when this is the plan of an earlier turn that handed its work to a subagent, taken
+    /// over by the run relaying the results (<see cref="PlanHandOffs"/>).
     /// </summary>
     public bool HandedOver { get; private set; }
 
-    /// <summary>Replaces the list with an earlier run's items, ids and statuses kept.</summary>
-    public void TakeOver(IEnumerable<TaskItem> items)
+    /// <summary>Replaces the plan with an earlier run's steps, ids and statuses kept.</summary>
+    public void TakeOver(IEnumerable<Step> items)
     {
         ArgumentNullException.ThrowIfNull(items);
 
@@ -70,11 +70,11 @@ internal sealed class AgentTaskList
     }
 
     /// <summary>
-    /// Replaces the current list with the given items. Each item gets a sequential
+    /// Replaces the current plan with the given steps. Each step gets a sequential
     /// id starting at 1 and an initial status of <see cref="StatusPending"/>. Returns
-    /// the newly created items.
+    /// the newly created steps.
     /// </summary>
-    public IReadOnlyList<TaskItem> CreateOrReplace(IEnumerable<string> items)
+    public IReadOnlyList<Step> CreateOrReplace(IEnumerable<string> items)
     {
         ArgumentNullException.ThrowIfNull(items);
 
@@ -86,18 +86,18 @@ internal sealed class AgentTaskList
             {
                 if (string.IsNullOrWhiteSpace(description))
                     continue;
-                _items.Add(new TaskItem(id++, description.Trim(), StatusPending));
+                _items.Add(new Step(id++, description.Trim(), StatusPending));
             }
             return _items.ToArray();
         }
     }
 
     /// <summary>
-    /// Updates a single item's status. Returns the updated item, or null when no
-    /// item with the given id exists. Throws <see cref="ArgumentException"/> for
+    /// Updates a single step's status. Returns the updated step, or null when no
+    /// step with the given id exists. Throws <see cref="ArgumentException"/> for
     /// unknown status values.
     /// </summary>
-    public TaskItem? Update(int id, string status)
+    public Step? Update(int id, string status)
     {
         ArgumentNullException.ThrowIfNull(status);
 
@@ -123,7 +123,7 @@ internal sealed class AgentTaskList
         }
     }
 
-    public IReadOnlyList<TaskItem> Snapshot()
+    public IReadOnlyList<Step> Snapshot()
     {
         lock (_gate) return _items.ToArray();
     }

@@ -138,17 +138,17 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
         return Task.CompletedTask;
     }
 
-    public Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default)
+    public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         if (IsThisViewsList(snapshot.Source, snapshot.ThreadId))
-            chatState.Apply(new TaskListSnapshotReceived(snapshot));
+            chatState.Apply(new PlanSnapshotReceived(snapshot));
         return Task.CompletedTask;
     }
 
-    public Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default)
+    public Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default)
     {
         if (IsThisViewsList(delta.Source, delta.ThreadId))
-            chatState.Apply(new TaskListDeltaReceived(delta));
+            chatState.Apply(new PlanDeltaReceived(delta));
         return Task.CompletedTask;
     }
 
@@ -156,7 +156,7 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
     // back) must belong to the conversation on show; another conversation's would replace it.
     // Subagents' lists are keyed by their own run id and stay as before.
     internal static bool IsThisViewsList(ReplySource source, string threadId) =>
-        TaskListStatus.KeyFor(source) != ReplySourceKind.Primary
+        PlanItemStatus.KeyFor(source) != ReplySourceKind.Primary
         || string.Equals(threadId, ViewingSessionId, StringComparison.Ordinal);
 
     // Run events for a turn this view stopped waiting on (it timed out): the agent is still at it.

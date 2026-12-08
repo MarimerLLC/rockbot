@@ -429,16 +429,16 @@ Decisions:
    `ACTIVITY_SNAPSHOT` with `content.done` closes the activity (the design's table), and the output
    follows as a text message with `subagentRunId` and `rockbot.origin` (it is a result, often long,
    not a status line). The agent's own synthesis arrives later as a separate final reply.
-7. **Task lists are always snapshots.** The run mapper sends `STATE_DELTA` patches. On a stream a
+7. **Plans are always snapshots.** The run mapper sends `STATE_DELTA` patches. On a stream a
    client can join at any event, a patch may refer to a list the client never received, so the
    notify stream sends the whole `STATE_SNAPSHOT` each time. A finished subagent's list is removed,
    so the state doesn't grow for as long as the proxy runs.
 8. **Runs stay correlated-only.** Broadcast events are not copied into an open run. Nothing a
-   run-only client needs is lost by that today: a run's reply, progress, tool calls and task list
+   run-only client needs is lost by that today: a run's reply, progress, tool calls and plan
    are all correlated. What a run-only client doesn't see is what it never could (unsolicited
    output), plus MCP question forms, which the bridge broadcasts; those are phase 3's subject.
 9. **More callbacks than the table lists.** Besides the table's rows, the frontend maps subagent
-   lifecycle (`SUBAGENT_*`), subagent task lists (`STATE_SNAPSHOT`), run events for a turn the proxy
+   lifecycle (`SUBAGENT_*`), subagent plans (`STATE_SNAPSHOT`), run events for a turn the proxy
    stopped waiting for (`rockbot.agent_run_started`, `rockbot.heartbeat`, `rockbot.run_finished`,
    each with its `runId`) and the agent's active-work broadcast (`rockbot.active_work`).
 
@@ -845,12 +845,12 @@ Decisions:
      as the chat message's id.
    - *A tool call has no text line.* The bus sends one with each call; the mapper writes it
      ("Calling web_search…").
-   - *Task lists are state.* A `STATE_SNAPSHOT` becomes a snapshot event per list. A
+   - *Plans are state.* A `STATE_SNAPSHOT` becomes a snapshot event per plan. A
      `STATE_DELTA` is read as the one item it adds or replaces, since the reducer keys items by
      id; no JSON Patch is applied and no state document is kept.
    - *A run the proxy stopped waiting for* (`rockbot.reply_pending`) is `TurnOutcome.TimedOut`,
      the chat state's name for the same thing. The session then tells the notify mapper that
-     run's id, because the notify stream's task list for it is keyed `primary` and doesn't say.
+     run's id, because the notify stream's plan for it is keyed `primary` and doesn't say.
    - *A subagent's result* is closed in its activity log by `content.done` and shown as a
      message of its own, as the notify stream sends it (phase 2, decision 6). The Blazor UI puts
      the whole result in the log.
@@ -928,7 +928,7 @@ Open after phase 6:
 
 **Shared with the CLI.** `rockbot chat --output jsonl` (#797, [`docs/cli.md`](../docs/cli.md))
 writes one turn's bus traffic as AG-UI events built with `AGUI.Abstractions` 1.0.1: the run lifecycle,
-progress as activity, tool calls, task lists as state, subagent lifecycle, the reply, and attachments
+progress as activity, tool calls, plans as state, subagent lifecycle, the reply, and attachments
 and origins as `CUSTOM rockbot.*` events. The mapping is `TurnEventMapper`, now in
 `src/RockBot.UserProxy.AgUi.Events`, and the proxy uses the same one.
 
@@ -969,7 +969,7 @@ conformance test once with a bearer token. The allowlist's own tests are in
 `tests/RockBot.UserProxy.Tests`.
 
 **Phase 6 tests** are in `tests/RockBot.AgUi.Client.Tests`, and need no browser. Event streams
-recorded from the proxy (a run with a tool call and a task list, a run that timed out and its
+recorded from the proxy (a run with a tool call and a plan, a run that timed out and its
 late reply, a subagent's life and a scheduled report on the notify stream, a question and its
 answer) go through `AgUiEventMapper` to the expected `ChatEvent`s, and through `ChatReducer` to
 the expected `ChatViewState`. The session's logic runs against a scripted `HttpMessageHandler`:

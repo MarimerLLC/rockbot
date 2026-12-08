@@ -11,7 +11,7 @@ namespace RockBot.UserProxy.AgUi;
 /// <c>design/userproxy-agui.md</c>).
 /// </summary>
 /// <remarks>
-/// Keeps the turn's state (activity ids, task lists), so it is not thread-safe: the caller
+/// Keeps the turn's state (activity ids, plans), so it is not thread-safe: the caller
 /// serializes calls (<see cref="TurnEventEmitter"/> does, under its lock). AG-UI has no field
 /// for some RockBot detail, such as tool-call durations and failures; that goes in the event's
 /// <c>metadata.rockbot</c> object. Subagent lifecycle events also carry the RockBot record they
@@ -83,8 +83,18 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     /// <summary>The <c>ACTIVITY_SNAPSHOT</c> activity type for progress text.</summary>
     public const string ProgressActivityType = "rockbot.progress";
 
-    /// <summary>The task-list key of the primary turn in the <c>STATE_*</c> state.</summary>
-    public const string PrimaryTaskListKey = "primary";
+    /// <summary>The plan key of the primary turn in the <c>STATE_*</c> state.</summary>
+    public const string PrimaryPlanKey = "primary";
+
+    /// <summary>The state document's key for the plans: <c>{"plans": {"&lt;key&gt;": [...]}}</c>.</summary>
+    public const string PlansStateKey = "plans";
+
+    /// <summary>
+    /// The key the plans had in the state before #921. For one release the state carries the same
+    /// plans under both keys, and a patch changes both, so a client that predates the rename keeps
+    /// working; the follow-up issue drops it.
+    /// </summary>
+    public const string LegacyPlansStateKey = "taskLists";
 
     /// <summary>RockBot payloads (<c>rawEvent</c>, custom values) use the bus's camelCase JSON.</summary>
     public static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web)
@@ -93,13 +103,13 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     };
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
-    private readonly Dictionary<string, List<TaskListItem>> _taskLists = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<PlanItem>> _plans = new(StringComparer.Ordinal);
 
     public string ThreadId => threadId;
     public string RunId => runId;
 
     /// <summary>
-    /// When true, a task-list change is always a <c>STATE_SNAPSHOT</c>, never a <c>STATE_DELTA</c>.
+    /// When true, a plan change is always a <c>STATE_SNAPSHOT</c>, never a <c>STATE_DELTA</c>.
     /// For a stream a consumer may join part-way (the proxy's notify stream), where a patch could
     /// refer to a list the consumer was never given.
     /// </summary>
@@ -232,26 +242,26 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
         SubagentRunId = SubagentRunId(reply.Source),
     });
 
-    /// <summary>A task list was created or replaced: the whole state, every list included.</summary>
-    public BaseEvent TaskListSnapshot(TaskListSnapshot snapshot)
+    /// <summary>A plan was set or replaced: the whole state, every plan included.</summary>
+    public BaseEvent PlanSnapshot(PlanSnapshot snapshot)
     {
         // An empty list stays in the state as []: the agent cleared it, or its run ended with
         // steps unchecked. A consumer that maps each list it is given (AgUiEventMapper) sees it.
-        _taskLists[TaskListKey(snapshot.Source)] = [.. snapshot.Items];
+        _plans[PlanKey(snapshot.Source)] = [.. snapshot.Items];
         return Stamp(new StateSnapshotEvent { Snapshot = StateDocument() });
     }
 
     /// <summary>
-    /// One task-list item changed: an RFC 6902 patch against the state. For a list the stream has
-    /// not shown yet, a snapshot instead: a patch would need a parent (<c>/taskLists</c>, or the
+    /// One plan step changed: an RFC 6902 patch against the state. For a list the stream has
+    /// not shown yet, a snapshot instead: a patch would need a parent (<c>/plans</c>, or the
     /// list) the consumer may never have been given.
     /// </summary>
-    public BaseEvent TaskListDelta(TaskListDelta delta)
+    public BaseEvent PlanDelta(PlanDelta delta)
     {
-        var key = TaskListKey(delta.Source);
-        if (!_taskLists.TryGetValue(key, out var list))
+        var key = PlanKey(delta.Source);
+        if (!_plans.TryGetValue(key, out var list))
         {
-            _taskLists[key] = [delta.Item];
+            _plans[key] = [delta.Item];
             return Stamp(new StateSnapshotEvent { Snapshot = StateDocument() });
         }
 
@@ -264,31 +274,40 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
             return Stamp(new StateSnapshotEvent { Snapshot = StateDocument() });
         }
 
-        var listPath = $"/taskLists/{EscapePointer(key)}";
-        var item = ToNode(delta.Item);
-        JsonObject op;
-
+        // #921: one op per state key (plans, and taskLists while it lasts), the same change in each.
+        string op, suffix;
         if (list.FindIndex(t => t.Id == delta.Item.Id) is var index and >= 0)
         {
             list[index] = delta.Item;
-            op = new JsonObject { ["op"] = "replace", ["path"] = $"{listPath}/{index}", ["value"] = item };
+            (op, suffix) = ("replace", index.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         else
         {
             list.Add(delta.Item);
-            op = new JsonObject { ["op"] = "add", ["path"] = $"{listPath}/-", ["value"] = item };
+            (op, suffix) = ("add", "-");
         }
 
-        return Stamp(new StateDeltaEvent { Delta = ToElement(new JsonArray(op)) });
+        var ops = new JsonArray();
+        foreach (var stateKey in (string[])[PlansStateKey, LegacyPlansStateKey])
+        {
+            ops.Add(new JsonObject
+            {
+                ["op"] = op,
+                ["path"] = $"/{stateKey}/{EscapePointer(key)}/{suffix}",
+                ["value"] = ToNode(delta.Item),
+            });
+        }
+
+        return Stamp(new StateDeltaEvent { Delta = ToElement(ops) });
     }
 
     /// <summary>
-    /// Drops a finished subagent's or worker's task list from the state, so a mapper that lives
+    /// Drops a finished subagent's or worker's plan from the state, so a mapper that lives
     /// longer than one turn doesn't keep every list it has ever seen. Returns the state without
     /// it, or null when there was no such list.
     /// </summary>
-    public BaseEvent? ForgetTaskList(string subagentRunId) =>
-        _taskLists.Remove(subagentRunId) ? Stamp(new StateSnapshotEvent { Snapshot = StateDocument() }) : null;
+    public BaseEvent? ForgetPlan(string subagentRunId) =>
+        _plans.Remove(subagentRunId) ? Stamp(new StateSnapshotEvent { Snapshot = StateDocument() }) : null;
 
     public BaseEvent SubagentStarted(SubagentStarted started) => Stamp(new SubagentStartedEvent
     {
@@ -426,16 +445,22 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
 
     private JsonElement StateDocument()
     {
-        var lists = new JsonObject();
-        foreach (var (key, items) in _taskLists)
-            lists[key] = new JsonArray([.. items.Select(ToNode)]);
-        return ToElement(new JsonObject { ["taskLists"] = lists });
+        // #921: the same plans under the new key and, for one release, the old one.
+        var state = new JsonObject();
+        foreach (var stateKey in (string[])[PlansStateKey, LegacyPlansStateKey])
+        {
+            var plans = new JsonObject();
+            foreach (var (key, items) in _plans)
+                plans[key] = new JsonArray([.. items.Select(ToNode)]);
+            state[stateKey] = plans;
+        }
+        return ToElement(state);
     }
 
     private static string? SubagentRunId(ReplySource? source) =>
         source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } id } ? id : null;
 
-    private static string TaskListKey(ReplySource source) => SubagentRunId(source) ?? PrimaryTaskListKey;
+    private static string PlanKey(ReplySource source) => SubagentRunId(source) ?? PrimaryPlanKey;
 
     /// <summary>RFC 6901 escaping for one JSON Pointer segment.</summary>
     private static string EscapePointer(string segment) => segment.Replace("~", "~0").Replace("/", "~1");
@@ -444,7 +469,7 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
 
     private static JsonElement ToElement<T>(T value) => JsonSerializer.SerializeToElement(value, PayloadJson);
 
-    private static JsonNode? ToNode(TaskListItem item) => JsonSerializer.SerializeToNode(item, PayloadJson);
+    private static JsonNode? ToNode(PlanItem item) => JsonSerializer.SerializeToNode(item, PayloadJson);
 
     private static string NewId() => Guid.NewGuid().ToString("N");
 }

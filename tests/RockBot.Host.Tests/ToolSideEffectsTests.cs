@@ -21,7 +21,9 @@ public class ToolSideEffectsTests
     }
 
     [TestMethod]
-    [DataRow("task_create", null, true)]
+    [DataRow("plan_set", null, true)]
+    [DataRow("plan_update", null, true)]
+    [DataRow("task_create", null, true)] // #921 alias, while it lasts
     [DataRow("task_update", null, true)]
     [DataRow("save_to_working_memory", null, true)]
     [DataRow("delete_memory", null, true)]
@@ -72,8 +74,8 @@ public class ToolSideEffectsTests
     [DataRow("mcp_invoke_tool", "server_name=calendar, tool_name=list_events")]
     [DataRow("mcp_invoke_tool", null)]                          // no target: unknown, not counted
     // The agent's own bookkeeping is never a side effect.
-    [DataRow("task_create", null)]
-    [DataRow("task_update", null)]
+    [DataRow("plan_set", null)]
+    [DataRow("plan_update", null)]
     [DataRow("save_memory", null)]
     [DataRow("save_to_working_memory", null)]
     [DataRow("report_progress", null)]
@@ -109,8 +111,8 @@ public class ToolSideEffectsTests
     [DataRow("list_tool_guides")]
     [DataRow("save_memory")]
     [DataRow("SaveToWorkingMemory")]
-    [DataRow("task_create")]
-    [DataRow("TaskUpdate")]
+    [DataRow("plan_set")]
+    [DataRow("PlanUpdate")]
     [DataRow("convert_time")]                 // instant utility lookups
     [DataRow("ConvertTime")]
     [DataRow("get_agent_name")]

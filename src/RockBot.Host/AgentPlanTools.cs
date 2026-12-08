@@ -7,29 +7,29 @@ using RockBot.UserProxy;
 namespace RockBot.Host;
 
 /// <summary>
-/// LLM-callable tools for the per-run task list (<see cref="AgentTaskList"/>). Built
+/// LLM-callable tools for the per-run plan (<see cref="AgentPlan"/>). Built
 /// once per <see cref="AgentLoopRunner.RunAsync"/> invocation over a fresh state object.
 ///
-/// The list itself is rendered into a system message that the loop refreshes from the
-/// underlying state — so even if old <c>task_create</c>/<c>task_update</c> tool results
-/// get trimmed by <c>TrimLargeToolResults</c>, the model still sees the current list at
+/// The plan itself is rendered into a system message that the loop refreshes from the
+/// underlying state — so even if old <c>plan_set</c>/<c>plan_update</c> tool results
+/// get trimmed by <c>TrimLargeToolResults</c>, the model still sees the current plan at
 /// the next iteration.
 /// </summary>
-internal sealed class AgentTaskListTools
+internal sealed class AgentPlanTools
 {
-    private readonly AgentTaskList _taskList;
+    private readonly AgentPlan _plan;
     private readonly ILogger _logger;
     private readonly IAgentEventPublisher? _eventPublisher;
-    private readonly TaskListHandOffs? _handOffs;
+    private readonly PlanHandOffs? _handOffs;
 
     // #893: the plan of an earlier turn this run took over, shown under that turn's id.
-    private HandedOffTaskList? _takenOver;
+    private HandedOffPlan? _takenOver;
 
-    public AgentTaskListTools(
-        AgentTaskList taskList, ILogger logger, IAgentEventPublisher? eventPublisher = null,
-        TaskListHandOffs? handOffs = null)
+    public AgentPlanTools(
+        AgentPlan plan, ILogger logger, IAgentEventPublisher? eventPublisher = null,
+        PlanHandOffs? handOffs = null)
     {
-        _taskList = taskList;
+        _plan = plan;
         _logger = logger;
         _eventPublisher = eventPublisher;
         _handOffs = handOffs;
@@ -39,66 +39,72 @@ internal sealed class AgentTaskListTools
         // pointing the model at a name it cannot call is what produced issue #493.
         Tools =
         [
-            AIFunctionFactory.Create(TaskCreate,
-                new AIFunctionFactoryOptions { Name = "task_create" }),
-            AIFunctionFactory.Create(TaskUpdate,
-                new AIFunctionFactoryOptions { Name = "task_update" })
+            AIFunctionFactory.Create(PlanSet,
+                new AIFunctionFactoryOptions { Name = PlanSetName }),
+            AIFunctionFactory.Create(PlanUpdate,
+                new AIFunctionFactoryOptions { Name = PlanUpdateName })
         ];
     }
+
+    /// <summary>The tool that sets (replaces) the whole plan.</summary>
+    internal const string PlanSetName = "plan_set";
+
+    /// <summary>The tool that changes one step's status.</summary>
+    internal const string PlanUpdateName = "plan_update";
 
     public IList<AITool> Tools { get; }
 
     [Description(
-        "Record a multi-step plan for the current request as a structured task list. " +
-        "Use this once at the start of any non-trivial work to lay out the steps you intend " +
-        "to take, then call task_update as each step progresses or completes. The list is " +
-        "re-rendered fresh each iteration so it survives context trimming. " +
-        "Calling task_create REPLACES the existing list — to add a step you discovered later, " +
-        "call task_create again with the full updated set of items. Returns the assigned ids " +
-        "(1, 2, 3, …) you will use with task_update. If you hand the work to a subagent, the plan " +
-        "stays on show while it works and comes back with its results, for you to check off.")]
-    public string TaskCreate(
-        [Description("Ordered list of short imperative task descriptions, e.g. " +
+        "Set your plan for the current request: the steps you intend to take, in order. " +
+        "Use this once at the start of any non-trivial work, then call plan_update as each step " +
+        "progresses or completes. The plan is re-rendered fresh each iteration so it survives " +
+        "context trimming. Calling plan_set REPLACES the existing plan — to add a step you " +
+        "discovered later, call plan_set again with the full updated set of steps. Returns the " +
+        "assigned step ids (1, 2, 3, …) you will use with plan_update. If you hand the work to a " +
+        "subagent, the plan stays on show while it works and comes back with its results, for you " +
+        "to check off.")]
+    public string PlanSet(
+        [Description("Ordered list of short imperative step descriptions, e.g. " +
                      "[\"Read the planning doc\", \"Search emails for context\", \"Draft response\"]. " +
-                     "Empty array clears the list.")] string[] items)
+                     "Empty array clears the plan.")] string[] items)
     {
-        _logger.LogInformation("Tool call: TaskCreate({Count} items)", items?.Length ?? 0);
+        _logger.LogInformation("Tool call: PlanSet({Count} steps)", items?.Length ?? 0);
 
-        var created = _taskList.CreateOrReplace(items ?? []);
+        var created = _plan.CreateOrReplace(items ?? []);
 
-        // #795: create replaces the whole list, so it goes out as a snapshot.
+        // #795: plan_set replaces the whole plan, so it goes out as a snapshot.
         PublishSnapshot(created);
 
         if (created.Count == 0)
-            return "Task list cleared.";
+            return "Plan cleared.";
 
         var sb = new StringBuilder();
-        sb.AppendLine($"Task list set ({created.Count} items):");
+        sb.AppendLine($"Plan set ({created.Count} steps):");
         foreach (var item in created)
             sb.AppendLine($"  {item.Id}. [{item.Status}] {item.Description}");
         return sb.ToString().TrimEnd();
     }
 
     [Description(
-        "Update the status of a single task in the current task list. Statuses: " +
+        "Update the status of a single step of your current plan. Statuses: " +
         "'pending' (not started), 'in_progress' (currently working), 'completed' (done). " +
-        "Mark a task in_progress when you start it and completed when finished — keeping the " +
-        "list accurate is what makes it useful across many iterations. A call on its own costs a " +
+        "Mark a step in_progress when you start it and completed when finished — keeping the " +
+        "plan accurate is what makes it useful across many iterations. A call on its own costs a " +
         "full model round-trip with the whole context, so send it in the same response as your " +
         "next real tool call, not as a step of its own.")]
-    public string TaskUpdate(
-        [Description("The task id as returned by task_create (1, 2, 3, …)")] int id,
+    public string PlanUpdate(
+        [Description("The step id as returned by plan_set (1, 2, 3, …)")] int id,
         [Description("New status: 'pending', 'in_progress', or 'completed'")] string status)
     {
-        _logger.LogInformation("Tool call: TaskUpdate(id={Id}, status={Status})", id, status);
+        _logger.LogInformation("Tool call: PlanUpdate(id={Id}, status={Status})", id, status);
 
         if (string.IsNullOrWhiteSpace(status))
             return "Error: status is required (use 'pending', 'in_progress', or 'completed').";
 
-        AgentTaskList.TaskItem? updated;
+        AgentPlan.Step? updated;
         try
         {
-            updated = _taskList.Update(id, status);
+            updated = _plan.Update(id, status);
         }
         catch (ArgumentException ex)
         {
@@ -107,17 +113,17 @@ internal sealed class AgentTaskListTools
 
         if (updated is null)
         {
-            var snapshot = _taskList.Snapshot();
+            var snapshot = _plan.Snapshot();
             if (snapshot.Count == 0)
-                return $"Error: no task with id {id} — the task list is empty. Call task_create first.";
+                return $"Error: no step with id {id} — the plan is empty. Call plan_set first.";
 
             var ids = string.Join(", ", snapshot.Select(t => t.Id));
-            return $"Error: no task with id {id}. Known ids: {ids}.";
+            return $"Error: no step with id {id}. Known ids: {ids}.";
         }
 
         if (PublishTarget() is { } target)
         {
-            PublishEvent(target, new TaskListDelta
+            PublishEvent(target, new PlanDelta
             {
                 ThreadId = target.ThreadId,
                 RunId = target.RunId,
@@ -126,7 +132,7 @@ internal sealed class AgentTaskListTools
             });
         }
 
-        return $"Task {updated.Id} → [{updated.Status}] {updated.Description}";
+        return $"Step {updated.Id} → [{updated.Status}] {updated.Description}";
     }
 
     /// <summary>
@@ -140,19 +146,19 @@ internal sealed class AgentTaskListTools
             return false;
 
         _takenOver = plan;
-        _taskList.TakeOver(plan.Items);
+        _plan.TakeOver(plan.Items);
         _logger.LogInformation(
             "Took over the {Count}-step plan turn {RunId} handed off in {ThreadId}", plan.Items.Count, plan.RunId, threadId);
-        PublishSnapshot(_taskList.Snapshot());
+        PublishSnapshot(_plan.Snapshot());
         return true;
     }
 
-    private void PublishSnapshot(IReadOnlyList<AgentTaskList.TaskItem> items)
+    private void PublishSnapshot(IReadOnlyList<AgentPlan.Step> items)
     {
         if (PublishTarget() is not { } target)
             return;
 
-        PublishEvent(target, new TaskListSnapshot
+        PublishEvent(target, new PlanSnapshot
         {
             ThreadId = target.ThreadId,
             RunId = target.RunId,
@@ -161,20 +167,20 @@ internal sealed class AgentTaskListTools
         });
     }
 
-    private static TaskListItem ToEventItem(AgentTaskList.TaskItem item) => new()
+    private static PlanItem ToEventItem(AgentPlan.Step item) => new()
     {
         Id = item.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
         Description = item.Description,
         Status = item.Status,
     };
 
-    /// <summary>Where, and as whose plan, the run's task-list events go.</summary>
+    /// <summary>Where, and as whose plan, the run's plan events go.</summary>
     private sealed record Target(ToolProgressContext Context, string ThreadId, string? RunId, ReplySource Source);
 
     /// <summary>
-    /// The run whose task list proxies are told about, or null to keep it to the loop (#795): the
+    /// The run whose plan proxies are told about, or null to keep it to the loop (#795): the
     /// user's own turn (correlated, so it reaches only that turn's proxy) and subagents (broadcast,
-    /// keyed by task id). The lists of scheduled tasks, A2A handlers and other background runs stay
+    /// keyed by run id). The plans of scheduled tasks, A2A handlers and other background runs stay
     /// private: a proxy would show them as the user's plan.
     ///
     /// The exception is a plan this run took over (#893): it goes out as background work, under the
@@ -198,7 +204,7 @@ internal sealed class AgentTaskListTools
     private readonly Lock _publishLock = new();
     private Task _publishTail = Task.CompletedTask;
 
-    // Where the list was last shown, or null while nothing has been published.
+    // Where the plan was last shown, or null while nothing has been published.
     private Target? _shownAs;
 
     private void PublishEvent<T>(Target target, T evt) where T : class
@@ -211,12 +217,12 @@ internal sealed class AgentTaskListTools
     }
 
     /// <summary>
-    /// What happens to the list as the run ends. A list with every step done stays on show.
+    /// What happens to the plan as the run ends. A plan with every step done stays on show.
     /// <list type="bullet">
     ///   <item>A user's turn that handed its work to a subagent (<paramref name="handedWorkToSubagent"/>)
-    ///   leaves its open plan on show and hands it off (<see cref="TaskListHandOffs"/>): the run
+    ///   leaves its open plan on show and hands it off (<see cref="PlanHandOffs"/>): the run
     ///   relaying the results takes it over and checks it off.</item>
-    ///   <item>Otherwise a list with steps still open is taken off the proxies (an empty snapshot):
+    ///   <item>Otherwise a plan with steps still open is taken off the proxies (an empty snapshot):
     ///   nothing can check those steps off once the run is over.</item>
     /// </list>
     /// </summary>
@@ -231,7 +237,7 @@ internal sealed class AgentTaskListTools
                 return;
         }
 
-        if (!_taskList.HasUnfinishedItems)
+        if (!_plan.HasUnfinishedItems)
             return;
 
         Target? shown;
@@ -242,13 +248,13 @@ internal sealed class AgentTaskListTools
         if (handedWorkToSubagent && _takenOver is null && _handOffs is not null
             && shown.RunId is { } runId && shown.Source.Kind == ReplySourceKind.Primary)
         {
-            _handOffs.HandOff(new HandedOffTaskList(shown.ThreadId, runId, _taskList.Snapshot()));
+            _handOffs.HandOff(new HandedOffPlan(shown.ThreadId, runId, _plan.Snapshot()));
             _logger.LogInformation(
                 "Handed off the open plan of turn {RunId} in {ThreadId} with its subagent work", runId, shown.ThreadId);
             return;
         }
 
-        PublishEvent(shown, new TaskListSnapshot
+        PublishEvent(shown, new PlanSnapshot
         {
             ThreadId = shown.ThreadId,
             RunId = shown.RunId,
@@ -266,30 +272,30 @@ internal sealed class AgentTaskListTools
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Failed to publish task list event {Type}", typeof(T).Name);
+            _logger.LogDebug(ex, "Failed to publish plan event {Type}", typeof(T).Name);
         }
     }
 
-    /// <summary>Completes once every task-list event published so far has gone out.</summary>
+    /// <summary>Completes once every plan event published so far has gone out.</summary>
     internal Task WhenPublishedAsync()
     {
         lock (_publishLock) return _publishTail;
     }
 
-    /// <summary>The longest a run waits, as it ends, for its task-list events to go out.</summary>
+    /// <summary>The longest a run waits, as it ends, for its plan events to go out.</summary>
     internal static readonly TimeSpan PublishFlushTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// On dispose, settles the list (<see cref="Finish"/>, asking <paramref name="handedWorkToSubagent"/>
+    /// On dispose, settles the plan (<see cref="Finish"/>, asking <paramref name="handedWorkToSubagent"/>
     /// whether the run handed its work to a subagent), then waits (up to <paramref name="timeout"/>)
-    /// for every task-list event published so far to go out. <see cref="AgentLoopRunner.RunAsync"/>
+    /// for every plan event published so far to go out. <see cref="AgentLoopRunner.RunAsync"/>
     /// holds one for the whole run, so its caller's final reply, published on the same queue, can't
     /// overtake the last snapshot or delta; a proxy drops events for a turn that has already ended (#797).
     /// </summary>
     internal IAsyncDisposable FlushOnDispose(TimeSpan timeout, Func<bool>? handedWorkToSubagent = null) =>
         new PublishFlush(this, timeout, handedWorkToSubagent);
 
-    private sealed class PublishFlush(AgentTaskListTools tools, TimeSpan timeout, Func<bool>? handedWorkToSubagent)
+    private sealed class PublishFlush(AgentPlanTools tools, TimeSpan timeout, Func<bool>? handedWorkToSubagent)
         : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
@@ -301,8 +307,8 @@ internal sealed class AgentTaskListTools
             }
             catch (TimeoutException)
             {
-                // Never hold up the reply for long: the list is a progress aid, not the answer.
-                tools._logger.LogWarning("Task list events still unpublished after {Timeout}; the run ends without them", timeout);
+                // Never hold up the reply for long: the plan is a progress aid, not the answer.
+                tools._logger.LogWarning("Plan events still unpublished after {Timeout}; the run ends without them", timeout);
             }
         }
     }

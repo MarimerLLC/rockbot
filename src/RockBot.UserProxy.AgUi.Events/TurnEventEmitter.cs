@@ -59,9 +59,9 @@ public class TurnEventEmitter : ITurnObserver, IProgress<AgentReply>
     // The agent's RunFinished is folded into the TurnResult, which Finish emits.
     public void OnRunFinished(RunFinished run) { }
 
-    public void OnTaskListSnapshot(TaskListSnapshot snapshot) => Emit(m => [m.TaskListSnapshot(snapshot)]);
+    public void OnPlanSnapshot(PlanSnapshot snapshot) => Emit(m => [m.PlanSnapshot(snapshot)]);
 
-    public void OnTaskListDelta(TaskListDelta delta) => Emit(m => [m.TaskListDelta(delta)]);
+    public void OnPlanDelta(PlanDelta delta) => Emit(m => [m.PlanDelta(delta)]);
 
     public void SubagentStarted(SubagentStarted started) => Emit(m => [m.SubagentStarted(started)]);
 
@@ -88,7 +88,7 @@ public class TurnEventEmitter : ITurnObserver, IProgress<AgentReply>
     public static readonly TimeSpan DefaultSettleMax = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// Waits for stragglers, then <see cref="Finish"/>es. Subagent lifecycle and task lists are
+    /// Waits for stragglers, then <see cref="Finish"/>es. Subagent lifecycle and plans are
     /// broadcast on a different queue from the turn's reply, and RabbitMQ orders nothing across
     /// queues, so an event the agent published before the reply can still be in flight when the
     /// turn ends. Waiting until nothing has arrived for <paramref name="quiet"/> (each event

@@ -19,7 +19,7 @@ public class AgentLoopRunnerPlanHandOffTests
     [TestMethod]
     public async Task DelegatingTurnsPlan_IsCheckedOffByTheRunRelayingTheResults()
     {
-        var handOffs = new TaskListHandOffs();
+        var handOffs = new PlanHandOffs();
         var events = new RecordingEventPublisher();
         var spawn = AIFunctionFactory.Create((string description) => "Spawned subagent abc123.", "spawn_subagent");
 
@@ -27,7 +27,7 @@ public class AgentLoopRunnerPlanHandOffTests
         var turn = CreateRunner(new ScriptedChatClient(
             new ChatMessage(ChatRole.Assistant,
             [
-                new FunctionCallContent("c1", "task_create",
+                new FunctionCallContent("c1", "plan_set",
                     new Dictionary<string, object?> { ["items"] = new[] { "Research", "Recommend" } }),
                 new FunctionCallContent("c2", "spawn_subagent",
                     new Dictionary<string, object?> { ["description"] = "research it" }),
@@ -43,7 +43,7 @@ public class AgentLoopRunnerPlanHandOffTests
                 cancellationToken: CancellationToken.None);
         }
 
-        Assert.AreEqual(2, events.Events.OfType<TaskListSnapshot>().Single().Items.Count, "left on show, not cleared");
+        Assert.AreEqual(2, events.Events.OfType<PlanSnapshot>().Single().Items.Count, "left on show, not cleared");
         Assert.AreEqual("turn-1", handOffs.Find("s1")?.RunId);
 
         // The synthesis run: uncorrelated, relays the results, checks the plan off.
@@ -51,8 +51,8 @@ public class AgentLoopRunnerPlanHandOffTests
         var synthesis = CreateRunner(new ScriptedChatClient(
             new ChatMessage(ChatRole.Assistant,
             [
-                new FunctionCallContent("c3", "task_update", new Dictionary<string, object?> { ["id"] = 1, ["status"] = "completed" }),
-                new FunctionCallContent("c4", "task_update", new Dictionary<string, object?> { ["id"] = 2, ["status"] = "completed" }),
+                new FunctionCallContent("c3", "plan_update", new Dictionary<string, object?> { ["id"] = 1, ["status"] = "completed" }),
+                new FunctionCallContent("c4", "plan_update", new Dictionary<string, object?> { ["id"] = 2, ["status"] = "completed" }),
             ]),
             new ChatMessage(ChatRole.Assistant, "Here is what the research found.")), handOffs, events);
 
@@ -65,10 +65,10 @@ public class AgentLoopRunnerPlanHandOffTests
                 subagentSynthesis: true, cancellationToken: CancellationToken.None);
         }
 
-        var takenOver = events.Events.OfType<TaskListSnapshot>().Single();
+        var takenOver = events.Events.OfType<PlanSnapshot>().Single();
         Assert.AreEqual("turn-1", takenOver.RunId);
         Assert.AreEqual(2, takenOver.Items.Count);
-        var deltas = events.Events.OfType<TaskListDelta>().ToList();
+        var deltas = events.Events.OfType<PlanDelta>().ToList();
         Assert.AreEqual(2, deltas.Count);
         Assert.IsTrue(deltas.All(d => d.RunId == "turn-1" && d.Item.Status == "completed"));
         Assert.IsNull(handOffs.Find("s1"));
@@ -77,8 +77,8 @@ public class AgentLoopRunnerPlanHandOffTests
     [TestMethod]
     public async Task NewUserTurn_SupersedesAHandedOffPlan()
     {
-        var handOffs = new TaskListHandOffs();
-        handOffs.HandOff(new HandedOffTaskList("s1", "turn-1", [new(1, "Research", "pending")]));
+        var handOffs = new PlanHandOffs();
+        handOffs.HandOff(new HandedOffPlan("s1", "turn-1", [new(1, "Research", "pending")]));
         var runner = CreateRunner(new ScriptedChatClient(new ChatMessage(ChatRole.Assistant, "Hello.")),
             handOffs, new RecordingEventPublisher());
 
@@ -94,6 +94,52 @@ public class AgentLoopRunnerPlanHandOffTests
         Assert.IsNull(handOffs.Find("s1"));
     }
 
+    // #921: task_create / task_update are hidden aliases of plan_set / plan_update for one release.
+    [TestMethod]
+    [DataRow(false, DisplayName = "native (function-invoking client)")]
+    [DataRow(true, DisplayName = "the loop's own dispatch")]
+    public async Task OldPlanToolNames_RunThePlanTools_UnderTheSameCallIds(bool loopDispatch)
+    {
+        var events = new RecordingEventPublisher();
+        var model = new ScriptedChatClient(
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("c1", "task_create",
+                    new Dictionary<string, object?> { ["items"] = new[] { "Research", "Recommend" } }),
+            ]),
+            new ChatMessage(ChatRole.Assistant,
+            [
+                new FunctionCallContent("c2", "task_update", new Dictionary<string, object?> { ["id"] = 1, ["status"] = "completed" }),
+            ]),
+            new ChatMessage(ChatRole.Assistant, "Done."));
+        var runner = CreateRunner(model, new PlanHandOffs(), events,
+            loopDispatch ? new ModelBehavior { UseTextBasedToolCalling = true } : null);
+
+        using (ToolProgressNotifier.SetContext(Context("turn-1")))
+        {
+            await runner.RunAsync(
+                [new(ChatRole.System, "You are a test agent."), new(ChatRole.User, "Research it")],
+                new ChatOptions(), "s1",
+                enableFollowUp: false, enableCompletionEval: false, enableReasoningScaffolding: true,
+                cancellationToken: CancellationToken.None);
+        }
+
+        var offered = model.ToolNames.First();
+        CollectionAssert.Contains(offered, "plan_set");
+        CollectionAssert.Contains(offered, "plan_update");
+        CollectionAssert.DoesNotContain(offered, "task_create", "the old names are never offered");
+        CollectionAssert.DoesNotContain(offered, "task_update", "the old names are never offered");
+
+        // The set, then (one step left open as the run ends) the plan taken off.
+        Assert.AreEqual(2, events.Events.OfType<PlanSnapshot>().First().Items.Count);
+        Assert.AreEqual("completed", events.Events.OfType<PlanDelta>().Single().Item.Status);
+
+        var results = model.LastMessages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .ToDictionary(r => r.CallId, r => r.Result?.ToString() ?? "");
+        StringAssert.StartsWith(results["c1"], "Plan set (2 steps)");
+        StringAssert.StartsWith(results["c2"], "Step 1");
+    }
+
     private static ToolProgressContext Context(string? correlationId) => new()
     {
         SessionId = "s1",
@@ -104,7 +150,8 @@ public class AgentLoopRunnerPlanHandOffTests
         EventsEnabled = true,
     };
 
-    private static AgentLoopRunner CreateRunner(IChatClient model, TaskListHandOffs handOffs, IAgentEventPublisher events)
+    private static AgentLoopRunner CreateRunner(
+        IChatClient model, PlanHandOffs handOffs, IAgentEventPublisher events, ModelBehavior? textBehavior = null)
     {
         var profileOpts = Options.Create(new AgentProfileOptions
         {
@@ -112,7 +159,7 @@ public class AgentLoopRunnerPlanHandOffTests
         });
         Directory.CreateDirectory(profileOpts.Value.BasePath);
         var clock = new AgentClock(new ConfigurationBuilder().Build(), profileOpts, NullLogger<AgentClock>.Instance);
-        var behavior = new ModelBehavior();
+        var behavior = textBehavior ?? new ModelBehavior();
         var hostOptions = Options.Create(new AgentHostOptions());
         var workingMemory = new StubWorkingMemory();
 
@@ -125,8 +172,10 @@ public class AgentLoopRunnerPlanHandOffTests
                 NullLogger<LlmCostEstimator>.Instance),
             workingMemory, hostOptions, NullLogger.Instance);
 
+        // With text-based tool calling the loop dispatches calls itself, so the model is not
+        // wrapped in a function-invoking client.
         return new AgentLoopRunner(
-            new ChatClientLlm(client),
+            new ChatClientLlm(textBehavior is null ? client : model),
             workingMemory,
             behavior,
             new StubFeedbackStore(),
@@ -137,19 +186,28 @@ public class AgentLoopRunnerPlanHandOffTests
             new StubConversationMemory(),
             NullLogger<AgentLoopRunner>.Instance,
             eventPublisher: events,
-            taskListHandOffs: handOffs);
+            planHandOffs: handOffs);
     }
 
-    /// <summary>Returns its messages in order, then repeats the last.</summary>
+    /// <summary>Returns its messages in order, then repeats the last. Records what it was sent.</summary>
     private sealed class ScriptedChatClient(params ChatMessage[] script) : IChatClient
     {
         private int _calls;
 
+        /// <summary>The tool names offered on each request.</summary>
+        public List<string[]> ToolNames { get; } = [];
+
+        /// <summary>The messages of the latest request.</summary>
+        public List<ChatMessage> LastMessages { get; private set; } = [];
+
         public Task<ChatResponse> GetResponseAsync(
             IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
+            ToolNames.Add([.. options?.Tools?.Select(t => t.Name) ?? []]);
+            LastMessages = [.. messages];
             var i = Math.Min(Interlocked.Increment(ref _calls) - 1, script.Length - 1);
-            return Task.FromResult(new ChatResponse(script[i]));
+            // A fresh copy each time: the alias rewrite edits the response's contents in place.
+            return Task.FromResult(new ChatResponse(new ChatMessage(script[i].Role, [.. script[i].Contents])));
         }
 
         public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(

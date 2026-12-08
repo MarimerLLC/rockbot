@@ -62,7 +62,7 @@ public sealed class ChatSessionEndToEndTests
     }
 
     [TestMethod]
-    public async Task ATurn_ShowsItsProgressToolCallTaskListAndReply()
+    public async Task ATurn_ShowsItsProgressToolCallPlanAndReply()
     {
         await ConnectAsync();
 
@@ -81,7 +81,7 @@ public sealed class ChatSessionEndToEndTests
         Assert.AreEqual("query: Hello there", call.ArgsSummary);
 
         // The plan came through checked off (AgUiEventMapperTests cover its events); done, it went with the reply.
-        Assert.IsFalse(state.TaskLists.ContainsKey(ReplySourceKind.Primary));
+        Assert.IsFalse(state.Plans.ContainsKey(ReplySourceKind.Primary));
 
         // What the agent was told about this client.
         var received = _proxy.Agent.Messages.Single();
@@ -100,11 +100,11 @@ public sealed class ChatSessionEndToEndTests
         await ConnectAsync();
 
         await _session.SendAsync("Hello, and notify me");
-        // The subagent's lifecycle and task list travel on the agent's event topic, the replies on
+        // The subagent's lifecycle and plan travel on the agent's event topic, the replies on
         // its response topic, and nothing orders one topic against the other: the report can be
         // shown before the subagent's end is. So wait for the whole end state, not the last reply.
         await UntilAsync(() => _chat.State.Messages.Any(m => m.Category == MessageCategory.ScheduledUser)
-            && _chat.State.TaskLists.Count == 0
+            && _chat.State.Plans.Count == 0
             && _chat.State.ActiveStatusIndicators.Count == 0, "the scheduled task's report and the subagent's end");
 
         var state = _chat.State;
@@ -115,7 +115,7 @@ public sealed class ChatSessionEndToEndTests
         Assert.IsTrue(log.ActivityLogEntries.Any(e => e.Content == "Reading the price list"));
         Assert.IsFalse(state.IsActivityLogOpen(log.MessageId), "the subagent finished");
         Assert.AreEqual(0, state.ActiveStatusIndicators.Count);
-        Assert.AreEqual(0, state.TaskLists.Count, "the subagent's plan went with it; the turn's own, done, went with its reply");
+        Assert.AreEqual(0, state.Plans.Count, "the subagent's plan went with it; the turn's own, done, went with its reply");
 
         var report = state.Messages.Single(m => m.Category == MessageCategory.ScheduledUser);
         StringAssert.Contains(report.Content, "Re: \"Daily summary\"");

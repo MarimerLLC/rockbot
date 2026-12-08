@@ -131,22 +131,22 @@ public class BlazorUserFrontendSourceTests
     }
 
     [TestMethod]
-    public async Task TaskListsAndSnapshots_ReachTheChatState()
+    public async Task PlansAndSnapshots_ReachTheChatState()
     {
-        await _frontend.OnTaskListSnapshotAsync(new TaskListSnapshot
+        await _frontend.OnPlanSnapshotAsync(new PlanSnapshot
         {
             ThreadId = "s1", Source = ReplySource.Subagent("s1"),
-            Items = [new TaskListItem { Id = "1", Description = "Read", Status = "pending" }],
+            Items = [new PlanItem { Id = "1", Description = "Read", Status = "pending" }],
         });
-        await _frontend.OnTaskListDeltaAsync(new TaskListDelta
+        await _frontend.OnPlanDeltaAsync(new PlanDelta
         {
             ThreadId = "s1", Source = ReplySource.Subagent("s1"),
-            Item = new TaskListItem { Id = "1", Description = "Read", Status = "completed" },
+            Item = new PlanItem { Id = "1", Description = "Read", Status = "completed" },
         });
-        Assert.AreEqual(1, _chatState.State.TaskLists["s1"].CompletedCount);
+        Assert.AreEqual(1, _chatState.State.Plans["s1"].CompletedCount);
 
         await _frontend.OnActiveWorkSnapshotAsync(new ActiveStatusResponse { Subagents = [], IsProcessing = false, Work = [] });
-        Assert.AreEqual(0, _chatState.State.TaskLists.Count, "a snapshot with nothing running drops the plan");
+        Assert.AreEqual(0, _chatState.State.Plans.Count, "a snapshot with nothing running drops the plan");
     }
 
     // ── The turn observer ────────────────────────────────────────────────

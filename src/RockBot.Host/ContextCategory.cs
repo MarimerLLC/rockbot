@@ -39,7 +39,7 @@ public static class ContextCategory
     public const string DeferredTools = "deferred-tools";
     public const string DateTime = "datetime";
     public const string Scaffolding = "scaffolding";
-    public const string TaskList = "task-list";
+    public const string Plan = "plan";
     public const string StashRegistry = "stash-registry";
     public const string ToolCalls = "tool-calls";
     public const string ToolResults = "tool-results";
