@@ -343,6 +343,61 @@ public class A2AHttpTaskIdTests
         var result = SingleResult(pending.TaskId);
         Assert.AreEqual(AgentTaskState.Completed, result.State, "\"working\" is not reported as the answer");
         Assert.AreEqual(0, agent.Calls(A2AV1.A2AMethods.SendMessage).Count);
+        Assert.AreEqual(AgentTaskId, RequestedTaskId(agent.Calls(A2AV1.A2AMethods.SubscribeToTask).Single()));
+    }
+
+    [TestMethod]
+    public async Task V1_StreamThatEndsWhileWorking_AtAnAgentThatCantBeFollowed_DeliversTheLastUpdateOnce()
+    {
+        // Neither SubscribeToTask nor GetTask is answered: the agent can't be followed, so the
+        // last "working" update is delivered, as before re-attaching existed, after one attempt.
+        RegisterAgent("1.0", streaming: true);
+        var agent = new FakeAgent(call => call.Method switch
+        {
+            A2AV1.A2AMethods.SendStreamingMessage =>
+                Sse(call, [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.Working, "Still on it.") }]),
+            _ => null
+        });
+
+        var pending = await InvokeAsync(CreateExecutor(agent));
+
+        var result = SingleResult(pending.TaskId);
+        Assert.AreEqual(AgentTaskState.Working, result.State);
+        Assert.AreEqual("Still on it.", Text(result));
+        Assert.AreEqual(1, agent.Calls(A2AV1.A2AMethods.SubscribeToTask).Count, "one attempt to follow, not two");
+        Assert.IsTrue(agent.Calls(A2AV1.A2AMethods.GetTask).Count <= 1, "one attempt to follow, not two");
+        Assert.AreEqual(0, agent.Calls(A2AV1.A2AMethods.SendMessage).Count);
+    }
+
+    [TestMethod]
+    public async Task V1_StreamThatBreaksOnAnInputRequiredAnswer_ReattachesWithoutRestartingTheConversation()
+    {
+        RegisterAgent("1.0", streaming: true);
+        var streams = 0;
+        var agent = new FakeAgent(call => call.Method switch
+        {
+            A2AV1.A2AMethods.SendStreamingMessage when Interlocked.Increment(ref streams) == 1 =>
+                Sse(call, [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.InputRequired, "Which one?") }]),
+            A2AV1.A2AMethods.SendStreamingMessage when SendParams(call).Message.TaskId == AgentTaskId =>
+                Sse(call, [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.Working) }], breakAfter: true),
+            A2AV1.A2AMethods.SubscribeToTask when RequestedTaskId(call) == AgentTaskId =>
+                Sse(call, [new A2AV1.StreamResponse { Task = V1Task(A2AV1.TaskState.Completed, "done") }]),
+            _ => null
+        });
+
+        var pending = await InvokeAsync(CreateExecutor(agent, (_, _) =>
+            Task.FromResult(new InputRequiredResponse { ResponseText = "The blue one.", WasAutonomous = true })));
+
+        var result = SingleResult(pending.TaskId);
+        Assert.AreEqual(AgentTaskState.Completed, result.State);
+        Assert.AreEqual("done", Text(result));
+
+        var messages = agent.Calls(A2AV1.A2AMethods.SendStreamingMessage).Select(c => SendParams(c).Message).ToList();
+        Assert.AreEqual(2, messages.Count, "the first message is not sent again");
+        Assert.IsNull(messages[0].TaskId);
+        Assert.AreEqual(AgentTaskId, messages[1].TaskId);
+        Assert.AreEqual(0, agent.Calls(A2AV1.A2AMethods.SendMessage).Count);
+        Assert.AreEqual(AgentTaskId, RequestedTaskId(agent.Calls(A2AV1.A2AMethods.SubscribeToTask).Single()));
     }
 
     [TestMethod]

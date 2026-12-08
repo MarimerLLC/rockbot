@@ -498,29 +498,37 @@ internal sealed class InvokeAgentExecutor(
             var outboundParts = taskRequest.Message.Parts;
 
             AgentTaskResult? result;
-            if (useV1)
+            try
             {
-                var a2aClient = new A2AV1.A2AClient(endpoint, httpClient);
-
-                if (agentCard.SupportsStreaming == true)
+                if (useV1)
                 {
-                    // A stream that fails is recovered round by round inside: re-attached to the
-                    // agent's task once it has one, or sent once without streaming if the agent
-                    // never answered. Re-sending from here would start a second task on the agent.
-                    httpActivity?.SetTag("rockbot.a2a.transport", "streaming");
-                    result = await DispatchV1StreamingAsync(
-                        a2aClient, taskRequest, taskId, outboundParts, pending, httpActivity, ct);
+                    var a2aClient = new A2AV1.A2AClient(endpoint, httpClient);
+
+                    if (agentCard.SupportsStreaming == true)
+                    {
+                        // A stream that fails is recovered round by round inside: re-attached to the
+                        // agent's task once it has one, or sent once more without streaming if no
+                        // event arrived. Re-sending from here would restart the whole conversation.
+                        httpActivity?.SetTag("rockbot.a2a.transport", "streaming");
+                        result = await DispatchV1StreamingAsync(
+                            a2aClient, taskRequest, taskId, outboundParts, pending, httpActivity, ct);
+                    }
+                    else
+                    {
+                        httpActivity?.SetTag("rockbot.a2a.transport", "polling");
+                        result = await DispatchV1Async(
+                            a2aClient, taskRequest, taskId, outboundParts, pending, supportsStreaming: false, ct);
+                    }
                 }
                 else
                 {
-                    httpActivity?.SetTag("rockbot.a2a.transport", "polling");
-                    result = await DispatchV1Async(
-                        a2aClient, taskRequest, taskId, outboundParts, pending, supportsStreaming: false, ct);
+                    result = await DispatchV03Async(httpClient, endpoint, taskRequest, taskId, outboundParts, pending, ct);
                 }
             }
-            else
+            finally
             {
-                result = await DispatchV03Async(httpClient, endpoint, taskRequest, taskId, outboundParts, pending, ct);
+                // On the dispatch span whatever the outcome, failures included.
+                httpActivity?.SetTag("rockbot.a2a.remote_task_id", pending.RemoteTaskId);
             }
 
             httpSw.Stop();
@@ -528,7 +536,6 @@ internal sealed class InvokeAgentExecutor(
             httpActivity?.SetTag("rockbot.a2a.latency_grade", latencyGrade);
             httpActivity?.SetTag("rockbot.a2a.duration_ms", (long)httpSw.Elapsed.TotalMilliseconds);
             httpActivity?.SetTag("rockbot.a2a.context_id", pending.ContextId);
-            httpActivity?.SetTag("rockbot.a2a.remote_task_id", pending.RemoteTaskId);
             A2ADiagnostics.Duration.Record(httpSw.Elapsed.TotalMilliseconds,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", agentName),
                 new KeyValuePair<string, object?>("rockbot.a2a.latency_grade", latencyGrade));
@@ -974,19 +981,25 @@ internal sealed class InvokeAgentExecutor(
 
     // ── V1 streaming dispatch ───────────────────────────────────────────────────
 
-    /// <summary>Whether a streamed round has had any event from the agent yet.</summary>
+    /// <summary>What happened to one streamed round.</summary>
     private sealed class StreamRound
     {
+        /// <summary>Whether the stream has delivered any event from the agent.</summary>
         public bool AgentAnswered { get; set; }
+
+        /// <summary>Why the stream itself failed, if it did.</summary>
+        public Exception? Failure { get; set; }
     }
 
     /// <summary>
     /// Dispatches a v1 A2A task using streaming (<c>SendStreamingMessageAsync</c>).
     /// Consumes SSE events in real time, forwarding intermediate status updates to the
     /// internal bus. A stream that fails is recovered within its round: once the agent has
-    /// answered, RockBot re-attaches to the agent's task (SubscribeToTask, then GetTask polling);
-    /// if the agent never answered, the round's message is sent once without streaming. Neither
-    /// path sends a message the agent has already received, so no second task is started.
+    /// answered, RockBot re-attaches to the agent's task (SubscribeToTask, then GetTask polling)
+    /// rather than send the message again; if no event arrived, the round's message is sent once
+    /// more without streaming. That re-send can reach an agent that did take the first copy but
+    /// failed before its first event (a proxy timeout, say), which then sees the message twice.
+    /// Earlier rounds are never re-sent.
     /// </summary>
     private async Task<AgentTaskResult?> DispatchV1StreamingAsync(
         A2AV1.A2AClient a2aClient,
@@ -1010,32 +1023,76 @@ internal sealed class InvokeAgentExecutor(
                     MessageIdFor(pending), pending.RemoteTaskId, parts, contextId,
                     taskRequest.Skill, taskRequest.Message.Metadata);
                 var round = new StreamRound();
-                try
-                {
-                    return await ConsumeV1StreamUntilNonWorkingAsync(a2aClient, sendRequest, taskId, pending, round, c);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                var result = await ConsumeV1StreamUntilNonWorkingAsync(a2aClient, sendRequest, taskId, pending, round, c);
+
+                if (round.Failure is { } failure)
                 {
                     httpActivity?.SetTag("rockbot.a2a.transport", "streaming-fallback");
                     streamActivity?.SetTag("rockbot.a2a.transport", "streaming-fallback");
 
                     if (round.AgentAnswered)
                     {
-                        logger.LogWarning(ex,
+                        logger.LogWarning(failure,
                             "Stream for task {TaskId} to '{AgentName}' failed after the agent took the message; " +
                             "re-attaching to agent task {RemoteTaskId}",
                             taskId, pending.TargetAgent, pending.RemoteTaskId);
                         return await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming: true, c);
                     }
 
-                    logger.LogWarning(ex,
+                    logger.LogWarning(failure,
                         "Stream for task {TaskId} to '{AgentName}' failed before the agent answered; " +
-                        "sending the message once without streaming",
+                        "sending the message once more without streaming",
                         taskId, pending.TargetAgent);
                     return await SendV1AndWaitAsync(a2aClient, sendRequest, taskId, pending, supportsStreaming: true, c);
                 }
+
+                if (result is { State: AgentTaskState.Working or AgentTaskState.Submitted })
+                    return await FollowAfterStreamEndedAsync(a2aClient, taskId, pending, result, c);
+
+                return result;
             },
             ct);
+    }
+
+    /// <summary>
+    /// The stream closed while the task was still running: follow it by the agent's id rather
+    /// than report "working" as the answer. An agent that gave no task id, or that can't be
+    /// followed (no SubscribeToTask or GetTask), still gets its last "working" result delivered,
+    /// as before re-attaching existed.
+    /// </summary>
+    private async Task<AgentTaskResult?> FollowAfterStreamEndedAsync(
+        A2AV1.A2AClient a2aClient,
+        string taskId,
+        PendingA2ATask pending,
+        AgentTaskResult lastResult,
+        CancellationToken ct)
+    {
+        if (pending.RemoteTaskId is null)
+        {
+            logger.LogWarning(
+                "Stream for task {TaskId} to '{AgentName}' ended while still working, without the agent's task id; " +
+                "delivering the last update",
+                taskId, pending.TargetAgent);
+            return lastResult;
+        }
+
+        logger.LogInformation(
+            "Stream for task {TaskId} to '{AgentName}' ended while agent task {RemoteTaskId} was still working; re-attaching",
+            taskId, pending.TargetAgent, pending.RemoteTaskId);
+        try
+        {
+            // A subscription the agent refuses can end with no event at all: nothing learned.
+            return await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming: true, ct)
+                   ?? lastResult;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "Could not follow agent task {RemoteTaskId} for task {TaskId} to '{AgentName}' after its stream ended; " +
+                "delivering the last update",
+                pending.RemoteTaskId, taskId, pending.TargetAgent);
+            return lastResult;
+        }
     }
 
     /// <summary>
@@ -1055,8 +1112,10 @@ internal sealed class InvokeAgentExecutor(
     {
         AgentTaskResult? lastResult = null;
 
-        await foreach (var evt in a2aClient.SendStreamingMessageAsync(sendRequest, ct))
+        await using var events = a2aClient.SendStreamingMessageAsync(sendRequest, ct).GetAsyncEnumerator(ct);
+        while (await NextStreamEventAsync(events, round, ct))
         {
+            var evt = events.Current;
             round.AgentAnswered = true;
             A2ADiagnostics.StreamingEvents.Add(1,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
@@ -1108,17 +1167,26 @@ internal sealed class InvokeAgentExecutor(
             }
         }
 
-        // The stream closed while the task was still running: follow it by the agent's id
-        // rather than report "working" as the answer.
-        if (lastResult is { State: AgentTaskState.Working or AgentTaskState.Submitted })
-        {
-            logger.LogInformation(
-                "Stream for task {TaskId} to '{AgentName}' ended while agent task {RemoteTaskId} was still working; re-attaching",
-                taskId, pending.TargetAgent, pending.RemoteTaskId);
-            return await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming: true, ct);
-        }
-
         return lastResult;
+    }
+
+    /// <summary>
+    /// Reads the next stream event. A failure of the stream itself (connection, HTTP status,
+    /// an error event, HttpClient's own timeout) is recorded on <paramref name="round"/> and ends
+    /// the stream, so the caller can recover; failures while handling an event are not caught here.
+    /// </summary>
+    private static async ValueTask<bool> NextStreamEventAsync(
+        IAsyncEnumerator<A2AV1.StreamResponse> events, StreamRound round, CancellationToken ct)
+    {
+        try
+        {
+            return await events.MoveNextAsync();
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            round.Failure = ex;
+            return false;
+        }
     }
 
     /// <summary>
@@ -1235,7 +1303,8 @@ internal sealed class InvokeAgentExecutor(
             {
                 return await SubscribeV1UntilNonWorkingAsync(a2aClient, taskId, remoteTaskId, pending, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            // By token, not exception type: HttpClient's own timeout throws a TaskCanceledException.
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 logger.LogWarning(ex,
                     "SubscribeToTask failed for task {TaskId} to '{AgentName}', falling back to GetTask polling",
@@ -1286,6 +1355,7 @@ internal sealed class InvokeAgentExecutor(
             switch (evt.PayloadCase)
             {
                 case A2AV1.StreamResponseCase.StatusUpdate when evt.StatusUpdate is { } su:
+                    NoteRemoteTaskId(pending, su.TaskId);
                     lastResult = MapV1StatusUpdateEvent(su, taskId);
                     pending.ContextId ??= su.ContextId;
 
@@ -1301,6 +1371,7 @@ internal sealed class InvokeAgentExecutor(
                     break;
 
                 case A2AV1.StreamResponseCase.Task when evt.Task is { } task:
+                    NoteRemoteTaskId(pending, task.Id);
                     lastResult = MapV1TaskResponse(task, taskId);
                     pending.ContextId ??= task.ContextId;
 
@@ -1374,6 +1445,7 @@ internal sealed class InvokeAgentExecutor(
                 continue;
             }
 
+            NoteRemoteTaskId(pending, task.Id);
             var result = MapV1TaskResponse(task, taskId);
             if (result is null)
             {
@@ -1477,7 +1549,6 @@ internal sealed class InvokeAgentExecutor(
 
         var previous = pending.RemoteTaskId;
         pending.RemoteTaskId = remoteTaskId;
-        Activity.Current?.SetTag("rockbot.a2a.remote_task_id", remoteTaskId);
 
         if (previous is null)
             logger.LogInformation(
