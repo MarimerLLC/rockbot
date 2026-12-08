@@ -257,15 +257,52 @@ Applied here:
   preference to the URL path, so it stays out of access logs.
 - A gateway with more than one replica shares the key ring volume.
 
-**MCP does not use the gateway.** MCP has no webhook. Everything a server tells a client,
-including task status notifications and resource changes, travels on a connection the client
-opened: the reply to a poll, or the listen stream. Nothing comes in, so there is nothing to
-route or to carry a token; the connection is already authenticated by the credentials the
-bridge sent when it opened it. MCP operations are observed as they are today, by polling and by
-the listen stream, outbound from the bridge.
+The route is protocol-neutral. MCP has a webhook mode too, described next.
 
-The callback route is still written protocol-neutral, so that if MCP gains a callback mechanism
-later it has somewhere to land.
+### MCP events and webhooks
+
+MCP has two layers here, and only the second is inbound:
+
+- **Core 2026-07-28: `subscriptions/listen`.** Notifications travel on a stream the client
+  opened. RockBot's watches use this today. Nothing comes in, so the gateway is not involved.
+- **The Events extension (SEP-3415, `io.modelcontextprotocol/events`, Final, optional).** A
+  server publishes named event types (`events/list`) and a client takes them in one of three
+  modes: `events/poll`, `events/stream`, or **webhook** (`events/subscribe`), where the server
+  POSTs each event to a URL the client registered. Webhook mode exists for the case this
+  document is about: a remote server and a wait too long to hold a connection for.
+
+Webhook deliveries are inbound, so they go through the gateway, like A2A push notifications.
+What the extension specifies, and what it means here:
+
+| The extension says | Consequence for the gateway |
+|---|---|
+| The **client supplies the secret** at `events/subscribe` (`delivery.secret`, `whsec_` plus 24 to 64 random bytes). The server never generates it | The gateway generates it when it mints the callback, so the agent's pod still holds no long-lived key. The bridge only passes it to the server |
+| Each delivery is signed: headers `webhook-id`, `webhook-timestamp`, `webhook-signature` (`v1,` HMAC-SHA256 over id, timestamp and the raw body), plus `X-MCP-Subscription-Id` | The gateway verifies the signature over the raw bytes, rejects timestamps older than 5 minutes and drops repeated `webhook-id`s |
+| No bearer token or OAuth on the callback; the HMAC is the only authentication | The secret is the credential. It is per subscription, so one leak exposes one operation |
+| The endpoint is **verified before delivery starts**, by echoing a single-use `challenge` nonce | The gateway answers the challenge, and only for a URL whose sealed token it issued |
+| The receiver should return 2xx only once the event is durably persisted or forwarded; `410` stops deliveries; an unknown subscription gets `503` or `425` | 2xx after RabbitMQ confirms the publish. `410` once the token has expired |
+| `https` only, and the server validates the URL against special-purpose address ranges at delivery time | An in-cluster or tailnet address will be refused by a compliant server. For MCP webhooks the gateway needs a public HTTPS name |
+| A subscription has a lifetime (`refreshBefore`) and is renewed by calling `events/subscribe` again; `events/unsubscribe` ends it | Renewal and end map onto the operation's lifetime, as watch renewal does now |
+| Event payloads are untrusted data, like tool results | Same rule as everywhere in this document |
+
+To let the gateway stay stateless with a client-supplied secret, the sealed token in the
+callback URL carries the secret along with the operation id and expiry. The gateway unseals the
+token from the URL, then checks the signature with the secret inside it.
+
+Unlike an A2A notification, an MCP event delivery carries the event itself. Two ways to handle
+that, to be decided: forward the verified body to the agent as untrusted data, or relay only the
+signal and have the bridge fetch from its last cursor with `events/poll`. The second keeps the
+rule that nothing inbound is trusted as content.
+
+Limits of what is known:
+
+- The C# SDK versions in use (2.2 and 2.4) have no Events extension API. This part waits on
+  SDK support, or on implementing the extension's client side directly.
+- Whether a **task's** completion can arrive as an event is an open question in the SEP itself
+  (a reserved `mcp.task.updated` type is proposed there). Until that is settled, MCP tasks are
+  still observed by polling `tasks/get`; webhook mode applies to a server's own event types.
+- The SSRF and retry details above come from a summary of the SEP's later sections, not a
+  verbatim read.
 
 Reachability: an agent inside the cluster reaches the gateway's service directly. An external
 agent needs the gateway's ingress published to it.
@@ -422,7 +459,9 @@ Each phase is one or more PRs and leaves the system working.
 7. **Detached wisp and worker steps.** `detach` and `on_result`; MCP calls from wisps become
    task-capable with await as the default.
 8. **Long waits.** Question lifetime and push for multi-day operations.
-9. **Renames.** Whatever is agreed under [Renaming](#renaming), each as its own PR.
+9. **MCP event webhooks.** `events/subscribe` in webhook mode through the gateway, once the SDK
+   supports the Events extension.
+10. **Renames.** Whatever is agreed under [Renaming](#renaming), each as its own PR.
 
 ## Decisions
 
@@ -449,11 +488,16 @@ Settled in review (2026-12-07):
    (a public ingress, or a Tailscale Funnel as other services here use)?
 4. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
-5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
+5. **MCP event bodies.** Forward the verified webhook body as untrusted data, or relay a signal
+   and poll from the cursor?
+6. **MCP events as a third kind of source.** A server's event subscription is a `watch`
+   operation. Should the agent get a tool to subscribe to a server's event types, as it has for
+   resources?
+7. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
    `operations.json`?
-6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
+8. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
-7. **Renames.** Which of the candidates below to take.
+9. **Renames.** Which of the candidates below to take.
 
 
 ## Renaming
