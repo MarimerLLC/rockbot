@@ -332,8 +332,10 @@ Limits of what is known:
 - The SSRF and retry details above come from a summary of the SEP's later sections, not a
   verbatim read.
 
-Reachability: an agent inside the cluster reaches the gateway's service directly. An external
-agent needs the gateway's ingress published to it.
+Reachability: a caller inside the cluster reaches the gateway's service directly. Outside
+callers reach it through a Tailscale Funnel, which gives the gateway a public HTTPS name and
+nothing else in the cluster one. A Funnel name resolves to public addresses, so it also passes
+the address checks an MCP server applies to a callback URL.
 
 ## Starting an operation
 
@@ -450,9 +452,12 @@ A copy goes to working memory at delivery for the turn that handles it.
 
 - `operations.json` is a versioned ledger, write-ahead: the record exists before any runner is
   told the operation started.
-- The MCP task ledger (`mcp/tasks.json`) and watch ledger (`mcp/watches.json`) are either
-  wrapped by the MCP adapter or migrated into the new ledger. Migrating needs an
-  `ISchemaMigration`, per `design/schema-migrations.md`.
+- The MCP task ledger (`mcp/tasks.json`) and watch ledger (`mcp/watches.json`) are migrated
+  into the new ledger, so there is one place that says what is in flight. The migration ships
+  as an `ISchemaMigration`, per `design/schema-migrations.md`: it runs once at startup, carries
+  every unsettled task and active watch across with its ids, deadline, authorization and
+  `on_change`, and keeps the old files as backups. Neither ledger is an enrolled store today,
+  so `operations.json` is enrolled as part of this.
 - On startup the core asks each adapter to re-attach every unsettled operation. One that cannot
   be found is delivered as `lost`.
 
@@ -508,26 +513,24 @@ Settled in review (2026-12-07):
    agent as untrusted content.
 8. **Event subscriptions:** the agent gets tools to list and subscribe to a server's event
    types.
+9. **Continuation approval:** the three routes under
+   [Approving a continuation](#approving-a-continuation): your own message, a yes to the
+   agent's question, or a standing rule.
+10. **Exposing the gateway:** a Tailscale Funnel, which gives it a public HTTPS name without a
+    public ingress. In-cluster callers use its service directly.
+11. **Ledgers:** `mcp/tasks.json` and `mcp/watches.json` are migrated into `operations.json`,
+    not wrapped.
 
 ## Open questions
 
-1. **Continuation approval.** Is the three-way rule under
-   [Approving a continuation](#approving-a-continuation) right: your own message, a yes to the
-   agent's question, or a standing rule?
-2. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
+1. **A2A re-attach over HTTP.** Re-attaching needs the remote's task id. The caller makes its
    own id today; confirm that every transport returns or accepts an id that `GetTask` and push
    registration can use after a restart.
-3. **Exposing the gateway.** How is its ingress published to agents outside the cluster
-   (a public ingress, or a Tailscale Funnel as other services here use)?
-4. **Where background outcome turns run.** A new well-known session for operations, or the
+2. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
-5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
-   `operations.json`?
-6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
+3. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
-7. **Renames.** Which of the candidates below to take.
-
-
+4. **Renames.** Which of the candidates below to take.
 ## Renaming
 
 "Task" means six things today. With "operation" taking the outbound remote-work meaning, the
