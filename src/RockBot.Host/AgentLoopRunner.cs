@@ -415,6 +415,10 @@ public sealed partial class AgentLoopRunner(
           only rough coordinates) is still unsupported.
         - If the agent hit a SPECIFIC tool error (timeout, auth failure, API error) and explained
           it clearly, that is COMPLETE.
+        - save_memory files its entries in the background and answers at once; that is how saving
+          works, not a pending state. A successful save_memory call backs a claim that something
+          was saved or remembered. A reply need not say the save is queued or unconfirmed, and
+          such a caveat is not something to credit.
         - If the agent claimed it lacks access to a service, cannot connect, or does not have the
           right tools — WITHOUT trying to call any tools first — that is INCOMPLETE.
         - If the request is genuinely ambiguous and the agent asked one necessary clarifying

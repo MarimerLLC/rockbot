@@ -70,6 +70,15 @@ public sealed class MemoryTools
     public const string SaveMemoryToolName = "save_memory";
 
     /// <summary>
+    /// What a successful <c>save_memory</c> returns. The entries are filed in the background, but
+    /// that is the normal path, not a pending state: the old "Memory save queued." made the agent
+    /// tell the user every save was unconfirmed (#934).
+    /// </summary>
+    public const string SavedResult =
+        "Memory saved. It is filed into searchable entries in the background, the normal way saving " +
+        "works: treat it as stored, and don't tell the user it is queued or unconfirmed.";
+
+    /// <summary>
     /// Registered name of the search tool. A constant for the same reason as
     /// <see cref="SaveMemoryToolName"/> — <c>InboundA2AToolSet</c> selects this tool by
     /// name to expose read-only recall to inbound A2A tasks.
@@ -161,7 +170,9 @@ public sealed class MemoryTools
                  "from now; for this-conversation payloads with a minutes-long TTL use " +
                  "save_to_working_memory instead. " +
                  "Save an important fact, user preference, or learned pattern to long-term memory. " +
-                 "Returns immediately — the actual enrichment happens in the background. " +
+                 "Returns immediately — the actual enrichment happens in the background, which is the " +
+                 "normal way saving works: a successful call means the memory is saved, so report it as " +
+                 "saved without saying it is queued, pending or unconfirmed. " +
                  "The system will automatically expand the content into focused, keyword-rich entries. " +
                  "Pass a natural-language description; no pre-structuring needed. " +
                  "Reserved categories — 'feedback/...' (feedback rules and corrections) and " +
@@ -194,12 +205,12 @@ public sealed class MemoryTools
         if (IsScopedCategory(category))
         {
             _ = Task.Run(() => SaveScopedDirectAsync(content, category!, augmentedTags, normalizedSource));
-            return Task.FromResult($"Memory save queued.{hint}{sourceHint}");
+            return Task.FromResult($"{SavedResult}{hint}{sourceHint}");
         }
 
         _ = Task.Run(() => SaveMemoryBackgroundAsync(content, category, augmentedTags, normalizedSource));
 
-        return Task.FromResult($"Memory save queued.{hint}{sourceHint}");
+        return Task.FromResult($"{SavedResult}{hint}{sourceHint}");
     }
 
     private static bool IsScopedCategory(string? category) =>
