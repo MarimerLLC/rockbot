@@ -70,7 +70,7 @@ public sealed class RunFetchRegistry
     /// <summary>
     /// How many successful read-only calls repeated one already recorded (same tool and arguments),
     /// whether or not the earlier data was still reachable. A per-run waste signal for the dream's
-    /// scheduled-task efficiency pass (#848).
+    /// schedule efficiency pass (#848).
     /// </summary>
     public int Repeats
     {

@@ -15,7 +15,7 @@ public interface IAgentEventPublisher
     /// correlated run whose proxy advertised <see cref="ClientCapabilities.AgentEvents"/> gets it
     /// on its reply topic with its correlation id; a correlated run whose proxy didn't, doesn't get
     /// it at all (that proxy would mistake it for a reply); an uncorrelated run (a subagent, a
-    /// scheduled task) has it broadcast on <see cref="UserProxyTopics.UserEvent"/>.
+    /// schedule) has it broadcast on <see cref="UserProxyTopics.UserEvent"/>.
     /// </summary>
     Task PublishForRunAsync<T>(T evt, ToolProgressContext context, CancellationToken ct = default) where T : class;
 

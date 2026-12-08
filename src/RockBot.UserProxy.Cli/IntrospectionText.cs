@@ -163,11 +163,11 @@ internal static class IntrospectionText
             WriteTotalsTable(output, "  ", [.. usage.Kinds.Select(k => (KindLabel(k.Kind), k.Totals))]);
         }
 
-        if (usage.ScheduledTasks.Count > 0)
+        if (usage.Schedules.Count > 0)
         {
             output.WriteLine();
-            output.WriteLine("  Scheduled tasks, latest run (cost / usual / tier)");
-            foreach (var task in usage.ScheduledTasks)
+            output.WriteLine("  Schedules, latest run (cost / usual / tier)");
+            foreach (var task in usage.Schedules)
             {
                 var usual = task.MedianCostUsd is { } median ? $"${median:0.00}" : "—";
                 var flag = task.LastRunFlagged && task.MedianCostUsd is > 0
@@ -314,7 +314,7 @@ internal static class IntrospectionText
         "session" => "Conversations",
         "subagent" => "Subagents",
         "worker" => "Workers",
-        "patrol" => "Scheduled tasks",
+        "patrol" => "Schedules",
         "background" => "Background (dreams, memory audits)",
         _ => "Other",
     };

@@ -180,7 +180,7 @@ public sealed class ConversationElicitationResponder(
     /// <summary>
     /// Finds the one user conversation the in-flight call(s) belong to. Declines when a call
     /// carries no session, when it came from something other than a user conversation (a
-    /// subagent, a scheduled task), or when calls from several conversations are open against
+    /// subagent, a schedule), or when calls from several conversations are open against
     /// the server at once — the question could belong to any of them, and answering from the
     /// wrong one would leak one conversation into another.
     /// </summary>

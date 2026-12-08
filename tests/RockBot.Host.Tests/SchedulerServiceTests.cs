@@ -13,7 +13,7 @@ public sealed class SchedulerServiceTests
             NullLogger<AgentClock>.Instance);
 
     private static SchedulerService MakeService(
-        IScheduledTaskStore store,
+        IScheduleStore store,
         IMessagePipeline pipeline,
         IAgentWorkSerializer? workSerializer = null,
         AgentClock? clock = null) =>
@@ -29,8 +29,8 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task ListAsync_DelegatesToStore()
     {
-        var task = new ScheduledTask("t1", "0 8 * * *", "desc", DateTimeOffset.UtcNow);
-        var store = new FakeScheduledTaskStore([task]);
+        var task = new Schedule("t1", "0 8 * * *", "desc", DateTimeOffset.UtcNow);
+        var store = new FakeScheduleStore([task]);
         var service = MakeService(store, new NullPipeline());
 
         var result = await service.ListAsync();
@@ -44,10 +44,10 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task ScheduleAsync_SavesTaskToStore()
     {
-        var store = new FakeScheduledTaskStore([]);
+        var store = new FakeScheduleStore([]);
         var service = MakeService(store, new NullPipeline());
 
-        var task = new ScheduledTask("new-task", "0 9 * * *", "Run report", DateTimeOffset.UtcNow);
+        var task = new Schedule("new-task", "0 9 * * *", "Run report", DateTimeOffset.UtcNow);
         await service.ScheduleAsync(task);
 
         var saved = await store.GetAsync("new-task");
@@ -60,8 +60,8 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task CancelAsync_ExistingTask_ReturnsTrueAndDeletesFromStore()
     {
-        var task = new ScheduledTask("my-task", "0 8 * * *", "desc", DateTimeOffset.UtcNow);
-        var store = new FakeScheduledTaskStore([task]);
+        var task = new Schedule("my-task", "0 8 * * *", "desc", DateTimeOffset.UtcNow);
+        var store = new FakeScheduleStore([task]);
         var service = MakeService(store, new NullPipeline());
 
         var result = await service.CancelAsync("my-task");
@@ -73,7 +73,7 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task CancelAsync_UnknownTask_ReturnsFalse()
     {
-        var store = new FakeScheduledTaskStore([]);
+        var store = new FakeScheduleStore([]);
         var service = MakeService(store, new NullPipeline());
 
         var result = await service.CancelAsync("nonexistent");
@@ -86,8 +86,8 @@ public sealed class SchedulerServiceTests
     public async Task StartAsync_LoadsExistingTasksFromStore()
     {
         // Task that fires far in the future so the timer doesn't fire during the test
-        var task = new ScheduledTask("future-task", "0 0 1 1 *", "New Year task", DateTimeOffset.UtcNow);
-        var store = new FakeScheduledTaskStore([task]);
+        var task = new Schedule("future-task", "0 0 1 1 *", "New Year task", DateTimeOffset.UtcNow);
+        var store = new FakeScheduleStore([task]);
         var service = MakeService(store, new NullPipeline());
 
         await service.StartAsync(CancellationToken.None);
@@ -100,7 +100,7 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task StartAsync_Then_StopAsync_DoesNotThrow()
     {
-        var store = new FakeScheduledTaskStore([]);
+        var store = new FakeScheduleStore([]);
         var service = MakeService(store, new NullPipeline());
 
         await service.StartAsync(CancellationToken.None);
@@ -113,8 +113,8 @@ public sealed class SchedulerServiceTests
         // Cron fires every second; work serializer always denies. Scheduler should
         // never dispatch to the pipeline and never stamp LastFiredAt — instead it
         // arms a 2-minute retry (which won't fire in the test window).
-        var task = new ScheduledTask("busy-task", "* * * * * *", "Should be skipped", DateTimeOffset.UtcNow);
-        var store = new FakeScheduledTaskStore([task]);
+        var task = new Schedule("busy-task", "* * * * * *", "Should be skipped", DateTimeOffset.UtcNow);
+        var store = new FakeScheduleStore([task]);
         var pipeline = new CapturingPipeline();
         var serializer = new AlwaysBusyWorkSerializer();
         var service = MakeService(store, pipeline, serializer);
@@ -137,8 +137,8 @@ public sealed class SchedulerServiceTests
     public async Task FiresTask_WhenTimerElapses()
     {
         // Use a 6-field cron with seconds so we can test with a 1-second interval
-        var task = new ScheduledTask("quick-task", "* * * * * *", "Fire every second", DateTimeOffset.UtcNow);
-        var store = new FakeScheduledTaskStore([task]);
+        var task = new Schedule("quick-task", "* * * * * *", "Fire every second", DateTimeOffset.UtcNow);
+        var store = new FakeScheduleStore([task]);
         var pipeline = new CapturingPipeline();
         var service = MakeService(store, pipeline);
 
@@ -163,8 +163,8 @@ public sealed class SchedulerServiceTests
     public void GetNextOccurrence_LocalTask_FollowsCurrentZone()
     {
         var clock = AgentClockTests.MakeClock();
-        var service = MakeService(new FakeScheduledTaskStore([]), new NullPipeline(), clock: clock);
-        var task = new ScheduledTask("brief", "0 7 * * *", "brief", DateTimeOffset.UtcNow, TimeZone: "local");
+        var service = MakeService(new FakeScheduleStore([]), new NullPipeline(), clock: clock);
+        var task = new Schedule("brief", "0 7 * * *", "brief", DateTimeOffset.UtcNow, TimeZone: "local");
 
         Assert.AreEqual(7, LocalHour(service.GetNextOccurrence(task), AgentClockTests.Chicago));
 
@@ -177,9 +177,9 @@ public sealed class SchedulerServiceTests
     public void GetNextOccurrence_HomeTask_IgnoresCurrentZone()
     {
         var clock = AgentClockTests.MakeClock();
-        var service = MakeService(new FakeScheduledTaskStore([]), new NullPipeline(), clock: clock);
-        var home = new ScheduledTask("guard", "0 7 * * *", "guard", DateTimeOffset.UtcNow, TimeZone: "home");
-        var legacy = new ScheduledTask("legacy", "0 7 * * *", "legacy", DateTimeOffset.UtcNow);
+        var service = MakeService(new FakeScheduleStore([]), new NullPipeline(), clock: clock);
+        var home = new Schedule("guard", "0 7 * * *", "guard", DateTimeOffset.UtcNow, TimeZone: "home");
+        var legacy = new Schedule("legacy", "0 7 * * *", "legacy", DateTimeOffset.UtcNow);
 
         clock.SetCurrentZone(AgentClockTests.Amsterdam);
 
@@ -191,8 +191,8 @@ public sealed class SchedulerServiceTests
     public void GetNextOccurrence_FixedZoneTask_IgnoresHomeAndCurrent()
     {
         var clock = AgentClockTests.MakeClock();
-        var service = MakeService(new FakeScheduledTaskStore([]), new NullPipeline(), clock: clock);
-        var task = new ScheduledTask("tokyo", "0 7 * * *", "tokyo", DateTimeOffset.UtcNow, TimeZone: "Asia/Tokyo");
+        var service = MakeService(new FakeScheduleStore([]), new NullPipeline(), clock: clock);
+        var task = new Schedule("tokyo", "0 7 * * *", "tokyo", DateTimeOffset.UtcNow, TimeZone: "Asia/Tokyo");
 
         Assert.AreEqual(7, LocalHour(service.GetNextOccurrence(task), AgentClockTests.Tokyo));
         clock.SetCurrentZone(AgentClockTests.Amsterdam);
@@ -202,11 +202,11 @@ public sealed class SchedulerServiceTests
     [TestMethod]
     public async Task RearmLocalTasks_RearmsOnlyLocalTasks_AndSkipsRetrying()
     {
-        var retrying = new ScheduledTask("retrying", "* * * * * *", "busy", DateTimeOffset.UtcNow, TimeZone: "local");
-        var local = new ScheduledTask("local", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "local");
-        var home = new ScheduledTask("home", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "home");
-        var fixedZone = new ScheduledTask("fixed", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "Asia/Tokyo");
-        var store = new FakeScheduledTaskStore([retrying, local, home, fixedZone]);
+        var retrying = new Schedule("retrying", "* * * * * *", "busy", DateTimeOffset.UtcNow, TimeZone: "local");
+        var local = new Schedule("local", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "local");
+        var home = new Schedule("home", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "home");
+        var fixedZone = new Schedule("fixed", "0 0 1 1 *", "new year", DateTimeOffset.UtcNow, TimeZone: "Asia/Tokyo");
+        var store = new FakeScheduleStore([retrying, local, home, fixedZone]);
         var serializer = new AlwaysBusyWorkSerializer();
         var clock = AgentClockTests.MakeClock();
         var service = MakeService(store, new NullPipeline(), serializer, clock);
@@ -234,25 +234,25 @@ public sealed class SchedulerServiceTests
 
     // ── Fakes ─────────────────────────────────────────────────────────────────
 
-    private sealed class FakeScheduledTaskStore(IEnumerable<ScheduledTask> initial) : IScheduledTaskStore
+    private sealed class FakeScheduleStore(IEnumerable<Schedule> initial) : IScheduleStore
     {
-        private readonly Dictionary<string, ScheduledTask> _tasks =
+        private readonly Dictionary<string, Schedule> _tasks =
             initial.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
         public bool ListCalled { get; private set; }
 
-        public Task SaveAsync(ScheduledTask task)
+        public Task SaveAsync(Schedule task)
         {
             _tasks[task.Name] = task;
             return Task.CompletedTask;
         }
 
-        public Task<ScheduledTask?> GetAsync(string name) =>
+        public Task<Schedule?> GetAsync(string name) =>
             Task.FromResult(_tasks.GetValueOrDefault(name));
 
-        public Task<IReadOnlyList<ScheduledTask>> ListAsync()
+        public Task<IReadOnlyList<Schedule>> ListAsync()
         {
             ListCalled = true;
-            return Task.FromResult<IReadOnlyList<ScheduledTask>>(_tasks.Values.ToList());
+            return Task.FromResult<IReadOnlyList<Schedule>>(_tasks.Values.ToList());
         }
 
         public Task<bool> DeleteAsync(string name)
@@ -303,15 +303,15 @@ public sealed class SchedulerServiceTests
         public Task<IAsyncDisposable> AcquireForUserAsync(CancellationToken ct) =>
             Task.FromResult<IAsyncDisposable>(new NullSlot());
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
-            Task.FromResult<IScheduledTaskSlot?>(new Slot(ct));
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+            Task.FromResult<IScheduledSlot?>(new Slot(ct));
 
         private sealed class NullSlot : IAsyncDisposable
         {
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
         }
 
-        private sealed class Slot(CancellationToken token) : IScheduledTaskSlot
+        private sealed class Slot(CancellationToken token) : IScheduledSlot
         {
             public CancellationToken Token { get; } = token;
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -329,10 +329,10 @@ public sealed class SchedulerServiceTests
         public Task<IAsyncDisposable> AcquireForUserAsync(CancellationToken ct) =>
             throw new InvalidOperationException("Not used in this test");
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct)
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct)
         {
             Interlocked.Increment(ref AttemptCount);
-            return Task.FromResult<IScheduledTaskSlot?>(null);
+            return Task.FromResult<IScheduledSlot?>(null);
         }
     }
 }

@@ -40,8 +40,8 @@ internal sealed class SubagentResultHandler(
     IOptions<AgentHostOptions>? hostOptions = null,
     IncompleteReplyCheck? incompleteCheck = null,
     ResultArchive? resultArchive = null,
-    ScheduledTaskRunCosts? runCosts = null,
-    IScheduledTaskStore? scheduledTaskStore = null) : IMessageHandler<SubagentResultMessage>
+    ScheduleRunCosts? runCosts = null,
+    IScheduleStore? scheduleStore = null) : IMessageHandler<SubagentResultMessage>
 {
     public async Task HandleAsync(SubagentResultMessage message, MessageHandlerContext context)
     {
@@ -379,13 +379,13 @@ internal sealed class SubagentResultHandler(
 
     /// <summary>
     /// Publishes the consolidated (or degraded) answer as the batch's final reply and stores it.
-    /// The work's own session keeps a copy as its assistant turn. A scheduled task's reply also goes
+    /// The work's own session keeps a copy as its assistant turn. A schedule's reply also goes
     /// into the broadcast session it is addressed to, so a reloaded history still has it.
     /// </summary>
     private async Task<AgentReply> PublishFinalReplyAsync(string rawSessionId, string content, CancellationToken ct)
     {
-        var taskName = WellKnownSessions.ScheduledTaskName(rawSessionId);
-        var isSystemTask = taskName is not null && await IsSystemTaskAsync(taskName);
+        var taskName = WellKnownSessions.ScheduleName(rawSessionId);
+        var isSystemTask = taskName is not null && await IsSystemAsync(taskName);
 
         var reply = BuildFinalReply(
             rawSessionId, content, agent.Name, originStore.Get(rawSessionId), isSystemTask, DateTimeOffset.UtcNow);
@@ -400,11 +400,11 @@ internal sealed class SubagentResultHandler(
 
     /// <summary>
     /// The final reply a synthesis publishes. Most go back to the session that spawned the work. A
-    /// scheduled task's run session (<c>patrol/{task}</c>) belongs to no conversation, and no client
+    /// schedule's run session (<c>patrol/{task}</c>) belongs to no conversation, and no client
     /// shows it. So a task that delegated replies in the session it would have replied in without
     /// delegating: <see cref="WellKnownSessions.Scheduled"/>, or
     /// <see cref="WellKnownSessions.ScheduledSystem"/> for a system task. Its source and origin also
-    /// match that direct reply's (<c>ScheduledTaskHandler</c>).
+    /// match that direct reply's (<c>ScheduleHandler</c>).
     /// </summary>
     internal static AgentReply BuildFinalReply(
         string rawSessionId, string content, string agentName, ReplyOrigin? sessionOrigin,
@@ -421,7 +421,7 @@ internal sealed class SubagentResultHandler(
             MessageId = ConversationTurn.NewId(),
         };
 
-        if (WellKnownSessions.ScheduledTaskName(rawSessionId) is not { } taskName)
+        if (WellKnownSessions.ScheduleName(rawSessionId) is not { } taskName)
             return reply;
 
         var deliverySessionId = isSystemTask ? WellKnownSessions.ScheduledSystem : WellKnownSessions.Scheduled;
@@ -437,18 +437,18 @@ internal sealed class SubagentResultHandler(
         };
     }
 
-    /// <summary>Whether the scheduled task is a system task. Unknown, or no store: it's the user's.</summary>
-    private async Task<bool> IsSystemTaskAsync(string taskName)
+    /// <summary>Whether the schedule is a system task. Unknown, or no store: it's the user's.</summary>
+    private async Task<bool> IsSystemAsync(string taskName)
     {
-        if (scheduledTaskStore is null)
+        if (scheduleStore is null)
             return false;
         try
         {
-            return (await scheduledTaskStore.GetAsync(taskName))?.IsSystemTask == true;
+            return (await scheduleStore.GetAsync(taskName))?.IsSystem == true;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Could not look up scheduled task '{TaskName}'; replying as a user task", taskName);
+            logger.LogWarning(ex, "Could not look up schedule '{TaskName}'; replying as a user task", taskName);
             return false;
         }
     }
@@ -458,22 +458,22 @@ internal sealed class SubagentResultHandler(
         new ConversationTurn("assistant", reply.Content, DateTimeOffset.UtcNow) { AgentName = reply.AgentName }.Matching(reply);
 
     /// <summary>
-    /// #418: keeps the consolidated result after conversation history expires. A scheduled task
+    /// #418: keeps the consolidated result after conversation history expires. A schedule
     /// that delegated (a <c>patrol/</c> session) is saved as that task's report, under its name,
     /// so the store keeps only its latest runs; otherwise the label is the user request(s) behind
     /// the spawn. The session's origin prompt is only a fallback: it is the session's first
     /// prompt, not necessarily this work's.
     /// </summary>
     /// <remarks>
-    /// #846: for a scheduled task this is where its delegated run ends — the synthesis has run, so
+    /// #846: for a schedule this is where its delegated run ends — the synthesis has run, so
     /// every request of the run is in the ledger. An unusually expensive run says so in its saved copy.
     /// </remarks>
     private async Task ArchiveSynthesisAsync(
         string rawSessionId, AgentReply reply, IReadOnlyList<SubagentResultMessage> batchedResults,
         CancellationToken ct)
     {
-        var costCheck = runCosts is not null && WellKnownSessions.ScheduledTaskName(rawSessionId) is { } taskName
-            ? await runCosts.EndRunAsync(taskName, ScheduledRunOutcome.Replied, reply.Content, ct)
+        var costCheck = runCosts is not null && WellKnownSessions.ScheduleName(rawSessionId) is { } taskName
+            ? await runCosts.EndRunAsync(taskName, ScheduleRunOutcome.Replied, reply.Content, ct)
             : null;
 
         if (resultArchive is null)
@@ -487,8 +487,8 @@ internal sealed class SubagentResultHandler(
     /// <summary>How a consolidated result is saved: see <see cref="ArchiveSynthesisAsync"/>.</summary>
     internal static (string Source, string? Label) ArchiveSourceAndLabel(
         string rawSessionId, IReadOnlyList<SubagentResultMessage> batchedResults, ReplyOrigin? origin) =>
-        rawSessionId.StartsWith(WellKnownSessions.ScheduledTaskPrefix, StringComparison.Ordinal)
-            ? (SavedResponseSources.Scheduled, rawSessionId[WellKnownSessions.ScheduledTaskPrefix.Length..])
+        rawSessionId.StartsWith(WellKnownSessions.SchedulePrefix, StringComparison.Ordinal)
+            ? (SavedResponseSources.Scheduled, rawSessionId[WellKnownSessions.SchedulePrefix.Length..])
             : (SavedResponseSources.Subagent, CombineOriginatingRequests(batchedResults) ?? origin?.PromptSummary);
 
     /// <summary>

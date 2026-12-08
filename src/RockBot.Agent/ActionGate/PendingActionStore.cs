@@ -130,7 +130,7 @@ internal static class PendingActionSummary
     /// </summary>
     public static string BuildShape(string effectiveToolName, string target, string argumentsJson)
     {
-        var where = target == ConsequentialActions.AutomationTarget ? "scheduled tasks" : target;
+        var where = target == ConsequentialActions.AutomationTarget ? "schedules" : target;
         var builder = new StringBuilder(effectiveToolName).Append(" on ").Append(where);
         var names = FlattenArguments(argumentsJson).Select(p => p.Key).ToList();
         if (names.Count > 0)

@@ -49,7 +49,7 @@ public static class ObservationDefaults
     /// Constructs the default theory-of-user target rooted at the given
     /// agent-profile directory. Uses the user-authored transcript filter:
     /// observes user-authored turns and the agent's user-facing replies,
-    /// excluding scheduled-task and heartbeat activity. Output lives under
+    /// excluding schedule and heartbeat activity. Output lives under
     /// <c>{agentProfileBasePath}/observation/</c>; not auto-injected into
     /// context (research-mode v1 is collect-only).
     /// </summary>

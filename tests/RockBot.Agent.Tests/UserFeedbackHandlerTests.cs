@@ -357,15 +357,15 @@ internal sealed class StubWorkSerializer : IAgentWorkSerializer
     public Task<IAsyncDisposable> AcquireForUserAsync(CancellationToken ct) =>
         Task.FromResult<IAsyncDisposable>(new NoOpSlot());
 
-    public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
-        Task.FromResult<IScheduledTaskSlot?>(SlotAvailable ? new StubSlot(ct) : null);
+    public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+        Task.FromResult<IScheduledSlot?>(SlotAvailable ? new StubSlot(ct) : null);
 
     private sealed class NoOpSlot : IAsyncDisposable
     {
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    private sealed class StubSlot(CancellationToken ct) : IScheduledTaskSlot
+    private sealed class StubSlot(CancellationToken ct) : IScheduledSlot
     {
         public CancellationToken Token => ct;
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -105,7 +105,7 @@ adapter, would hide the parts that don't fit (unsolicited replies, questions) an
 | Conversation history | `MESSAGES_SNAPSHOT` | Good |
 | `McpQuestionForm` / `McpQuestionAnswer` | Interrupt + `resume` | Partial; different blocking rules (see *MCP questions*) |
 | Subagent and worker progress | `SUBAGENT_*` / activity | Partial; the bus has no start/finish or parent tool call |
-| Unsolicited replies (`ReplyOrigin`): subagent results, scheduled tasks, watches, A2A, restart notices | Nothing; the spec has no side channel | **Gap**, filled by the notify stream |
+| Unsolicited replies (`ReplyOrigin`): subagent results, schedules, watches, A2A, restart notices | Nothing; the spec has no side channel | **Gap**, filled by the notify stream |
 | `McpQuestionStatus`, `McpSignInStatus`, agent name change | Nothing | **Gap**, filled by the notify stream |
 | Saved responses, feedback, uploads, MCP sign-in, clear context, agent info | Nothing | Plain REST |
 | `ClientCapabilities` | Nothing; AG-UI assumes a rich client | Carried in `forwardedProps` |
@@ -202,7 +202,7 @@ a run: it has no `RUN_STARTED`, and it never finishes on its own.
 
 **Routing.** The Blazor frontend dumps everything into one `ChatStateService`. This one keeps a
 registry of notify subscribers keyed by `threadId`, and fans each callback out to the subscribers
-of the reply's `SessionId`. Scheduled-task sessions (`scheduled`, `WellKnownSessions.ScheduledSystem`)
+of the reply's `SessionId`. Schedule sessions (`scheduled`, `WellKnownSessions.ScheduledSystem`)
 and `a2a-inbound` go to every subscriber, which is what Blazor shows today.
 
 **Missed events.** Each event gets a per-thread sequence id, used as the SSE `id`. The proxy keeps a
@@ -211,7 +211,7 @@ replays what was missed. If the gap is older than the buffer, the proxy sends `C
 rockbot.resync`, and the client refetches `GET /threads/{id}/messages`.
 
 **Mobile push**, through Apple's or Google's push services, would be a later addition on the same
-routing: a phone app wants scheduled-task output while it's closed, and no SSE stream survives
+routing: a phone app wants schedule output while it's closed, and no SSE stream survives
 that. It's out of scope here.
 
 ### MCP questions
@@ -892,7 +892,7 @@ Two changes to the proxy, found by writing the client:
 
 - **`rockbot.origin` has a `sessionId`.** A thread's notify stream also carries the `scheduled`,
   `scheduled-system` and `a2a-inbound` sessions, and nothing said which one a reply was sent in.
-  A client could not tell a system job's output from the user's own scheduled task, which the
+  A client could not tell a system job's output from the user's own schedule, which the
   Blazor UI shows differently. The property is new; nothing was removed. The CLI's JSON lines get
   it too, since the event comes from the shared mapper.
 - **History keeps `system` turns as `system` messages.** They are prompts the agent wrote to
@@ -915,7 +915,7 @@ mode, inline HTML previews, and token refresh. Its README lists them.
 Open after phase 6:
 
 - **History still can't rebuild what a resync loses** (open question 3). The sample shows it:
-  after a reload, earlier scheduled-task output and origins are gone. *Closed by #809*: history
+  after a reload, earlier schedule output and origins are gone. *Closed by #809*: history
   now carries both, and the sample restores them.
 - **A stored subagent result is a `user` message in history.** A client that knows RockBot can
   tell by `metadata.rockbot.source` (since #809) or `agentName` (the sample does, through the
@@ -999,7 +999,7 @@ host, as built and as published.
    with Blazor. RockBot's own clients opt into `custom`; and since forms are opt-in, a client that
    never asks for them is not blocked at all (phase 3, decision 2).
 3. **What history replays.** Does conversation history include unsolicited replies (subagent
-   results, scheduled tasks) with enough metadata to rebuild `ReplyOrigin` on reload? If not,
+   results, schedules) with enough metadata to rebuild `ReplyOrigin` on reload? If not,
    `rockbot.resync` loses anchors.
 
    *Answered (2026-11-14, from the agent's code): some of the replies, and none of the origin.*
@@ -1014,9 +1014,9 @@ host, as built and as published.
      so those synthetic turns come back as user messages.
    - **`ReplyOrigin` can't be rebuilt.** Its channel, prompt summary and start time live in the
      agent's `SessionOriginStore` and travel only on the live reply.
-   - **Broadcast-session output isn't there at all.** A scheduled task replies in the `scheduled`
+   - **Broadcast-session output isn't there at all.** A schedule replies in the `scheduled`
      or `scheduled-system` session and writes nothing to the thread's conversation memory, and
-     inbound A2A notifications are in `a2a-inbound`. A user's scheduled-task reports are kept in
+     inbound A2A notifications are in `a2a-inbound`. A user's schedule reports are kept in
      the saved-response archive (#418), which the `/saved` endpoints expose.
 
    So `rockbot.resync` does lose anchors, and loses scheduled and inbound A2A output outright. The
@@ -1030,7 +1030,7 @@ host, as built and as published.
    without one, including turns restored from an older file. A reply the agent stores carries the
    same id as `AgentReply.MessageId`, which `TurnEventMapper` uses as the stream's `messageId`, so a
    reloaded message matches its live copy and `ChatReducer` shows it once. Broadcast replies
-   (scheduled tasks, the memory audit, the inbound A2A digest) are stored in their own session,
+   (schedules, the memory audit, the inbound A2A digest) are stored in their own session,
    where no agent loop reads them, so the agent's context is unchanged. A history request with
    `IncludeBroadcast` gets them merged with the thread's turns by time, each with its `SessionId`.
    The AG-UI proxy and the Blazor UI both ask for them. Broadcast sessions don't idle out (their

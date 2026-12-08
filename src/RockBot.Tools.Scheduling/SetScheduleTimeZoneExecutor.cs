@@ -5,12 +5,12 @@ using RockBot.Tools;
 namespace RockBot.Tools.Scheduling;
 
 /// <summary>
-/// Executes the <c>set_task_time_zone</c> tool (#740): changes only the zone an existing task's
+/// Executes the <c>set_schedule_time_zone</c> tool (#740): changes only the zone an existing task's
 /// cron is read in. Everything else about the task — cron, description, output format, directive,
-/// last-fired time — is kept, which re-scheduling it with <c>schedule_task</c> would not do.
+/// last-fired time — is kept, which re-scheduling it with <c>create_schedule</c> would not do.
 /// Registered only when the agent follows the user's location.
 /// </summary>
-internal sealed class SetTaskTimeZoneExecutor(ISchedulerService scheduler, AgentClock clock) : IToolExecutor
+internal sealed class SetScheduleTimeZoneExecutor(ISchedulerService scheduler, AgentClock clock) : IToolExecutor
 {
     public async Task<ToolInvokeResponse> ExecuteAsync(ToolInvokeRequest request, CancellationToken ct)
     {
@@ -38,13 +38,13 @@ internal sealed class SetTaskTimeZoneExecutor(ISchedulerService scheduler, Agent
             if (task is null)
             {
                 var known = tasks.Count == 0 ? "none" : string.Join(", ", tasks.Select(t => t.Name));
-                return Response(request, $"No scheduled task named '{name}'. Scheduled tasks: {known}.", isError: true);
+                return Response(request, $"No schedule named '{name}'. Schedules: {known}.", isError: true);
             }
 
             string timeZone;
             try
             {
-                timeZone = ScheduleTaskExecutor.NormalizeTimeZone(spec, task.RunOnce, clock);
+                timeZone = CreateScheduleExecutor.NormalizeTimeZone(spec, task.RunOnce, clock);
             }
             catch (ArgumentException ex)
             {
@@ -58,17 +58,17 @@ internal sealed class SetTaskTimeZoneExecutor(ISchedulerService scheduler, Agent
             var next = scheduler.GetNextOccurrence(updated);
             var nextText = next.HasValue
                 ? $"Next fire: {TimeZoneInfo.ConvertTime(next.Value, zone):yyyy-MM-dd HH:mm:ss} ({zone.Id})."
-                : "WARNING: no future occurrence found — task will never fire.";
+                : "WARNING: no future occurrence found — the schedule will never fire.";
             return Response(request,
-                $"Task '{task.Name}' now runs in {ScheduleTaskExecutor.DescribeZone(timeZone, zone)}" +
-                $" (was {ScheduleTaskExecutor.DescribeZone(task.TimeZone, clock.ResolveZone(task.TimeZone))})." +
+                $"Schedule '{task.Name}' now runs in {CreateScheduleExecutor.DescribeZone(timeZone, zone)}" +
+                $" (was {CreateScheduleExecutor.DescribeZone(task.TimeZone, clock.ResolveZone(task.TimeZone))})." +
                 $" Its cron '{task.CronExpression}' is unchanged and is now read in that zone. {nextText}" +
                 " Description, output format and directive are unchanged.",
                 isError: false);
         }
         catch (Exception ex)
         {
-            return Response(request, $"Failed to change the task's time zone: {ex.Message}", isError: true);
+            return Response(request, $"Failed to change the schedule's time zone: {ex.Message}", isError: true);
         }
     }
 

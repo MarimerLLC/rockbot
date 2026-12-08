@@ -2,7 +2,7 @@ namespace RockBot.Host.Tests;
 
 /// <summary>
 /// The serializer names what holds the slot so a refused scheduled acquisition can say why.
-/// A 10:00 briefing that lost the slot to another 10:00 scheduled task was logged as
+/// A 10:00 briefing that lost the slot to another 10:00 schedule was logged as
 /// "preempted by active user session" when no user was online.
 /// </summary>
 [TestClass]
@@ -17,17 +17,17 @@ public class AgentWorkSerializerHolderTests
     }
 
     [TestMethod]
-    public async Task CurrentHolder_NamesTheScheduledTask_ThatHoldsTheSlot()
+    public async Task CurrentHolder_NamesTheSchedule_ThatHoldsTheSlot()
     {
         using var serializer = new AgentWorkSerializer();
         IAgentWorkSerializer work = serializer;
 
-        var held = await work.TryAcquireForScheduledAsync("scheduled task 'cost-guard'", CancellationToken.None);
+        var held = await work.TryAcquireForScheduledAsync("schedule 'cost-guard'", CancellationToken.None);
         Assert.IsNotNull(held);
 
-        var refused = await work.TryAcquireForScheduledAsync("scheduled task 'brief'", CancellationToken.None);
+        var refused = await work.TryAcquireForScheduledAsync("schedule 'brief'", CancellationToken.None);
         Assert.IsNull(refused);
-        Assert.AreEqual("scheduled task 'cost-guard'", work.CurrentHolder);
+        Assert.AreEqual("schedule 'cost-guard'", work.CurrentHolder);
 
         await held.DisposeAsync();
         Assert.IsNull(work.CurrentHolder);

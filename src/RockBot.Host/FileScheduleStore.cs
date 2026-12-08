@@ -5,12 +5,12 @@ using Microsoft.Extensions.Options;
 namespace RockBot.Host;
 
 /// <summary>
-/// File-based scheduled task store. All tasks are persisted in a single JSON file at
+/// File-based schedule store. All tasks are persisted in a single JSON file at
 /// <c>{agentBasePath}/scheduled-tasks.json</c>. The file is read on every call so
 /// changes survive process restarts without requiring an explicit flush.
 /// Thread safety via <see cref="SemaphoreSlim"/>.
 /// </summary>
-internal sealed class FileScheduledTaskStore : IScheduledTaskStore
+internal sealed class FileScheduleStore : IScheduleStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -20,12 +20,12 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
     };
 
     private readonly string _filePath;
-    private readonly ILogger<FileScheduledTaskStore> _logger;
+    private readonly ILogger<FileScheduleStore> _logger;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    public FileScheduledTaskStore(
+    public FileScheduleStore(
         IOptions<AgentProfileOptions> profileOptions,
-        ILogger<FileScheduledTaskStore> logger)
+        ILogger<FileScheduleStore> logger)
     {
         var basePath = profileOptions.Value.BasePath;
         if (!Path.IsPathRooted(basePath))
@@ -35,17 +35,17 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         _filePath = Path.Combine(basePath, "scheduled-tasks.json");
         _logger = logger;
 
-        logger.LogInformation("Scheduled task store: {Path}", _filePath);
+        logger.LogInformation("Schedule store: {Path}", _filePath);
     }
 
     /// <summary>Initialise with an explicit file path (for testing).</summary>
-    internal FileScheduledTaskStore(string filePath, ILogger<FileScheduledTaskStore> logger)
+    internal FileScheduleStore(string filePath, ILogger<FileScheduleStore> logger)
     {
         _filePath = filePath;
         _logger = logger;
     }
 
-    public async Task SaveAsync(ScheduledTask task)
+    public async Task SaveAsync(Schedule task)
     {
         await _lock.WaitAsync();
         try
@@ -53,7 +53,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
             var tasks = await ReadAllAsync();
             tasks[task.Name] = task;
             await WriteAllAsync(tasks);
-            _logger.LogDebug("Saved scheduled task '{Name}'", task.Name);
+            _logger.LogDebug("Saved schedule '{Name}'", task.Name);
         }
         finally
         {
@@ -61,7 +61,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         }
     }
 
-    public async Task<ScheduledTask?> GetAsync(string name)
+    public async Task<Schedule?> GetAsync(string name)
     {
         await _lock.WaitAsync();
         try
@@ -75,7 +75,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         }
     }
 
-    public async Task<IReadOnlyList<ScheduledTask>> ListAsync()
+    public async Task<IReadOnlyList<Schedule>> ListAsync()
     {
         await _lock.WaitAsync();
         try
@@ -101,7 +101,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
                 return false;
 
             await WriteAllAsync(tasks);
-            _logger.LogDebug("Deleted scheduled task '{Name}'", name);
+            _logger.LogDebug("Deleted schedule '{Name}'", name);
             return true;
         }
         finally
@@ -139,7 +139,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
 
             tasks[name] = existing with { MaxTier = maxTier, MaxTierReason = maxTier is null ? null : reason };
             await WriteAllAsync(tasks);
-            _logger.LogInformation("Scheduled task '{Name}' tier ceiling set to {MaxTier}: {Reason}",
+            _logger.LogInformation("Schedule '{Name}' tier ceiling set to {MaxTier}: {Reason}",
                 name, maxTier?.ToString() ?? "(none)", reason);
             return true;
         }
@@ -149,7 +149,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         }
     }
 
-    public async Task<bool> UpdateGateAsync(string name, TaskGate? gate)
+    public async Task<bool> UpdateGateAsync(string name, ScheduleGate? gate)
     {
         await _lock.WaitAsync();
         try
@@ -160,7 +160,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
 
             tasks[name] = existing with { Gate = gate };
             await WriteAllAsync(tasks);
-            _logger.LogInformation("Scheduled task '{Name}' gate set to {Gate} ({Mode}, by {By}): {Reason}",
+            _logger.LogInformation("Schedule '{Name}' gate set to {Gate} ({Mode}, by {By}): {Reason}",
                 name, gate?.Target ?? "(none)", gate?.Mode, gate?.EnabledBy, gate?.Reason);
             return true;
         }
@@ -182,7 +182,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
             var cleaned = SkillRequires.Clean(skills);
             tasks[name] = existing with { Skills = cleaned.Count > 0 ? cleaned : null };
             await WriteAllAsync(tasks);
-            _logger.LogInformation("Scheduled task '{Name}' skills set to [{Skills}]",
+            _logger.LogInformation("Schedule '{Name}' skills set to [{Skills}]",
                 name, string.Join(", ", cleaned));
             return true;
         }
@@ -225,7 +225,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
 
             tasks[name] = existing with { Directive = directive };
             await WriteAllAsync(tasks);
-            _logger.LogDebug("Updated directive for scheduled task '{Name}' ({Length} chars)", name, directive.Length);
+            _logger.LogDebug("Updated directive for schedule '{Name}' ({Length} chars)", name, directive.Length);
         }
         finally
         {
@@ -247,14 +247,14 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
         {
             var tasks = await ReadAllAsync();
             if (!tasks.TryGetValue(name, out var existing))
-                return ContentEditResult.Failed($"No scheduled task named '{name}'.");
+                return ContentEditResult.Failed($"No schedule named '{name}'.");
 
             var current = existing.Directive ?? string.Empty;
             if (current.Length == 0)
             {
                 return ContentEditResult.Failed(
-                    $"Scheduled task '{name}' has no directive yet, so there is nothing to edit. " +
-                    "Write the first version with update_task_directive.");
+                    $"Schedule '{name}' has no directive yet, so there is nothing to edit. " +
+                    "Write the first version with update_schedule_directive.");
             }
 
             var edit = TextEdit.Apply(current, oldText, newText, replaceAll);
@@ -265,7 +265,7 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
             await WriteAllAsync(tasks);
 
             _logger.LogInformation(
-                "Edited directive for scheduled task '{Name}' — {Replacements} replacement(s), {Old}→{New} chars",
+                "Edited directive for schedule '{Name}' — {Replacements} replacement(s), {Old}→{New} chars",
                 name, edit.ReplacementCount, current.Length, edit.Content!.Length);
 
             return ContentEditResult.Applied(edit.ReplacementCount, current.Length, edit.Content.Length);
@@ -278,25 +278,25 @@ internal sealed class FileScheduledTaskStore : IScheduledTaskStore
 
     // ── Internal ─────────────────────────────────────────────────────────────
 
-    private async Task<Dictionary<string, ScheduledTask>> ReadAllAsync()
+    private async Task<Dictionary<string, Schedule>> ReadAllAsync()
     {
         if (!File.Exists(_filePath))
-            return new Dictionary<string, ScheduledTask>(StringComparer.OrdinalIgnoreCase);
+            return new Dictionary<string, Schedule>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
             var json = await File.ReadAllTextAsync(_filePath);
-            var list = JsonSerializer.Deserialize<List<ScheduledTask>>(json, JsonOptions) ?? [];
+            var list = JsonSerializer.Deserialize<List<Schedule>>(json, JsonOptions) ?? [];
             return list.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase);
         }
         catch (JsonException ex)
         {
-            _logger.LogWarning(ex, "Scheduled task store file is malformed; starting empty: {Path}", _filePath);
-            return new Dictionary<string, ScheduledTask>(StringComparer.OrdinalIgnoreCase);
+            _logger.LogWarning(ex, "Schedule store file is malformed; starting empty: {Path}", _filePath);
+            return new Dictionary<string, Schedule>(StringComparer.OrdinalIgnoreCase);
         }
     }
 
-    private async Task WriteAllAsync(Dictionary<string, ScheduledTask> tasks)
+    private async Task WriteAllAsync(Dictionary<string, Schedule> tasks)
     {
         var list = tasks.Values
             .OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase)

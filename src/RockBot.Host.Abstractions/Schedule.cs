@@ -15,7 +15,7 @@ namespace RockBot.Host;
 /// When true the task is automatically cancelled after it fires once.
 /// Use this for one-time reminders and deferred actions.
 /// </param>
-/// <param name="IsSystemTask">
+/// <param name="IsSystem">
 /// When true the task is a system-internal background task (e.g. heartbeat patrol)
 /// whose results are collapsed in the UI. User-created tasks default to false.
 /// </param>
@@ -23,14 +23,14 @@ namespace RockBot.Host;
 /// Optional, evolving free-form directive content the agent maintains for itself across runs of
 /// this task (e.g. the heartbeat patrol's running checklist). When non-null the content is
 /// injected as a system message immediately after the task's static framing on every fire,
-/// and the agent updates it via the <c>update_task_directive</c> tool. Distinct from
+/// and the agent updates it via the <c>update_schedule_directive</c> tool. Distinct from
 /// <see cref="Description"/>, which is the user-facing prompt the task fires with.
 /// </param>
 /// <param name="ClientCapabilities">
 /// Rendering capabilities the task's output should be authored for. Persists with the schedule
 /// so every fire produces the same rich-content subset regardless of who is currently connected
 /// — author-time intent rather than runtime audience. Defaults to <see cref="UserProxy.ClientCapabilities.None"/>
-/// (markdown-only). Scheduled tasks deliberately ignore the live-session capability stash
+/// (markdown-only). Schedules deliberately ignore the live-session capability stash
 /// because their audience is unpredictable at fire time.
 /// </param>
 /// <param name="TimeZone">
@@ -40,7 +40,7 @@ namespace RockBot.Host;
 /// </param>
 /// <param name="MaxTier">
 /// The highest model tier this task's run may use: its own patrol turn (normally Balanced) and
-/// every subagent it spawns. Null leaves routing alone. Set by the dream's scheduled-task tier
+/// every subagent it spawns. Null leaves routing alone. Set by the dream's schedule tier
 /// pass when the task's run history shows High runs costing far more than Balanced runs that
 /// did the same job (#846).
 /// </param>
@@ -54,20 +54,20 @@ namespace RockBot.Host;
 /// rules no tool call would bring in (a briefing format, say). Domain rules normally arrive on their
 /// own through the requires links of the tools' guides. Null or empty injects none.
 /// </param>
-public sealed record ScheduledTask(
+public sealed record Schedule(
     string Name,
     string CronExpression,
     string Description,
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastFiredAt = null,
     bool RunOnce = false,
-    bool IsSystemTask = false,
+    [property: JsonPropertyName("isSystemTask")] bool IsSystem = false,
     string? Directive = null,
     ClientCapabilities ClientCapabilities = ClientCapabilities.None,
     string? TimeZone = null,
     [property: JsonConverter(typeof(JsonStringEnumConverter))] ModelTier? MaxTier = null,
     string? MaxTierReason = null,
-    TaskGate? Gate = null,
+    ScheduleGate? Gate = null,
     IReadOnlyList<string>? Skills = null)
 {
     /// <summary><paramref name="tier"/>, lowered to <see cref="MaxTier"/> when this task sets one.</summary>
@@ -75,8 +75,8 @@ public sealed record ScheduledTask(
         MaxTier is { } max && tier > max ? max : tier;
 }
 
-/// <summary>When a <see cref="TaskGate"/> lets the LLM turn run.</summary>
-public enum TaskGateMode
+/// <summary>When a <see cref="ScheduleGate"/> lets the LLM turn run.</summary>
+public enum ScheduleGateMode
 {
     /// <summary>Run when the wisp's output holds any results.</summary>
     NonEmpty,
@@ -86,7 +86,7 @@ public enum TaskGateMode
 }
 
 /// <summary>
-/// A saved wisp a scheduled task runs deterministically before its LLM turn (#848). A saved wisp is
+/// A saved wisp a schedule runs deterministically before its LLM turn (#848). A saved wisp is
 /// a skill resource, so it is named by skill and resource file. The wisp should fetch only what is new
 /// since the last run; it may use <c>{{last_run_at}}</c> (ISO 8601) and <c>{{last_run_date}}</c>
 /// (<c>yyyy/MM/dd</c>), filled from the task's last fire.
@@ -100,13 +100,13 @@ public enum TaskGateMode
 /// </param>
 /// <param name="EnabledBy">Who switched the gate on: <c>user</c> or <c>optimizer</c>.</param>
 /// <param name="Reason">Why it was switched on.</param>
-/// <param name="LastResultHash">A hash of the wisp's last non-empty output, for <see cref="TaskGateMode.Changed"/>.</param>
+/// <param name="LastResultHash">A hash of the wisp's last non-empty output, for <see cref="ScheduleGateMode.Changed"/>.</param>
 /// <param name="ConsecutiveSkips">Runs skipped in a row so far.</param>
-public sealed record TaskGate(
+public sealed record ScheduleGate(
     string Skill,
     string Resource,
-    [property: JsonConverter(typeof(JsonStringEnumConverter))] TaskGateMode Mode = TaskGateMode.NonEmpty,
-    int MaxConsecutiveSkips = TaskGate.DefaultMaxConsecutiveSkips,
+    [property: JsonConverter(typeof(JsonStringEnumConverter))] ScheduleGateMode Mode = ScheduleGateMode.NonEmpty,
+    int MaxConsecutiveSkips = ScheduleGate.DefaultMaxConsecutiveSkips,
     string? EnabledBy = null,
     string? Reason = null,
     string? LastResultHash = null,

@@ -158,14 +158,14 @@ internal sealed class FileSavedResponseStore : ISavedResponseStore
                 remove.Add(r.Id);
         }
 
-        if (options.MaxScheduledRunsPerTask > 0)
+        if (options.MaxRunsPerSchedule > 0)
         {
             // Only scheduled reports repeat under one label; distinct one-off results that happen
             // to share a label (two runs of the same MCP tool) must not prune each other.
             foreach (var group in auto.Where(r => !remove.Contains(r.Id) && r.Source == SavedResponseSources.Scheduled)
                          .GroupBy(r => r.Label.Trim(), StringComparer.OrdinalIgnoreCase))
             {
-                foreach (var r in group.Skip(options.MaxScheduledRunsPerTask))
+                foreach (var r in group.Skip(options.MaxRunsPerSchedule))
                     remove.Add(r.Id);
             }
         }

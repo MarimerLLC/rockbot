@@ -168,7 +168,7 @@ public class SavedWispReferencesTests
     }
 
     [TestMethod]
-    public async Task ScheduledTaskRunningAReference_DoesNotGetADuplicateAttached()
+    public async Task ScheduleRunningAReference_DoesNotGetADuplicateAttached()
     {
         var (executor, log, skills) = await CreatePromotingAsync();
 

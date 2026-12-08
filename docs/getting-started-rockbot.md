@@ -18,7 +18,7 @@ A newly useful RockBot usually has all of the following:
 3. Clear knowledge of who **you** are and what to call you
 4. Clear knowledge of who **it** is and what to call itself
 5. MCP servers for the systems you actually use
-6. A few scheduled tasks that create proactive value
+6. A few schedules that create proactive value
 7. The observation framework actively maintaining a "theory of the user" and "theory of self"
 8. A short feedback loop where you keep tuning its profile and memory
 
@@ -154,7 +154,7 @@ Look at my next 7 days of meetings and tell me where I look overloaded.
 
 ## 3. Give it recurring jobs
 
-A personal agent feels much better when it does useful work without waiting to be asked. Scheduled tasks are one of the fastest ways to get there.
+A personal agent feels much better when it does useful work without waiting to be asked. Schedules are one of the fastest ways to get there.
 
 Good starter tasks:
 
@@ -167,22 +167,22 @@ Good starter tasks:
 Example requests you can paste into chat:
 
 ```text
-Create a weekday 7:30 AM scheduled task called morning-briefing that checks my calendar, recent messages, and any urgent follow-ups, then gives me a concise morning briefing.
+Create a weekday 7:30 AM schedule called morning-briefing that checks my calendar, recent messages, and any urgent follow-ups, then gives me a concise morning briefing.
 ```
 
 ```text
-Create a weekday 4:30 PM scheduled task called end-of-day-sweep that reviews unfinished threads, tomorrow's meetings, and anything I should prepare tonight.
+Create a weekday 4:30 PM schedule called end-of-day-sweep that reviews unfinished threads, tomorrow's meetings, and anything I should prepare tonight.
 ```
 
 ```text
-List my scheduled tasks and tell me which ones seem redundant or missing.
+List my schedules and tell me which ones seem redundant or missing.
 ```
 
-The scheduling tools are `schedule_task`, `list_scheduled_tasks`, and `cancel_scheduled_task`. See [Tools](tools#scheduling-tools-rockbottoolsscheduling) for the cron details.
+The scheduling tools are `create_schedule`, `list_schedules`, and `cancel_schedule`. See [Tools](tools#scheduling-tools-rockbottoolsscheduling) for the cron details.
 
 ### Confirm the background cadences
 
-In addition to user-visible scheduled tasks, RockBot also has two important background rhythms you should confirm early:
+In addition to user-visible schedules, RockBot also has two important background rhythms you should confirm early:
 
 - **Dream cycle** — the background reflection and consolidation pass
 - **Heartbeat patrol** — the recurring proactive patrol
@@ -284,7 +284,7 @@ What do you currently believe about yourself, your role, and your strengths and 
 ```
 
 ```text
-What scheduled tasks, MCP tools, or memory rules would make you noticeably more helpful?
+What schedules, MCP tools, or memory rules would make you noticeably more helpful?
 ```
 
 Then adjust:
@@ -294,7 +294,7 @@ Then adjust:
 - `directives.md` if the workflow is wrong
 - `memory-rules.md` if it is remembering the wrong things
 - the agent's MCP setup if it lacks key systems
-- scheduled tasks if it is not being proactive enough
+- schedules if it is not being proactive enough
 - the dream or heartbeat patrol cadence if background behavior feels off
 
 ## 7. A simple onboarding sequence that works well
@@ -307,7 +307,7 @@ If you want a concrete sequence, this is a good starting point:
 4. Tell the agent your name, timezone, and main areas of life or work it should care about
 5. Ask the agent to connect 1-3 MCP servers you will use every week
 6. Ask it to test each server with one real task
-7. Create 2-4 scheduled tasks that produce proactive value
+7. Create 2-4 schedules that produce proactive value
 8. Confirm the dream and heartbeat patrol schedules are appropriate
 9. Confirm the observation framework is enabled (it is by default) so theory-of-user and theory-of-self build over time
 10. Tune the agent's memory rules so that behavior is durable and repeatable

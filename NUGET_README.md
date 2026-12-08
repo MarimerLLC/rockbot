@@ -39,7 +39,7 @@ RockBot is an event-driven autonomous agent framework for building **multi-agent
 |---|---|
 | `RockBot.Tools.Abstractions` | Tool registry and invocation contracts |
 | `RockBot.Tools` | Tool registry, invocation dispatch, and tool-guide discovery |
-| `RockBot.Tools.Scheduling` | Scheduled task execution with configurable result presentation |
+| `RockBot.Tools.Scheduling` | Schedule execution with configurable result presentation |
 | `RockBot.Tools.Mcp` | Model Context Protocol (MCP) server proxy, discovery, and invocation |
 | `RockBot.Tools.Web` | Web search (Brave API) and browsing with auto-chunking |
 

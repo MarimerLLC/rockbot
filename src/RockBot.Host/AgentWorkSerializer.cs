@@ -36,7 +36,7 @@ internal sealed class AgentWorkSerializer : IAgentWorkSerializer, IDisposable
 
     public async Task<IAsyncDisposable> AcquireForUserAsync(string holder, CancellationToken ct)
     {
-        // Signal any running scheduled task to stop so the slot becomes free.
+        // Signal any running schedule to stop so the slot becomes free.
         CancellationTokenSource newPreempt;
         lock (_preemptLock)
         {
@@ -54,19 +54,19 @@ internal sealed class AgentWorkSerializer : IAgentWorkSerializer, IDisposable
 
     public async Task<IAsyncDisposable> AcquireWithoutPreemptingAsync(string holder, CancellationToken ct)
     {
-        // No preempt signal: a scheduled task holding the slot runs to its end first.
+        // No preempt signal: a schedule holding the slot runs to its end first.
         await _slot.WaitAsync(ct);
         _holder = holder;
 
         return new SlotHandle(this);
     }
 
-    // ── Scheduled task ────────────────────────────────────────────────────────
+    // ── Schedule ────────────────────────────────────────────────────────
 
-    public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+    public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
         TryAcquireForScheduledAsync(UnnamedScheduledHolder, ct);
 
-    public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(string holder, CancellationToken ct)
+    public Task<IScheduledSlot?> TryAcquireForScheduledAsync(string holder, CancellationToken ct)
     {
         CancellationToken preemptToken;
 
@@ -79,19 +79,19 @@ internal sealed class AgentWorkSerializer : IAgentWorkSerializer, IDisposable
             // Shutting down. "No slot available" is an outcome every caller already
             // handles, and it is the honest answer once the host is tearing down.
             if (_disposed)
-                return Task.FromResult<IScheduledTaskSlot?>(null);
+                return Task.FromResult<IScheduledSlot?>(null);
 
             // Non-blocking: if the slot is held (by a user loop or other background work),
             // skip this run. CurrentHolder says which.
             if (!_slot.Wait(0))
-                return Task.FromResult<IScheduledTaskSlot?>(null);
+                return Task.FromResult<IScheduledSlot?>(null);
 
             _holder = holder;
             preemptToken = _preemptCts.Token;
         }
 
         var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, preemptToken);
-        return Task.FromResult<IScheduledTaskSlot?>(new ScheduledTaskSlot(this, linked));
+        return Task.FromResult<IScheduledSlot?>(new ScheduledSlot(this, linked));
     }
 
     public void Dispose()
@@ -135,8 +135,8 @@ internal sealed class AgentWorkSerializer : IAgentWorkSerializer, IDisposable
         }
     }
 
-    private sealed class ScheduledTaskSlot(AgentWorkSerializer owner, CancellationTokenSource cts)
-        : IScheduledTaskSlot
+    private sealed class ScheduledSlot(AgentWorkSerializer owner, CancellationTokenSource cts)
+        : IScheduledSlot
     {
         public CancellationToken Token => cts.Token;
 

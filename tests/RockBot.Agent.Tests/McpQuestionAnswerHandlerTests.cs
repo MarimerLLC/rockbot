@@ -300,7 +300,7 @@ public class McpQuestionAnswerHandlerTests
             return await _inner.AcquireForUserAsync(ct);
         }
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
             _inner.TryAcquireForScheduledAsync(ct);
     }
 

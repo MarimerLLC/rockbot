@@ -331,7 +331,7 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
             }, finished.FinishedAt);
 
     /// <summary>
-    /// A final reply that isn't this turn's (a subagent result, a scheduled task): the text
+    /// A final reply that isn't this turn's (a subagent result, a schedule): the text
     /// message, then <c>rockbot.origin</c> saying where it came from.
     /// </summary>
     public IReadOnlyList<BaseEvent> UnsolicitedReply(AgentReply reply)
@@ -340,7 +340,7 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
         // followsQuestionId: set on the agent's reply to a form answer, so a consumer can pair them.
         // sessionId: the session the reply was sent in. Nothing else on the stream says, and a
         // consumer needs it to tell a system job's output (scheduled-system) from the user's own
-        // scheduled task, and an inbound A2A notification from the agent's own answer.
+        // schedule, and an inbound A2A notification from the agent's own answer.
         events.Add(Custom(CustomNames.Origin, new { messageId, reply.SessionId, reply.Origin, reply.Source, reply.FollowsQuestionId }));
         return events;
     }

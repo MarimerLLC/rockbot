@@ -64,7 +64,7 @@ public sealed class LlmUsageDay
     public Dictionary<string, LlmUsageTotals> ByModel { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// By workload: <c>session</c> (conversations), <c>patrol</c> (scheduled tasks), <c>subagent</c>,
+    /// By workload: <c>session</c> (conversations), <c>patrol</c> (schedules), <c>subagent</c>,
     /// <c>worker</c>, or <c>background</c> (requests outside any run: dreams, memory audits).
     /// </summary>
     public Dictionary<string, LlmUsageTotals> ByKind { get; set; } = new(StringComparer.Ordinal);
@@ -141,7 +141,7 @@ public sealed class LlmUsageLedger : IDisposable
     private LlmUsageLedgerFile _file;
     private bool _dirty;
     // In memory only: per-run costs are differences taken within one process lifetime (#846).
-    private readonly Dictionary<string, double> _scheduledTaskCost = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _scheduleCost = new(StringComparer.Ordinal);
 
     public LlmUsageLedger(
         LlmCostEstimator costEstimator,
@@ -259,27 +259,27 @@ public sealed class LlmUsageLedger : IDisposable
                 t.Totals.Add(request);
             }
 
-            if ((ScheduledTaskOf(runSessionId) ?? ScheduledTaskOf(threadId)) is { } task)
-                _scheduledTaskCost[task] = _scheduledTaskCost.GetValueOrDefault(task) + cost;
+            if ((ScheduleOf(runSessionId) ?? ScheduleOf(threadId)) is { } task)
+                _scheduleCost[task] = _scheduleCost.GetValueOrDefault(task) + cost;
 
             _dirty = true;
         }
     }
 
     /// <summary>
-    /// The estimated cost charged to scheduled task <paramref name="taskName"/> since this process
+    /// The estimated cost charged to schedule <paramref name="taskName"/> since this process
     /// started: its patrol turns and the subagents, wisps and workers they started. Only differences
-    /// mean anything; <see cref="ScheduledTaskRunCosts"/> takes one per run (#846).
+    /// mean anything; <see cref="ScheduleRunCosts"/> takes one per run (#846).
     /// </summary>
-    public double ScheduledTaskCostToDate(string taskName)
+    public double ScheduleCostToDate(string taskName)
     {
         lock (_lock)
-            return _scheduledTaskCost.GetValueOrDefault(taskName);
+            return _scheduleCost.GetValueOrDefault(taskName);
     }
 
-    /// <summary>The scheduled task a run or thread id belongs to (<c>patrol/{task}</c>), or null.</summary>
-    private static string? ScheduledTaskOf(string? sessionId) =>
-        WellKnownSessions.ScheduledTaskName(sessionId);
+    /// <summary>The schedule a run or thread id belongs to (<c>patrol/{task}</c>), or null.</summary>
+    private static string? ScheduleOf(string? sessionId) =>
+        WellKnownSessions.ScheduleName(sessionId);
 
     /// <summary>The totals for today, the last 7 and 30 days, each day, each model, each workload, and <paramref name="threadId"/>.</summary>
     public LlmUsageReport GetReport(string? threadId)

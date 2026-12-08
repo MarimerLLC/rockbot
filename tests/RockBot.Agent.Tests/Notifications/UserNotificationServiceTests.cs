@@ -55,7 +55,7 @@ public class UserNotificationServiceTests
             Urgency = urgency,
             Kind = UserNotificationKinds.Tool,
             RunOrigin = conversation ? "user-turn" : "scheduled",
-            Source = "scheduled task nightly",
+            Source = "schedule nightly",
             SessionId = session,
             FromUserConversation = conversation,
         };
@@ -79,7 +79,7 @@ public class UserNotificationServiceTests
         Assert.AreEqual("Build failed", notification.Title);
         Assert.AreEqual(UserNotificationKinds.Tool, notification.Kind);
         Assert.AreEqual("scheduled", notification.RunOrigin);
-        Assert.AreEqual("scheduled task nightly", notification.Source);
+        Assert.AreEqual("schedule nightly", notification.Source);
         Assert.AreEqual(result.NotificationId, notification.NotificationId);
     }
 
@@ -225,7 +225,7 @@ public class UserNotificationServiceTests
         Assert.AreEqual(WellKnownSessions.Scheduled, reply.SessionId);
         StringAssert.Contains(reply.Content, "Build failed");
         StringAssert.Contains(reply.Content, "main is red");
-        StringAssert.Contains(reply.Content, "scheduled task nightly");
+        StringAssert.Contains(reply.Content, "schedule nightly");
     }
 
     [TestMethod]

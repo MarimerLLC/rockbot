@@ -330,7 +330,7 @@ public class DreamCodeOwnedSkillTests
             Plain("mcp/adjutant", "x") with { Requires = ["email-handling", "gone"] },
             Plain("email-handling", "x"),
         };
-        var tasks = new List<ScheduledTask>
+        var tasks = new List<Schedule>
         {
             new("brief", "0 8 * * *", "brief", Old, Skills: ["briefing-format"]),
         };
@@ -339,7 +339,7 @@ public class DreamCodeOwnedSkillTests
         CollectionAssert.AreEqual(new[]
         {
             "skill 'mcp/adjutant' requires 'gone'",
-            "scheduled task 'brief' loads 'briefing-format'",
+            "schedule 'brief' loads 'briefing-format'",
         }, broken.ToArray());
 
         var message = DreamService.BuildTaskDomainRulesMessage(

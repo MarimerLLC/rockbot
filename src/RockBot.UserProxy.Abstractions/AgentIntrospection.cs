@@ -1,3 +1,6 @@
+using System.ComponentModel;
+using System.Text.Json.Serialization;
+
 namespace RockBot.UserProxy;
 
 /// <summary>
@@ -85,7 +88,7 @@ public sealed record AgentIntrospectionResponse
 /// <summary>
 /// The LLM tokens the agent has used and what they cost, by its own estimate from its pricing
 /// table. Every request the agent sends to a provider is counted: conversations, subagents,
-/// workers, scheduled tasks and the agent's own background work.
+/// workers, schedules and the agent's own background work.
 /// </summary>
 public sealed record UsageIntrospection
 {
@@ -114,7 +117,7 @@ public sealed record UsageIntrospection
 
     /// <summary>
     /// The last 30 days by workload, most expensive first: <c>session</c> (conversations),
-    /// <c>patrol</c> (scheduled tasks), <c>subagent</c>, <c>worker</c>, or <c>background</c> (the
+    /// <c>patrol</c> (schedules), <c>subagent</c>, <c>worker</c>, or <c>background</c> (the
     /// agent's own work outside any run: dreams, memory audits).
     /// </summary>
     public IReadOnlyList<KindUsageIntrospection> Kinds { get; init; } = [];
@@ -127,14 +130,31 @@ public sealed record UsageIntrospection
     public ThreadUsageIntrospection? Thread { get; init; }
 
     /// <summary>
-    /// Each scheduled task's latest run cost against its recent median, most recently run first
+    /// Each schedule's latest run cost against its recent median, most recently run first
     /// (#846). Empty when the agent recorded no runs (or predates this field).
     /// </summary>
-    public IReadOnlyList<ScheduledTaskUsageIntrospection> ScheduledTasks { get; init; } = [];
+    public IReadOnlyList<ScheduleUsageIntrospection> Schedules { get; init; } = [];
+
+    /// <summary>
+    /// <see cref="Schedules"/> under its name before #922, for one release: an agent sends both, so
+    /// a client from the previous release still reads it, and a client reading an agent from the
+    /// previous release (which sends only this one) fills <see cref="Schedules"/> from it.
+    /// </summary>
+    [JsonPropertyName("scheduledTasks")]
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public IReadOnlyList<ScheduleUsageIntrospection> LegacyScheduledTasks
+    {
+        get => Schedules;
+        init
+        {
+            if (value is { Count: > 0 } && Schedules.Count == 0)
+                Schedules = value;
+        }
+    }
 }
 
-/// <summary>A scheduled task's latest run and how it compares with the task's recent runs (#846).</summary>
-public sealed record ScheduledTaskUsageIntrospection
+/// <summary>A schedule's latest run and how it compares with its recent runs (#846).</summary>
+public sealed record ScheduleUsageIntrospection
 {
     public string TaskName { get; init; } = "";
 

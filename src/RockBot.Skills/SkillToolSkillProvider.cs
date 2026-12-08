@@ -228,9 +228,9 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         remove_skill_resource("mail/unread-triage", "unread.json")
         ```
 
-        If a scheduled task uses the resource as its gate wisp, the resource is still removed
+        If a schedule uses the resource as its gate wisp, the resource is still removed
         and the result warns you: a task whose gate wisp is missing runs its full LLM turn on
-        every fire. Clear or move that gate with `set_task_gate` right away (or do it before
+        every fire. Clear or move that gate with `set_schedule_gate` right away (or do it before
         removing). The same warning comes from `save_skill` when its `resources` list drops a
         gate wisp. The result also lists the skills and tasks whose text still mentions
         `{skill}/{filename}`; edit them so they stop pointing at it.
@@ -249,8 +249,8 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         ```
 
         A deleted skill is taken out of every other skill's requires list; the result names
-        them, so you can link a replacement. In conversations and scheduled tasks it is also
-        taken out of scheduled tasks' skills lists; elsewhere a task link left behind is
+        them, so you can link a replacement. In conversations and schedules it is also
+        taken out of schedules' skills lists; elsewhere a task link left behind is
         reported when the task fires and by the nightly dream check.
 
 
@@ -258,7 +258,7 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
 
         Rules about how to handle a kind of work — which email matters, how to file it,
         calendar conventions, file naming — go in **one domain skill** for that work
-        (e.g. `email-handling`), not in a tool guide, a scheduled task's directive, or a
+        (e.g. `email-handling`), not in a tool guide, a schedule's directive, or a
         global rule. Link it from the guide of every tool that does that work:
 
         ```
@@ -268,7 +268,7 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         Whenever a skill's full body is loaded, the skills it requires load with it, in
         full: on recall, on `get_skill`, and the first time a run calls the tools the
         guide covers (an MCP server's tools for `mcp/{server}`, the web tools for `web`,
-        and so on). So the rules reach every conversation, scheduled task, patrol,
+        and so on). So the rules reach every conversation, schedule, patrol,
         subagent and worker that does the work, even one whose request never mentioned it.
         They load once per run and stay while those tools are in use.
 
@@ -281,7 +281,7 @@ public sealed class SkillToolSkillProvider : IToolSkillProvider
         than 6,000 characters arrives as its summary and a `get_skill` pointer.
 
         When the user gives you a rule about a kind of work — in a conversation or during a
-        scheduled task — add it to that domain's skill with `edit_skill` (create the skill
+        schedule — add it to that domain's skill with `edit_skill` (create the skill
         with `save_skill` if there is none, then link it with `set_skill_requires`). Keep a
         task's directive for what only that task does: when, in what order, what to report.
 

@@ -15,8 +15,8 @@ public static class TranscriptSources
     /// <summary>Turn authored by the agent's LLM during a normal conversation.</summary>
     public const string Agent = "agent";
 
-    /// <summary>Turn produced by a scheduled-task trigger (the agent acting on its own initiative on a cron).</summary>
-    public const string ScheduledTask = "scheduled-task";
+    /// <summary>Turn produced by a schedule trigger (the agent acting on its own initiative on a cron).</summary>
+    public const string Schedule = "scheduled-task";
 
     /// <summary>Turn produced by the heartbeat patrol (periodic self-check).</summary>
     public const string Heartbeat = "heartbeat";

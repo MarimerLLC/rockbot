@@ -41,7 +41,7 @@ page, not chat state: `ChatStateService` is a singleton shared by every browser.
 
 | Simple (the default) shows | Only Detailed shows |
 | --- | --- |
-| User messages, RockBot's final replies, the user's scheduled-task results | Subagent / worker, inbound A2A and system background-task bubbles |
+| User messages, RockBot's final replies, the user's schedule results | Subagent / worker, inbound A2A and system background-task bubbles |
 | Errors, saved references, MCP questions, the MCP sign-in banner | Activity logs, including the primary progress log and its tool-call cards |
 | One Thinking line while busy, with the agent's live status text | Interim lines |
 | The primary agent's plan | Subagent plans |

@@ -92,10 +92,17 @@ public sealed record ActionRule
     internal int Specificity =>
         (Tool is null ? 0 : 4) + (Server is null ? 0 : 2) + (Origins is { Count: > 0 } ? 1 : 0);
 
-    /// <summary>True when the rule applies to a call.</summary>
+    /// <summary>
+    /// True when the rule applies to a call. A rule written for a renamed tool's old name
+    /// (<c>schedule_task</c>, #922) still matches the tool under its new name while the old name is an
+    /// alias (<see cref="ToolNameAliases"/>).
+    /// </summary>
     public bool Matches(string effectiveToolName, string target, RunOrigin origin)
     {
-        if (Tool is not null && !ActionRuleGlob.IsMatch(Tool, effectiveToolName)) return false;
+        if (Tool is not null
+            && !ActionRuleGlob.IsMatch(Tool, effectiveToolName)
+            && !ToolNameAliases.OldNames(effectiveToolName).Any(old => ActionRuleGlob.IsMatch(Tool, old)))
+            return false;
         if (Server is not null && !ActionRuleGlob.IsMatch(Server, target)) return false;
         if (Origins is { Count: > 0 }
             && !Origins.Any(o => ActionGateScope.ParseOrigin(o) == origin))

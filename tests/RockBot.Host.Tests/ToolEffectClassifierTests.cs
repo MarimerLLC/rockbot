@@ -143,7 +143,7 @@ public class ToolEffectClassifierTests
     [DataRow("calendar__list_events", null)]
     [DataRow("mcp_invoke_tool", "server_name=m, tool_name=send_mail")]
     [DataRow("file_write", "path=x")]
-    [DataRow("schedule_task", null)]
+    [DataRow("create_schedule", null)]
     [DataRow("spawn_workers", null)]
     public void TheHeuristicClassifier_MatchesTheStaticHelpers(string tool, string? args)
     {

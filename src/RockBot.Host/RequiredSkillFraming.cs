@@ -22,7 +22,7 @@ public static class RequiredSkillFraming
         "this kind of work: follow them wherever they apply, alongside the task you were given.]";
 
     /// <summary>
-    /// Starts the note line of a body pinned for the whole run (a scheduled task's own skills):
+    /// Starts the note line of a body pinned for the whole run (a schedule's own skills):
     /// skill-body aging leaves it in place.
     /// </summary>
     internal const string PinnedTag = "[pinned] ";
@@ -39,7 +39,7 @@ public static class RequiredSkillFraming
 
     /// <summary>
     /// The system-message text for <paramref name="skill"/>, loaded because
-    /// <paramref name="requiredBy"/> (a phrase, e.g. <c>the scheduled task 'x'</c>) requires it.
+    /// <paramref name="requiredBy"/> (a phrase, e.g. <c>the schedule 'x'</c>) requires it.
     /// A <paramref name="pinned"/> body stays loaded for the whole run.
     /// </summary>
     public static string Wrap(Skill skill, string requiredBy, bool pinned = false)

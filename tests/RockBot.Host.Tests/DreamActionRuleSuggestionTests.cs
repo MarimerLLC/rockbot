@@ -61,13 +61,13 @@ public sealed class DreamActionRuleSuggestionTests
         });
 
     private (DreamService Service, RecordingPublisher Publisher, ActionRuleStore Rules, ActionRuleSuggestionStore Suggestions,
-        DreamScheduledTaskEfficiencyTests.ScriptedLlm Llm) Arrange(DreamOptions? options = null, IMessagePublisher? publisher = null)
+        DreamScheduleEfficiencyTests.ScriptedLlm Llm) Arrange(DreamOptions? options = null, IMessagePublisher? publisher = null)
     {
         Directory.CreateDirectory(_dir);
         var rules = new ActionRuleStore(RulesPath);
         var suggestions = new ActionRuleSuggestionStore(SuggestionsPath);
         var recording = new RecordingPublisher();
-        var llm = new DreamScheduledTaskEfficiencyTests.ScriptedLlm("{}");
+        var llm = new DreamScheduleEfficiencyTests.ScriptedLlm("{}");
         var service = new DreamService(
             new EmptyMemory(),
             [],

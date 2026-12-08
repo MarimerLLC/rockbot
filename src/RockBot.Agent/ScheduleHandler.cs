@@ -12,10 +12,10 @@ using RockBot.UserProxy;
 namespace RockBot.Agent;
 
 /// <summary>
-/// Handles <see cref="ScheduledTaskMessage"/> by invoking the LLM with the full agent
+/// Handles <see cref="ScheduleFiredMessage"/> by invoking the LLM with the full agent
 /// tool set and publishing the result as an <see cref="AgentReply"/>.
 /// </summary>
-internal sealed class ScheduledTaskHandler(
+internal sealed class ScheduleHandler(
     ILlmClient llmClient,
     IMessagePublisher publisher,
     AgentIdentity agent,
@@ -29,36 +29,36 @@ internal sealed class ScheduledTaskHandler(
     AgentLoopRunner agentLoopRunner,
     AgentContextBuilder agentContextBuilder,
     IOptions<AgentProfileOptions> profileOptions,
-    IScheduledTaskStore scheduledTaskStore,
-    ILogger<ScheduledTaskHandler> logger,
+    IScheduleStore scheduleStore,
+    ILogger<ScheduleHandler> logger,
     ISkillUsageStore? skillUsageStore = null,
     IMcpSkillSurface? mcpSkillSurface = null,
     IOptions<WorkingMemoryOptions>? workingMemoryOptions = null,
     ResultArchive? resultArchive = null,
     IConversationMemory? conversationMemory = null,
-    ScheduledTaskRunCosts? runCosts = null,
+    ScheduleRunCosts? runCosts = null,
     ISavedWispRunner? savedWispRunner = null,
     TimeProvider? timeProvider = null,
     ToolEffectClassifier? toolEffects = null,
-    IMcpToolDirectory? mcpToolDirectory = null) : IMessageHandler<ScheduledTaskMessage>
+    IMcpToolDirectory? mcpToolDirectory = null) : IMessageHandler<ScheduleFiredMessage>
 {
     /// <summary>How much of a gate wisp's output is put in the patrol turn's context.</summary>
     internal const int MaxGateOutputChars = 12_000;
 
-    public async Task HandleAsync(ScheduledTaskMessage message, MessageHandlerContext context)
+    public async Task HandleAsync(ScheduleFiredMessage message, MessageHandlerContext context)
     {
         var ct = context.CancellationToken;
-        var sessionId = $"{WellKnownSessions.ScheduledTaskPrefix}{message.TaskName}";
-        logger.LogInformation("Executing scheduled task '{TaskName}'", message.TaskName);
+        var sessionId = $"{WellKnownSessions.SchedulePrefix}{message.ScheduleName}";
+        logger.LogInformation("Executing schedule '{TaskName}'", message.ScheduleName);
 
-        var taskRecord = await scheduledTaskStore.GetAsync(message.TaskName);
+        var taskRecord = await scheduleStore.GetAsync(message.ScheduleName);
 
         // #846: the patrol turn runs on Balanced unless the task carries a lower ceiling.
         var turnTier = taskRecord?.Cap(ModelTier.Balanced) ?? ModelTier.Balanced;
         if (taskRecord?.MaxTier is { } maxTier)
-            logger.LogInformation("Scheduled task '{Task}' is capped at {MaxTier}: {Reason}",
-                message.TaskName, maxTier, taskRecord.MaxTierReason);
-        runCosts?.BeginRun(message.TaskName, turnTier);
+            logger.LogInformation("Schedule '{Task}' is capped at {MaxTier}: {Reason}",
+                message.ScheduleName, maxTier, taskRecord.MaxTierReason);
+        runCosts?.BeginRun(message.ScheduleName, turnTier);
         var runStartedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
 
         // #848: the run's read-only fetches, shared by the gate wisp and the patrol turn, so the
@@ -70,15 +70,15 @@ internal sealed class ScheduledTaskHandler(
         if (taskRecord?.Gate is { } gate)
         {
             gateRun = await RunGateAsync(taskRecord, gate, sessionId, fetchRegistry, ct);
-            runCosts?.NoteGate(message.TaskName, gateRun.Result);
+            runCosts?.NoteGate(message.ScheduleName, gateRun.Result);
             if (!gateRun.RunLlm)
             {
-                logger.LogInformation("Scheduled task '{TaskName}' skipped: {Reason}", message.TaskName, gateRun.Reason);
+                logger.LogInformation("Schedule '{TaskName}' skipped: {Reason}", message.ScheduleName, gateRun.Reason);
                 if (runCosts is not null)
-                    await runCosts.EndRunAsync(message.TaskName, ScheduledRunOutcome.GatedSkip, report: null, ct);
+                    await runCosts.EndRunAsync(message.ScheduleName, ScheduleRunOutcome.GatedSkip, report: null, ct);
                 return;
             }
-            logger.LogInformation("Scheduled task '{TaskName}' gate: {Reason}", message.TaskName, gateRun.Reason);
+            logger.LogInformation("Schedule '{TaskName}' gate: {Reason}", message.ScheduleName, gateRun.Reason);
         }
 
         // Build full agent context using an ephemeral session ID so no history accumulates
@@ -102,7 +102,7 @@ internal sealed class ScheduledTaskHandler(
         // If a task-specific directive file exists (e.g. heartbeat-patrol.md), inject it
         // as a system message immediately after the main system prompt (index 1).
         var basePath = profileOptions.Value.BasePath;
-        var directivePath = Path.Combine(basePath, $"{message.TaskName}.md");
+        var directivePath = Path.Combine(basePath, $"{message.ScheduleName}.md");
         var nextSystemInsertIndex = 1;
         if (File.Exists(directivePath))
         {
@@ -112,8 +112,8 @@ internal sealed class ScheduledTaskHandler(
             logger.LogInformation("Injected task directive from '{Path}'", directivePath);
         }
 
-        // If the scheduled task carries an evolving Directive body (the agent's running checklist
-        // updated via update_task_directive), inject it as the next system message so it sits
+        // If the schedule carries an evolving Directive body (the agent's running checklist
+        // updated via update_schedule_directive), inject it as the next system message so it sits
         // immediately after the static framing on every fire.
         if (!string.IsNullOrWhiteSpace(taskRecord?.Directive))
         {
@@ -121,13 +121,13 @@ internal sealed class ScheduledTaskHandler(
             nextSystemInsertIndex++;
             logger.LogInformation(
                 "Injected evolving task directive for '{Task}' ({Length} chars)",
-                message.TaskName, taskRecord.Directive.Length);
+                message.ScheduleName, taskRecord.Directive.Length);
         }
 
         // #910: skills the task names explicitly (and the skills they require), on every fire.
         if (taskRecord is { Skills.Count: > 0 })
         {
-            var skillMessages = await TaskSkillInjection.BuildAsync(skillStore, taskRecord, chatMessages, logger);
+            var skillMessages = await ScheduleSkillInjection.BuildAsync(skillStore, taskRecord, chatMessages, logger);
             chatMessages.InsertRange(nextSystemInsertIndex, skillMessages);
             nextSystemInsertIndex += skillMessages.Count;
         }
@@ -152,8 +152,8 @@ internal sealed class ScheduledTaskHandler(
             options: workingMemoryOptions?.Value);
         var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, sessionId, skillUsageStore,
             enablePromote: true, mcpSkillSurface: mcpSkillSurface, mcpToolDirectory: mcpToolDirectory,
-            scheduledTaskStore: scheduledTaskStore);
-        var taskDirectiveTools = new TaskDirectiveTools(scheduledTaskStore, message.TaskName, logger);
+            scheduleStore: scheduleStore);
+        var taskDirectiveTools = new ScheduleDirectiveTools(scheduleStore, message.ScheduleName, logger);
 
         var batchId = Guid.NewGuid().ToString("N")[..12];
         var spawnedSubagent = false;
@@ -186,7 +186,7 @@ internal sealed class ScheduledTaskHandler(
         // starting during execution will fire that token so the LLM loop stops
         // cleanly. If preemption happens, re-throw so the scheduler can retry.
 
-        var replySessionId = message.IsSystemTask ? WellKnownSessions.ScheduledSystem : WellKnownSessions.Scheduled;
+        var replySessionId = message.IsSystem ? WellKnownSessions.ScheduledSystem : WellKnownSessions.Scheduled;
 
         string finalText;
         bool succeeded;
@@ -207,7 +207,7 @@ internal sealed class ScheduledTaskHandler(
                 enableFollowUp: false, cancellationToken: ct,
                 diagnostics: diagnostics,
                 // #685: user-configured automation keeps acting without a fresh request.
-                actionGate: ActionGateScope.ForScheduledTask,
+                actionGate: ActionGateScope.ForSchedule,
                 fetchRegistry: fetchRegistry,
                 wispNudge: true);
             succeeded = true;
@@ -217,14 +217,14 @@ internal sealed class ScheduledTaskHandler(
             // Let the scheduler see the cancellation so it can distinguish
             // host-shutdown from user-preemption and decide whether to retry.
             logger.LogInformation(
-                "Scheduled task '{TaskName}' cancelled (host shutdown or user preemption)",
-                message.TaskName);
+                "Schedule '{TaskName}' cancelled (host shutdown or user preemption)",
+                message.ScheduleName);
             throw;
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Scheduled task '{TaskName}' failed", message.TaskName);
-            finalText = $"I encountered an error while executing the scheduled task: {ex.Message}";
+            logger.LogError(ex, "Schedule '{TaskName}' failed", message.ScheduleName);
+            finalText = $"I encountered an error while executing the schedule: {ex.Message}";
             succeeded = false;
         }
 
@@ -232,22 +232,22 @@ internal sealed class ScheduledTaskHandler(
         // Recorded before it, a preempted or failed turn would leave a 'changed' gate holding the
         // new results' hash, and the retry would skip them as already seen.
         if (succeeded && gateRun?.Pending is { } pending)
-            await scheduledTaskStore.RecordGateResultAsync(message.TaskName, pending.LastResultHash, pending.ConsecutiveSkips);
+            await scheduleStore.RecordGateResultAsync(message.ScheduleName, pending.LastResultHash, pending.ConsecutiveSkips);
 
         if (succeeded)
-            logger.LogInformation("Scheduled task '{TaskName}' completed", message.TaskName);
+            logger.LogInformation("Schedule '{TaskName}' completed", message.ScheduleName);
         else
-            logger.LogInformation("Scheduled task '{TaskName}' finished with error reply", message.TaskName);
+            logger.LogInformation("Schedule '{TaskName}' finished with error reply", message.ScheduleName);
 
         // #848: what the turn did, for the dream's efficiency pass.
         if (runCosts is not null)
         {
-            runCosts.NoteActivity(message.TaskName, new ScheduledRunActivity(
+            runCosts.NoteActivity(message.ScheduleName, new ScheduleRunActivity(
                 ToolCalls: diagnostics.ToolCalls,
                 DuplicateFetches: fetchRegistry.Repeats,
                 SkillsUsed: await SkillsUsedSinceAsync(sessionId, runStartedAt, ct)));
             if (spawnedSubagent)
-                runCosts.NoteDelegated(message.TaskName);
+                runCosts.NoteDelegated(message.ScheduleName);
         }
 
         // #846: a run that delegated ends when its subagents' synthesis is saved
@@ -255,15 +255,15 @@ internal sealed class ScheduledTaskHandler(
         var costCheck = spawnedSubagent || runCosts is null
             ? null
             : await runCosts.EndRunAsync(
-                message.TaskName,
-                string.IsNullOrWhiteSpace(finalText) ? ScheduledRunOutcome.Empty : ScheduledRunOutcome.Replied,
+                message.ScheduleName,
+                string.IsNullOrWhiteSpace(finalText) ? ScheduleRunOutcome.Empty : ScheduleRunOutcome.Replied,
                 succeeded ? finalText : null,
                 ct);
 
         // Patrol tasks may produce no output when there is nothing to report — that is correct.
         if (string.IsNullOrWhiteSpace(finalText))
         {
-            logger.LogInformation("Scheduled task '{TaskName}' produced no output; suppressing reply", message.TaskName);
+            logger.LogInformation("Schedule '{TaskName}' produced no output; suppressing reply", message.ScheduleName);
             return;
         }
 
@@ -274,8 +274,8 @@ internal sealed class ScheduledTaskHandler(
         if (spawnedSubagent)
         {
             logger.LogInformation(
-                "Scheduled task '{TaskName}' delegated to subagent — suppressing parent reply",
-                message.TaskName);
+                "Schedule '{TaskName}' delegated to subagent — suppressing parent reply",
+                message.ScheduleName);
             return;
         }
 
@@ -286,10 +286,10 @@ internal sealed class ScheduledTaskHandler(
             SessionId = replySessionId,
             AgentName = agent.Name,
             IsFinal = true,
-            // Synthetic origin — scheduled tasks have no originating user session.
+            // Synthetic origin — schedules have no originating user session.
             Origin = new ReplyOrigin(
                 Channel: "scheduled",
-                PromptSummary: message.TaskName,
+                PromptSummary: message.ScheduleName,
                 StartedAt: DateTimeOffset.UtcNow,
                 SessionId: replySessionId)
         };
@@ -305,7 +305,7 @@ internal sealed class ScheduledTaskHandler(
         // expensive run says so in its saved copy.
         if (succeeded && resultArchive is not null)
             await resultArchive.ArchiveAsync(
-                SavedResponseSources.Scheduled, message.TaskName, costCheck?.Annotate(finalText) ?? finalText,
+                SavedResponseSources.Scheduled, message.ScheduleName, costCheck?.Annotate(finalText) ?? finalText,
                 agent.Name, replySessionId, ct);
     }
 
@@ -317,10 +317,10 @@ internal sealed class ScheduledTaskHandler(
     /// </param>
     internal sealed record GateRun(
         bool RunLlm,
-        ScheduledRunGateResult Result,
+        ScheduleRunGateResult Result,
         string Reason,
         IReadOnlyList<SavedWispStepOutput> Outputs,
-        ScheduledTaskGateDecision? Pending);
+        ScheduleGateDecision? Pending);
 
     /// <summary>
     /// Runs <paramref name="gate"/>'s wisp and decides whether the LLM turn runs (#848). Anything that
@@ -328,7 +328,7 @@ internal sealed class ScheduledTaskHandler(
     /// fails open: the task runs as if it had no gate, so a broken gate never silences it.
     /// </summary>
     internal async Task<GateRun> RunGateAsync(
-        ScheduledTask task, TaskGate gate, string sessionId, RunFetchRegistry fetchRegistry, CancellationToken ct)
+        Schedule task, ScheduleGate gate, string sessionId, RunFetchRegistry fetchRegistry, CancellationToken ct)
     {
         if (savedWispRunner is null)
             return FailOpen("wisps are not available on this agent");
@@ -346,7 +346,7 @@ internal sealed class ScheduledTaskHandler(
         if (string.IsNullOrWhiteSpace(body))
             return FailOpen($"the gate wisp {gate.Target} was not found");
 
-        body = ScheduledTaskGate.FillPlaceholders(body, task.LastFiredAt, (timeProvider ?? TimeProvider.System).GetUtcNow());
+        body = ScheduleGateRunner.FillPlaceholders(body, task.LastFiredAt, (timeProvider ?? TimeProvider.System).GetUtcNow());
 
         SavedWispRun run;
         using (RunFetchRegistryContext.Set(fetchRegistry))
@@ -354,22 +354,22 @@ internal sealed class ScheduledTaskHandler(
         if (!run.Succeeded)
             return FailOpen($"the gate wisp {gate.Target} failed: {run.Error}");
 
-        var decision = ScheduledTaskGate.Evaluate(gate, run.Outputs);
+        var decision = ScheduleGateRunner.Evaluate(gate, run.Outputs);
         if (!decision.RunLlm)
         {
             // A skip ends the run here, so its count is stored now.
-            await scheduledTaskStore.RecordGateResultAsync(task.Name, decision.LastResultHash, decision.ConsecutiveSkips);
+            await scheduleStore.RecordGateResultAsync(task.Name, decision.LastResultHash, decision.ConsecutiveSkips);
             return new GateRun(false, decision.Result, decision.Reason, [], null);
         }
 
         return new GateRun(true, decision.Result, decision.Reason,
-            decision.Result == ScheduledRunGateResult.Passed ? run.Outputs : [],
+            decision.Result == ScheduleRunGateResult.Passed ? run.Outputs : [],
             decision);
 
         GateRun FailOpen(string reason)
         {
-            logger.LogWarning("Scheduled task '{Task}' runs without its gate: {Reason}", task.Name, reason);
-            return new GateRun(true, ScheduledRunGateResult.FailedOpen, reason, [], null);
+            logger.LogWarning("Schedule '{Task}' runs without its gate: {Reason}", task.Name, reason);
+            return new GateRun(true, ScheduleRunGateResult.FailedOpen, reason, [], null);
         }
     }
 
@@ -381,7 +381,7 @@ internal sealed class ScheduledTaskHandler(
     /// They share <see cref="MaxGateOutputChars"/>, in step order.
     /// </summary>
     internal static (string Framing, string Data) FormatGateOutput(
-        TaskGate gate, IReadOnlyList<SavedWispStepOutput> outputs, DateTimeOffset? lastFiredAt)
+        ScheduleGate gate, IReadOnlyList<SavedWispStepOutput> outputs, DateTimeOffset? lastFiredAt)
     {
         var since = lastFiredAt is { } last ? $" since the last run ({last:yyyy-MM-dd HH:mm} UTC)" : string.Empty;
         var framing = $"""

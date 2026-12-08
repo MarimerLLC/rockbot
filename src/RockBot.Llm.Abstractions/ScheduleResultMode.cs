@@ -2,9 +2,9 @@ namespace RockBot.Llm;
 
 /// <summary>
 /// Controls how a <see cref="ModelBehavior"/> presents results at the end of a
-/// scheduled-task execution.
+/// schedule execution.
 /// </summary>
-public enum ScheduledTaskResultMode
+public enum ScheduleResultMode
 {
     /// <summary>
     /// Default. The model writes a natural-language summary of what it did and what

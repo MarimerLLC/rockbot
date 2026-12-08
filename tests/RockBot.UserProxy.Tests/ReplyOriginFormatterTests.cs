@@ -77,7 +77,7 @@ public sealed class ReplyOriginFormatterTests
     [TestMethod]
     [DataRow(ReplySourceKind.Subagent, "abcdef1234567890", "↳ From a subagent (run abcdef12) in another conversation")]
     [DataRow(ReplySourceKind.Worker, "w1", "↳ From a worker (run w1) in another conversation")]
-    [DataRow(ReplySourceKind.Scheduled, null, "↳ From a scheduled task in another conversation")]
+    [DataRow(ReplySourceKind.Scheduled, null, "↳ From a schedule in another conversation")]
     [DataRow(ReplySourceKind.A2A, null, "↳ From an A2A agent in another conversation")]
     [DataRow(ReplySourceKind.Primary, null, "↳ From the agent in another conversation")]
     [DataRow(null, null, "↳ From the agent in another conversation")]
@@ -119,7 +119,7 @@ public sealed class ReplyOriginFormatterTests
         var content = ReplyOriginFormatter.WithQuotedAnchor(
             "the result", null, ReplySource.Scheduled, "scheduled", "blazor", "blazor-session", Now);
 
-        Assert.AreEqual("> ↳ From a scheduled task in another conversation\n> session \"scheduled\"\n\nthe result", content);
+        Assert.AreEqual("> ↳ From a schedule in another conversation\n> session \"scheduled\"\n\nthe result", content);
     }
 
     [TestMethod]

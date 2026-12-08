@@ -43,7 +43,7 @@ a plan. Some words make it do more:
 | Say | And the agent |
 |---|---|
 | `question` | asks an MCP question; the form appears in the chat. Answer or decline it. |
-| `notify` | sends output nobody asked for a moment later: a subagent that starts, works and hands in a result, and a scheduled task's report with its origin. |
+| `notify` | sends output nobody asked for a moment later: a subagent that starts, works and hands in a result, and a schedule's report with its origin. |
 | `image` | replies with an image attachment. |
 | `slow` | runs until you press **Cancel** (or for a minute). |
 | `silent` | never starts the turn, so the proxy stops waiting after `UserProxy:ReplyTimeout` (3 minutes). |
@@ -169,7 +169,7 @@ The proxy has endpoints for these; the sample does not use them.
 - **Several threads.** One page, one thread.
 - **What history can't give back** after a reload or a resync: progress and activity logs
   ([`docs/agui.md`](../../docs/agui.md#reconnecting)). Earlier unsolicited replies keep their origin,
-  and scheduled-task and inbound A2A output is in history (#809).
+  and schedule and inbound A2A output is in history (#809).
 
 ## Tests
 

@@ -9,7 +9,7 @@ public static class SessionRouting
     /// <summary>The prefix the agent's <c>SessionIds.Raw</c> removes.</summary>
     public const string NamespacedSessionPrefix = SessionIdForms.NamespacedPrefix;
 
-    /// <summary>The session a user's scheduled tasks reply in (<c>ScheduledTaskHandler</c>).</summary>
+    /// <summary>The session a user's schedules reply in (<c>ScheduleHandler</c>).</summary>
     public const string ScheduledSession = "scheduled";
 
     /// <summary>
@@ -40,7 +40,7 @@ public static class SessionRouting
 
     /// <summary>
     /// True for the sessions that belong to no one conversation, whose output every client shows
-    /// (as the Blazor UI does): scheduled tasks, system scheduled work and inbound A2A.
+    /// (as the Blazor UI does): schedules, system scheduled work and inbound A2A.
     /// </summary>
     public static bool IsBroadcastSession(string? sessionId) =>
         sessionId is ScheduledSession or ScheduledSystemSession or A2AInboundSession

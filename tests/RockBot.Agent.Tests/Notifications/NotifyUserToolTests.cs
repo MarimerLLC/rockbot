@@ -104,12 +104,12 @@ public class NotifyUserToolTests
     [TestMethod]
     public async Task ScheduledRun_IsLabelledByItsTask()
     {
-        using (ActionGateContext.Set(ActionGateScope.ForScheduledTask with { SessionId = "patrol/inbox" }, new AllowAll()))
+        using (ActionGateContext.Set(ActionGateScope.ForSchedule with { SessionId = "patrol/inbox" }, new AllowAll()))
             await CallAsync(new { title = "T", message = "M" });
 
         var request = _notifications.Requests.Single();
         Assert.AreEqual("scheduled", request.RunOrigin);
-        Assert.AreEqual("scheduled task inbox", request.Source);
+        Assert.AreEqual("schedule inbox", request.Source);
         Assert.AreEqual("patrol/inbox", request.SessionId);
         Assert.IsFalse(request.FromUserConversation);
     }
@@ -117,11 +117,11 @@ public class NotifyUserToolTests
     [TestMethod]
     public async Task SubagentOfAScheduledRun_KeepsItsLabel()
     {
-        var parent = ActionGateScope.ForScheduledTask with { SessionId = "patrol/inbox" };
+        var parent = ActionGateScope.ForSchedule with { SessionId = "patrol/inbox" };
         using (ActionGateContext.Set(parent.ForSubagent(), new AllowAll()))
             await CallAsync(new { title = "T", message = "M" }, session: "subagent-123");
 
-        Assert.AreEqual("scheduled task inbox", _notifications.Requests.Single().Source);
+        Assert.AreEqual("schedule inbox", _notifications.Requests.Single().Source);
     }
 
     [TestMethod]

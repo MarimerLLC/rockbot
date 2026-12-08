@@ -6,7 +6,7 @@ namespace RockBot.UserProxy.Rendering;
 /// Strips HTML / SVG markup from agent replies so text-only frontends (CLI,
 /// future WhatsApp / Discord proxies) never render literal tags. Acts as a
 /// safety net for the honour-system <c>ClientCapabilities</c> gate: even if a
-/// scheduled task fires with <c>outputFormat: "rich"</c> while a plain-text
+/// schedule fires with <c>outputFormat: "rich"</c> while a plain-text
 /// client is connected, the user sees readable text instead of raw markup.
 /// </summary>
 public static class HtmlPlainTextRenderer

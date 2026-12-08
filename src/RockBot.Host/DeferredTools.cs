@@ -21,8 +21,8 @@ public static class DeferredToolFamilies
     public static readonly IReadOnlyList<(string Family, string[] Tools)> All =
     [
         ("a2a", ["invoke_agent", "list_known_agents", "get_agent_details", "register_agent", "unregister_agent", "refresh_agent_card"]),
-        // set_task_time_zone is registered only on agents that follow the user's location (#740).
-        ("scheduling", ["schedule_task", "cancel_scheduled_task", "list_scheduled_tasks", "set_task_time_zone", "set_task_gate", "set_task_skills"]),
+        // set_schedule_time_zone is registered only on agents that follow the user's location (#740).
+        ("scheduling", ["create_schedule", "cancel_schedule", "list_schedules", "set_schedule_time_zone", "set_schedule_gate", "set_schedule_skills"]),
         ("wisp", ["spawn_wisps"]),
         ("worker", ["spawn_workers"]),
         ("skills", ["save_skill", "edit_skill", "delete_skill", "promote_skill_asset", "remove_skill_resource", "set_skill_requires"]),

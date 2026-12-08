@@ -10,7 +10,7 @@ namespace RockBot.Skills;
 /// Registered as a singleton. State is in-process and resets on restart (intentional — the
 /// LLM's context window resets too, so re-injection on the next process start is correct).
 /// Callers that start a session's context from empty again (a cleared conversation, each fire of
-/// a scheduled task) must also <see cref="Clear"/> it, or skills recalled before stay suppressed.
+/// a schedule) must also <see cref="Clear"/> it, or skills recalled before stay suppressed.
 /// </summary>
 public sealed class SkillRecallTracker
 {

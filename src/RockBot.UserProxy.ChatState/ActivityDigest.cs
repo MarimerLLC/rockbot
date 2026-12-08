@@ -14,7 +14,7 @@ public enum ActivityKind
     /// <summary>Calls from other agents (inbound A2A).</summary>
     A2A,
 
-    /// <summary>Background tasks: system jobs and the user's own scheduled tasks.</summary>
+    /// <summary>Background tasks: system jobs and the user's own schedules.</summary>
     Scheduled,
 }
 

@@ -14,7 +14,7 @@ using RockBot.Tools;
 namespace RockBot.Host;
 
 /// <summary>
-/// Reusable LLM tool-calling loop shared by UserMessageHandler, ScheduledTaskHandler,
+/// Reusable LLM tool-calling loop shared by UserMessageHandler, ScheduleHandler,
 /// SubagentRunner, and subagent update handlers.
 /// </summary>
 #pragma warning disable CS9113 // Primary constructor parameters reserved for future handler expansion
@@ -1033,7 +1033,7 @@ public sealed partial class AgentLoopRunner(
 
                 // Proactive follow-up: only on first-pass completion (reprompt == 0)
                 // of direct user requests (enableFollowUp == true). Subagent results,
-                // scheduled tasks, A2A handlers, and feedback handlers pass false to
+                // schedules, A2A handlers, and feedback handlers pass false to
                 // prevent cascading: SubagentResultHandler synthesis → follow-up finds
                 // more work → spawns another subagent → another result → another
                 // follow-up → infinite loop.
@@ -1312,7 +1312,7 @@ public sealed partial class AgentLoopRunner(
             "When any tool returns a UTC timestamp, convert it to this local timezone before using or displaying it.";
 
         if (clock.IsAwayFromHome)
-            text += $" The user's home timezone is {clock.HomeZone.Id}; scheduled tasks marked \"home\" run on home time.";
+            text += $" The user's home timezone is {clock.HomeZone.Id}; schedules marked \"home\" run on home time.";
 
         if (location is not null && utcNow - location.ReportedAt <= maxAge)
         {
@@ -1595,8 +1595,8 @@ public sealed partial class AgentLoopRunner(
                     diagText.LastAssistantText = preFunctionText;
             }
 
-            // #921: a call to a plan tool's old name (task_create, task_update) runs the plan tool.
-            PlanToolAliases.RewriteCalls(response.Messages, chatOptions, logger);
+            // #921/#922: a call to a renamed tool's old name (task_create, schedule_task, …) runs the new tool.
+            ToolNameAliases.RewriteCalls(response.Messages, chatOptions, logger);
             var functionCalls = response.Messages
                 .SelectMany(m => m.Contents.OfType<FunctionCallContent>())
                 .ToList();
@@ -1667,8 +1667,8 @@ public sealed partial class AgentLoopRunner(
 
                 foreach (var (calledName, argsJson) in textCalls)
                 {
-                    // #921: a call to a plan tool's old name runs the plan tool.
-                    var toolName = PlanToolAliases.Resolve(calledName, chatOptions, logger);
+                    // #921/#922: a call to a renamed tool's old name runs the new tool.
+                    var toolName = ToolNameAliases.Resolve(calledName, chatOptions, logger);
                     if (toolName == DeferredToolFamilies.LoaderToolName)
                         DeferredToolContext.Observe(chatOptions, toolName, DeferredToolContext.GuideNameFromJson(argsJson));
                     var tool = chatOptions.Tools?
@@ -2317,7 +2317,7 @@ public sealed partial class AgentLoopRunner(
         // #910: required-skill bodies loaded mid-loop live in placed notes, not in this list.
         foreach (var message in messages.Concat(PlacedNoteMessages(placedNotes)))
         {
-            // #910: a scheduled task's own skills stay loaded for the whole run.
+            // #910: a schedule's own skills stay loaded for the whole run.
             if (RequiredSkillFraming.IsPinned(message.Text))
                 continue;
             if (TryExtractLoadedSkillName(message, out var loadedName)

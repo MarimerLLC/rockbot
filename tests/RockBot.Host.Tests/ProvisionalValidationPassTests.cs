@@ -66,9 +66,9 @@ public class ProvisionalValidationPassTests
     }
 
     [TestMethod]
-    public void Decide_ThreeWeeklyRunsOfOneScheduledTask_Promotes()
+    public void Decide_ThreeWeeklyRunsOfOneSchedule_Promotes()
     {
-        // #848: every run of a scheduled task shares its patrol session id; each day counts once.
+        // #848: every run of a schedule shares its patrol session id; each day counts once.
         var records = new[]
         {
             WispRecord(true, "patrol/weekly-sweep", Now.AddDays(-14)),
@@ -85,7 +85,7 @@ public class ProvisionalValidationPassTests
     }
 
     [TestMethod]
-    public void Decide_ScheduledTaskRunsOnOneDay_CountOnce()
+    public void Decide_ScheduleRunsOnOneDay_CountOnce()
     {
         var records = new[]
         {

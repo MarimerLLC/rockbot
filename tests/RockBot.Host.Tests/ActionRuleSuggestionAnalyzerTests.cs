@@ -251,7 +251,7 @@ public sealed class ActionRuleSuggestionAnalyzerTests
         Assert.AreEqual("scheduled", c.Origin);
         Assert.AreEqual("concert-sweep", c.TaskName);
         StringAssert.Contains(c.Summary, "expired 3 time(s)");
-        StringAssert.Contains(c.Summary, "mostly from the scheduled task 'concert-sweep'");
+        StringAssert.Contains(c.Summary, "mostly from the schedule 'concert-sweep'");
         StringAssert.Contains(c.Summary, "Or turn the task 'concert-sweep' off.");
     }
 
@@ -274,12 +274,12 @@ public sealed class ActionRuleSuggestionAnalyzerTests
     [TestMethod]
     public void ANonServerTarget_GivesAToolOnlyRule()
     {
-        var c = Analyze(Many(5, "approved", tool: "schedule_task", target: ConsequentialActions.AutomationTarget)).Single();
+        var c = Analyze(Many(5, "approved", tool: "create_schedule", target: ConsequentialActions.AutomationTarget)).Single();
 
         Assert.IsNull(c.Server);
-        Assert.AreEqual("level=auto tool=schedule_task origins=user-turn",
+        Assert.AreEqual("level=auto tool=create_schedule origins=user-turn",
             ActionRuleSuggestionAnalyzer.SetActionRuleArguments(c.Tool, c.Server, c.Origin, c.Level));
-        StringAssert.Contains(c.Summary, "on your scheduled tasks");
+        StringAssert.Contains(c.Summary, "on your schedules");
         Assert.IsFalse(c.Summary.Contains("automation that would later act", StringComparison.Ordinal));
     }
 

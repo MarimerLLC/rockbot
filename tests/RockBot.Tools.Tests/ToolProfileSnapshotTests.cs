@@ -35,7 +35,7 @@ public class ToolProfileSnapshotTests
         R("calendar__list_events", "mcp:calendar"),
         // scheduling (SchedulingToolRegistrar)
         R("create_scheduled_task", "scheduling"),
-        R("cancel_scheduled_task", "scheduling"),
+        R("cancel_schedule", "scheduling"),
         // subagent (SubagentToolRegistrar)
         R("spawn_subagent", "subagent"),
         R("cancel_subagent", "subagent"),

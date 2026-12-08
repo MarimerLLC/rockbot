@@ -21,7 +21,7 @@ public sealed record PendingActionNotice
     /// <summary>The tool as shown to the user, e.g. <c>create_event (via mcp_invoke_tool)</c>.</summary>
     public required string ToolName { get; init; }
 
-    /// <summary>The system the call changes (an MCP server name, or "the agent's scheduled tasks").</summary>
+    /// <summary>The system the call changes (an MCP server name, or "the agent's schedules").</summary>
     public required string Target { get; init; }
 
     /// <summary>A one-line summary built from the stored arguments (never written by the model).</summary>

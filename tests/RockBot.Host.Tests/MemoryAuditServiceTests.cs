@@ -547,8 +547,8 @@ public class MemoryAuditServiceTests
         public Task<IAsyncDisposable> AcquireForUserAsync(CancellationToken ct) =>
             throw new NotSupportedException();
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
-            Task.FromResult<IScheduledTaskSlot?>(null);
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+            Task.FromResult<IScheduledSlot?>(null);
     }
 
     private sealed class RecordingPublisher : IMessagePublisher

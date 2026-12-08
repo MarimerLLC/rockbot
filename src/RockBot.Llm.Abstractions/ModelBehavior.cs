@@ -93,13 +93,13 @@ public sealed class ModelBehavior
     public bool SuppressToolSchemaInRequest { get; init; }
 
     /// <summary>
-    /// Controls how the model presents results at the end of a scheduled-task run.
-    /// Defaults to <see cref="ScheduledTaskResultMode.Summarize"/> (current behaviour).
-    /// Set to <see cref="ScheduledTaskResultMode.VerbatimOutput"/> for models that tend
+    /// Controls how the model presents results at the end of a schedule run.
+    /// Defaults to <see cref="ScheduleResultMode.Summarize"/> (current behaviour).
+    /// Set to <see cref="ScheduleResultMode.VerbatimOutput"/> for models that tend
     /// to paraphrase rather than show actual output, or
-    /// <see cref="ScheduledTaskResultMode.SummarizeWithOutput"/> for both.
+    /// <see cref="ScheduleResultMode.SummarizeWithOutput"/> for both.
     /// </summary>
-    public ScheduledTaskResultMode ScheduledTaskResultMode { get; init; } = ScheduledTaskResultMode.Summarize;
+    public ScheduleResultMode ScheduleResultMode { get; init; } = ScheduleResultMode.Summarize;
 
     /// <summary>
     /// Overrides the default maximum number of completion-evaluator re-prompts per request.

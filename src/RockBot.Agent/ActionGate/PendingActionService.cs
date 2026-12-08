@@ -13,7 +13,7 @@ namespace RockBot.Agent.ActionGate;
 
 /// <summary>
 /// Finds the executor that replays a stored call (#871): the registry's for registry tools
-/// (<c>mcp_invoke_tool</c>, <c>schedule_task</c>…), the wrapper catalog's for typed
+/// (<c>mcp_invoke_tool</c>, <c>create_schedule</c>…), the wrapper catalog's for typed
 /// <c>{server}__{tool}</c> wrappers. Native AIFunction tools have none and can't be queued.
 /// Resolved lazily so the gate's queue doesn't pull the tool graph in at construction.
 /// </summary>
@@ -21,6 +21,7 @@ internal sealed class PendingActionExecutors(IServiceProvider services)
 {
     public IToolExecutor? Resolve(string toolName)
     {
+        toolName = Current(toolName);
         if (services.GetService<IToolRegistry>()?.GetExecutor(toolName) is { } executor)
             return executor;
         var directory = services.GetService<IMcpToolDirectory>();
@@ -61,12 +62,24 @@ internal sealed class PendingActionExecutors(IServiceProvider services)
             return (tool, directory.Resolve(server, tool)?.Wrapper?.ParametersSchema);
         }
 
+        toolName = Current(toolName);
         var schema = directory?.Resolve(null, toolName)?.Wrapper?.ParametersSchema
                      ?? services.GetService<IToolRegistry>()?.GetTools()
                          .FirstOrDefault(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase))
                          ?.ParametersSchema;
         return (toolName, schema);
     }
+
+    /// <summary>
+    /// The tool's name now: a call queued under a renamed tool's old name before an upgrade
+    /// (<c>schedule_task</c>, #922) replays the tool under its new name while the old one is an alias.
+    /// A registry tool really named the old name keeps it.
+    /// </summary>
+    private string Current(string toolName) =>
+        ToolNameAliases.NewName(toolName) is { } newName
+        && services.GetService<IToolRegistry>()?.GetExecutor(toolName) is null
+            ? newName
+            : toolName;
 
     /// <summary>The schema that applies to the call's editable arguments (#879), or null.</summary>
     public string? EditableSchema(string toolName, string argumentsJson) =>

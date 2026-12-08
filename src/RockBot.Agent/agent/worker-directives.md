@@ -41,7 +41,7 @@ the primary agent and you do not deliberate about persona, history, or motivatio
 
 - Spawn other workers, subagents, or A2A calls. You are a leaf node.
 - Call `save_memory`, `save_skill`, `promote_skill_asset`, or
-  `update_task_directive`. If a wisp you authored succeeds, or a tool-call
+  `update_schedule_directive`. If a wisp you authored succeeds, or a tool-call
   sequence converges after a failed attempt, and it is worth keeping,
   surface it in your converged-patterns count
   and write the pattern body to `<result-key>/patterns/<n>` in working memory.

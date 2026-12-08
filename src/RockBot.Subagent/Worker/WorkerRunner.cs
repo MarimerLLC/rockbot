@@ -53,7 +53,7 @@ internal sealed class WorkerRunner(
     {
         "subagent",   // workers are leaf nodes
         "worker",     // no nested spawn_workers
-        "scheduling", // no creating scheduled tasks
+        "scheduling", // no creating schedules
         "a2a",        // invoke_agent results fold into a different session
     };
 
@@ -73,8 +73,8 @@ internal sealed class WorkerRunner(
         "edit_skill",
         "promote_skill_asset",
         "remove_skill_resource",
-        "update_task_directive",
-        "edit_task_directive",
+        "update_schedule_directive",
+        "edit_schedule_directive",
         "invoke_agent",
     };
 

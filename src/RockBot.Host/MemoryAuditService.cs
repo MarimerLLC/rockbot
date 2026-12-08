@@ -302,7 +302,7 @@ internal sealed class MemoryAuditService : IHostedService, IDisposable, IPrunabl
     {
         // The audit reads every memory file. Taking the scheduled slot keeps that off the same
         // moment as a dream cycle rewriting them, and lets a user message preempt it.
-        IScheduledTaskSlot? slot;
+        IScheduledSlot? slot;
         try
         {
             slot = await _workSerializer.TryAcquireForScheduledAsync("memory audit", ct);
@@ -403,7 +403,7 @@ internal sealed class MemoryAuditService : IHostedService, IDisposable, IPrunabl
     {
         if (!_options.EvalEnabled || _llmClient is null) return null;
 
-        IScheduledTaskSlot? slot;
+        IScheduledSlot? slot;
         try
         {
             slot = await _workSerializer.TryAcquireForScheduledAsync("memory audit eval", ct);

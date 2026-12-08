@@ -31,7 +31,7 @@ internal sealed record OriginValue
 {
     public string? MessageId { get; init; }
 
-    /// <summary>The session the reply was sent in, when the proxy says (it tells scheduled-task output apart).</summary>
+    /// <summary>The session the reply was sent in, when the proxy says (it tells schedule output apart).</summary>
     public string? SessionId { get; init; }
     public ReplyOrigin? Origin { get; init; }
     public ReplySource? Source { get; init; }

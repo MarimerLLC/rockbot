@@ -157,29 +157,29 @@ despite the similar key. Its entries are per-loop: `BeginSession` cancels and
 replaces, `EndSession` removes — too short-lived for capability metadata that
 needs to persist across A2A callbacks fired hours later.
 
-### Source 2 — the scheduled task definition (per-task)
+### Source 2 — the schedule definition (per-task)
 
-A scheduled task's reply audience isn't predictable at fire time. The user
+A schedule's reply audience isn't predictable at fire time. The user
 could be on a different client (or none) hours after they scheduled the task.
 The author's intent at schedule time is the only meaningful signal. A new
-field on `ScheduledTask`:
+field on `Schedule`:
 
 ```csharp
-public sealed record ScheduledTask(
+public sealed record Schedule(
     string Name,
     string CronExpression,
     string Description,
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastFiredAt = null,
     bool RunOnce = false,
-    bool IsSystemTask = false,
+    bool IsSystem = false,
     string? Directive = null,
     ClientCapabilities ClientCapabilities = ClientCapabilities.None);
 ```
 
-The field is propagated on the dispatched `ScheduledTaskMessage` so
-`ScheduledTaskHandler` doesn't need to re-fetch from
-`IScheduledTaskStore` on every fire. The scheduling tool that creates tasks
+The field is propagated on the dispatched `ScheduleFiredMessage` so
+`ScheduleHandler` doesn't need to re-fetch from
+`IScheduleStore` on every fire. The scheduling tool that creates tasks
 grows a corresponding optional parameter; when omitted, behaviour stays
 markdown-only.
 
@@ -188,9 +188,9 @@ markdown-only.
 | Source | Represents | Right for |
 |---|---|---|
 | `SessionClientCapabilityStore` | The user's currently-active rendering surface | Entry points the user is *actively awaiting* — A2A handlers, subagent runner |
-| `ScheduledTask.ClientCapabilities` | The task author's declared intent | Scheduled, time-fired entry points where there is no live user wait |
+| `Schedule.ClientCapabilities` | The task author's declared intent | Scheduled, time-fired entry points where there is no live user wait |
 
-These two signals are distinct and must not be merged. A scheduled task that
+These two signals are distinct and must not be merged. A schedule that
 fires hours after the user closed their browser must not replay the
 originating session's capability — that would emit HTML into whatever
 terminal the user happens to be on now. Conversely, an A2A result returning a
@@ -218,7 +218,7 @@ public async Task<List<ChatMessage>> BuildAsync(
 | `A2ATaskResultHandler` | `A2ATaskResultHandler.cs:338` | `store.Get(rawSessionId)` derived from `pending.PrimarySessionId` |
 | `A2ATaskStatusHandler` / `A2ATaskErrorHandler` | `A2ATaskStatusHandler.cs:128`, `A2ATaskErrorHandler.cs:132` | same as above |
 | `SubagentRunner` (LLM call site) | `SubagentRunner.cs:203` | `store.Get(primarySessionId)` — covers the subagent's progress and completion bubbles, which bypass the primary's LLM |
-| `ScheduledTaskHandler` | `ScheduledTaskHandler.cs:126` | `message.ClientCapabilities` (from the task definition) — **does not consult the stash** |
+| `ScheduleHandler` | `ScheduleHandler.cs:126` | `message.ClientCapabilities` (from the task definition) — **does not consult the stash** |
 
 `ClearContextHandler.HandleAsync` (`ClearContextHandler.cs:19`) calls
 `store.Clear(message.SessionId)` alongside the existing
@@ -323,9 +323,9 @@ happens in the proxy.
   `Chat.razor:130`, `:154`, `:169`, `:251`.
 - **CLI**: tag-strip pass in `PlainConsoleFrontend.DisplayReplyAsync`, and an
   ANSI-color translation in `SpectreConsoleFrontend` for the subset Spectre
-  supports. Becomes load-bearing once scheduled tasks legitimately produce
+  supports. Becomes load-bearing once schedules legitimately produce
   HTML — without it a user on the CLI sees raw `<span style="color:red">`
-  markup when a Blazor-author's scheduled task fires.
+  markup when a Blazor-author's schedule fires.
 - **Future Discord/WhatsApp/Slack/Teams**: each proxy translates from
   canonical markdown to its platform format (Discord's mrkdwn variant,
   WhatsApp's `*bold*` syntax, Slack's mrkdwn, Teams' CommonMark subset).
@@ -366,7 +366,7 @@ These are deliberately out of scope for v1:
   co-mounts the shared PVC read-only and serves bytes from a minimal `/attachments` endpoint,
   rendering images as native `<img>` **outside** the markdown sanitizer (which strips `<img>`
   and `data:` URLs); the CLI prints a placeholder line per attachment.
-  Still deferred: wiring attachments into the scheduled-task / subagent / A2A producing paths
+  Still deferred: wiring attachments into the schedule / subagent / A2A producing paths
   (the buffer is now keyed and swept to make that safe), SVG→PNG rasterization, chat-platform
   proxies (none exist yet), and attachments in conversation-history replay (replies are
   ephemeral; history stores text).
@@ -401,7 +401,7 @@ These are deliberately out of scope for v1:
   history expires after an idle hour (`ConversationMemoryOptions.SessionIdleTimeout`) or is wiped
   by Clear Context, so the UI showed nothing and the agent had no record of the work. Now:
   - `ResultArchive` saves finished work to `ISavedResponseStore` with no model decision —
-    consolidated subagent results, scheduled-task reports (a delegating patrol's synthesis counts
+    consolidated subagent results, schedule reports (a delegating patrol's synthesis counts
     as its task's report), A2A result replies, finished MCP background-task replies, and direct
     replies of 1,000+ chars from turns that used tools. Short status lines and chat stay out.
   - `SavedResponseTools` (`list_saved_responses`, `get_saved_response`, `save_response`) on the

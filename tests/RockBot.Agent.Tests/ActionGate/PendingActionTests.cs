@@ -112,7 +112,7 @@ public class PendingActionTests
 
         var message = sender.Sent.Single();
         Assert.AreEqual("RockBot needs your approval", message.Title, "one action: the reused call and the chat one don't count");
-        StringAssert.Contains(message.Body, "From scheduled task inbox.");
+        StringAssert.Contains(message.Body, "From schedule inbox.");
     }
 
     [TestMethod]
@@ -179,7 +179,7 @@ public class PendingActionTests
         });
         var registry = new Registry(_executor, new ToolRegistration
         {
-            Name = "schedule_task", Description = "d", Source = "test",
+            Name = "create_schedule", Description = "d", Source = "test",
             ParametersSchema = """{"type":"object","properties":{"name":{"type":"string"},"cron":{"type":"string"}},"required":["name","cron"]}""",
         });
         var executors = new PendingActionExecutors(new ServiceCollection()
@@ -199,7 +199,7 @@ public class PendingActionTests
         Assert.IsNull(await service.ValidateAsync(Request(tool: "calendar__create_event", args: """{"title":"x","start":"y"}""")));
 
         // A registry tool: its registration.
-        StringAssert.Contains(await service.ValidateAsync(Request(tool: "schedule_task", args: """{"name":"n"}""")), "[cron]");
+        StringAssert.Contains(await service.ValidateAsync(Request(tool: "create_schedule", args: """{"name":"n"}""")), "[cron]");
 
         // No schema known: nothing to say.
         Assert.IsNull(await service.ValidateAsync(Request(args:
@@ -809,6 +809,34 @@ public class PendingActionTests
         public IToolExecutor WrapperExecutor => wrapperExecutor ?? throw new NotSupportedException();
     }
 
+    [TestMethod]
+    public void ACallQueuedUnderAnOldToolName_ReplaysTheRenamedTool()
+    {
+        // #922: an approval queued as schedule_task before the upgrade replays create_schedule.
+        var registry = new NamedRegistry(_executor, new ToolRegistration
+        {
+            Name = "create_schedule", Description = "d", Source = "test",
+            ParametersSchema = """{"type":"object","properties":{"name":{"type":"string"},"cron":{"type":"string"}},"required":["name","cron"]}""",
+        });
+        var executors = new PendingActionExecutors(new ServiceCollection()
+            .AddSingleton<IToolRegistry>(registry).BuildServiceProvider());
+
+        Assert.AreSame(_executor, executors.Resolve("create_schedule"));
+        Assert.AreSame(_executor, executors.Resolve("schedule_task"));
+        StringAssert.Contains(executors.MissingRequired("schedule_task", """{"name":"n"}"""), "[cron]");
+        Assert.IsNull(executors.Resolve("cancel_scheduled_task"), "only a tool the registry holds");
+    }
+
+    /// <summary>A registry whose tools each run <paramref name="executor"/>.</summary>
+    private sealed class NamedRegistry(IToolExecutor executor, params ToolRegistration[] tools) : IToolRegistry
+    {
+        public IReadOnlyList<ToolRegistration> GetTools() => tools;
+        public IToolExecutor? GetExecutor(string toolName) =>
+            tools.Any(t => string.Equals(t.Name, toolName, StringComparison.OrdinalIgnoreCase)) ? executor : null;
+        public void Register(ToolRegistration registration, IToolExecutor executor) { }
+        public bool Unregister(string toolName) => false;
+    }
+
     private sealed class Registry(IToolExecutor executor, params ToolRegistration[] tools) : IToolRegistry
     {
         public IReadOnlyList<ToolRegistration> GetTools() => tools;
@@ -846,8 +874,8 @@ public class PendingActionTests
             return new Slot();
         }
 
-        public Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
-            Task.FromResult<IScheduledTaskSlot?>(null);
+        public Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct) =>
+            Task.FromResult<IScheduledSlot?>(null);
 
         private sealed class Slot : IAsyncDisposable
         {

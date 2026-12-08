@@ -847,8 +847,8 @@ public class SkillToolsTests
         return store;
     }
 
-    private static ScheduledTask GatedTask(string name, string skill, string resource) =>
-        new(name, "0 * * * *", "Check things", DateTimeOffset.UtcNow, Gate: new TaskGate(skill, resource));
+    private static Schedule GatedTask(string name, string skill, string resource) =>
+        new(name, "0 * * * *", "Check things", DateTimeOffset.UtcNow, Gate: new ScheduleGate(skill, resource));
 
     [TestMethod]
     public void Tools_ExposeRemoveSkillResource()
@@ -935,18 +935,18 @@ public class SkillToolsTests
     }
 
     [TestMethod]
-    public async Task RemoveSkillResource_TaskGate_IsRemoved_AndWarnsNamingTheTask()
+    public async Task RemoveSkillResource_ScheduleGate_IsRemoved_AndWarnsNamingTheTask()
     {
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "Mail/Unread", "UNREAD.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         var result = await tools.RemoveSkillResource("mail/unread", "unread.json");
 
         StringAssert.Contains(result, "Removed resource 'unread.json'");
         StringAssert.Contains(result, "Warning: task 'mail-sweep' (gate Mail/Unread/UNREAD.json) has lost its gate wisp");
-        StringAssert.Contains(result, "set_task_gate");
+        StringAssert.Contains(result, "set_schedule_gate");
         Assert.IsNull((await store.GetAsync("mail/unread"))!.Manifest, "removed");
         Assert.IsNull(await store.GetResourceAsync("mail/unread", "unread.json"));
         Assert.IsNotNull((await tasks.GetAsync("mail-sweep"))!.Gate, "the gate itself is left for the agent to fix");
@@ -958,7 +958,7 @@ public class SkillToolsTests
         var store = StoreWithResources("mail/unread", "unread.json", "other.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "other.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         Assert.IsFalse((await tools.RemoveSkillResource("mail/unread", "unread.json")).Contains("Warning"));
     }
@@ -969,13 +969,13 @@ public class SkillToolsTests
         var store = StoreWithResources("mail/unread", "unread.json", "other.json");
         store.Add(new Skill("mail/triage", "s", "Run `mail/unread/unread.json` first.", DateTimeOffset.UtcNow));
         var tasks = new InMemoryTaskStore(
-            new ScheduledTask("morning", "0 7 * * *", "Spawn mail/unread/unread.json", DateTimeOffset.UtcNow),
-            new ScheduledTask("patrol", "0 * * * *", "Patrol", DateTimeOffset.UtcNow,
+            new Schedule("morning", "0 7 * * *", "Spawn mail/unread/unread.json", DateTimeOffset.UtcNow),
+            new Schedule("patrol", "0 * * * *", "Patrol", DateTimeOffset.UtcNow,
                 Directive: "- run mail/unread/unread.json"),
-            new ScheduledTask("other-gate", "0 * * * *", "x", DateTimeOffset.UtcNow,
-                Gate: new TaskGate("mail/unread", "other.json")));
+            new Schedule("other-gate", "0 * * * *", "x", DateTimeOffset.UtcNow,
+                Gate: new ScheduleGate("mail/unread", "other.json")));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         var result = await tools.RemoveSkillResource("mail/unread", "unread.json");
 
@@ -1021,13 +1021,13 @@ public class SkillToolsTests
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         var result = await tools.SaveSkill("mail/unread", "# new", []);
 
         StringAssert.Contains(result, "Removed all 1 resource.");
         StringAssert.Contains(result, "Warning: task 'mail-sweep'");
-        StringAssert.Contains(result, "set_task_gate");
+        StringAssert.Contains(result, "set_schedule_gate");
         var skill = (await store.GetAsync("mail/unread"))!;
         Assert.AreEqual("# new", skill.Content);
         Assert.IsNull(skill.Manifest);
@@ -1039,7 +1039,7 @@ public class SkillToolsTests
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         var result = await tools.SaveSkill("mail/unread", "# new",
             [new SkillResourceInput("new.json", SkillResourceType.Wisp, "w", "{}")]);
@@ -1055,7 +1055,7 @@ public class SkillToolsTests
         var store = StoreWithResources("mail/unread", "unread.json");
         var tasks = new InMemoryTaskStore(GatedTask("mail-sweep", "mail/unread", "unread.json"));
         var tools = new SkillTools(store, new StubChatClient(), NullLogger<SkillTools>.Instance,
-            scheduledTaskStore: tasks);
+            scheduleStore: tasks);
 
         var result = await tools.SaveSkill("mail/unread", "# new",
             [new SkillResourceInput("unread.json", SkillResourceType.Wisp, "w", "{}")]);
@@ -1065,14 +1065,14 @@ public class SkillToolsTests
         Assert.AreEqual("# new", (await store.GetAsync("mail/unread"))!.Content);
     }
 
-    private sealed class InMemoryTaskStore(params ScheduledTask[] tasks) : IScheduledTaskStore
+    private sealed class InMemoryTaskStore(params Schedule[] tasks) : IScheduleStore
     {
-        private readonly List<ScheduledTask> _tasks = [.. tasks];
+        private readonly List<Schedule> _tasks = [.. tasks];
 
-        public Task SaveAsync(ScheduledTask task) { _tasks.RemoveAll(t => t.Name == task.Name); _tasks.Add(task); return Task.CompletedTask; }
-        public Task<ScheduledTask?> GetAsync(string name) => Task.FromResult(_tasks.FirstOrDefault(t => t.Name == name));
-        public Task<IReadOnlyList<ScheduledTask>> ListAsync() =>
-            Task.FromResult<IReadOnlyList<ScheduledTask>>(_tasks.OrderBy(t => t.Name).ToList());
+        public Task SaveAsync(Schedule task) { _tasks.RemoveAll(t => t.Name == task.Name); _tasks.Add(task); return Task.CompletedTask; }
+        public Task<Schedule?> GetAsync(string name) => Task.FromResult(_tasks.FirstOrDefault(t => t.Name == name));
+        public Task<IReadOnlyList<Schedule>> ListAsync() =>
+            Task.FromResult<IReadOnlyList<Schedule>>(_tasks.OrderBy(t => t.Name).ToList());
         public Task<bool> DeleteAsync(string name) => Task.FromResult(_tasks.RemoveAll(t => t.Name == name) > 0);
         public Task UpdateLastFiredAsync(string name, DateTimeOffset firedAt) => Task.CompletedTask;
         public Task UpdateDirectiveAsync(string name, string directive) => Task.CompletedTask;

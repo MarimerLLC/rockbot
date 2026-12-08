@@ -13,7 +13,7 @@ namespace RockBot.Agent.Notifications;
 internal static class RunSourceLabel
 {
     /// <summary>
-    /// <paramref name="runLabel"/> when the run has one (a watch), else "scheduled task {name}" for a
+    /// <paramref name="runLabel"/> when the run has one (a watch), else "schedule {name}" for a
     /// <c>patrol/{name}</c> session, else the origin's wording.
     /// </summary>
     public static string Describe(string? origin, string? runSessionId, string? runLabel = null)
@@ -21,12 +21,12 @@ internal static class RunSourceLabel
         if (!string.IsNullOrWhiteSpace(runLabel))
             return runLabel;
         if (runSessionId is { } run
-            && run.StartsWith(WellKnownSessions.ScheduledTaskPrefix, StringComparison.Ordinal)
-            && run.Length > WellKnownSessions.ScheduledTaskPrefix.Length)
-            return $"scheduled task {run[WellKnownSessions.ScheduledTaskPrefix.Length..]}";
+            && run.StartsWith(WellKnownSessions.SchedulePrefix, StringComparison.Ordinal)
+            && run.Length > WellKnownSessions.SchedulePrefix.Length)
+            return $"schedule {run[WellKnownSessions.SchedulePrefix.Length..]}";
         return origin switch
         {
-            "scheduled" => "a scheduled task",
+            "scheduled" => "a schedule",
             "a2a" => "another agent's request",
             "user-turn" or "subagent-of-user-turn" => "a conversation",
             _ => "a background run",
@@ -91,7 +91,7 @@ internal sealed class NotifyUserExecutor(
         var session = scope?.SessionId ?? request.SessionId;
         var fromConversation = scope?.Origin is RunOrigin.UserTurn or RunOrigin.SubagentOfUserTurn
                                && !string.IsNullOrWhiteSpace(session)
-                               && !session.StartsWith(WellKnownSessions.ScheduledTaskPrefix, StringComparison.Ordinal)
+                               && !session.StartsWith(WellKnownSessions.SchedulePrefix, StringComparison.Ordinal)
                                && !WellKnownSessions.IsBroadcast(session);
 
         var result = await notifications.PublishAsync(new NotificationRequest
@@ -188,7 +188,7 @@ internal sealed class NotificationToolRegistrar(
         it only when the user would want to be interrupted: a failure, an important finding, a watch
         condition your instructions said to alert on, or when the user asked to be alerted ("alert
         me", "ping me", "let me know right away"). Ordinary results belong in your reply or the
-        session, not a notification. A scheduled task or a watch notifies only when its own
+        session, not a notification. A schedule or a watch notifies only when its own
         instructions say to. One notification per finding; don't repeat one. During the user's quiet
         hours only high urgency is sent; anything else is saved to their session instead. The result
         says whether it was sent, saved, or held back by the rate limit.

@@ -120,7 +120,7 @@ public sealed class AgentClock
     public const string LocalSpec = "local";
 
     /// <summary>
-    /// Resolves a scheduled-task zone spec: null or <c>"home"</c> → <see cref="HomeZone"/>,
+    /// Resolves a schedule zone spec: null or <c>"home"</c> → <see cref="HomeZone"/>,
     /// <c>"local"</c> → <see cref="Zone"/>, otherwise an IANA id. An unknown id falls back to
     /// <see cref="HomeZone"/> with a warning.
     /// </summary>

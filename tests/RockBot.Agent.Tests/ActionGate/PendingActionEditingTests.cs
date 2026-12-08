@@ -16,7 +16,7 @@ public class PendingActionEditingTests
             PendingActionEditing.TryGetEditable("mcp_invoke_tool", """{"server_name":"s","tool_name":"t","arguments":"{\"a\":1}"}"""));
         Assert.AreEqual("{}", PendingActionEditing.TryGetEditable("mcp_invoke_tool", """{"server_name":"s","tool_name":"t"}"""));
         Assert.AreEqual("""{"name":"n","cron":"* * * * *"}""",
-            PendingActionEditing.TryGetEditable("schedule_task", """{ "name": "n", "cron": "* * * * *" }"""));
+            PendingActionEditing.TryGetEditable("create_schedule", """{ "name": "n", "cron": "* * * * *" }"""));
     }
 
     [TestMethod]

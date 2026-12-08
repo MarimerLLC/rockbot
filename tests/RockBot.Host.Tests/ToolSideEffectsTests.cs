@@ -45,8 +45,8 @@ public class ToolSideEffectsTests
     [DataRow("file_delete", null)]
     [DataRow("attach_image", null)]
     [DataRow("attach_file", null)]
-    [DataRow("schedule_task", null)]
-    [DataRow("cancel_scheduled_task", null)]
+    [DataRow("create_schedule", null)]
+    [DataRow("cancel_schedule", null)]
     [DataRow("send_email", null)]
     [DataRow("execute_python_script", null)]
     [DataRow("sharepoint__sharepoint_upload_file", null)]       // typed MCP wrapper

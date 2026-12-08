@@ -26,7 +26,7 @@ OwnTracks app ──HTTP──▶ OwnTracks Recorder ◀──HTTP── RockBot
   says.
 - Every turn's date/time line includes your last known **city** and when it was
   reported. Precise coordinates never go into the prompt.
-- Scheduled tasks can be `local` (follow you, e.g. a morning brief), `home` (stay on
+- Schedules can be `local` (follow you, e.g. a morning brief), `home` (stay on
   home time) or pinned to a zone.
 
 **With the MCP server** (optional): the agent can answer history questions such as

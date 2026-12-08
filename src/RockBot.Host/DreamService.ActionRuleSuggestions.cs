@@ -18,7 +18,7 @@ internal sealed partial class DreamService
     internal const string ActionRuleSuggestionChannel = "action-rule-suggestions";
 
     /// <summary>
-    /// The broadcast session the suggestions go to: the one the user's own scheduled tasks report
+    /// The broadcast session the suggestions go to: the one the user's own schedules report
     /// in, which every chat detail level shows.
     /// </summary>
     internal const string ActionRuleSuggestionSession = WellKnownSessions.Scheduled;

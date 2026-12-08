@@ -121,7 +121,7 @@ public class SubagentResultHandlerDegradedReplyTests
     // ── #418: how a consolidated result is saved ────────────────────────────
 
     [TestMethod]
-    public void ArchiveSourceAndLabel_PatrolSession_IsTheScheduledTasksReport()
+    public void ArchiveSourceAndLabel_PatrolSession_IsTheSchedulesReport()
     {
         var (source, label) = SubagentResultHandler.ArchiveSourceAndLabel(
             "patrol/morning-briefing", [MakeResult("a1", true, "x")], origin: null);

@@ -78,7 +78,7 @@ public class ApprovalPushTests
         var message = _sender.Sent.Single();
         Assert.AreEqual("RockBot needs your approval", message.Title);
         StringAssert.Contains(message.Body, action.Summary);
-        StringAssert.Contains(message.Body, "From scheduled task morning-check.");
+        StringAssert.Contains(message.Body, "From schedule morning-check.");
         StringAssert.Contains(message.Body, "Expires Sun at 09:00 if nobody decides.");
         Assert.AreEqual("https://rockbot.example.com/?approvals=1", message.Link);
 
@@ -100,7 +100,7 @@ public class ApprovalPushTests
         Assert.AreEqual("Open approvals", request.LinkLabel);
         CollectionAssert.AreEqual(new[] { "hourglass_flowing_sand" }, request.Tags.ToArray());
         Assert.AreEqual("scheduled", request.RunOrigin);
-        Assert.AreEqual("scheduled task morning-check", request.Source);
+        Assert.AreEqual("schedule morning-check", request.Source);
     }
 
     [TestMethod]
@@ -132,7 +132,7 @@ public class ApprovalPushTests
         StringAssert.Contains(message.Body, "title=One");
         StringAssert.Contains(message.Body, "title=Two");
         StringAssert.Contains(message.Body, "title=Three, start=2026-11-29T12:00 (another agent's request)");
-        StringAssert.Contains(message.Body, "title=One, start=2026-11-29T12:00 (scheduled task inbox)");
+        StringAssert.Contains(message.Body, "title=One, start=2026-11-29T12:00 (schedule inbox)");
         StringAssert.Contains(message.Body, "The first expires");
     }
 

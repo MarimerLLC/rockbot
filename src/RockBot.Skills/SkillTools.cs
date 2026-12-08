@@ -34,7 +34,7 @@ public sealed class SkillTools
     private readonly ISkillResourceUsageStore? _resourceUsageStore;
     private readonly IMcpSkillSurface? _mcpSkillSurface;
     private readonly IMcpToolDirectory? _mcpToolDirectory;
-    private readonly IScheduledTaskStore? _scheduledTaskStore;
+    private readonly IScheduleStore? _scheduleStore;
 
     public SkillTools(
         ISkillStore skillStore,
@@ -46,9 +46,9 @@ public sealed class SkillTools
         ISkillResourceUsageStore? resourceUsageStore = null,
         IMcpSkillSurface? mcpSkillSurface = null,
         IMcpToolDirectory? mcpToolDirectory = null,
-        IScheduledTaskStore? scheduledTaskStore = null)
+        IScheduleStore? scheduleStore = null)
     {
-        _scheduledTaskStore = scheduledTaskStore;
+        _scheduleStore = scheduleStore;
         _skillStore = skillStore;
         _llmClient = llmClient;
         _logger = logger;
@@ -82,7 +82,7 @@ public sealed class SkillTools
         };
 
         // Promotion is for the runs that author wisps and scripts: the primary agent,
-        // scheduled tasks and subagents. The handlers that only present a result
+        // schedules and subagents. The handlers that only present a result
         // (A2A, subagent results, approvals) leave it off.
         if (enablePromote)
             tools.Add(AIFunctionFactory.Create(PromoteSkillAsset,
@@ -187,8 +187,8 @@ public sealed class SkillTools
 
     [Description("Remove one sub-resource file (a wisp, script, schema) from a skill, leaving the skill's " +
                  "markdown and its other resources untouched. Use it to drop a resource that is wrong or " +
-                 "no longer needed. If a scheduled task uses the resource as its gate wisp, the resource is " +
-                 "still removed and the result warns you to clear or move that gate with set_task_gate.")]
+                 "no longer needed. If a schedule uses the resource as its gate wisp, the resource is " +
+                 "still removed and the result warns you to clear or move that gate with set_schedule_gate.")]
     public async Task<string> RemoveSkillResource(
         [Description("The skill name (e.g. 'plan-meeting')")] string skillName,
         [Description("The filename of the resource to remove, as get_skill lists it (e.g. 'fanout.json')")] string filename)
@@ -263,7 +263,7 @@ public sealed class SkillTools
             return CodeOwnedSkills.RefusalMessage(name);
 
         // #918: an explicit list (empty included) drops every current resource it doesn't name.
-        // If one of those is a scheduled task's gate wisp, the result warns about it.
+        // If one of those is a schedule's gate wisp, the result warns about it.
         var dropped = resources is not null && existing?.Manifest is { Count: > 0 } current
             ? current
                 .Where(r => !resources.Any(i => i.Filename.Equals(r.Filename, StringComparison.OrdinalIgnoreCase)))
@@ -315,17 +315,17 @@ public sealed class SkillTools
     }
 
     /// <summary>
-    /// A warning naming the scheduled tasks whose gate wisp is one of <paramref name="filenames"/> on
+    /// A warning naming the schedules whose gate wisp is one of <paramref name="filenames"/> on
     /// <paramref name="skillName"/>, or null when none is (or no task store is wired). A task fails open
     /// when its gate wisp is missing, so removing one makes that task run a full LLM turn on every fire
     /// until its gate is cleared or moved (#918). Read before the removal; the removal still happens.
     /// </summary>
     private async Task<string?> GateWarningAsync(string skillName, IReadOnlyCollection<string> filenames)
     {
-        if (_scheduledTaskStore is null)
+        if (_scheduleStore is null)
             return null;
 
-        var gated = (await _scheduledTaskStore.ListAsync())
+        var gated = (await _scheduleStore.ListAsync())
             .Where(t => t.Gate is { } g
                         && g.Skill.Equals(skillName, StringComparison.OrdinalIgnoreCase)
                         && filenames.Contains(g.Resource, StringComparer.OrdinalIgnoreCase))
@@ -336,12 +336,12 @@ public sealed class SkillTools
         var uses = string.Join(", ", gated.Select(t => $"task '{t.Name}' (gate {t.Gate!.Target})"));
         var one = gated.Count == 1;
         return $"Warning: {uses} {(one ? "has" : "have")} lost {(one ? "its" : "their")} gate wisp. " +
-               $"Until you clear or move {(one ? "that gate" : "those gates")} with set_task_gate, " +
+               $"Until you clear or move {(one ? "that gate" : "those gates")} with set_schedule_gate, " +
                $"{(one ? "the task runs its" : "each task runs its")} full LLM turn on every fire.";
     }
 
     /// <summary>
-    /// Skills and scheduled tasks whose text names <c>{skillName}/{filename}</c> for any of
+    /// Skills and schedules whose text names <c>{skillName}/{filename}</c> for any of
     /// <paramref name="filenames"/>, as "skill x" / "task y". Gates are not text and are checked by
     /// <see cref="GateWarningAsync"/>.
     /// </summary>
@@ -355,8 +355,8 @@ public sealed class SkillTools
             .Where(s => Mentions(s.Content))
             .Select(s => $"skill {s.Name}")
             .ToList();
-        if (_scheduledTaskStore is not null)
-            found.AddRange((await _scheduledTaskStore.ListAsync())
+        if (_scheduleStore is not null)
+            found.AddRange((await _scheduleStore.ListAsync())
                 .Where(t => Mentions(t.Description) || Mentions(t.Directive))
                 .Select(t => $"task {t.Name}"));
         return found;
@@ -495,12 +495,12 @@ public sealed class SkillTools
 
         // #910: a link to a deleted skill would dangle; take it out and say where.
         var unlinked = await SkillRequires.RewriteReferencesAsync(_skillStore, existing.Name, newName: null);
-        var unlinkedTasks = _scheduledTaskStore is not null
-            ? await ScheduledTaskSkills.RewriteReferencesAsync(_scheduledTaskStore, existing.Name, newName: null)
+        var unlinkedTasks = _scheduleStore is not null
+            ? await ScheduleSkills.RewriteReferencesAsync(_scheduleStore, existing.Name, newName: null)
             : [];
         var unlinkedNote = unlinked.Count + unlinkedTasks.Count > 0
             ? $" Removed it from the requires list of: {string.Join(", ", unlinked.Concat(unlinkedTasks.Select(t => $"task {t}")))}. " +
-              "If its rules moved to another skill, link that one with set_skill_requires (or set_task_skills)."
+              "If its rules moved to another skill, link that one with set_skill_requires (or set_schedule_skills)."
             : string.Empty;
 
         var index = await _skillStore.ListAsync();

@@ -24,7 +24,7 @@ public sealed class DreamOptions
     /// </summary>
     /// <remarks>
     /// The work serializer is acquired non-blockingly, so a cycle that fires while a patrol,
-    /// scheduled task, or user turn holds the slot used to be abandoned outright — the next
+    /// schedule, or user turn holds the slot used to be abandoned outright — the next
     /// attempt was a full <see cref="CronSchedule"/> period away. That is not a rare collision:
     /// patrols run on their own schedule, and one that habitually overlaps a cron slot can cost
     /// the same dream every day, indefinitely, with only an info line to show for it.
@@ -612,7 +612,7 @@ public sealed class DreamOptions
     public int WispSuccessFrequencyThreshold { get; set; } = 3;
 
     /// <summary>
-    /// How far back the wisp success pass looks for wisp runs made by a scheduled task (#848).
+    /// How far back the wisp success pass looks for wisp runs made by a schedule (#848).
     /// Other runs are read over the last 7 days, but a weekly task makes only one run a week, so it
     /// would never reach <see cref="WispSuccessFrequencyThreshold"/> in 7 days. The default fits
     /// four weekly runs. (Provisional validation is not windowed this way: it reads every run since
@@ -621,26 +621,33 @@ public sealed class DreamOptions
     public TimeSpan ScheduledWispSuccessLookback { get; set; } = TimeSpan.FromDays(35);
 
     /// <summary>
-    /// Whether the scheduled-task efficiency pass is enabled (#848). It reviews recurring tasks that
+    /// Whether the schedule efficiency pass is enabled (#848). It reviews recurring tasks that
     /// cost real money per run while reporting the same thing (or repeating fetches, or making many
     /// tool calls), and may rewrite the skill they use, update the task's directive, save a wisp for
     /// the fixed fetch steps, and put a read-only wisp in front of the task as its gate.
-    /// Requires the scheduled-task store and run history.
+    /// Requires the schedule store and run history.
     /// </summary>
-    public bool ScheduledTaskEfficiencyEnabled { get; set; } = true;
+    public bool ScheduleEfficiencyEnabled { get; set; } = true;
 
     /// <summary>
-    /// Path to the scheduled-task efficiency directive, relative to <see cref="AgentProfileOptions.BasePath"/>.
-    /// When the file does not exist, a built-in fallback directive is used.
+    /// Path to the schedule efficiency directive, relative to <see cref="AgentProfileOptions.BasePath"/>.
+    /// When the file does not exist, a built-in fallback directive is used. For one release the
+    /// default also falls back to <see cref="LegacyScheduleEfficiencyDirectivePath"/> first (#922).
     /// </summary>
-    public string ScheduledTaskEfficiencyDirectivePath { get; set; } = "scheduled-task-efficiency.md";
+    public string ScheduleEfficiencyDirectivePath { get; set; } = DefaultScheduleEfficiencyDirectivePath;
+
+    /// <summary>The default for <see cref="ScheduleEfficiencyDirectivePath"/>.</summary>
+    public const string DefaultScheduleEfficiencyDirectivePath = "schedule-efficiency.md";
+
+    /// <summary>The directive's file name before schedules were renamed (#922), read when the default file is absent.</summary>
+    public const string LegacyScheduleEfficiencyDirectivePath = "scheduled-task-efficiency.md";
 
     /// <summary>
     /// Whether the task domain-rules check is enabled (#910). It reads each recurring scheduled
     /// task's description, static directive file and stored directive, and tells the user about
     /// rules for a kind of work (email, calendar, files) that belong in that domain's skill, where
     /// every task, patrol and conversation would see them. It also lists requires links and task
-    /// skills that name no skill. It only proposes; nothing is moved. Requires the scheduled-task
+    /// skills that name no skill. It only proposes; nothing is moved. Requires the schedule
     /// store and the skill store.
     /// </summary>
     public bool TaskDomainRulesCheckEnabled { get; set; } = true;

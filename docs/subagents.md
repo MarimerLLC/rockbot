@@ -17,7 +17,7 @@ sending progress updates and a final result when done.
 The primary agent's tool-calling loop has a finite iteration limit (default 12
 round-trips). Tasks that require many sequential tool calls — deep research,
 multi-step data processing, exploratory workflows — will hit this limit before
-finishing. Scheduling a task (via `schedule_task`) works for deferred work but
+finishing. Scheduling a task (via `create_schedule`) works for deferred work but
 blocks the user until the next fire time and runs in a fresh context with no
 conversation awareness.
 

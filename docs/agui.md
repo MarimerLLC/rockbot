@@ -22,7 +22,7 @@ client ──POST /agui─────────► RockBot.UserProxy.AgUi ─
 ```
 
 This page describes what is built so far: runs, the notify stream for output nobody asked for
-(subagent results, scheduled tasks, late replies), MCP questions (as AG-UI interrupts or as
+(subagent results, schedules, late replies), MCP questions (as AG-UI interrupts or as
 RockBot's own events), cancelling, history, the plain REST endpoints for everything else a
 RockBot client does (attachments, feedback, saved responses, MCP sign-in, clearing the context,
 agent info), and who may call it: [app auth](#app-auth) with bearer tokens, and [CORS](#cors) for
@@ -177,7 +177,7 @@ before any event is sent:
 ### The notify stream: `GET /agui/notify`
 
 AG-UI has no way for a server to send something the client didn't ask for, and RockBot produces
-plenty: subagent results, scheduled-task output, inbound A2A notifications, question forms, the
+plenty: subagent results, schedule output, inbound A2A notifications, question forms, the
 late reply of a run that timed out. The notify stream carries all of it. Keep one open for as long
 as the app is in use:
 
@@ -211,7 +211,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 
 | What happened | Events |
 |---|---|
-| A reply nobody is waiting for: a scheduled task's output, the agent's answer after a subagent finished, an A2A result, a late reply, the reply to a form answer that no run is waiting for | `TEXT_MESSAGE_START` / `CONTENT` / `END`, `CUSTOM rockbot.attachments` when it has any (each with its `url`), then `CUSTOM rockbot.origin` with `messageId`, `sessionId` (the session the reply was sent in: the thread's own, or `scheduled`, `scheduled-system` or `a2a-inbound`, see below), `origin` (`channel`, `promptSummary`, `startedAt`, `sessionId`: where the work that led to it was started), `source`, and `followsQuestionId` on the reply to a form answer |
+| A reply nobody is waiting for: a schedule's output, the agent's answer after a subagent finished, an A2A result, a late reply, the reply to a form answer that no run is waiting for | `TEXT_MESSAGE_START` / `CONTENT` / `END`, `CUSTOM rockbot.attachments` when it has any (each with its `url`), then `CUSTOM rockbot.origin` with `messageId`, `sessionId` (the session the reply was sent in: the thread's own, or `scheduled`, `scheduled-system` or `a2a-inbound`, see below), `origin` (`channel`, `promptSummary`, `startedAt`, `sessionId`: where the work that led to it was started), `source`, and `followsQuestionId` on the reply to a form answer |
 | An MCP server's question, as a form, when no run on the thread took it | `CUSTOM rockbot.mcp_question`: `form` (the [`McpQuestionForm`](https://github.com/MarimerLLC/rockbot/blob/main/src/RockBot.UserProxy.Abstractions/McpQuestionForm.cs)), `text` (the same question as plain text), `interrupt` (the question as an AG-UI interrupt), `sessionId`, `agentName`. Only a thread whose last message asked for forms gets them. See [MCP questions](#mcp-questions). |
 | A question changed state | `CUSTOM rockbot.mcp_question_status`: `sessionId`, `questionId`, `state` (`answered`, `declined`, `expired`, `cancelled`, `interrupted`, `unavailable`, or `rejected`, which leaves it open), `answeredBy` (`user` or `agent`), `reason` |
 | An MCP server needs the user to finish a step in its browser (a sign-in, captcha or 2FA in Foragent), when no run is open on the thread | `CUSTOM rockbot.mcp_url`: `prompt` (`elicitationId`, `server`, `url`, `message`, `host`), `text` (the same request as a line with the link), `sessionId`, `agentName`. In an open run it arrives in the run's stream instead. Open `url` only when the user clicks, in a new tab without an opener; it is never shown to the model. A link from a background run (`sessionId` `scheduled`) goes to every thread. |
@@ -235,14 +235,14 @@ sends: each describes different plans, and a snapshot from one doesn't replace t
 
 **Which thread gets what.** An event goes to the stream of the thread (session) it belongs to. Three
 kinds of session belong to no one conversation and go to every thread, as the Blazor UI shows them
-to everyone: `scheduled` (your scheduled tasks), `scheduled-system` (system jobs) and `a2a-inbound`
+to everyone: `scheduled` (your schedules), `scheduled-system` (system jobs) and `a2a-inbound`
 (notifications from other agents). So does everything that has no session: the agent's name,
 sign-in statuses, active work and errors. Traffic for other clients' sessions, such as
 `blazor-session`, is not sent.
 
 A run's own events are only in the run's stream, never here as well.
 
-**Replying to what the stream showed.** A scheduled task's or inbound A2A notification's output is
+**Replying to what the stream showed.** A schedule's or inbound A2A notification's output is
 stored in its own session, not the thread's. When the thread next sends a message, the proxy
 attaches references to those replies the thread was shown since its last message (at most five, by
 `messageId`), and the agent copies them into the thread's session before answering, so "summarize
@@ -282,7 +282,7 @@ What history can't give back after a resync:
 
 - **Origins.** History has each message's text, time, agent name and attachments, but not the
   `rockbot.origin` detail (which channel and prompt started the work).
-- **Scheduled-task and inbound A2A output.** It was never part of the thread's conversation, so it
+- **Schedule and inbound A2A output.** It was never part of the thread's conversation, so it
   isn't in the thread's history.
 - **Progress and status events.** They describe a moment that has passed.
 
@@ -781,7 +781,7 @@ missing.
 ### Saved responses
 
 The agent keeps an archive of replies worth finding again: ones the user saved, and the results of
-background work it saves by itself (scheduled tasks, subagents). A scheduled task's output is
+background work it saves by itself (schedules, subagents). A schedule's output is
 never part of a thread's history, so this is where a client finds it after the fact.
 
 ```bash
@@ -916,7 +916,7 @@ relays nothing whose `state` isn't on that list.
 
 When the agent's consequential-action gate holds back a tool call that would change something
 outside the agent (an MCP write such as creating an event or sending mail, or a change to its
-scheduled tasks), it queues the exact call for the user's approval instead of refusing it. The
+schedules), it queues the exact call for the user's approval instead of refusing it. The
 user's message may not have asked for the change, or one of the user's autonomy rules says to ask.
 The call has not run. Approving it runs exactly that call, with the same tool and arguments and
 no new planning by the model. The agent then replies with the result.
@@ -944,7 +944,7 @@ and those with no conversation.
 After an approval or rejection, the agent's reply arrives as an ordinary message.
 
 `threadId` is where the result of an approval with no conversation of its own is reported. Those
-are approvals from a scheduled task, a patrol or an A2A task, and their notice has `sessionId: null`.
+are approvals from a schedule, a patrol or an A2A task, and their notice has `sessionId: null`.
 It may be left out when the proxy allows a single thread.
 
 #### Editing before approving
@@ -1085,13 +1085,13 @@ its own state without calling its LLM, so this works while the LLM is failing an
   reads at the input rate, cache writes at 1.25× (5-minute TTL) and 2× (1-hour TTL) input.
 - **`usage`**: requests, tokens and estimated cost for today and the last 7 and 30 days; each day
   of the last 30 that had usage (`days`, newest first); the last 30 days by model and by workload
-  (`kinds`: `session` for conversations, `patrol` for scheduled tasks, `subagent`, `worker`, and
+  (`kinds`: `session` for conversations, `patrol` for schedules, `subagent`, `worker`, and
   `background` for the agent's own work outside any run, such as dreams and memory audits); and the
   thread's totals. Every request the agent sends a provider
   is counted, and a thread's totals include the subagents and workers it started. Days are in the
   agent's home time zone; `since` is when the agent started counting (it keeps the totals in
   `usage-ledger.json` on its volume, 90 days). `unpricedRequests` counts requests whose model no
-  pricing row matches, which are costed at $0. `scheduledTasks` lists each scheduled task's latest
+  pricing row matches, which are costed at $0. `scheduledTasks` lists each schedule's latest
   run (#846): `taskName`, `runs`, `lastRunAt`, `lastCostUsd`, `medianCostUsd` (its recent runs),
   `lastRunFlagged` (cost far above that median), `lastRunTier` (the highest tier the run used), and
   its `maxTier` ceiling with `maxTierReason` when it has one. From #848 it also carries the dream's

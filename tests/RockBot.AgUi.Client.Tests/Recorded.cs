@@ -96,7 +96,7 @@ internal static class Recorded
 
     /// <summary>
     /// A subagent's whole life (its first progress arrives before its start event, as it did),
-    /// then a scheduled task's report with its origin.
+    /// then a schedule's report with its origin.
     /// </summary>
     public const string NotifySubagentAndScheduledReply = """
         id: 636e-1

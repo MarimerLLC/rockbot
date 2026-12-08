@@ -20,7 +20,7 @@ namespace RockBot.Host;
 /// Session prefixes mapped to <see cref="TranscriptSources"/>:
 /// </para>
 /// <list type="bullet">
-///   <item><c>patrol/...</c> — scheduled tasks and heartbeat patrols</item>
+///   <item><c>patrol/...</c> — schedules and heartbeat patrols</item>
 ///   <item><c>a2a-inbound/...</c> — calls from other agents (mapped to <see cref="TranscriptSources.Agent"/> since the human user is not the originator)</item>
 ///   <item>everything else — treated as a normal user conversation</item>
 /// </list>
@@ -91,7 +91,7 @@ public sealed class ConversationLogTranscriptAdapter(
     private static string? MapSource(string sessionId)
     {
         if (sessionId.StartsWith("patrol/", StringComparison.OrdinalIgnoreCase))
-            return TranscriptSources.ScheduledTask;
+            return TranscriptSources.Schedule;
         if (sessionId.StartsWith("a2a-inbound/", StringComparison.OrdinalIgnoreCase))
             return TranscriptSources.Agent;
         return null;

@@ -14,7 +14,7 @@ namespace RockBot.AgUi.DevHost;
 /// <list type="bullet">
 /// <item><c>question</c>: an MCP question, as a form. Answering or declining it gets a reply.</item>
 /// <item><c>notify</c>: output nobody asked for, a moment later: a subagent that starts, works
-/// and hands in a result, and a scheduled task's report with its origin.</item>
+/// and hands in a result, and a schedule's report with its origin.</item>
 /// <item><c>image</c>: a reply with an image attachment.</item>
 /// <item><c>slow</c>: a turn that runs (with heartbeats) until it is cancelled, or for a minute.</item>
 /// <item><c>silent</c>: a turn the agent never starts, so the proxy stops waiting for it.</item>
@@ -234,7 +234,7 @@ public sealed class DemoAgent : IAsyncDisposable
 
     // ── Output nobody asked for ──────────────────────────────────────────────
 
-    /// <summary>A subagent's whole life, then a scheduled task's report: everything arrives on the notify stream.</summary>
+    /// <summary>A subagent's whole life, then a schedule's report: everything arrives on the notify stream.</summary>
     public async Task NotifyLaterAsync(string session, string prompt)
     {
         try
@@ -271,7 +271,7 @@ public sealed class DemoAgent : IAsyncDisposable
                 Outcome = SubagentOutcome.Success, FinishedAt = DateTimeOffset.UtcNow,
             });
 
-            // A scheduled task replies in its own session, which every thread hears. Like the real
+            // A schedule replies in its own session, which every thread hears. Like the real
             // agent, the demo keeps it there for history (#809).
             var report = new AgentReply
             {
@@ -367,7 +367,7 @@ public sealed class DemoAgent : IAsyncDisposable
         };
     }
 
-    /// <summary>The session a scheduled task's report goes out in, which every thread hears.</summary>
+    /// <summary>The session a schedule's report goes out in, which every thread hears.</summary>
     private const string ScheduledSession = "scheduled";
 
     /// <summary>When each thread's context was last cleared.</summary>

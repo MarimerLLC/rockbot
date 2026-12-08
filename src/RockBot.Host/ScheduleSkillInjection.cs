@@ -4,15 +4,15 @@ using Microsoft.Extensions.Logging;
 namespace RockBot.Host;
 
 /// <summary>
-/// The system messages for a scheduled task's explicit <see cref="ScheduledTask.Skills"/> (#910):
+/// The system messages for a schedule's explicit <see cref="Schedule.Skills"/> (#910):
 /// each named skill's body, the skills those require, and a note for any name that matches no
 /// skill. Bodies already in the fire's context (recalled from the task description) are skipped.
 /// </summary>
-public static class TaskSkillInjection
+public static class ScheduleSkillInjection
 {
     /// <summary>The messages to insert for <paramref name="task"/>; empty when it names no skills.</summary>
     public static async Task<IReadOnlyList<ChatMessage>> BuildAsync(
-        ISkillStore store, ScheduledTask task, IEnumerable<ChatMessage> context, ILogger logger)
+        ISkillStore store, Schedule task, IEnumerable<ChatMessage> context, ILogger logger)
     {
         var names = SkillRequires.Clean(task.Skills);
         if (names.Count == 0)
@@ -30,14 +30,14 @@ public static class TaskSkillInjection
             var messages = new List<ChatMessage>();
             var roots = new List<Skill>();
             var missing = new List<SkillRequires.Missing>();
-            var requiredBy = $"the scheduled task '{task.Name}'";
+            var requiredBy = $"the schedule '{task.Name}'";
             var now = DateTimeOffset.UtcNow;
             foreach (var name in names)
             {
                 var skill = await store.GetAsync(name);
                 if (skill is null)
                 {
-                    missing.Add(new SkillRequires.Missing(name, $"scheduled task {task.Name}"));
+                    missing.Add(new SkillRequires.Missing(name, $"schedule {task.Name}"));
                     continue;
                 }
                 roots.Add(skill);
@@ -71,13 +71,13 @@ public static class TaskSkillInjection
 
             var injectedNames = roots.Select(r => r.Name).Concat(expansion.Skills.Select(s => s.Skill.Name)).ToList();
             if (injectedNames.Count > 0)
-                logger.LogInformation("Scheduled task '{Task}': injected skill(s) {Skills}",
+                logger.LogInformation("Schedule '{Task}': injected skill(s) {Skills}",
                     task.Name, string.Join(", ", injectedNames));
             return messages;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.LogWarning(ex, "Loading the skills of scheduled task '{Task}' failed", task.Name);
+            logger.LogWarning(ex, "Loading the skills of schedule '{Task}' failed", task.Name);
             return [];
         }
     }

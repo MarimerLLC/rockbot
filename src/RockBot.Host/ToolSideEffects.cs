@@ -43,7 +43,7 @@ public static partial class ToolSideEffects
     private static readonly HashSet<string> BookkeepingTools = new(StringComparer.OrdinalIgnoreCase)
     {
         "plan_set", "plan_update",
-        // #921: the old names, while PlanToolAliases still maps them to the plan tools.
+        // #921: the old names, while ToolNameAliases still maps them to the plan tools.
         "task_create", "task_update",
         "report_progress", "feedback",
         "save_to_working_memory", "edit_working_memory", "delete_from_working_memory",

@@ -4,7 +4,7 @@ namespace RockBot.Host;
 
 /// <summary>
 /// Maps a session id to the file-name stem a per-session JSONL log uses. Session ids
-/// can hold a path separator: every scheduled-task run is <c>patrol/{task}</c>. Using
+/// can hold a path separator: every schedule run is <c>patrol/{task}</c>. Using
 /// the raw id as a file name put those files in a <c>patrol/</c> subdirectory nobody
 /// created, so every append threw and the fire-and-forget writer dropped it (#848).
 /// The stem keeps the directory flat, so the top-level enumeration and retention

@@ -86,9 +86,9 @@ internal sealed partial class DreamService : IHostedService, IDisposable
     private string? _repairTicketCreationDirective;
     private IReadOnlyList<LlmPricingRow>? _pricingRows;
     private DreamPassLedger? _passLedger;
-    private readonly IScheduledTaskStore? _scheduledTaskStore;
-    private readonly ScheduledTaskRunCosts? _scheduledTaskRunCosts;
-    private readonly ScheduledTaskCostOptions _scheduledTaskCostOptions;
+    private readonly IScheduleStore? _scheduleStore;
+    private readonly ScheduleRunCosts? _scheduleRunCosts;
+    private readonly ScheduleCostOptions _scheduleCostOptions;
     private int _contentionRetries;
 
     // Fires at StopAsync so an in-flight cycle unwinds through its existing
@@ -135,9 +135,9 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         IOptions<MemoryAuditOptions>? memoryAuditOptions = null,
         IMcpSkillSurface? mcpSkillSurface = null,
         IMcpToolDirectory? mcpToolDirectory = null,
-        IScheduledTaskStore? scheduledTaskStore = null,
-        ScheduledTaskRunCosts? scheduledTaskRunCosts = null,
-        IOptions<ScheduledTaskCostOptions>? scheduledTaskCostOptions = null,
+        IScheduleStore? scheduleStore = null,
+        ScheduleRunCosts? scheduleRunCosts = null,
+        IOptions<ScheduleCostOptions>? scheduleCostOptions = null,
         ISavedWispRunner? savedWispRunner = null,
         ISavedResponseStore? savedResponseStore = null,
         IActionRuleSource? actionRuleSource = null,
@@ -153,9 +153,9 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         _conversationMemory = conversationMemory;
         _savedWispRunner = savedWispRunner;
         _savedResponseStore = savedResponseStore;
-        _scheduledTaskStore = scheduledTaskStore;
-        _scheduledTaskRunCosts = scheduledTaskRunCosts;
-        _scheduledTaskCostOptions = scheduledTaskCostOptions?.Value ?? new ScheduledTaskCostOptions();
+        _scheduleStore = scheduleStore;
+        _scheduleRunCosts = scheduleRunCosts;
+        _scheduleCostOptions = scheduleCostOptions?.Value ?? new ScheduleCostOptions();
         _memory = memory;
         _skillStore = skillStores.FirstOrDefault();
         _feedbackStore = feedbackStore;
@@ -572,7 +572,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                 _logger.LogDebug("DreamService: loaded wisp success directive from {Path}", wispSuccessPath);
         }
 
-        LoadScheduledTaskEfficiencyDirective();
+        LoadScheduleEfficiencyDirective();
         LoadTaskDomainRulesDirective();
 
         if (_options.ToolSuccessLearningEnabled && _toolCallLog is not null)
@@ -747,7 +747,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         // Acquire the work serializer slot so user messages can preempt the dream.
         // TryAcquireForScheduledAsync is non-blocking: if something else holds the slot, defer.
         // The token is _stopping rather than None so cancelling it unwinds the cycle.
-        IScheduledTaskSlot? slot;
+        IScheduledSlot? slot;
         try
         {
             slot = await _workSerializer.TryAcquireForScheduledAsync("dream cycle", _stopping.Token);
@@ -844,8 +844,8 @@ internal sealed partial class DreamService : IHostedService, IDisposable
 
             ct.ThrowIfCancellationRequested(); await RunTierRoutingReviewPassAsync(ct);
 
-            ct.ThrowIfCancellationRequested(); await RunScheduledTaskTierPassAsync(ct);
-            ct.ThrowIfCancellationRequested(); await RunScheduledTaskEfficiencyPassAsync(ct);
+            ct.ThrowIfCancellationRequested(); await RunScheduleTierPassAsync(ct);
+            ct.ThrowIfCancellationRequested(); await RunScheduleEfficiencyPassAsync(ct);
             ct.ThrowIfCancellationRequested(); await RunActionRuleSuggestionPassAsync(ct);
             ct.ThrowIfCancellationRequested(); await RunTaskDomainRulesPassAsync(ct);
 
@@ -2240,7 +2240,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             if (protectedNames.Contains(skill.Name))
                 continue;
 
-            // #910: a skill another skill or a scheduled task requires is in use as shared rules.
+            // #910: a skill another skill or a schedule requires is in use as shared rules.
             if (requiredSomewhere.Contains(skill.Name))
                 continue;
 
@@ -2484,7 +2484,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Points stored requires links (skills and scheduled tasks, #910) at <paramref name="newName"/>,
+    /// Points stored requires links (skills and schedules, #910) at <paramref name="newName"/>,
     /// or removes them when it is null, and logs what changed. Never throws.
     /// </summary>
     private async Task RewriteSkillReferencesAsync(string oldName, string? newName)
@@ -2492,8 +2492,8 @@ internal sealed partial class DreamService : IHostedService, IDisposable
         try
         {
             var skills = await SkillRequires.RewriteReferencesAsync(_skillStore!, oldName, newName);
-            var tasks = _scheduledTaskStore is not null
-                ? await ScheduledTaskSkills.RewriteReferencesAsync(_scheduledTaskStore, oldName, newName)
+            var tasks = _scheduleStore is not null
+                ? await ScheduleSkills.RewriteReferencesAsync(_scheduleStore, oldName, newName)
                 : [];
             if (skills.Count + tasks.Count > 0)
             {
@@ -2510,23 +2510,23 @@ internal sealed partial class DreamService : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Names some skill's <see cref="Skill.Requires"/> or some scheduled task's skills list (#910)
+    /// Names some skill's <see cref="Skill.Requires"/> or some schedule's skills list (#910)
     /// links to. The stale prune keeps them.
     /// </summary>
     private async Task<HashSet<string>> RequiredSkillNamesAsync(IReadOnlyList<Skill> all)
     {
         var names = new HashSet<string>(
             all.SelectMany(s => s.Requires ?? []), StringComparer.OrdinalIgnoreCase);
-        if (_scheduledTaskStore is not null)
+        if (_scheduleStore is not null)
         {
             try
             {
-                foreach (var task in await _scheduledTaskStore.ListAsync())
+                foreach (var task in await _scheduleStore.ListAsync())
                     names.UnionWith(task.Skills ?? []);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "DreamService: reading scheduled tasks' skills failed");
+                _logger.LogWarning(ex, "DreamService: reading schedules' skills failed");
             }
         }
         return names;
@@ -5378,7 +5378,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
             var threshold = Math.Max(1, _options.WispSuccessFrequencyThreshold);
             // Uncapped: QueryRecentAsync keeps the oldest records when capped, which could
             // drop a group's recent failure and promote it anyway (#791).
-            // Scheduled-task runs are read over a longer window, so a weekly task's runs can add
+            // Schedule runs are read over a longer window, so a weekly task's runs can add
             // up to the threshold (#848); everything else keeps the 7-day window.
             var now = DateTimeOffset.UtcNow;
             var scheduledLookback = _options.ScheduledWispSuccessLookback;
@@ -5977,7 +5977,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
                 ConsecutiveFailureCount: failureThreshold);
         }
 
-        // Promotion: count distinct runs. That is distinct sessions, except a scheduled task, whose
+        // Promotion: count distinct runs. That is distinct sessions, except a schedule, whose
         // every run shares one session id: each day it ran counts once (#848).
         var distinctSuccessSessions = wispRecords
             .Where(r => r.Succeeded)
@@ -6020,32 +6020,32 @@ internal sealed partial class DreamService : IHostedService, IDisposable
 
     /// <summary>
     /// What counts as one independent run of a wisp, for promotion (#848): its session, except a
-    /// scheduled task's, which every run of the task shares, so that one is split by UTC day. Null
+    /// schedule's, which every run of the task shares, so that one is split by UTC day. Null
     /// for a record with no session.
     /// </summary>
     internal static string? SuccessRunKey(WispExecutionRecord record)
     {
         if (string.IsNullOrEmpty(record.SessionId))
             return null;
-        return WellKnownSessions.ScheduledTaskName(record.SessionId) is null
+        return WellKnownSessions.ScheduleName(record.SessionId) is null
             ? record.SessionId
             : $"{record.SessionId}@{record.Timestamp.UtcDateTime:yyyy-MM-dd}";
     }
 
     /// <summary>
     /// Whether a wisp run falls in the success pass's window (#848): the last 7 days, or for a
-    /// scheduled task's run the longer <paramref name="scheduledLookback"/>, so a weekly task can
+    /// schedule's run the longer <paramref name="scheduledLookback"/>, so a weekly task can
     /// reach the frequency threshold.
     /// </summary>
     internal static bool InWispSuccessWindow(WispExecutionRecord record, DateTimeOffset now, TimeSpan scheduledLookback)
     {
-        var lookback = WellKnownSessions.ScheduledTaskName(record.SessionId) is null
+        var lookback = WellKnownSessions.ScheduleName(record.SessionId) is null
             ? WispSuccessLookback
             : (scheduledLookback > WispSuccessLookback ? scheduledLookback : WispSuccessLookback);
         return record.Timestamp >= now - lookback;
     }
 
-    /// <summary>The success pass's window for runs not made by a scheduled task.</summary>
+    /// <summary>The success pass's window for runs not made by a schedule.</summary>
     internal static readonly TimeSpan WispSuccessLookback = TimeSpan.FromDays(7);
 
     internal enum ProvisionalAction { Keep, Promote, Remove, MarkStale }
@@ -6561,26 +6561,26 @@ internal sealed partial class DreamService : IHostedService, IDisposable
 
     /// <summary>
     /// #846: caps a recurring task at Balanced when its run history shows High runs costing far
-    /// more than the Balanced runs that did the same job (<see cref="ScheduledTaskTierAdvisor"/>).
+    /// more than the Balanced runs that did the same job (<see cref="ScheduleTierAdvisor"/>).
     /// Deterministic — no LLM call.
     /// </summary>
-    internal async Task RunScheduledTaskTierPassAsync(CancellationToken ct)
+    internal async Task RunScheduleTierPassAsync(CancellationToken ct)
     {
-        if (!_scheduledTaskCostOptions.AutoTierCeiling || _scheduledTaskStore is null || _scheduledTaskRunCosts is null)
+        if (!_scheduleCostOptions.AutoTierCeiling || _scheduleStore is null || _scheduleRunCosts is null)
             return;
 
         await RunPassAsync("scheduled-task tier", async () =>
         {
-            foreach (var task in await _scheduledTaskStore.ListAsync())
+            foreach (var task in await _scheduleStore.ListAsync())
             {
                 ct.ThrowIfCancellationRequested();
-                var runs = await _scheduledTaskRunCosts.GetRunsAsync(task.Name, ct);
-                if (ScheduledTaskTierAdvisor.Advise(task, runs, _scheduledTaskCostOptions, _clock.Now) is not { } advice)
+                var runs = await _scheduleRunCosts.GetRunsAsync(task.Name, ct);
+                if (ScheduleTierAdvisor.Advise(task, runs, _scheduleCostOptions, _clock.Now) is not { } advice)
                     continue;
 
-                if (await _scheduledTaskStore.UpdateMaxTierAsync(task.Name, advice.MaxTier, advice.Reason))
+                if (await _scheduleStore.UpdateMaxTierAsync(task.Name, advice.MaxTier, advice.Reason))
                     _logger.LogInformation(
-                        "DreamService: capped scheduled task '{Task}' at {MaxTier} — {Reason}",
+                        "DreamService: capped schedule '{Task}' at {MaxTier} — {Reason}",
                         task.Name, advice.MaxTier, advice.Reason);
             }
         });
@@ -6609,7 +6609,7 @@ internal sealed partial class DreamService : IHostedService, IDisposable
     /// Returns <c>null</c> if the LLM produced no parseable JSON or the JSON failed
     /// to deserialize into <typeparamref name="TResult"/>; in both cases the helper
     /// has already logged a warning. The cancellation token MUST be the slot token
-    /// (<see cref="IScheduledTaskSlot.Token"/>) so that user preemption interrupts
+    /// (<see cref="IScheduledSlot.Token"/>) so that user preemption interrupts
     /// the in-flight LLM call promptly — see issue #333.
     /// </summary>
     /// <param name="inputFingerprint">

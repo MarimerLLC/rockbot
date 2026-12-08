@@ -56,7 +56,7 @@ public sealed record TierRoutingEntry
 
     /// <summary>
     /// For subagent entries, the session that spawned the subagent (e.g. <c>patrol/{task}</c> for a
-    /// scheduled task). Null for user-message entries and entries written before #846.
+    /// schedule). Null for user-message entries and entries written before #846.
     /// </summary>
     public string? ParentSessionId { get; init; }
 

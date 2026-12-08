@@ -14,7 +14,7 @@ public class TranscriptFiltersTests
             Turn(TranscriptSources.User, "user", id: "t1"),
             Turn(TranscriptSources.Agent, "assistant", id: "t2"),
             Turn(TranscriptSources.Agent, "tool", id: "t3"),
-            Turn(TranscriptSources.ScheduledTask, "assistant", id: "t4"),
+            Turn(TranscriptSources.Schedule, "assistant", id: "t4"),
         };
 
         var filtered = TranscriptFilters.Everything.Filter(turns).ToList();
@@ -51,7 +51,7 @@ public class TranscriptFiltersTests
             Turn(TranscriptSources.User, "user", id: "u1"),
             Turn(TranscriptSources.Agent, "tool", id: "tool1"),
             Turn(TranscriptSources.Agent, "assistant", id: "a1"),
-            Turn(TranscriptSources.ScheduledTask, "assistant", id: "sched1"),
+            Turn(TranscriptSources.Schedule, "assistant", id: "sched1"),
             Turn(TranscriptSources.Heartbeat, "assistant", id: "hb1"),
         };
 
@@ -60,7 +60,7 @@ public class TranscriptFiltersTests
             .ToArray();
 
         CollectionAssert.AreEqual(new[] { "u1", "a1" }, filtered,
-            "Tool, scheduled-task, and heartbeat turns must be excluded");
+            "Tool, schedule, and heartbeat turns must be excluded");
     }
 
     [TestMethod]

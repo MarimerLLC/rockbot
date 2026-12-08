@@ -7,7 +7,7 @@ namespace RockBot.Agent;
 /// <summary>
 /// Copies the turns a <see cref="UserMessage"/> refers to (<see cref="UserMessage.RelatedReplies"/>)
 /// into the message's own session, before it is answered (#841). The user saw those replies (a
-/// subagent result, a scheduled task's output) in the client they are writing from, but the work
+/// subagent result, a schedule's output) in the client they are writing from, but the work
 /// ran in another session, so without a copy "summarize that" reaches a session that never saw it.
 /// </summary>
 /// <remarks>

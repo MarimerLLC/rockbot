@@ -6,13 +6,13 @@ using RockBot.UserProxy;
 namespace RockBot.Tools.Scheduling;
 
 /// <summary>
-/// Executes the <c>schedule_task</c> tool: creates or replaces a cron-scheduled task.
+/// Executes the <c>create_schedule</c> tool: creates or replaces a cron-schedule.
 /// </summary>
 /// <param name="locationEnabled">
 /// True when the agent follows the user's location: <c>timeZone</c> is then required and stored
 /// with the task. Otherwise it is ignored and every task runs on home time, as before.
 /// </param>
-internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClock clock, bool locationEnabled = false)
+internal sealed class CreateScheduleExecutor(ISchedulerService scheduler, AgentClock clock, bool locationEnabled = false)
     : IToolExecutor
 {
     internal const string TimeZoneChoices =
@@ -45,7 +45,7 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
 
         try
         {
-            var task = new ScheduledTask(
+            var task = new Schedule(
                 Name: name,
                 CronExpression: cron,
                 Description: description,
@@ -63,16 +63,16 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
             if (!locationEnabled)
             {
                 confirmation = next.HasValue
-                    ? $"Scheduled task '{name}' with cron '{cron}'. Next fire: {next.Value:yyyy-MM-dd HH:mm:ss} ({clock.Zone.Id}). Current time: {now:yyyy-MM-dd HH:mm:ss}."
-                    : $"Scheduled task '{name}' with cron '{cron}'. WARNING: no future occurrence found — task will never fire. Please cancel and reschedule with a valid future cron.";
+                    ? $"Created schedule '{name}' with cron '{cron}'. Next fire: {next.Value:yyyy-MM-dd HH:mm:ss} ({clock.Zone.Id}). Current time: {now:yyyy-MM-dd HH:mm:ss}."
+                    : $"Created schedule '{name}' with cron '{cron}'. WARNING: no future occurrence found — the schedule will never fire. Please cancel and reschedule with a valid future cron.";
             }
             else
             {
                 var zone = clock.ResolveZone(timeZone);
                 var zoneLabel = DescribeZone(timeZone, zone);
                 confirmation = next.HasValue
-                    ? $"Scheduled task '{name}' with cron '{cron}' in {zoneLabel}. Next fire: {TimeZoneInfo.ConvertTime(next.Value, zone):yyyy-MM-dd HH:mm:ss} ({zone.Id}). Current time: {now:yyyy-MM-dd HH:mm:ss} ({clock.Zone.Id})."
-                    : $"Scheduled task '{name}' with cron '{cron}' in {zoneLabel}. WARNING: no future occurrence found — task will never fire. Please cancel and reschedule with a valid future cron.";
+                    ? $"Created schedule '{name}' with cron '{cron}' in {zoneLabel}. Next fire: {TimeZoneInfo.ConvertTime(next.Value, zone):yyyy-MM-dd HH:mm:ss} ({zone.Id}). Current time: {now:yyyy-MM-dd HH:mm:ss} ({clock.Zone.Id})."
+                    : $"Created schedule '{name}' with cron '{cron}' in {zoneLabel}. WARNING: no future occurrence found — the schedule will never fire. Please cancel and reschedule with a valid future cron.";
             }
 
             return new ToolInvokeResponse
@@ -85,7 +85,7 @@ internal sealed class ScheduleTaskExecutor(ISchedulerService scheduler, AgentClo
         }
         catch (Exception ex)
         {
-            return Error(request, $"Failed to schedule task: {ex.Message}");
+            return Error(request, $"Failed to create schedule: {ex.Message}");
         }
     }
 

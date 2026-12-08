@@ -108,7 +108,7 @@ internal sealed class UserFeedbackHandler(
             return;
         }
 
-        // Try to acquire the execution slot as a scheduled task — yields to user messages.
+        // Try to acquire the execution slot as a schedule — yields to user messages.
         var slot = await workSerializer.TryAcquireForScheduledAsync("feedback re-evaluation", ct);
         if (slot is null)
         {

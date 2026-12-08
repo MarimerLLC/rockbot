@@ -6,7 +6,7 @@ namespace RockBot.Host;
 /// </summary>
 /// <remarks>
 /// The agent host holds a single execution slot. At most one full agent loop
-/// (user background tool loop or scheduled task loop) occupies the slot at a
+/// (user background tool loop or schedule loop) occupies the slot at a
 /// time. When a user session acquires the slot it first cancels any scheduled
 /// task that currently holds it, so the user always gets a fast response.
 /// </remarks>
@@ -14,7 +14,7 @@ public interface IAgentWorkSerializer
 {
     /// <summary>
     /// Acquires the execution slot for a user background tool loop.
-    /// Cancels any scheduled task currently holding the slot, then waits for
+    /// Cancels any schedule currently holding the slot, then waits for
     /// the slot to become free before returning.
     /// </summary>
     /// <param name="ct">
@@ -40,7 +40,7 @@ public interface IAgentWorkSerializer
     /// message arrives), plus a disposable that releases the slot.
     /// Returns <c>null</c> if the slot could not be acquired.
     /// </returns>
-    Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(CancellationToken ct);
+    Task<IScheduledSlot?> TryAcquireForScheduledAsync(CancellationToken ct);
 
     /// <summary>
     /// <see cref="AcquireForUserAsync(CancellationToken)"/>, recording <paramref name="holder"/>
@@ -51,7 +51,7 @@ public interface IAgentWorkSerializer
 
     /// <summary>
     /// Waits for the execution slot like <see cref="AcquireForUserAsync(string, CancellationToken)"/>,
-    /// but without preempting a scheduled task that holds it: the caller waits for that task to
+    /// but without preempting a schedule that holds it: the caller waits for that task to
     /// finish. For background deliveries (an A2A result or status) that must come after a user
     /// turn's reply but are not urgent enough to cut scheduled work short. Implementations
     /// without the distinction preempt.
@@ -63,11 +63,11 @@ public interface IAgentWorkSerializer
     /// <see cref="TryAcquireForScheduledAsync(CancellationToken)"/>, recording
     /// <paramref name="holder"/> as the work that holds the slot (see <see cref="CurrentHolder"/>).
     /// </summary>
-    Task<IScheduledTaskSlot?> TryAcquireForScheduledAsync(string holder, CancellationToken ct) =>
+    Task<IScheduledSlot?> TryAcquireForScheduledAsync(string holder, CancellationToken ct) =>
         TryAcquireForScheduledAsync(ct);
 
     /// <summary>
-    /// What holds the slot right now (e.g. <c>"scheduled task 'x'"</c>), for logging why a
+    /// What holds the slot right now (e.g. <c>"schedule 'x'"</c>), for logging why a
     /// scheduled acquisition was refused. Null when the slot is free or the holder is unknown.
     /// Advisory only: it can change the moment after it is read.
     /// </summary>
@@ -75,11 +75,11 @@ public interface IAgentWorkSerializer
 }
 
 /// <summary>
-/// Represents a successfully acquired execution slot for a scheduled task.
+/// Represents a successfully acquired execution slot for a schedule.
 /// The <see cref="Token"/> fires if a user session preempts the task or the
 /// host shuts down. Dispose to release the slot.
 /// </summary>
-public interface IScheduledTaskSlot : IAsyncDisposable
+public interface IScheduledSlot : IAsyncDisposable
 {
     /// <summary>
     /// Combined cancellation token: fires on host shutdown or user preemption.

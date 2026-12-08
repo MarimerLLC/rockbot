@@ -1,6 +1,6 @@
 # User notifications
 
-RockBot can interrupt you: a scheduled task finds the build broken, a watched resource reaches the
+RockBot can interrupt you: a schedule finds the build broken, a watched resource reaches the
 state you asked about, or you said "alert me when it's done". The agent sends these with the
 `notify_user` tool. Configuration, not the model, decides which channel delivers them. Approval push
 notifications ([approval-push.md](approval-push.md)) travel the same path.
@@ -45,7 +45,7 @@ urgency, sinks, outcome and whether it was saved to a session. It never holds th
 
 ### Where `notify_user` is available
 
-The tool's source is `notifications`. The main turn, scheduled tasks and patrols, their subagents,
+The tool's source is `notifications`. The main turn, schedules and patrols, their subagents,
 and the turns that handle watch updates all have it. Workers don't, because they are allowlist-only.
 
 It is not a consequential action, so the action gate never holds it for approval. It changes
@@ -55,7 +55,7 @@ The tool takes no channel argument. What started the run comes from the run itse
 model:
 
 - the origin and session come from the action gate scope;
-- the label is `scheduled task {name}` for a scheduled task or patrol, or `watch {server}/{uri}` for
+- the label is `schedule {name}` for a schedule or patrol, or `watch {server}/{uri}` for
   a watch update.
 
 ### When the agent uses it
@@ -68,7 +68,7 @@ when you would want to be interrupted:
 - a watch condition its instructions said to alert on;
 - or an explicit "alert me".
 
-Ordinary results stay in the reply or the session. A scheduled task or a watch notifies only when its
+Ordinary results stay in the reply or the session. A schedule or a watch notifies only when its
 own description or instructions say so, for example "Check last night's build; if it failed, alert me
 with the failing step".
 

@@ -550,7 +550,7 @@ rest could be tidied so each word means one thing.
 | A2A outbound task (`PendingA2ATask`, `A2ATaskTracker`) | Outbound remote work | **Operation.** Adapter internals | Part of this work |
 | Subagent task id (`subagent/{taskId}`, `SubagentEntry.TaskId`) | One run of a subagent | **Run** (`runId`) | Small; mostly internal. The session prefix stays |
 | Per-run plan list (`AgentTaskList`, `task_create`, `task_update`) | The agent's checklist for the current turn | **Plan** (`plan_set`, `plan_update`) | Medium. Tool names appear in prompts and learned skills; Blazor and AG-UI show "tasks" |
-| Scheduled task (`ScheduledTask`, `schedule_task`, `scheduled-tasks.json`) | A stored schedule that fires a prompt | **Schedule**, or leave as is | Large. Tool names, a persisted file (migration), UI text, and many of the agent's memories and skills say "scheduled task" |
+| Scheduled task (`ScheduledTask`, `schedule_task`, `scheduled-tasks.json`) | A stored schedule that fires a prompt | **Schedule** (`Schedule`, `create_schedule`; the files keep their names) | Large. Tool names, a persisted file (migration), UI text, and many of the agent's memories and skills say "scheduled task" |
 | A2A protocol records (`AgentTaskRequest`, `AgentTaskState`, `IAgentTaskHandler`, the gateway's task store) | The A2A specification's own Task | **Leave.** They mirror the spec | None |
 | MCP protocol terms (`tasks/get`, `"tasks": true` in `mcp.json`) | The MCP specification's own Tasks | **Leave**, for the same reason | None |
 
@@ -559,7 +559,7 @@ do not depend on it and are tracked on their own:
 
 - #920: a subagent's task id becomes its run id.
 - #921: the per-turn task list becomes the agent's plan. Done: the tools are `plan_set` (it replaces the whole plan) and `plan_update`; the old names stay as hidden aliases, and the AG-UI state carries `taskLists` beside `plans`, for one release.
-- #922: scheduled tasks become schedules.
+- #922: scheduled tasks become schedules. Done: the tools are `create_schedule`, `cancel_schedule`, `list_schedules`, `set_schedule_gate`, `set_schedule_skills`, `set_schedule_time_zone`, `edit_schedule_directive` and `update_schedule_directive`; the old names stay as hidden aliases for one release. The store files (`scheduled-tasks.json`, `scheduled-task-runs.json`), their fields and the `patrol/{name}` and `scheduled` sessions keep their names, so no migration was needed. The introspection usage carries `scheduledTasks` beside `schedules`, and renamed configuration keys are read under their old names, for one release.
 
 #921 and #922 change tool names that a running agent's learned skills and memories refer to, so
 each needs a clean-up of that data after it is deployed.

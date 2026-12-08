@@ -1,17 +1,17 @@
 namespace RockBot.Host;
 
 /// <summary>
-/// Keeps <see cref="ScheduledTask.Skills"/> pointing at real skills (#910): when a skill is renamed
+/// Keeps <see cref="Schedule.Skills"/> pointing at real skills (#910): when a skill is renamed
 /// or merged, its tasks follow it; when it is deleted, the link is removed.
 /// </summary>
-public static class ScheduledTaskSkills
+public static class ScheduleSkills
 {
     /// <summary>
     /// Points every task skill link to <paramref name="oldName"/> at <paramref name="newName"/>, or
     /// removes it when <paramref name="newName"/> is null. Returns the names of the tasks changed.
     /// </summary>
     public static async Task<IReadOnlyList<string>> RewriteReferencesAsync(
-        IScheduledTaskStore store, string oldName, string? newName)
+        IScheduleStore store, string oldName, string? newName)
     {
         var changed = new List<string>();
         foreach (var task in await store.ListAsync())

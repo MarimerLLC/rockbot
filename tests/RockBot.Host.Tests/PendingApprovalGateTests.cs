@@ -142,7 +142,7 @@ public class PendingApprovalGateTests
     {
         var queue = new FakeQueue();
         var rules = Rules(new ActionRule { Id = "r1", Server = "calendar*", Origins = ["scheduled"], Level = ActionAutonomyLevel.Ask });
-        var scope = ActionGateScope.ForScheduledTask with { SessionId = "patrol/morning" };
+        var scope = ActionGateScope.ForSchedule with { SessionId = "patrol/morning" };
 
         var result = await Gate(queue: queue, rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", """{"title":"x"}"""), scope);
 
@@ -197,7 +197,7 @@ public class PendingApprovalGateTests
     public async Task AskRuleWithNoQueue_SaysApprovalIsNeeded()
     {
         var rules = Rules(new ActionRule { Id = "r1", Server = "calendar-mcp", Level = ActionAutonomyLevel.Ask });
-        var result = await Gate(rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), ActionGateScope.ForScheduledTask);
+        var result = await Gate(rules: rules).CheckAsync(new GateCall(CreateEvent, "title=x", "{}"), ActionGateScope.ForSchedule);
         StringAssert.StartsWith(result, "Not run: ");
         StringAssert.Contains(result, "requires their approval first");
     }
@@ -276,7 +276,7 @@ public class PendingApprovalGateTests
         var (tools, store, dir) = RuleTools();
         try
         {
-            using (ActionGateContext.Set(ActionGateScope.ForScheduledTask, Gate()))
+            using (ActionGateContext.Set(ActionGateScope.ForSchedule, Gate()))
                 StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar"), "Not changed");
             using (ActionGateContext.Set(ActionGateScope.ForUserTurn with { UserAskedFor = UserRequestKind.Instruction }, Gate()))
                 StringAssert.StartsWith(await tools.SetActionRule("ask", server: "calendar"), "Not changed",
@@ -431,7 +431,7 @@ public class PendingApprovalGateTests
         [null],
         [ActionGateScope.ForUserTurn with { UserAskedFor = UserRequestKind.Instruction }],
         [(ActionGateScope.ForUserMessage with { UserAskedFor = UserRequestKind.Instruction }).ForSubagent()],
-        [ActionGateScope.ForScheduledTask],
+        [ActionGateScope.ForSchedule],
         [ActionGateScope.ForA2AInbound],
         [new ActionGateScope(RunOrigin.Background)],
     ];

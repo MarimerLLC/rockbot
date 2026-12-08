@@ -92,7 +92,7 @@ public class ObservationPipelineCoordinatorTests
         var transcripts = new[]
         {
             Turn("c", "t1", TranscriptSources.User),
-            Turn("c", "t2", TranscriptSources.ScheduledTask),
+            Turn("c", "t2", TranscriptSources.Schedule),
             Turn("c", "t3", TranscriptSources.Agent),
         };
 
@@ -102,14 +102,14 @@ public class ObservationPipelineCoordinatorTests
         await coord.RunAllAsync(transcripts, CancellationToken.None);
 
         var passed = ext.Calls.Single().Transcripts;
-        // user-only filter excludes ScheduledTask. Agent assistant turns
+        // user-only filter excludes Schedule. Agent assistant turns
         // would be kept by UserAuthored, but we sent role=user with source=Agent
         // which the filter doesn't match → only the User-source turn survives.
-        // Verify: at least the ScheduledTask is excluded; t1 and t3 may both pass
+        // Verify: at least the Schedule is excluded; t1 and t3 may both pass
         // depending on role mapping — UserAuthored allows source=user OR
         // (source=agent && role=assistant). Our t3 has role=user so it doesn't pass.
-        Assert.IsTrue(passed.All(t => t.Source != TranscriptSources.ScheduledTask),
-            "Filter should drop scheduled-task turns");
+        Assert.IsTrue(passed.All(t => t.Source != TranscriptSources.Schedule),
+            "Filter should drop schedule turns");
     }
 
     [TestMethod]

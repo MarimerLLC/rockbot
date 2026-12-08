@@ -248,7 +248,7 @@ public class ConversationElicitationResponderTests
     [TestMethod]
     [DataRow(null, DisplayName = "no session")]
     [DataRow("subagent/task-1", DisplayName = "subagent")]
-    [DataRow("patrol/inbox", DisplayName = "scheduled task")]
+    [DataRow("patrol/inbox", DisplayName = "schedule")]
     [DataRow("session/", DisplayName = "empty session id")]
     [DataRow("session/abc123/../other", DisplayName = "path below a session")]
     public async Task AnswerAsync_Declines_WhenTheCallIsNotFromAUserConversation(string? sessionId)

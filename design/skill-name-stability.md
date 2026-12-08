@@ -13,7 +13,7 @@ the rest of the system on every consolidation pass:
    reusable capability — it's *the patrol's own task instructions*, a
    directive whose body happens to evolve over time. Calling it a "skill"
    exposes it to skill-consolidation passes that have no business
-   touching scheduled-task definitions, and is the entire reason
+   touching schedule definitions, and is the entire reason
    `ProtectedSkillPrefixes = ["patrol/"]` exists (PR #275). The
    protection then over-shoots and keeps ~19 unrelated drift skills
    under `patrol/*` alive against consolidation forever.
@@ -47,7 +47,7 @@ or any general-purpose name-protection contract.
 
 ## Goals
 
-- Scheduled task definitions persist outside the skill store, so dream
+- Schedule definitions persist outside the skill store, so dream
   consolidation cannot touch them and no protection mechanism is needed
   to keep them alive.
 - The dream understands which name-prefix conventions represent
@@ -82,13 +82,13 @@ or any general-purpose name-protection contract.
 
 Two independent changes, neither dependent on the other.
 
-### Part A — Scheduled task directives as first-class persistence
+### Part A — Schedule directives as first-class persistence
 
-A scheduled task's directive has two parts today, with the split in the
+A schedule's directive has two parts today, with the split in the
 wrong place:
 
 - **Static framing** in `{taskName}.md` on disk in the agent profile
-  (e.g. `heartbeat-patrol.md`). Loaded by `ScheduledTaskHandler.cs:51`.
+  (e.g. `heartbeat-patrol.md`). Loaded by `ScheduleHandler.cs:51`.
   Ships with the repo, immutable at runtime. *Correctly placed.*
 - **Evolving body** wedged into the skill store as
   `patrol/proactive-actions`. *Wrong placement.* The skill store is for
@@ -96,25 +96,25 @@ wrong place:
 
 The fix:
 
-1. Add a per-task mutable directive field to the `ScheduledTask` record
+1. Add a per-task mutable directive field to the `Schedule` record
    (or a sibling record keyed by task name in the same store). Persist
-   via the existing `FileScheduledTaskStore`. This is per-task data,
+   via the existing `FileScheduleStore`. This is per-task data,
    coupled in lifetime to the task — when the task is deleted, its
    evolving directive goes with it.
 
-2. When a task fires, `ScheduledTaskHandler` composes the system prompt
+2. When a task fires, `ScheduleHandler` composes the system prompt
    from: (a) the static `{taskName}.md` framing if present, plus (b) the
    evolving per-task directive body if present. No `get_skill` lookup is
    involved.
 
-3. New tool: `update_task_directive(name, content)`. Replaces the
+3. New tool: `update_schedule_directive(name, content)`. Replaces the
    current pattern of `save_skill("patrol/proactive-actions", ...)`.
-   Operates on the scheduled-task store, not the skill store. Default
+   Operates on the schedule store, not the skill store. Default
    authority: a running task can update its own directive. (Cross-task
    updates are out of scope; can be added later if needed.)
 
 4. The existing `heartbeat-patrol.md` static framing is updated to point
-   the agent at `update_task_directive` instead of
+   the agent at `update_schedule_directive` instead of
    `save_skill("patrol/proactive-actions", ...)`.
 
 5. Migration: read the current content of `patrol/proactive-actions`
@@ -235,12 +235,12 @@ declares its policy in the same PR that introduces the field.
 
 ## Open questions
 
-- **Should agent-created scheduled tasks support per-task directives
-  too?** `schedule_task` currently takes a description string. Could
+- **Should agent-created schedules support per-task directives
+  too?** `create_schedule` currently takes a description string. Could
   also accept an initial mutable directive that the agent fills in over
   successive runs (same shape as the heartbeat patrol pattern). Defer
   until there's a concrete second use case; the fix above is sufficient
-  for the only existing scheduled task with this pattern.
+  for the only existing schedule with this pattern.
 
 - **Does `ConsolidationPolicy` belong on `IToolSkillProvider` or its
   own abstraction?** Putting it on `IToolSkillProvider` is cheapest and
@@ -261,7 +261,7 @@ declares its policy in the same PR that introduces the field.
 The "index + BM25 is enough" argument above covers *discovery*. #910 adds two
 hard references by name, which BM25 cannot repair: `Skill.Requires` (a tool
 guide such as `mcp/adjutant` requires the `email-handling` domain skill) and
-`ScheduledTask.Skills`. A dangling one silently drops the rules it was meant to
+`Schedule.Skills`. A dangling one silently drops the rules it was meant to
 load, so these names are kept in step with the skill store:
 
 - **Rename** (the `mcp/` name migration): links follow the skill to its new name.

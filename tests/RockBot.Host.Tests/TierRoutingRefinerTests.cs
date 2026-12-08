@@ -45,7 +45,7 @@ public class TierRoutingRefinerTests
     [TestMethod]
     public async Task PromotionCeiling_HoldsAnUpwardMove_RecordsItAsCapped()
     {
-        // #846: a scheduled task's subagent scored 0.52 (Balanced) and the model said High.
+        // #846: a schedule's subagent scored 0.52 (Balanced) and the model said High.
         var classification = Near(ModelTier.Balanced);
 
         var refined = await new TierRoutingRefiner(new FakeDecisionService(choice: "high"))
@@ -63,7 +63,7 @@ public class TierRoutingRefinerTests
     {
         var refiner = new TierRoutingRefiner(new FakeDecisionService(choice: "balanced"));
         var up = await refiner.RefineAsync("x", "subagent", Near(ModelTier.Low), promotionCeiling: ModelTier.Balanced);
-        Assert.AreEqual(ModelTier.Balanced, up.Tier, "Low → Balanced is fine for a scheduled task's subagent");
+        Assert.AreEqual(ModelTier.Balanced, up.Tier, "Low → Balanced is fine for a schedule's subagent");
         Assert.IsFalse(up.Refinement!.Capped);
 
         // Keyword already High: the ceiling limits promotions, not the keyword verdict. The model's

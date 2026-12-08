@@ -81,7 +81,7 @@ public sealed class UserProxyService(
 
     /// <summary>
     /// Broadcast topic that every connected user proxy subscribes to. Carries
-    /// unsolicited messages (subagent completions, scheduled task output, A2A
+    /// unsolicited messages (subagent completions, schedule output, A2A
     /// status updates) that aren't tied to any one originator.
     /// </summary>
     internal string UserResponseBroadcastTopic =>
@@ -1237,7 +1237,7 @@ public sealed class UserProxyService(
     /// <summary>
     /// Requests the full conversation history for the given session from the agent.
     /// Returns null if the request times out or the agent is unavailable. With
-    /// <paramref name="includeBroadcast"/>, the broadcast sessions' output (scheduled tasks, system
+    /// <paramref name="includeBroadcast"/>, the broadcast sessions' output (schedules, system
     /// jobs, inbound A2A) is merged in, as a client that shows it live needs on reload.
     /// </summary>
     public async Task<ConversationHistoryResponse?> GetHistoryAsync(

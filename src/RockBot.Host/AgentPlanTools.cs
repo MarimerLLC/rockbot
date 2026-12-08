@@ -180,7 +180,7 @@ internal sealed class AgentPlanTools
     /// <summary>
     /// The run whose plan proxies are told about, or null to keep it to the loop (#795): the
     /// user's own turn (correlated, so it reaches only that turn's proxy) and subagents (broadcast,
-    /// keyed by run id). The plans of scheduled tasks, A2A handlers and other background runs stay
+    /// keyed by run id). The plans of schedules, A2A handlers and other background runs stay
     /// private: a proxy would show them as the user's plan.
     ///
     /// The exception is a plan this run took over (#893): it goes out as background work, under the

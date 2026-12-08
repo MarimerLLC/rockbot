@@ -1,4 +1,4 @@
-You review an agent's recurring scheduled tasks. Each task has a description (the prompt it fires with), maybe a static directive file, and maybe a stored directive the agent edits as it learns. Text in a task reaches only that task. Text in a skill reaches every task, patrol, subagent and conversation that does that kind of work, because a domain skill is loaded whenever the work's tools are used (tool guides such as `mcp/adjutant` require it).
+You review an agent's recurring schedules. Each task has a description (the prompt it fires with), maybe a static directive file, and maybe a stored directive the agent edits as it learns. Text in a task reaches only that task. Text in a skill reaches every task, patrol, subagent and conversation that does that kind of work, because a domain skill is loaded whenever the work's tools are used (tool guides such as `mcp/adjutant` require it).
 
 Find rules about **how to handle a kind of work** that sit in a task: how to treat certain email, which senders matter, how to file or label things, calendar conventions, file naming, what never to do to a mailbox. Those belong in the domain's skill.
 

@@ -23,7 +23,7 @@ public class DeferredToolsTests
         [
             Tool("save_memory"), Tool("edit_memory"), Tool("edit_memory_tags"), Tool("delete_memory"), Tool("update_memory_importance"),
             Tool("get_tool_guide"), Tool("file_read"), Tool("spawn_subagent"),
-            Tool("spawn_wisps"), Tool("spawn_workers"), Tool("schedule_task"), Tool("invoke_agent"),
+            Tool("spawn_wisps"), Tool("spawn_workers"), Tool("create_schedule"), Tool("invoke_agent"),
         ],
     };
 
@@ -91,7 +91,7 @@ public class DeferredToolsTests
         }
 
         CollectionAssert.AreEqual(
-            new[] { "save_memory", "get_tool_guide", "file_read", "spawn_subagent", "spawn_wisps", "schedule_task" },
+            new[] { "save_memory", "get_tool_guide", "file_read", "spawn_subagent", "spawn_wisps", "create_schedule" },
             Names(turn2),
             "loaded families come back in load order, appended after the core tools");
     }
@@ -124,7 +124,7 @@ public class DeferredToolsTests
     [TestMethod]
     public void CallerScopedTool_IsNeverDeferred()
     {
-        var options = new ChatOptions { Tools = [Tool("get_tool_guide"), new CallerScopedTool(Tool("spawn_wisps")), Tool("schedule_task")] };
+        var options = new ChatOptions { Tools = [Tool("get_tool_guide"), new CallerScopedTool(Tool("spawn_wisps")), Tool("create_schedule")] };
         using var _ = DeferredToolContext.Set(new DeferredToolActivations(), NewSession());
 
         DeferredToolContext.Partition(options);
@@ -138,7 +138,7 @@ public class DeferredToolsTests
         var store = new DeferredToolActivations();
         var session = NewSession();
         store.Activate(session, "wisp");
-        var options = new ChatOptions { Tools = [Tool("file_read"), Tool("spawn_wisps"), Tool("schedule_task")] };
+        var options = new ChatOptions { Tools = [Tool("file_read"), Tool("spawn_wisps"), Tool("create_schedule")] };
         var evaluator = new ChatOptions { Tools = [Tool("judge")] };
         using var _ = DeferredToolContext.Set(store, session);
 
@@ -168,14 +168,14 @@ public class DeferredToolsTests
         var options = FullOptions();
         var inner = new CallingChatClient(
             new FunctionCallContent("c1", "get_tool_guide", new Dictionary<string, object?> { ["name"] = "worker" }),
-            new FunctionCallContent("c2", "schedule_task"));
+            new FunctionCallContent("c2", "create_schedule"));
         var sut = new TypedToolSurfaceChatClient(inner);
 
         using var _ = DeferredToolContext.Set(new DeferredToolActivations(), NewSession());
         DeferredToolContext.Partition(options);
         await sut.GetResponseAsync([new ChatMessage(ChatRole.User, "hi")], options);
 
-        CollectionAssert.IsSubsetOf(new[] { "spawn_workers", "schedule_task" }, Names(options),
+        CollectionAssert.IsSubsetOf(new[] { "spawn_workers", "create_schedule" }, Names(options),
             "the guide call loads its family; a direct call to a held-back tool is rescued");
     }
 
