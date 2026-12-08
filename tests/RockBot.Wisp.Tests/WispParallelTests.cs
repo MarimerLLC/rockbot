@@ -215,9 +215,6 @@ public class WispParallelTests
         yield return ["for_each", new[] { Browse("src"), Browse("a", "g"),
                 Browse("b", "g") with { ForEach = "{{steps.src.result.items}}", Params = Json("""{"url":"{{item}}"}""") } },
             "has 'for_each'"];
-        yield return ["a2a", new[] { Browse("a", "g"),
-                new WispStep { Id = "b", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Parallel = "g", Agent = "x", Message = "hi" } },
-            "is an A2A step"];
         yield return ["on_failure", new[] { Browse("a", "g") with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "c" } },
                 Browse("b", "g"), Browse("c") }, "has 'on_failure'"];
         yield return ["shared output_to", new[] { Browse("a", "g") with { OutputTo = "data/today.json" },
@@ -226,11 +223,6 @@ public class WispParallelTests
         yield return ["shared save_as", new[] { Browse("a", "g") with { SaveAs = "shared/x/today" },
                 Browse("b", "g") with { SaveAs = "SHARED/x/today" } },
             "Steps 'a' and 'b' in parallel group 'g' both have 'save_as'"];
-        yield return ["llm members with an A2A step", new[] {
-                new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
-                new WispStep { Id = "two", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
-                new WispStep { Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "x", Message = "hi" } },
-            "Steps 'one' and 'two' in parallel group 'g' are Llm steps"];
         yield return ["skip_to a non-first member", new[] {
                 Browse("x") with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "b" } },
                 Browse("a", "g"), Browse("b", "g") },
@@ -254,11 +246,10 @@ public class WispParallelTests
     }
 
     [TestMethod]
-    public async Task TwoLlmMembers_AreRefused_WhenTheWispListsInvokeAgent()
+    public void TwoLlmMembers_AreAllowed_WhenTheWispListsInvokeAgent_OrHasAnA2AStep()
     {
-        var (executor, _, _) = Create();
-
-        var result = await executor.ExecuteAsync(new WispDefinition
+        // #914: agent calls made by Llm members at the same time each wait for their own answer.
+        var listed = new WispDefinition
         {
             Description = "d",
             Tools = ["Invoke_Agent"],
@@ -267,17 +258,67 @@ public class WispParallelTests
                 new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" },
                 new WispStep { Id = "two", Mode = StepMode.Llm, Parallel = "g", Prompt = "p" }
             ]
-        }, "wisp-p", CancellationToken.None);
+        };
+        var withA2A = listed with
+        {
+            Tools = null,
+            Steps = [.. listed.Steps, new WispStep { Id = "ask", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Agent = "x", Skill = "s", Message = "hi" }]
+        };
 
-        Assert.IsFalse(result.IsSuccess);
-        Assert.AreEqual("two", result.FailedStep!.StepId);
-        StringAssert.Contains(result.FailedStep.Error!.Message, "Agent calls can't run at the same time");
+        Assert.IsNull(WispParallel.Validate(listed, out _));
+        Assert.IsNull(WispParallel.Validate(withA2A, out _));
+    }
+
+    [TestMethod]
+    public void A2AMembers_AreAllowed()
+    {
+        var definition = new WispDefinition
+        {
+            Description = "d",
+            Steps =
+            [
+                new WispStep { Id = "a", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Parallel = "g", Agent = "x", Skill = "s", Message = "hi" },
+                new WispStep { Id = "b", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Parallel = "g", Agent = "x", Skill = "s", Message = "hi" }
+            ]
+        };
+
+        Assert.IsNull(WispParallel.Validate(definition, out _));
+    }
+
+    [TestMethod]
+    public async Task A2AMembers_CallTheirAgentsAtTheSameTime_AndTheNextStepReadsBoth()
+    {
+        var (executor, registry, _) = Create();
+        var arrived = 0;
+        var allArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inline = new ConcurrentBag<bool>();
+        var invoke = Register(registry, "invoke_agent", async r =>
+        {
+            inline.Add(A2AInlineResultContext.IsActive);
+            if (Interlocked.Increment(ref arrived) == 2)
+                allArrived.TrySetResult();
+            // Each call waits until the other has been made: both finish only if they overlapped.
+            await allArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            return Ok($"{Arg(r, "agent_name")} says {Arg(r, "message")}");
+        });
+        Register(registry, "web_browse", r => Ok($"page-{Arg(r, "url")}"));
+
+        var result = await executor.ExecuteAsync(Wisp(
+            new WispStep { Id = "ask1", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Parallel = "g", Agent = "analyst", Skill = "s", Message = "one" },
+            new WispStep { Id = "ask2", Mode = StepMode.Direct, Gateway = GatewayType.A2A, Parallel = "g", Agent = "critic", Skill = "s", Message = "two" },
+            Browse("page", "g"),
+            new WispStep { Id = "both", Mode = StepMode.Set, Value = Json("\"{{steps.ask1.result}} / {{steps.ask2.result}} / {{steps.page.result}}\"") }),
+            "wisp-p", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual(2, invoke.Calls.Count);
+        Assert.IsTrue(inline.All(active => active), "each member's call waits for the agent's answer");
+        StringAssert.Contains(result.StepResults[3].Content, "analyst says one / critic says two / page-page");
     }
 
     [TestMethod]
     public void OneLlmMember_BesideADirectMember_IsAllowed_WithAnA2AStepLater()
     {
-        // One loop can't race itself for the session's pending agent task.
         var definition = new WispDefinition
         {
             Description = "d",
@@ -374,6 +415,29 @@ public class WispParallelTests
             StringAssert.Contains(prompt, "page-pre");
             Assert.IsFalse(prompt.Contains("Step: one") || prompt.Contains("Step: two"), prompt);
         }
+    }
+
+    [TestMethod]
+    public async Task TwoLlmMembers_BothRun_WhenTheWispGivesThemInvokeAgent()
+    {
+        var model = new RecordingChatClient();
+        var executor = CreateWithLlm(model, out var registry);
+        Register(registry, "invoke_agent", _ => Ok("agent answer"));
+
+        var result = await executor.ExecuteAsync(new WispDefinition
+        {
+            Description = "llm members with invoke_agent",
+            Tools = ["invoke_agent"],
+            Steps =
+            [
+                new WispStep { Id = "one", Mode = StepMode.Llm, Parallel = "think", Prompt = "First view" },
+                new WispStep { Id = "two", Mode = StepMode.Llm, Parallel = "think", Prompt = "Second view" }
+            ]
+        }, "wisp-llm", CancellationToken.None);
+
+        Assert.IsTrue(result.IsSuccess, result.FailedStep?.Error?.Message);
+        Assert.AreEqual(2, model.MaxInFlight, "the two loops ran at the same time");
+        CollectionAssert.AreEquivalent(new[] { "wisp-llm/one", "wisp-llm/two" }, model.Sessions.Keys.ToArray());
     }
 
     [TestMethod]

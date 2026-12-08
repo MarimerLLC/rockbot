@@ -202,6 +202,44 @@ public class GatewayRouterTests
     }
 
     [TestMethod]
+    public void Route_A2A_ResolvesTemplatesInMetadata_StepResultsAndItem()
+    {
+        // #914: metadata templates resolve like params, so a for_each A2A step sends per-element values.
+        var priorResults = new Dictionary<string, WispStepResult>
+        {
+            ["cfg"] = new()
+            {
+                StepId = "cfg", StepIndex = 0, IsSuccess = true, Duration = TimeSpan.Zero,
+                Content = """{"provider":{"id":"bluesky"},"count":10}"""
+            }
+        };
+        var step = new WispStep
+        {
+            Id = "ask",
+            Mode = StepMode.Direct,
+            Gateway = GatewayType.A2A,
+            Agent = "SocialAgent",
+            Skill = "recent-mentions",
+            Message = "Mentions of {{item.handle}}",
+            Metadata = JsonDocument.Parse(
+                """{"providerId":"{{steps.cfg.result.provider.id}}","count":"{{steps.cfg.result.count}}","handle":"{{item.handle}}","literal":"as written","flag":true}""").RootElement
+        };
+        var item = new ForEachItem(JsonDocument.Parse("""{"handle":"rocky \"the\" dev"}""").RootElement, 0);
+
+        var result = GatewayRouter.Route(step, "wisp-123", priorResults, item: item);
+
+        Assert.IsTrue(result.IsSuccess);
+        var args = JsonDocument.Parse(result.Arguments!).RootElement;
+        Assert.AreEqual("Mentions of rocky \"the\" dev", args.GetProperty("message").GetString());
+        var md = args.GetProperty("metadata");
+        Assert.AreEqual("bluesky", md.GetProperty("providerId").GetString());
+        Assert.AreEqual("10", md.GetProperty("count").GetString(), "a template inside a string inserts text");
+        Assert.AreEqual("rocky \"the\" dev", md.GetProperty("handle").GetString());
+        Assert.AreEqual("as written", md.GetProperty("literal").GetString());
+        Assert.IsTrue(md.GetProperty("flag").GetBoolean());
+    }
+
+    [TestMethod]
     public void Route_A2A_OmitsMetadata_WhenStepHasNone()
     {
         var step = new WispStep

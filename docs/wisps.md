@@ -78,6 +78,19 @@ guard, so a wisp can call agents in several steps, and sibling wisps can each ca
 failed A2A step says whether the agent reported a failure, nobody answered in time, or
 RockBot cancelled the call; a failed wisp's result also lists the steps it never reached.
 
+**Concurrent agent calls (#914).** An A2A step may use `for_each` and may be a `parallel`
+group member, and a group may hold several Llm members that call `invoke_agent`. Each call
+gets its own task id and waits on its own completion, and the wisp's `A2ADispatchScope`
+records them all, so aborting the wisp cancels every one in flight. There is no separate
+per-agent cap: fan-out is opt-in (`concurrency` defaults to 1) and bounded by
+`ForEachMaxConcurrency` (4) or `ParallelMaxConcurrency` (4) per step, so one batch has at most
+`MaxConcurrentWisps` (10) × 4 agent calls from such steps in flight. When several of those
+agents ask for input (InputRequired), `InputRequiredHandler` runs one round per session at a
+time, so the synthetic question/answer turns don't interleave in the session's conversation;
+rounds for different sessions don't wait on each other. A round that waits still counts
+against its task's timeout (log: `InputRequired round for task <id> waited <n>s for another
+round on session <s>`).
+
 ---
 
 ## Step modes
@@ -130,10 +143,11 @@ a subagent.
   once, on the step as written; the `{{item...}}` placeholders don't change the params'
   keys. The step is then routed, gated by the consequential-action gate, and invoked per
   element.
-- `for_each` works on Mcp, Script and Web direct steps. `ForEachStepValidator` rejects it on
-  an LLM step, and on an A2A step, which isn't supported yet. It also rejects a source that isn't an earlier step, a bad
-  `as`, and the iteration fields or `{{item}}` (in params, message or prompt) on a step without
-  `for_each`. All are Structural.
+- `for_each` works on Mcp, A2A, Script and Web direct steps (A2A since #914: one agent call
+  per element, each waiting for its answer; `{{item}}` goes in `message` or `metadata`).
+  `ForEachStepValidator` rejects it on an LLM or Set step. It also rejects a source that isn't
+  an earlier step, a bad `as`, and the iteration fields or `{{item}}` (in params, message,
+  metadata or prompt) on a step without `for_each`. All are Structural.
 - A call that throws counts as a failed call of that item, so a failed write is still counted
   toward `WRITES FAILED`.
 - Cancellation stops launching items, waits for the running ones, and fails the step with the
@@ -295,15 +309,16 @@ auto-injected (see LLM mode above).
 
 ### Template substitution
 
-Step parameters, A2A messages and `input_from` support template references to prior step
-outputs. An LLM step's `prompt` is not resolved: it gets prior results through `input_from` or
+Step parameters, A2A messages, A2A `metadata` values (#914) and `input_from` support template
+references to prior step outputs. A template in a metadata value sits inside a JSON string, so
+what it inserts arrives as a string. An LLM step's `prompt` is not resolved: it gets prior results through `input_from` or
 the auto-injected `## Prior Step Results` section.
 
 - `{{steps.<id>.result}}` — Replaced with the step's output content
 - `{{steps.<id>.result.a.b}}` — The value at that object path in the step's JSON output
 - `{{steps.<id>.output_to}}` — Replaced with the step's `output_to` file path
 
-In a `for_each` step, params also support:
+In a `for_each` step, params (and an A2A step's message and metadata) also support:
 
 - `{{item}}` / `{{item.a.b}}` — The current element, or a field inside it (object paths only)
 - `{{<as>}}` / `{{<as>.a.b}}` — The same, under the step's `as` alias
@@ -636,15 +651,12 @@ can read all of their results:
 Structural, with no step run:
 
 - a blank name, a group of one, or a name used by two runs of steps with other steps between;
-- a member with `for_each` (it has its own `concurrency`), with `on_failure`, or an A2A step
-  (not supported in a group yet);
+- a member with `for_each` (it has its own `concurrency`) or with `on_failure`;
 - a member that reads another member: a `{{steps.<id>.result|output_to...}}` template in its
   params, metadata, message, `input_from`, prompt, `value` or `when`; a `ran` naming it; or an
   `input_from` equal to its `output_to`;
 - two members with the same `output_to` or the same `save_as` (compared without case): which
   one's output survived would depend on timing;
-- two or more Llm members when the wisp gives Llm steps `invoke_agent` (it has an A2A step or
-  lists the tool in `tools`): agent calls at the same time aren't supported in a group yet;
 - an `on_failure.skip_to` (on any step) that names a member other than its group's first.
 
 Running a group:
