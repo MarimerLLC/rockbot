@@ -36,6 +36,15 @@ The external agent does **not** need to be running at the moment `invoke_agent`
 is called — the message sits on the queue until the agent starts (e.g. a KEDA
 ScaledJob spins up).
 
+The caller waits up to `timeout_minutes` (default 5) for the answer, on either
+transport. When the time passes with no answer, RockBot stops waiting: the task
+is no longer tracked, and the calling session gets an `AgentTaskError` with code
+`timeout` through `A2ATaskErrorHandler`, like any other error. A queue agent is
+also sent a cancel request on `agent.task.cancel.{agentName}`. An answer that
+arrives later is ignored. A session has at most one such call pending at a time
+(calls made inside a wisp wait for their answer and are exempt), so the timeout
+is also what frees the session for its next `invoke_agent`.
+
 > **Result retrieval**: The result is always stored in working memory regardless
 > of size. The synthetic turn that arrives in the conversation is a notification,
 > not the result itself — the agent must call `get_from_working_memory` with the

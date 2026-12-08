@@ -9,11 +9,24 @@ namespace RockBot.A2A.Tests;
 /// </summary>
 internal sealed class TrackingPublisher : IMessagePublisher
 {
+    private readonly Lock _lock = new();
+
+    /// <summary>
+    /// The envelopes published so far. Read it once publishing has settled; while something may
+    /// still publish from another thread (an A2A timeout does), use <see cref="Snapshot"/>.
+    /// </summary>
     public List<(string Topic, MessageEnvelope Envelope)> Published { get; } = [];
+
+    public IReadOnlyList<(string Topic, MessageEnvelope Envelope)> Snapshot()
+    {
+        lock (_lock)
+            return Published.ToList();
+    }
 
     public Task PublishAsync(string topic, MessageEnvelope envelope, CancellationToken cancellationToken = default)
     {
-        Published.Add((topic, envelope));
+        lock (_lock)
+            Published.Add((topic, envelope));
         return Task.CompletedTask;
     }
 
