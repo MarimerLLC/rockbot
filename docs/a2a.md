@@ -45,8 +45,28 @@ arrives later is ignored. A session has at most one such call pending at a time
 (calls made inside a wisp wait for their answer and are exempt), so the timeout
 is also what frees the session for its next `invoke_agent`.
 
-> **Result retrieval**: The result is always stored in working memory regardless
-> of size. The synthetic turn that arrives in the conversation is a notification,
+### Where the answer returns
+
+Step 7's later turn is how the **primary conversation** gets an answer. Two
+callers have no later turn of their own, so their `invoke_agent` waits for the
+answer and returns it as the tool result (`A2AInlineResultContext`):
+
+- **Wisps** — an A2A step, or an `invoke_agent` made by a wisp's LLM step
+  (see [Wisps](wisps.md)).
+- **Subagents** — a subagent may call `invoke_agent` directly (#916). Its
+  registry tools run under the inline scope, so the call blocks the
+  subagent's loop for up to `timeout_minutes` and returns the answer. The
+  subagent prompt reserves a direct call for a single question; more than
+  one agent call, or an agent call that is one step of a sequence, belongs
+  in a wisp. A subagent cannot change the agent directory
+  (`register_agent`, `unregister_agent` and `refresh_agent_card` are
+  denied). Workers still have no A2A tools.
+
+Inline calls are exempt from the one-pending-call-per-session limit above.
+
+> **Result retrieval** (primary conversation): The result is always stored in
+> working memory regardless of size. An inline call (wisp, subagent) returns the
+> answer as its tool result instead and stores nothing. The synthetic turn that arrives in the conversation is a notification,
 > not the result itself — the agent must call `get_from_working_memory` with the
 > provided key to read the actual content before responding to the user.
 

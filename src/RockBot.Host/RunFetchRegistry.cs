@@ -282,9 +282,10 @@ public sealed class RunFetchRegistry
 
     private static bool IsTrackedRead(string calledName, string tool)
     {
-        // Batch and delegation tools: the calls they make are recorded where they run.
+        // Batch and delegation tools: the calls they make are recorded where they run. An
+        // invoke_agent that returns its answer inline (a wisp, a subagent run, #916) is a fetch.
         if (calledName.StartsWith("spawn_", StringComparison.OrdinalIgnoreCase)) return false;
-        if (ToolSideEffects.IsDelegation(calledName)) return false;
+        if (ToolSideEffects.DelegatesLater(calledName)) return false;
         if (calledName.StartsWith("mcp_", StringComparison.OrdinalIgnoreCase) && !McpDataGatewayTools.Contains(calledName))
             return false;
         if (ToolSideEffects.SplitWords(tool).Any(VolatileReadWords.Contains)) return false;

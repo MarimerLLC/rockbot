@@ -10,10 +10,17 @@ namespace RockBot.Subagent;
 /// <see cref="AIFunction"/> so registry tools (MCP, REST, scheduling, etc.) can be
 /// passed directly to the LLM via <see cref="ChatOptions.Tools"/>.
 /// </summary>
+/// <remarks>
+/// With <paramref name="inlineAgentResults"/> the call runs under
+/// <see cref="A2AInlineResultContext"/>, so an <c>invoke_agent</c> waits for the agent and returns
+/// its answer (#916). Only a subagent's own tools opt in: the primary's synthesis turn and workers
+/// build their tools from this class too, and keep their behavior.
+/// </remarks>
 internal sealed class SubagentRegistryToolFunction(
     ToolRegistration registration,
     IToolExecutor executor,
-    string? sessionId) : AIFunction, ISessionBoundTool
+    string? sessionId,
+    bool inlineAgentResults = false) : AIFunction, ISessionBoundTool
 {
     private static readonly JsonSerializerOptions SerializerOptions = new();
 
@@ -60,6 +67,7 @@ internal sealed class SubagentRegistryToolFunction(
             SessionId = sessionId
         };
 
+        using var inlineScope = inlineAgentResults ? A2AInlineResultContext.Begin() : null;
         var response = await executor.ExecuteAsync(request, cancellationToken);
         return response.IsError ? $"Error: {response.Content}" : response.Content;
     }

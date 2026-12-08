@@ -68,6 +68,18 @@ public class ToolProfileTests
     }
 
     [TestMethod]
+    public void AllowedToolName_BeatsDeniedSource_OtherToolsOfThatSourceStayOut()
+    {
+        var profile = ToolProfile.All
+            .DenyingSources("a2a")
+            .AllowingToolNames("invoke_agent");
+
+        Assert.IsTrue(profile.Matches(Reg("invoke_agent", "a2a")));
+        Assert.IsFalse(profile.Matches(Reg("register_agent", "a2a")));
+        Assert.IsTrue(profile.Matches(Reg("web_search", "web")));
+    }
+
+    [TestMethod]
     public void CompositionHelpers_DoNotMutateSource()
     {
         var derived = ToolProfile.All.DenyingSources("a2a").DenyingToolNames("x");
