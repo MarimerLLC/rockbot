@@ -289,15 +289,43 @@ To let the gateway stay stateless with a client-supplied secret, the sealed toke
 callback URL carries the secret along with the operation id and expiry. The gateway unseals the
 token from the URL, then checks the signature with the secret inside it.
 
-Unlike an A2A notification, an MCP event delivery carries the event itself. Two ways to handle
-that, to be decided: forward the verified body to the agent as untrusted data, or relay only the
-signal and have the bridge fetch from its last cursor with `events/poll`. The second keeps the
-rule that nothing inbound is trusted as content.
+Unlike an A2A notification, an MCP event delivery carries the event itself, and the agent needs
+it. The body flows into working memory:
+
+1. The gateway verifies the signature, then relays the raw body over RabbitMQ with the
+   operation id, the event id and the cursor. It caps the body size and answers `413` above the
+   cap, which the extension treats as final.
+2. The agent side stores the body in working memory under the operation
+   (`…/operations/{op}/events/{eventId}`), marked as untrusted content, and records the cursor
+   on the operation.
+3. The turn that handles the event names that key. The body is quoted as data, never as
+   instructions, like a tool result.
+4. Repeated deliveries of one `eventId` are stored and handled once.
+
+A cursor gap (a `gap` envelope, or a missed delivery found at renewal) is filled with
+`events/poll` from the last recorded cursor.
+
+### Subscribing to events
+
+The agent gets tools for a server's event types, beside the resource-watch tools:
+
+- `mcp_list_events(server)`: the event types a server offers (`events/list`).
+- `mcp_subscribe_events(server, name, arguments, on_event)`: start a `watch` operation on an
+  event type. `on_event` is the continuation and follows the approval rules above.
+- Ending it is `cancel_operation`.
+
+Examples: an email server reporting mail that arrived, or a social server reporting replies. The
+server has to implement the Events extension and publish those event types; that work belongs to
+each server and is outside this document.
+
+The bridge picks the delivery mode: webhook when the gateway has a public HTTPS name and the
+server accepts the callback, otherwise `events/stream` or `events/poll`. The operation looks the
+same to the agent in every mode.
 
 Limits of what is known:
 
-- The C# SDK versions in use (2.2 and 2.4) have no Events extension API. This part waits on
-  SDK support, or on implementing the extension's client side directly.
+- The C# SDK versions in use (2.2 and 2.4) have no Events extension API. The client side of the
+  extension is written by hand for now, and replaced when the SDK has it.
 - Whether a **task's** completion can arrive as an event is an open question in the SEP itself
   (a reserved `mcp.task.updated` type is proposed there). Until that is settled, MCP tasks are
   still observed by polling `tasks/get`; webhook mode applies to a server's own event types.
@@ -459,8 +487,8 @@ Each phase is one or more PRs and leaves the system working.
 7. **Detached wisp and worker steps.** `detach` and `on_result`; MCP calls from wisps become
    task-capable with await as the default.
 8. **Long waits.** Question lifetime and push for multi-day operations.
-9. **MCP event webhooks.** `events/subscribe` in webhook mode through the gateway, once the SDK
-   supports the Events extension.
+9. **MCP events.** A hand-written client for the Events extension, the list and subscribe
+   tools, event bodies into working memory, and webhook mode through the gateway.
 10. **Renames.** Whatever is agreed under [Renaming](#renaming), each as its own PR.
 
 ## Decisions
@@ -475,6 +503,11 @@ Settled in review (2026-12-07):
    record.
 5. **Callbacks:** they terminate in the gateway container, never the agent's pod, and are
    relayed to the agent over RabbitMQ. The host is named `RockBot.Gateway.Host`.
+6. **MCP Events extension:** a hand-written client for now.
+7. **MCP event bodies:** verified by the gateway, relayed, and stored in working memory for the
+   agent as untrusted content.
+8. **Event subscriptions:** the agent gets tools to list and subscribe to a server's event
+   types.
 
 ## Open questions
 
@@ -488,16 +521,11 @@ Settled in review (2026-12-07):
    (a public ingress, or a Tailscale Funnel as other services here use)?
 4. **Where background outcome turns run.** A new well-known session for operations, or the
    existing `scheduled` path?
-5. **MCP event bodies.** Forward the verified webhook body as untrusted data, or relay a signal
-   and poll from the cursor?
-6. **MCP events as a third kind of source.** A server's event subscription is a `watch`
-   operation. Should the agent get a tool to subscribe to a server's event types, as it has for
-   resources?
-7. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
+5. **Ledgers.** Wrap `mcp/tasks.json` and `mcp/watches.json`, or migrate them into
    `operations.json`?
-8. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
+6. **Await timeouts.** A wisp step that awaits holds its parent's tool call. Keep the per-step
    `timeout_minutes`, and convert to detached at the timeout instead of failing?
-9. **Renames.** Which of the candidates below to take.
+7. **Renames.** Which of the candidates below to take.
 
 
 ## Renaming
