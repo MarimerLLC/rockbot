@@ -19,5 +19,11 @@ public sealed record AgentTaskError
         public const string SkillNotSupported = "skill_not_supported";
         public const string ExecutionFailed = "execution_failed";
         public const string InvalidRequest = "invalid_request";
+
+        /// <summary>
+        /// The caller stopped waiting: no answer arrived within the call's timeout. Raised by the
+        /// caller itself, not by the agent, which did not report a failure.
+        /// </summary>
+        public const string Timeout = "timeout";
     }
 }

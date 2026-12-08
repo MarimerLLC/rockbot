@@ -54,7 +54,9 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
           (e.g. providerId, count, since). Look for "metadata parameters" or "metadata keys"
           in the skill description. Values must be primitives (string, number, boolean) — use
           'data' for anything nested.
-        - timeout_minutes (optional): How long to wait (default 5 minutes)
+        - timeout_minutes (optional): How long to wait (default 5 minutes). If the agent
+          hasn't answered by then, RockBot stops waiting and a timeout error arrives as the
+          follow-up message instead of the result.
 
         Returns: task_id for tracking
 

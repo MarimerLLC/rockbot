@@ -48,7 +48,7 @@ internal sealed class A2ACallerToolRegistrar(
             },
             "timeout_minutes": {
               "type": "integer",
-              "description": "Optional timeout in minutes (default: 5)."
+              "description": "Optional timeout in minutes (default: 5). If the agent hasn't answered by then, RockBot stops waiting and a timeout error arrives instead of the result."
             }
           },
           "required": ["agent_name", "skill", "message"]

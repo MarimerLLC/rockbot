@@ -63,12 +63,17 @@ internal sealed class A2ATaskErrorHandler(
         pending.Cts.Cancel();
         pending.Cts.Dispose();
 
+        // Raised by RockBot when it stopped waiting (InvokeAgentExecutor's timeout watcher), not by
+        // the agent: worded so the agent isn't blamed for a failure it didn't report.
+        var timedOut = error.Code == AgentTaskError.Codes.Timeout;
+
         var a2aDurationMs = (DateTimeOffset.UtcNow - pending.StartedAt).TotalMilliseconds;
         A2ADiagnostics.Failures.Add(1,
-            new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent));
+            new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
+            new KeyValuePair<string, object?>("rockbot.a2a.status", timedOut ? "timeout" : "error"));
         A2ADiagnostics.Duration.Record(a2aDurationMs,
             new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
-            new KeyValuePair<string, object?>("rockbot.a2a.status", "error"));
+            new KeyValuePair<string, object?>("rockbot.a2a.status", timedOut ? "timeout" : "error"));
 
         logger.LogWarning(
             "A2A task error for task {TaskId} from agent '{TargetAgent}' in session {SessionId}: [{Code}] {Message}",
@@ -90,8 +95,11 @@ internal sealed class A2ATaskErrorHandler(
         {
             // Fold back to the primary if the originating subagent has already exited;
             // otherwise the calling loop surfaces the failure in its own output.
-            var errorText = $"A2A peer '{pending.TargetAgent}' failed task {error.TaskId}: " +
-                            $"[{error.Code}] {error.Message}";
+            var errorText = timedOut
+                ? $"A2A peer '{pending.TargetAgent}' did not answer task {error.TaskId} in time: " +
+                  $"[{error.Code}] {error.Message}"
+                : $"A2A peer '{pending.TargetAgent}' failed task {error.TaskId}: " +
+                  $"[{error.Code}] {error.Message}";
             await lateReplyFolder.TryFoldBackAsync(pending, error.TaskId, NotificationKind.Error, errorText, ct);
             logger.LogInformation(
                 "A2A task error for {TaskId} originated from non-user session {SessionId} — " +
@@ -108,7 +116,9 @@ internal sealed class A2ATaskErrorHandler(
             ? sessionNamespace[SessionPrefix.Length..]
             : sessionNamespace;
 
-        var syntheticUserTurn = $"[Agent '{pending.TargetAgent}' failed task {error.TaskId} (code={error.Code})]: {error.Message}";
+        var syntheticUserTurn = timedOut
+            ? $"[Agent '{pending.TargetAgent}' did not answer task {error.TaskId} in time (code={error.Code})]: {error.Message}"
+            : $"[Agent '{pending.TargetAgent}' failed task {error.TaskId} (code={error.Code})]: {error.Message}";
 
         // After the turn in progress has replied, and off this topic's consumer (see A2AResultTurn).
         Delivery = A2AResultTurn.StartAfterTurnInProgress(
@@ -173,7 +183,9 @@ internal sealed class A2ATaskErrorHandler(
             // The task is gone from the tracker, so this is the only report the user can get.
             logger.LogError(ex, "Could not compose a reply to A2A task error for task {TaskId}; sending the error as received",
                 error.TaskId);
-            finalContent = $"{pending.TargetAgent} failed task {error.TaskId} ({error.Code}): {error.Message}";
+            finalContent = error.Code == AgentTaskError.Codes.Timeout
+                ? $"{pending.TargetAgent} did not answer task {error.TaskId} in time ({error.Code}): {error.Message}"
+                : $"{pending.TargetAgent} failed task {error.TaskId} ({error.Code}): {error.Message}";
         }
 
         var reply = new AgentReply

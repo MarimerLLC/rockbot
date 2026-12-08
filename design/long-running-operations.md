@@ -53,7 +53,7 @@ much is durable.
 | Progress | Polled inside the bridge; nothing reaches the agent | `AgentTaskStatusUpdate`; working text becomes a progress bubble |
 | Questions | Elicitation; handed to a user conversation through a persisted pending-question store (30 min) | `InputRequiredHandler`: the model answers in line, trust-gated; not persisted |
 | Cancel | `mcp_cancel_task`, starting session only | No agent tool; internal canceller only |
-| Deadline | Persisted, per-server `taskTimeoutMinutes` (default 60) | `timeout_minutes` (default 5), in memory; a timeout outside a wisp reports nothing (#915) |
+| Deadline | Persisted, per-server `taskTimeoutMinutes` (default 60) | `timeout_minutes` (default 5), in memory; a timeout ends the task and reports a `timeout` error to the session |
 | Persistence | `mcp/tasks.json` ledger, write-ahead; resumes after a restart | None. In memory only; a result that arrives after a restart is ignored |
 | Result delivery | To the starting session as a turn; an exited subagent's result folds back to its primary | Same shape |
 | Limits | 3 per session, 20 total | One pending per session |

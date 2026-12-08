@@ -37,6 +37,14 @@ internal sealed class InvokeAgentExecutor(
         PropertyNameCaseInsensitive = true
     };
 
+    internal const int DefaultTimeoutMinutes = 5;
+
+    /// <summary>The length of one <c>timeout_minutes</c> unit. Tests shorten it.</summary>
+    internal TimeSpan TimeoutUnit { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>The background HTTP dispatch of the last call, for tests.</summary>
+    internal Task HttpDispatch { get; private set; } = Task.CompletedTask;
+
     /// <summary>
     /// Returns true when the agent card indicates A2A protocol v1.
     /// </summary>
@@ -70,7 +78,11 @@ internal sealed class InvokeAgentExecutor(
         var agentName = agentEl.GetString()!;
         var skill = skillEl.GetString()!;
         var messageText = messageEl.GetString()!;
-        int timeoutMinutes = args.TryGetValue("timeout_minutes", out var toEl) && toEl.TryGetInt32(out var to) ? to : 5;
+        // Below 1 would time the call out before it is sent (0 may also be meant as "no limit"):
+        // use the default instead.
+        int timeoutMinutes = args.TryGetValue("timeout_minutes", out var toEl) && toEl.TryGetInt32(out var to) && to >= 1
+            ? to
+            : DefaultTimeoutMinutes;
 
         // Optional structured-data payload. Spec requires data to be a JSON object;
         // reject other JSON shapes early so callers learn the contract instead of
@@ -138,16 +150,6 @@ internal sealed class InvokeAgentExecutor(
         // later as a new turn.
         var inline = A2AInlineResultContext.IsActive;
 
-        // Reject duplicate dispatch — if this session already has a pending A2A task whose
-        // answer is still to arrive as a later turn, the LLM should wait for that result instead
-        // of dispatching another. An inline call is exempt both ways: its caller is blocked until
-        // the answer comes, so it can't be a re-dispatch by an LLM that got tired of waiting, and
-        // a wisp shares its session with the run that spawned it and with sibling wisps.
-        if (!inline && tracker.ListActive().Any(t => !t.Inline && t.PrimarySessionId == primarySessionId))
-            return Error(request,
-                "RockBot did not send this request: an agent task is already in progress for this session. " +
-                "Wait for the pending result before invoking another agent.");
-
         var parts = new List<AgentMessagePart>
         {
             new() { Kind = "text", Text = messageText }
@@ -174,7 +176,12 @@ internal sealed class InvokeAgentExecutor(
             }
         };
 
-        var cts = new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
+        // Prefer HTTP transport when the agent has a URL registered.
+        var agentCard = directory.GetAgent(agentName);
+        var protocol = !string.IsNullOrEmpty(agentCard?.Url) ? "http" : "queue";
+        var a2aVersion = IsV1(agentCard) ? "1.0" : "0.3";
+
+        var cts = new CancellationTokenSource(TimeoutUnit * timeoutMinutes);
         var pending = new PendingA2ATask
         {
             TaskId = taskId,
@@ -185,27 +192,30 @@ internal sealed class InvokeAgentExecutor(
             Cts = cts,
             Inline = inline
         };
-        tracker.Track(pending);
 
-        // An inline caller is told when the timeout passes. The CTS is also cancelled by each
-        // terminal path, but only after that path has removed the task, so removing it here
-        // succeeds for a timeout alone. Registered before dispatch: afterwards a fast answer
-        // could already have disposed the CTS.
-        using var onTimeout = inline
-            ? cts.Token.Register(() =>
-            {
-                if (tracker.TryRemove(taskId, out _))
-                    pending.Completion.TrySetResult(new A2ATaskOutcome(A2ATaskOutcomeKind.TimedOut));
-            })
-            : default;
+        // Reject duplicate dispatch — if this session already has a pending A2A task whose
+        // answer is still to arrive as a later turn, the LLM should wait for that result instead
+        // of dispatching another. An inline call is exempt both ways: its caller is blocked until
+        // the answer comes, so it can't be a re-dispatch by an LLM that got tired of waiting, and
+        // a wisp shares its session with the run that spawned it and with sibling wisps.
+        if (!tracker.TryTrack(pending))
+        {
+            cts.Dispose();
+            return Error(request,
+                "RockBot did not send this request: an agent task is already in progress for this session. " +
+                "Wait for the pending result before invoking another agent.");
+        }
+
+        // The timeout watcher. The CTS is also cancelled by each terminal path, but only after
+        // that path has removed the task, so a task still tracked when the token fires means the
+        // timeout passed. Registered before dispatch: afterwards a fast answer could already have
+        // disposed the CTS. An inline call drops the registration when it returns; for a
+        // later-turn call it stays until the terminal path disposes the CTS.
+        var onTimeout = cts.Token.Register(() => OnTimeout(pending, protocol, timeoutMinutes));
+        using var inlineRegistration = inline ? onTimeout : default;
 
         // A wisp's abort cancels the tasks it dispatched by id: its session is the spawner's.
         A2ADispatchScope.Record(taskId);
-
-        // Prefer HTTP transport when the agent has a URL registered.
-        var agentCard = directory.GetAgent(agentName);
-        var protocol = !string.IsNullOrEmpty(agentCard?.Url) ? "http" : "queue";
-        var a2aVersion = IsV1(agentCard) ? "1.0" : "0.3";
 
         using var a2aActivity = A2ADiagnostics.Source.StartActivity("rockbot.a2a.invoke");
         a2aActivity?.SetTag("rockbot.a2a.target_agent", agentName);
@@ -219,8 +229,9 @@ internal sealed class InvokeAgentExecutor(
         {
             // DispatchHttpAsync catches all non-cancellation exceptions internally and
             // publishes an AgentTaskError to the result topic, so unobserved exceptions
-            // will not be silently lost.
-            _ = Task.Run(() => DispatchHttpAsync(agentCard!, agentName, taskRequest, taskId, pending, cts.Token),
+            // will not be silently lost. A cancellation is reported by whoever cancelled:
+            // a terminal path, the canceller, or the timeout watcher (OnTimeout).
+            HttpDispatch = Task.Run(() => DispatchHttpAsync(agentCard!, agentName, taskRequest, taskId, pending, cts.Token),
                 CancellationToken.None);
         }
         else
@@ -239,7 +250,9 @@ internal sealed class InvokeAgentExecutor(
             {
                 // Nothing was sent, so nothing is pending: a tracked task would hold the
                 // session's one-pending-task guard with no result ever coming to release it.
+                // Disposing the CTS stops its timer, so no timeout is reported for it either.
                 tracker.TryRemove(taskId, out _);
+                cts.Dispose();
                 throw;
             }
         }
@@ -315,9 +328,7 @@ internal sealed class InvokeAgentExecutor(
                     $"Agent '{agentName}' reported that the task was canceled on its side: {outcome.Text ?? "(no details)"}");
 
             case A2ATaskOutcomeKind.TimedOut:
-                return Error(request,
-                    $"No answer from agent '{agentName}' within {timeoutMinutes} minute(s), so RockBot stopped waiting. " +
-                    "The agent did not report a failure; it may be slow or unreachable.");
+                return Error(request, TimeoutMessage(agentName, timeoutMinutes));
 
             case A2ATaskOutcomeKind.CancelledLocally:
                 return Error(request,
@@ -329,6 +340,95 @@ internal sealed class InvokeAgentExecutor(
                     $"Agent '{agentName}' returned an error" +
                     (string.IsNullOrEmpty(outcome.ErrorCode) ? "" : $" [{outcome.ErrorCode}]") +
                     $": {outcome.Text ?? "(no details)"}");
+        }
+    }
+
+    internal static string TimeoutMessage(string agentName, int timeoutMinutes) =>
+        $"No answer from agent '{agentName}' within {timeoutMinutes} minute(s), so RockBot stopped waiting. " +
+        "The agent did not report a failure; it may be slow or unreachable.";
+
+    /// <summary>
+    /// Runs when the task's token is cancelled. Every terminal path removes the task before it
+    /// cancels the token, so a task still tracked here has timed out. An inline caller is told
+    /// directly; a later-turn caller gets an <see cref="AgentTaskError"/> with
+    /// <see cref="AgentTaskError.Codes.Timeout"/> on its own result topic, which
+    /// <see cref="A2ATaskErrorHandler"/> untracks and delivers like any other error (if the
+    /// agent's answer wins the race, the error arrives untracked and is ignored). A queue agent
+    /// is also asked to stop: nobody will read its answer.
+    /// </summary>
+    private void OnTimeout(PendingA2ATask pending, string protocol, int timeoutMinutes)
+    {
+        if (pending.Inline)
+        {
+            if (!tracker.TryRemove(pending.TaskId, out _))
+                return;
+            pending.Completion.TrySetResult(new A2ATaskOutcome(A2ATaskOutcomeKind.TimedOut));
+        }
+        else if (!tracker.TryGet(pending.TaskId, out _))
+        {
+            return;
+        }
+
+        logger.LogWarning(
+            "A2A task {TaskId} to agent '{AgentName}' timed out after {TimeoutMinutes} minute(s)",
+            pending.TaskId, pending.TargetAgent, timeoutMinutes);
+
+        // Runs on the timer's thread (or inside Register for a timeout that has already passed):
+        // publish off it.
+        _ = Task.Run(async () =>
+        {
+            if (!pending.Inline)
+                await PublishTimeoutErrorAsync(pending, timeoutMinutes);
+            if (protocol == "queue")
+                await PublishCancelAsync(pending);
+        }, CancellationToken.None);
+    }
+
+    private async Task PublishTimeoutErrorAsync(PendingA2ATask pending, int timeoutMinutes)
+    {
+        try
+        {
+            var error = new AgentTaskError
+            {
+                TaskId = pending.TaskId,
+                ContextId = pending.ContextId,
+                Code = AgentTaskError.Codes.Timeout,
+                Message = TimeoutMessage(pending.TargetAgent, timeoutMinutes),
+                IsRetryable = true
+            };
+            var envelope = error.ToEnvelope<AgentTaskError>(
+                source: pending.TargetAgent,
+                correlationId: pending.TaskId);
+            await publisher.PublishAsync(
+                $"{options.CallerResultTopic}.{identity.Name}", envelope, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            // The session won't be told, but it mustn't stay blocked either.
+            logger.LogWarning(ex,
+                "Failed to publish the timeout of A2A task {TaskId} to agent '{Agent}' — untracking it unreported",
+                pending.TaskId, pending.TargetAgent);
+            tracker.TryRemove(pending.TaskId, out _);
+        }
+    }
+
+    private async Task PublishCancelAsync(PendingA2ATask pending)
+    {
+        try
+        {
+            var cancelRequest = new AgentTaskCancelRequest { TaskId = pending.TaskId, ContextId = pending.ContextId };
+            var envelope = cancelRequest.ToEnvelope<AgentTaskCancelRequest>(
+                source: identity.Name,
+                correlationId: pending.TaskId,
+                replyTo: $"{options.CallerResultTopic}.{identity.Name}");
+            await publisher.PublishAsync(
+                $"{options.CancelTopic}.{pending.TargetAgent}", envelope, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "Failed to publish cancel for A2A task {TaskId} to agent '{Agent}' — local state dropped anyway",
+                pending.TaskId, pending.TargetAgent);
         }
     }
 
@@ -348,22 +448,7 @@ internal sealed class InvokeAgentExecutor(
             // Already disposed by a concurrent terminal path — benign.
         }
 
-        try
-        {
-            var cancelRequest = new AgentTaskCancelRequest { TaskId = pending.TaskId, ContextId = pending.ContextId };
-            var envelope = cancelRequest.ToEnvelope<AgentTaskCancelRequest>(
-                source: identity.Name,
-                correlationId: pending.TaskId,
-                replyTo: $"{options.CallerResultTopic}.{identity.Name}");
-            await publisher.PublishAsync(
-                $"{options.CancelTopic}.{pending.TargetAgent}", envelope, CancellationToken.None);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to publish cancel for A2A task {TaskId} to agent '{Agent}' — local state dropped anyway",
-                pending.TaskId, pending.TargetAgent);
-        }
+        await PublishCancelAsync(pending);
     }
 
     private async Task DispatchHttpAsync(
@@ -455,10 +540,9 @@ internal sealed class InvokeAgentExecutor(
             {
                 // The dispatch loops return null, rather than throw, when they see the token
                 // already cancelled. That is our own cancel or timeout, which whoever cancelled
-                // has already reported: the agent returned nothing because it wasn't asked, or
-                // wasn't waited for. A task that is still tracked was not reported by anyone
-                // (a timeout nobody was waiting on), so it falls through to the error below.
-                if (ct.IsCancellationRequested && !tracker.TryGet(taskId, out _))
+                // has already reported (the timeout watcher, OnTimeout, included): the agent
+                // returned nothing because it wasn't asked, or wasn't waited for.
+                if (ct.IsCancellationRequested)
                 {
                     logger.LogInformation(
                         "A2A task {TaskId} to agent '{AgentName}' was cancelled before it produced a result",
@@ -491,8 +575,7 @@ internal sealed class InvokeAgentExecutor(
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            logger.LogInformation("A2A task {TaskId} to agent '{AgentName}' was cancelled", taskId, agentName);
-        }
+            logger.LogInformation("A2A task {TaskId} to agent '{AgentName}' was cancelled", taskId, agentName);        }
         catch (A2AV03.A2AException a2aEx)
         {
             logger.LogError(a2aEx, "A2A v0.3 protocol error for task {TaskId} to agent '{AgentName}' (code={ErrorCode})",
