@@ -31,6 +31,17 @@ internal sealed class SubagentProgressHandler(
     {
         var ct = context.CancellationToken;
 
+        // RunId is not `required` (#920: an older sender writes only taskId), so a sender that
+        // leaves it out still compiles. Progress with no run cannot be attributed to anything.
+        if (string.IsNullOrWhiteSpace(message.RunId))
+        {
+            logger.LogError(
+                "Subagent progress for primary session {SessionId} has no run id (session {SubagentSessionId}); dead-lettering it",
+                message.PrimarySessionId, message.SubagentSessionId);
+            context.Result = MessageResult.DeadLetter;
+            return;
+        }
+
         logger.LogInformation(
             "Subagent progress for run {RunId} in primary session {SessionId}: {Message}",
             message.RunId, message.PrimarySessionId, message.Message);

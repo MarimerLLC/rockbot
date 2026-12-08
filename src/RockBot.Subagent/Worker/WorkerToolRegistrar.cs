@@ -37,7 +37,7 @@ internal sealed class WorkerToolRegistrar(
                   },
                   "result_key": {
                     "type": "string",
-                    "description": "Optional override for the working-memory key the worker writes findings to. Defaults to worker/<task-id>/result. A bare key (no '/') is placed under worker/<task-id>/; include a '/' (e.g. shared/patrol/calendar-latest) for an exact path. The receipt reports the resolved key."
+                    "description": "Optional override for the working-memory key the worker writes findings to. Defaults to worker/<run-id>/result. A bare key (no '/') is placed under worker/<run-id>/; include a '/' (e.g. shared/patrol/calendar-latest) for an exact path. The receipt reports the resolved key."
                   },
                   "input_keys": {
                     "type": "array",
@@ -76,7 +76,7 @@ internal sealed class WorkerToolRegistrar(
                 interpreting tool results but does not need persona or history.
 
                 Each worker writes its structured findings to a working-memory key (auto-assigned to
-                worker/<task-id>/result, or override via result_key). The returned receipt INLINES
+                worker/<run-id>/result, or override via result_key). The returned receipt INLINES
                 those findings under a per-worker heading, followed by each WorkerResult JSON
                 (counts, blocked items, converged patterns, result_key). Read the inlined findings
                 directly — only when the receipt says a result was truncated do you need to call

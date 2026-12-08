@@ -75,8 +75,8 @@ public sealed class ReplyOriginFormatterTests
     // ── #841: the viewing-session overload ───────────────────────────────────
 
     [TestMethod]
-    [DataRow(ReplySourceKind.Subagent, "abcdef1234567890", "↳ From a subagent (task abcdef12) in another conversation")]
-    [DataRow(ReplySourceKind.Worker, "w1", "↳ From a worker (task w1) in another conversation")]
+    [DataRow(ReplySourceKind.Subagent, "abcdef1234567890", "↳ From a subagent (run abcdef12) in another conversation")]
+    [DataRow(ReplySourceKind.Worker, "w1", "↳ From a worker (run w1) in another conversation")]
     [DataRow(ReplySourceKind.Scheduled, null, "↳ From a scheduled task in another conversation")]
     [DataRow(ReplySourceKind.A2A, null, "↳ From an A2A agent in another conversation")]
     [DataRow(ReplySourceKind.Primary, null, "↳ From the agent in another conversation")]

@@ -271,7 +271,7 @@ public class AgentContextBuilderContextTurnsTests
         var imported = messages.Single(m => m.Text.Contains("turn-the result", StringComparison.Ordinal));
         Assert.AreEqual(ChatRole.Assistant, imported.Role);
         Assert.AreEqual(
-            "[Shown to the user earlier, from another conversation: a subagent (task abcdef12), for cli session " +
+            "[Shown to the user earlier, from another conversation: a subagent (run abcdef12), for cli session " +
             "\"cli-session\": \"research X\"]\nturn-the result",
             imported.Text);
         Assert.IsTrue(messages.Any(m => m.Text == "turn-hello"), "turns that weren't imported are unchanged");

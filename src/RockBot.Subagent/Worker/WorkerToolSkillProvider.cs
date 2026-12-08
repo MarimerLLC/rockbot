@@ -34,7 +34,7 @@ public sealed class WorkerToolSkillProvider : IToolSkillProvider
 
         - `description` (required) — one-sentence imperative.
         - `context` (optional) — pre-resolved facts the worker treats as ground truth.
-        - `result_key` (optional) — override the auto-assigned `worker/<task-id>/result`
+        - `result_key` (optional) — override the auto-assigned `worker/<run-id>/result`
           working-memory key. Use this when you want the worker to overwrite a known
           shared key directly (e.g. `shared/patrol/calendar-latest`).
         - `input_keys` (optional) — data the worker works from instead of fetching it:
@@ -74,7 +74,7 @@ public sealed class WorkerToolSkillProvider : IToolSkillProvider
         ## Consuming a worker batch
 
         `spawn_workers` returns a batch receipt — each worker's findings inlined under a
-        `--- <task-id> (<result_key>) ---` heading, then one `WorkerResult` per definition.
+        `--- <run-id> (<result_key>) ---` heading, then one `WorkerResult` per definition.
         For each result:
 
         1. Read the inlined findings straight from the receipt. Only when the heading says

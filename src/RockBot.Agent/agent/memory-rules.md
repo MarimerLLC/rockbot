@@ -66,7 +66,8 @@ decision-making now but will be irrelevant or stale in a future session.
 Whenever you delegate work asynchronously, save a working memory entry
 before continuing:
 
-- **Key:** `task:{task_id}` (e.g., `task:sub-abc123`).
+- **Key:** `task:{id}`, where `{id}` is the subagent's `run_id`, or the
+  task id an A2A agent or MCP server returned (e.g., `task:abc123def456`).
 - **Content:** what was requested, why, what you expect back, what you
   intend to do with the result.
 - **TTL:** match the expected task duration — 30 min for a quick subagent

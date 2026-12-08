@@ -99,7 +99,7 @@ public class RunIdCompatibilityTests
     }
 
     [TestMethod]
-    public async Task ConversationTurnSource_IsStoredUnderRunIdOnly()
+    public async Task ConversationTurnSource_IsStoredUnderBothNames()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rockbot-runid-{Guid.NewGuid():N}");
         try
@@ -113,7 +113,11 @@ public class RunIdCompatibilityTests
 
             var stored = await File.ReadAllTextAsync(Path.Combine(dir, "conversations", "s1.json"));
             StringAssert.Contains(stored, "\"runId\":\"abc\"");
-            Assert.IsFalse(stored.Contains("taskId", StringComparison.Ordinal), stored);
+            StringAssert.Contains(stored, "\"taskId\":\"abc\"", "a build rolled back to before #920 reads taskId");
+
+            var restored = CreateMemory(dir);
+            await restored.StartAsync(CancellationToken.None);
+            Assert.AreEqual("abc", (await restored.GetTurnsAsync("s1")).Single().Source?.RunId, "round trip");
         }
         finally
         {
@@ -122,6 +126,27 @@ public class RunIdCompatibilityTests
     }
 
     // ── Relay-turn wording ───────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task ConversationTurnSource_WithoutARunId_WritesNeitherName()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"rockbot-runid-{Guid.NewGuid():N}");
+        try
+        {
+            var memory = CreateMemory(dir);
+            await memory.AddTurnAsync("s1", new ConversationTurn("assistant", "hi", At)
+            {
+                Source = new ConversationTurnSource("primary"),
+            });
+
+            var stored = await File.ReadAllTextAsync(Path.Combine(dir, "conversations", "s1.json"));
+            Assert.IsFalse(stored.Contains("taskId", StringComparison.Ordinal), stored);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
 
     [TestMethod]
     [DataRow("[Subagent run abc completed]: done")]

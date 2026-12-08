@@ -162,7 +162,7 @@ public class BlazorUserFrontendTests
         var loaded = BlazorUserFrontend.HistoryEvent(history, "blazor-session", now);
 
         Assert.AreEqual(
-            "> ↳ From a subagent (task t1) in another conversation\n> session \"cli-session\"\n\nThe result.",
+            "> ↳ From a subagent (run t1) in another conversation\n> session \"cli-session\"\n\nThe result.",
             loaded.Turns[0].Content);
     }
 

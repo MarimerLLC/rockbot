@@ -47,6 +47,18 @@ internal sealed class SubagentResultHandler(
     {
         var ct = context.CancellationToken;
 
+        // RunId is not `required` (#920: an older sender writes only taskId), so the compiler no
+        // longer stops a sender that leaves it out. Without one the result would land under
+        // "subagent//…" and every such result would look like the same run to the batch gate.
+        if (string.IsNullOrWhiteSpace(message.RunId))
+        {
+            logger.LogError(
+                "Subagent result for primary session {SessionId} has no run id (session {SubagentSessionId}); dead-lettering it",
+                message.PrimarySessionId, message.SubagentSessionId);
+            context.Result = MessageResult.DeadLetter;
+            return;
+        }
+
         logger.LogInformation(
             "Subagent result for run {RunId} in primary session {SessionId}: success={Success}, output={OutputLen} chars, batchId={BatchId}, consolidate={Consolidate}",
             message.RunId, message.PrimarySessionId, message.IsSuccess, message.Output.Length,

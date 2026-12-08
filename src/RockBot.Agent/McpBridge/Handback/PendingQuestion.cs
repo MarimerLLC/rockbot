@@ -53,7 +53,7 @@ internal sealed class QuestionEscalation
         UserAskedFor = userAskedFor;
     }
 
-    /// <summary>The subagent's run namespace (<c>subagent/{taskId}</c>) that escalated the question.</summary>
+    /// <summary>The subagent's run namespace (<c>subagent/{runId}</c>) that escalated the question.</summary>
     public string SubagentSessionId { get; }
 
     /// <summary>The primary user session (<c>session/{id}</c>) the question was re-bound to.</summary>
@@ -67,7 +67,7 @@ internal sealed class QuestionEscalation
 
     public string? UserAskedFor { get; }
 
-    /// <summary>The subagent's task id: its run namespace without the <c>subagent/</c> prefix.</summary>
+    /// <summary>The subagent's run id: its run namespace without the <c>subagent/</c> prefix.</summary>
     public string SubagentRunId => HandbackSessions.SubagentRunId(SubagentSessionId);
 
     /// <summary>The subagent stopped waiting: the outcome goes to the primary session.</summary>
