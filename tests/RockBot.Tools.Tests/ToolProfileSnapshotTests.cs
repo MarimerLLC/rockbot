@@ -75,8 +75,8 @@ public class ToolProfileSnapshotTests
     [TestMethod]
     public void Subagent_Snapshot()
     {
-        // Denies sources subagent/scheduling, the agent-directory tools and the two MCP-bridge
-        // reconfig tools. #916: invoke_agent and the agent lookups are admitted.
+        // Denies sources subagent/scheduling/a2a and the two MCP-bridge reconfig tools.
+        // #916: invoke_agent and the agent lookups are admitted by name.
         string[] expected =
         [
             "browse_url",
@@ -107,6 +107,14 @@ public class ToolProfileSnapshotTests
         var allowed = Allowed(ToolProfiles.Subagent);
         foreach (var blocked in new[] { "register_agent", "unregister_agent", "refresh_agent_card" })
             Assert.IsFalse(allowed.Contains(blocked), $"{blocked} should be denied");
+    }
+
+    [TestMethod]
+    public void Subagent_DoesNotAdmitANewA2ATool()
+    {
+        // The a2a source stays denied; only the three named tools are let through, so a tool
+        // added to the source later does not reach subagents unnoticed.
+        Assert.IsFalse(ToolProfiles.Subagent.Matches(R("set_agent_auth", "a2a")));
     }
 
     [TestMethod]

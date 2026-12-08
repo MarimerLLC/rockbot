@@ -135,6 +135,19 @@ public static partial class ToolSideEffects
     /// <summary>True when the call is one the agent uses to delegate (<c>spawn_subagent</c>, <c>invoke_agent</c>).</summary>
     public static bool IsDelegation(string toolName) => DelegationTools.Contains(toolName);
 
+    /// <summary>
+    /// True when a call to <paramref name="toolName"/> made on the current flow hands work off and
+    /// its result arrives later: a delegation tool, except <c>invoke_agent</c> where agent calls
+    /// return their answer inline (<see cref="A2AInlineResultContext"/>: a wisp, a subagent run, #916).
+    /// </summary>
+    public static bool DelegatesLater(string toolName) =>
+        IsDelegation(toolName)
+        && !(A2AInlineResultContext.IsActive
+             && string.Equals(toolName, InvokeAgentToolName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The A2A caller tool.</summary>
+    public const string InvokeAgentToolName = "invoke_agent";
+
     /// <summary>True when the call is the agent's own bookkeeping (task list, memory, progress).</summary>
     public static bool IsBookkeeping(string toolName) => BookkeepingTools.Contains(toolName);
 

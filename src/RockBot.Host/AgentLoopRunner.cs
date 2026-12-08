@@ -916,11 +916,12 @@ public sealed partial class AgentLoopRunner(
             //
             // The synthesis turn (subagentSynthesis) is checked instead, against the user's
             // original request. The ledger also sees text-parsed calls, which never become
-            // FunctionCallContent in the history.
+            // FunctionCallContent in the history. An invoke_agent whose answer came back inline
+            // (a subagent run, #916) is not a hand-off, so it doesn't skip the check.
             var loopToolCalls = toolCallLedger.Snapshot();
-            if (loopToolCalls.Any(c => ToolSideEffects.IsDelegation(c.Name))
+            if (loopToolCalls.Any(c => ToolSideEffects.DelegatesLater(c.Name))
                 || chatMessages.Any(m => m.Contents.OfType<FunctionCallContent>()
-                    .Any(fc => ToolSideEffects.IsDelegation(fc.Name))))
+                    .Any(fc => ToolSideEffects.DelegatesLater(fc.Name))))
             {
                 HostDiagnostics.CompletionCheckSkipped.Add(1);
                 logger.LogInformation("Completion evaluator: SKIPPED (delegated to subagent/agent)");

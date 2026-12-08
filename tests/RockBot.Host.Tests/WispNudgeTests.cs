@@ -47,9 +47,10 @@ public class WispNudgeTests
     }
 
     [TestMethod]
-    public void ThirdDirectAgentCall_GetsTheNote()
+    public void ThirdInlineAgentCall_GetsTheNote()
     {
         // #916: a subagent may call invoke_agent directly; more than a one-off belongs in a wisp.
+        using var inline = A2AInlineResultContext.Begin();
         var nudge = new WispNudge();
 
         Assert.IsNull(nudge.Observe("invoke_agent"));
@@ -58,6 +59,20 @@ public class WispNudgeTests
 
         Assert.IsNotNull(note);
         StringAssert.Contains(note, "invoke_agent ×3");
+    }
+
+    [TestMethod]
+    public void DispatchedAgentCalls_AreNotCounted()
+    {
+        // A scheduled run's invoke_agent is dispatched and told to stop; a note to redo it in a
+        // wisp would send the task twice.
+        var nudge = new WispNudge();
+        foreach (var tool in new[] { "a__one", "a__two", "b__one", "b__two" })
+            Assert.IsNull(nudge.Observe(tool));
+
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        Assert.IsNull(nudge.Observe("invoke_agent"));
     }
 
     [TestMethod]

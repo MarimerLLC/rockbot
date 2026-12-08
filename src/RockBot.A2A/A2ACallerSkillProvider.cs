@@ -98,10 +98,11 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
         2. Call list_known_agents to see what agents and skills are available
         3. If the summary is insufficient, call get_agent_details for full skill metadata
         4. Call invoke_agent with the desired agent_name, skill, and message
-        5. When the agent completes, a follow-up message will arrive in the
-           conversation containing a working memory key. Call
+        5. In the primary conversation: when the agent completes, a follow-up
+           message will arrive containing a working memory key. Call
            get_from_working_memory with that key to retrieve the full result,
-           then present it to the user.
+           then present it to the user. Inside a wisp or a subagent the answer is
+           already the invoke_agent result; there is no key to fetch.
 
         ## Important: use the right skill directly
         - Call the skill that matches the user's request. Do NOT call query-availability

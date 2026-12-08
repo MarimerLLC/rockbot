@@ -239,11 +239,7 @@ internal sealed class SubagentRunner(
         //   the tool result, as it does inside a wisp; there is no later turn of the subagent's
         //   own for a dispatched answer to arrive in.
         // ToolProfiles.Subagent encodes these rules so the surface is drift-tested.
-        var registryTools = toolRegistry.GetTools()
-            .Where(ToolProfiles.Subagent.Matches)
-            .Select(r => (AIFunction)new SubagentRegistryToolFunction(
-                r, toolRegistry.GetExecutor(r.Name)!, subagentNamespace, inlineAgentResults: true))
-            .ToArray();
+        var registryTools = BuildRegistryTools(toolRegistry, subagentNamespace);
 
         // report_progress tool — baked with taskId and primarySessionId.
         // The onReport callback feeds a rolling buffer used to populate the
@@ -308,6 +304,11 @@ internal sealed class SubagentRunner(
             // narrow check, not the full gate: it runs only when the subagent changed something,
             // opened with "Done."-style claims, or claims a change no call made. A subagent once
             // reported seven events "created and verified" when one create had succeeded.
+            //
+            // #916: the run's own bookkeeping (completion check, wisp nudge, fetch registry) reads
+            // this scope to know that agent calls here return inline; the tools also opt in
+            // themselves (BuildRegistryTools).
+            using var inlineAgentCalls = A2AInlineResultContext.Begin();
             finalOutput = await agentLoopRunner.RunAsync(
                 chatMessages, chatOptions, subagentSessionId,
                 tier: tier, enableFollowUp: false, enableCompletionEval: true,
@@ -477,6 +478,17 @@ internal sealed class SubagentRunner(
         logger.LogInformation("Subagent {TaskId} published result (success={Success})", taskId, isSuccess);
         return new SubagentRunOutcome(isSuccess, failureReason, error);
     }
+
+    /// <summary>
+    /// The registry tools a subagent gets: those <see cref="ToolProfiles.Subagent"/> admits, bound to
+    /// the subagent's session and set to return agent answers inline (#916).
+    /// </summary>
+    internal static AIFunction[] BuildRegistryTools(IToolRegistry toolRegistry, string subagentNamespace) =>
+        toolRegistry.GetTools()
+            .Where(ToolProfiles.Subagent.Matches)
+            .Select(r => (AIFunction)new SubagentRegistryToolFunction(
+                r, toolRegistry.GetExecutor(r.Name)!, subagentNamespace, inlineAgentResults: true))
+            .ToArray();
 
     /// <summary>
     /// The prior-work block for this subagent (#665), or null when there is none. Never throws:

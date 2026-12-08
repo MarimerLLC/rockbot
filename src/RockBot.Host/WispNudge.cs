@@ -28,8 +28,8 @@ public sealed class WispNudge
 
     /// <summary>
     /// True for a tool a wisp step can call: a typed MCP tool (<c>server__tool</c>), the MCP proxy,
-    /// a web gateway tool, or <c>invoke_agent</c> (an A2A step, #916). Built-in tools (memory,
-    /// files, <c>convert_time</c>) are not.
+    /// a web gateway tool, or <c>invoke_agent</c> (an A2A step, #916; <see cref="Observe"/> counts
+    /// it only where it returns inline). Built-in tools (memory, files, <c>convert_time</c>) are not.
     /// </summary>
     public static bool IsWispCallable(string toolName) =>
         toolName is "web_search" or "web_browse" or "mcp_invoke_tool" or "invoke_agent"
@@ -52,6 +52,9 @@ public sealed class WispNudge
                 return null;
             }
             if (!IsWispCallable(toolName)) return null;
+            // A dispatched invoke_agent (a scheduled run) was told to stop and wait; a note to
+            // redo it in a wisp would dispatch the task twice. Only inline agent calls count.
+            if (ToolSideEffects.DelegatesLater(toolName)) return null;
 
             _total++;
             var count = _counts[toolName] = _counts.GetValueOrDefault(toolName) + 1;

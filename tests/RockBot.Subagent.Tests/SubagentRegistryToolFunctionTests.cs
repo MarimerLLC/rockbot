@@ -52,6 +52,31 @@ public class SubagentRegistryToolFunctionTests
         Assert.AreEqual("subagent/t1", executor.SessionId);
     }
 
+    [TestMethod]
+    public async Task SubagentRunner_BuildsItsRegistryToolsToReturnAgentAnswersInline()
+    {
+        var executor = new RecordingExecutor();
+        var registry = new FakeRegistry(
+            (InvokeAgent, executor),
+            (new ToolRegistration { Name = "register_agent", Description = "x", Source = "a2a" }, executor));
+
+        var tools = SubagentRunner.BuildRegistryTools(registry, "subagent/t1");
+
+        Assert.AreEqual("invoke_agent", tools.Single().Name, "the Subagent profile applies");
+        await tools.Single().InvokeAsync(new AIFunctionArguments(), CancellationToken.None);
+        Assert.IsTrue(executor.InlineDuringCall, "a subagent's invoke_agent returns its answer inline");
+        Assert.AreEqual("subagent/t1", executor.SessionId);
+    }
+
+    private sealed class FakeRegistry(params (ToolRegistration Registration, IToolExecutor Executor)[] tools) : IToolRegistry
+    {
+        public IReadOnlyList<ToolRegistration> GetTools() => tools.Select(t => t.Registration).ToList();
+        public IToolExecutor? GetExecutor(string toolName) =>
+            tools.FirstOrDefault(t => t.Registration.Name == toolName).Executor;
+        public void Register(ToolRegistration registration, IToolExecutor executor) => throw new NotSupportedException();
+        public bool Unregister(string toolName) => throw new NotSupportedException();
+    }
+
     private sealed class RecordingExecutor : IToolExecutor
     {
         public bool InlineDuringCall { get; private set; }

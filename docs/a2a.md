@@ -64,8 +64,9 @@ answer and returns it as the tool result (`A2AInlineResultContext`):
 
 Inline calls are exempt from the one-pending-call-per-session limit above.
 
-> **Result retrieval**: The result is always stored in working memory regardless
-> of size. The synthetic turn that arrives in the conversation is a notification,
+> **Result retrieval** (primary conversation): The result is always stored in
+> working memory regardless of size. An inline call (wisp, subagent) returns the
+> answer as its tool result instead and stores nothing. The synthetic turn that arrives in the conversation is a notification,
 > not the result itself — the agent must call `get_from_working_memory` with the
 > provided key to read the actual content before responding to the user.
 
