@@ -15,9 +15,10 @@ public class LateA2ANotificationHandlerTests
         Instructions: instructions);
 
     [TestMethod]
-    public void Message_FromOlderSender_ReadsSubagentTaskIdAsRunId()
+    public void Message_WithOnlyTheOldName_HasNoRunId()
     {
-        // #920: the field was "subagentTaskId" before the subagent's id became its run id.
+        // #920: the field was "subagentTaskId" before the subagent's id became its run id; #929
+        // stopped reading the old name.
         var envelope = RockBot.Messaging.MessageEnvelope.Create(
             typeof(LateA2ANotificationMessage).FullName!,
             System.Text.Encoding.UTF8.GetBytes("""
@@ -28,17 +29,17 @@ public class LateA2ANotificationHandlerTests
 
         var message = RockBot.Messaging.MessageEnvelopeExtensions.GetPayload<LateA2ANotificationMessage>(envelope)!;
 
-        Assert.AreEqual("abc", message.SubagentRunId);
+        Assert.IsTrue(string.IsNullOrEmpty(message.SubagentRunId), message.SubagentRunId);
     }
 
     [TestMethod]
-    public void Message_IsWrittenUnderBothNames()
+    public void Message_IsWrittenAsRunIdOnly()
     {
         var envelope = RockBot.Messaging.MessageEnvelopeExtensions.ToEnvelope(Message(), source: "test");
 
         using var json = System.Text.Json.JsonDocument.Parse(envelope.Body);
         Assert.AreEqual("abc", json.RootElement.GetProperty("subagentRunId").GetString());
-        Assert.AreEqual("abc", json.RootElement.GetProperty("subagentTaskId").GetString());
+        Assert.IsFalse(json.RootElement.TryGetProperty("subagentTaskId", out _));
     }
 
     [TestMethod]

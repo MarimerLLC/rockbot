@@ -278,7 +278,7 @@ Published by subagent → handled by `SubagentProgressHandler` on primary side.
 ```csharp
 public sealed record SubagentProgressMessage
 {
-    public string RunId { get; init; } = "";  // also sent and read as "runId" for one release (#920)
+    public string RunId { get; init; } = "";
     public required string SubagentSessionId { get; init; }
     public required string PrimarySessionId { get; init; }
     public required string Message { get; init; }
@@ -295,7 +295,7 @@ Published by subagent on completion → handled by `SubagentResultHandler`.
 ```csharp
 public sealed record SubagentResultMessage
 {
-    public string RunId { get; init; } = "";  // also sent and read as "runId" for one release (#920)
+    public string RunId { get; init; } = "";
     public required string SubagentSessionId { get; init; }
     public required string PrimarySessionId { get; init; }
     public required string Output { get; init; }

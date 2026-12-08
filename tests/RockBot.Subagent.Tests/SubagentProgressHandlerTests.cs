@@ -69,8 +69,8 @@ public sealed class SubagentProgressHandlerTests
     [DataRow("   ")]
     public async Task Progress_WithoutARunId_IsDeadLetteredAndNotRelayed(string runId)
     {
-        // #920: RunId stopped being `required` so older senders' taskId-only payloads still read;
-        // a message that has neither cannot be attributed to a run.
+        // #920: RunId is not `required`, so a payload without runId (such as an old taskId-only one,
+        // no longer read since #929) reads with an empty run id and cannot be attributed to a run.
         var publisher = new RecordingPublisher();
         var agent = new AgentIdentity("test-agent");
         var handler = new SubagentProgressHandler(

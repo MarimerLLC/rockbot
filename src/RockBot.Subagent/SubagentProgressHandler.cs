@@ -31,8 +31,9 @@ internal sealed class SubagentProgressHandler(
     {
         var ct = context.CancellationToken;
 
-        // RunId is not `required` (#920: an older sender writes only taskId), so a sender that
-        // leaves it out still compiles. Progress with no run cannot be attributed to anything.
+        // RunId is not `required`, so a payload without runId (such as one from a sender older than
+        // #920, which wrote only taskId) reads with an empty run id. Progress with no run cannot be
+        // attributed to anything.
         if (string.IsNullOrWhiteSpace(message.RunId))
         {
             logger.LogError(

@@ -1016,15 +1016,14 @@ curl 'http://rockbot-agui/agent?threadId=agui-session'
 ```json
 { "agentName": "RockBot", "agentVersion": "1.4.0", "threadId": "agui-session",
   "isProcessing": true,
-  "work": [ { "runId": "t1", "taskId": "t1", "kind": "subagent", "description": "Research the vendors",
+  "work": [ { "runId": "t1", "kind": "subagent", "description": "Research the vendors",
               "threadId": "agui-session", "startedAt": "2026-11-14T09:30:00+00:00" } ] }
 ```
 
 For a client that is starting up: the name to show, whether the agent is in the middle of the
 thread's turn right now (`isProcessing`), and the thread's running subagents and workers (`work`),
 so it can show a busy indicator without having seen the events that started them. Each item's id
-is `runId`; it is also sent as `taskId`, its name before #920, for one release, and the same goes
-for `source.runId` on replies. After that the
+is `runId`, as is `source.runId` on replies. After that the
 notify stream keeps it current (`SUBAGENT_*`, `rockbot.agent_name`, `rockbot.active_work`).
 
 ### Introspection: `GET /agent/introspection`
