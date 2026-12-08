@@ -46,6 +46,12 @@ internal sealed class InvokeAgentExecutor(
     internal Task HttpDispatch { get; private set; } = Task.CompletedTask;
 
     /// <summary>
+    /// Answers an InputRequired round in place of <see cref="InputRequiredHandler"/>, for tests
+    /// (the handler runs a full LLM turn).
+    /// </summary>
+    internal Func<InputRequiredContext, CancellationToken, Task<InputRequiredResponse>>? InputRequiredAnswerer { get; init; }
+
+    /// <summary>
     /// Returns true when the agent card indicates A2A protocol v1.
     /// </summary>
     internal static bool IsV1(AgentCard? card) =>
@@ -496,30 +502,20 @@ internal sealed class InvokeAgentExecutor(
             {
                 var a2aClient = new A2AV1.A2AClient(endpoint, httpClient);
 
-                var supportsStreaming = agentCard.SupportsStreaming == true;
-                if (supportsStreaming)
+                if (agentCard.SupportsStreaming == true)
                 {
+                    // A stream that fails is recovered round by round inside: re-attached to the
+                    // agent's task once it has one, or sent once without streaming if the agent
+                    // never answered. Re-sending from here would start a second task on the agent.
                     httpActivity?.SetTag("rockbot.a2a.transport", "streaming");
-                    try
-                    {
-                        result = await DispatchV1StreamingAsync(
-                            a2aClient, taskRequest, taskId, outboundParts, pending, ct);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        logger.LogWarning(ex,
-                            "Streaming dispatch failed for task {TaskId} to '{AgentName}', falling back to polling",
-                            taskId, agentName);
-                        httpActivity?.SetTag("rockbot.a2a.transport", "streaming-fallback");
-                        result = await DispatchV1Async(
-                            a2aClient, taskRequest, taskId, outboundParts, pending, supportsStreaming, ct);
-                    }
+                    result = await DispatchV1StreamingAsync(
+                        a2aClient, taskRequest, taskId, outboundParts, pending, httpActivity, ct);
                 }
                 else
                 {
                     httpActivity?.SetTag("rockbot.a2a.transport", "polling");
                     result = await DispatchV1Async(
-                        a2aClient, taskRequest, taskId, outboundParts, pending, supportsStreaming, ct);
+                        a2aClient, taskRequest, taskId, outboundParts, pending, supportsStreaming: false, ct);
                 }
             }
             else
@@ -532,6 +528,7 @@ internal sealed class InvokeAgentExecutor(
             httpActivity?.SetTag("rockbot.a2a.latency_grade", latencyGrade);
             httpActivity?.SetTag("rockbot.a2a.duration_ms", (long)httpSw.Elapsed.TotalMilliseconds);
             httpActivity?.SetTag("rockbot.a2a.context_id", pending.ContextId);
+            httpActivity?.SetTag("rockbot.a2a.remote_task_id", pending.RemoteTaskId);
             A2ADiagnostics.Duration.Record(httpSw.Elapsed.TotalMilliseconds,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", agentName),
                 new KeyValuePair<string, object?>("rockbot.a2a.latency_grade", latencyGrade));
@@ -699,17 +696,19 @@ internal sealed class InvokeAgentExecutor(
                 "A2A task {TaskId} from '{AgentName}' requires input (round {Round})",
                 taskId, pending.TargetAgent, pending.InputRequiredRound);
 
-            var followUp = await inputRequiredHandler.HandleAsync(
-                new InputRequiredContext
-                {
-                    TaskId = taskId,
-                    ContextId = contextId,
-                    TargetAgent = pending.TargetAgent,
-                    Skill = pending.Skill,
-                    QuestionText = questionText,
-                    PrimarySessionId = pending.PrimarySessionId,
-                    Round = pending.InputRequiredRound
-                }, ct);
+            var inputRequiredContext = new InputRequiredContext
+            {
+                TaskId = taskId,
+                ContextId = contextId,
+                TargetAgent = pending.TargetAgent,
+                Skill = pending.Skill,
+                QuestionText = questionText,
+                PrimarySessionId = pending.PrimarySessionId,
+                Round = pending.InputRequiredRound
+            };
+            var followUp = InputRequiredAnswerer is { } answer
+                ? await answer(inputRequiredContext, ct)
+                : await inputRequiredHandler.HandleAsync(inputRequiredContext, ct);
 
             if (repetitionDetector.Track(questionText, followUp.ResponseText))
             {
@@ -750,8 +749,11 @@ internal sealed class InvokeAgentExecutor(
             async (parts, contextId, c) =>
             {
                 var sendParams = BuildV03SendParams(
-                    taskId, parts, contextId, taskRequest.Skill, taskRequest.Message.Metadata);
+                    MessageIdFor(pending), pending.RemoteTaskId, parts, contextId,
+                    taskRequest.Skill, taskRequest.Message.Metadata);
                 var a2aResponse = await a2aClient.SendMessageAsync(sendParams, c);
+                if (a2aResponse is A2AV03.AgentTask agentTask)
+                    NoteRemoteTaskId(pending, agentTask.Id);
                 var result = MapV03Response(a2aResponse, taskId);
 
                 if (result is { State: AgentTaskState.Working or AgentTaskState.Submitted })
@@ -765,16 +767,22 @@ internal sealed class InvokeAgentExecutor(
             ct);
     }
 
+    /// <summary>
+    /// Builds a v0.3 <c>message/send</c>. <paramref name="remoteTaskId"/> is the agent's own task
+    /// id, set when the message answers an InputRequired task so the agent continues that task
+    /// rather than opening a new one.
+    /// </summary>
     internal static A2AV03.MessageSendParams BuildV03SendParams(
-        string taskId, IReadOnlyList<AgentMessagePart> parts, string? contextId, string skill,
-        IReadOnlyDictionary<string, string>? extraMetadata = null)
+        string messageId, string? remoteTaskId, IReadOnlyList<AgentMessagePart> parts, string? contextId,
+        string skill, IReadOnlyDictionary<string, string>? extraMetadata = null)
     {
         return new A2AV03.MessageSendParams
         {
             Message = new A2AV03.AgentMessage
             {
                 Role = A2AV03.MessageRole.User,
-                MessageId = taskId,
+                MessageId = messageId,
+                TaskId = remoteTaskId,
                 ContextId = contextId,
                 Parts = parts.Select(MapOutboundV03Part).ToList(),
                 Metadata = BuildOutboundMetadata(skill, extraMetadata)
@@ -808,6 +816,9 @@ internal sealed class InvokeAgentExecutor(
         pollActivity?.SetTag("rockbot.a2a.target_agent", pending.TargetAgent);
         pollActivity?.SetTag("rockbot.a2a.session_id", pending.PrimarySessionId);
 
+        var remoteTaskId = RemoteTaskIdToFollow(pending);
+        pollActivity?.SetTag("rockbot.a2a.remote_task_id", remoteTaskId);
+
         var delay = options.PollingInitialDelay;
         int attempt = 0;
 
@@ -817,19 +828,20 @@ internal sealed class InvokeAgentExecutor(
             attempt++;
 
             logger.LogInformation(
-                "Polling task {TaskId} to '{AgentName}' (attempt {Attempt}, delay {DelayMs}ms)",
-                taskId, pending.TargetAgent, attempt, (long)delay.TotalMilliseconds);
+                "Polling task {TaskId} (agent task {RemoteTaskId}) to '{AgentName}' (attempt {Attempt}, delay {DelayMs}ms)",
+                taskId, remoteTaskId, pending.TargetAgent, attempt, (long)delay.TotalMilliseconds);
 
             A2ADiagnostics.PollingAttempts.Add(1,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent));
 
-            var task = await a2aClient.GetTaskAsync(taskId, ct);
+            var task = await a2aClient.GetTaskAsync(remoteTaskId, ct);
             if (task is null)
             {
                 delay = NextDelay(delay);
                 continue;
             }
 
+            NoteRemoteTaskId(pending, task.Id);
             var result = MapV03TaskResponse(task, taskId);
             if (result is null)
             {
@@ -924,30 +936,57 @@ internal sealed class InvokeAgentExecutor(
     {
         return await RunInputRequiredLoopAsync(
             taskRequest, initialParts, pending,
-            async (parts, contextId, c) =>
+            (parts, contextId, c) =>
             {
                 var sendRequest = BuildV1SendRequest(
-                    taskId, parts, contextId, taskRequest.Skill, taskRequest.Message.Metadata);
-                var a2aResponse = await a2aClient.SendMessageAsync(sendRequest, c);
-                var result = MapV1Response(a2aResponse, taskId);
-
-                if (result is { State: AgentTaskState.Working or AgentTaskState.Submitted })
-                {
-                    await PublishStatusUpdateAsync(result, pending.TargetAgent, taskId, c);
-                    result = await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming, c);
-                }
-
-                return result;
+                    MessageIdFor(pending), pending.RemoteTaskId, parts, contextId,
+                    taskRequest.Skill, taskRequest.Message.Metadata);
+                return SendV1AndWaitAsync(a2aClient, sendRequest, taskId, pending, supportsStreaming, c);
             },
             ct);
     }
 
+    /// <summary>
+    /// Sends one v1 message without streaming and, if the agent answers with a task that is still
+    /// working, waits for it to leave Working/Submitted by the agent's own task id.
+    /// </summary>
+    private async Task<AgentTaskResult?> SendV1AndWaitAsync(
+        A2AV1.A2AClient a2aClient,
+        A2AV1.SendMessageRequest sendRequest,
+        string taskId,
+        PendingA2ATask pending,
+        bool supportsStreaming,
+        CancellationToken ct)
+    {
+        var a2aResponse = await a2aClient.SendMessageAsync(sendRequest, ct);
+        if (a2aResponse.PayloadCase == A2AV1.SendMessageResponseCase.Task && a2aResponse.Task is { } agentTask)
+            NoteRemoteTaskId(pending, agentTask.Id);
+        var result = MapV1Response(a2aResponse, taskId);
+
+        if (result is { State: AgentTaskState.Working or AgentTaskState.Submitted })
+        {
+            await PublishStatusUpdateAsync(result, pending.TargetAgent, taskId, ct);
+            result = await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming, ct);
+        }
+
+        return result;
+    }
+
     // ── V1 streaming dispatch ───────────────────────────────────────────────────
+
+    /// <summary>Whether a streamed round has had any event from the agent yet.</summary>
+    private sealed class StreamRound
+    {
+        public bool AgentAnswered { get; set; }
+    }
 
     /// <summary>
     /// Dispatches a v1 A2A task using streaming (<c>SendStreamingMessageAsync</c>).
     /// Consumes SSE events in real time, forwarding intermediate status updates to the
-    /// internal bus. Falls through to the caller's fallback on exception.
+    /// internal bus. A stream that fails is recovered within its round: once the agent has
+    /// answered, RockBot re-attaches to the agent's task (SubscribeToTask, then GetTask polling);
+    /// if the agent never answered, the round's message is sent once without streaming. Neither
+    /// path sends a message the agent has already received, so no second task is started.
     /// </summary>
     private async Task<AgentTaskResult?> DispatchV1StreamingAsync(
         A2AV1.A2AClient a2aClient,
@@ -955,6 +994,7 @@ internal sealed class InvokeAgentExecutor(
         string taskId,
         IReadOnlyList<AgentMessagePart> initialParts,
         PendingA2ATask pending,
+        Activity? httpActivity,
         CancellationToken ct)
     {
         using var streamActivity = A2ADiagnostics.Source.StartActivity("rockbot.a2a.streaming_dispatch");
@@ -967,8 +1007,33 @@ internal sealed class InvokeAgentExecutor(
             async (parts, contextId, c) =>
             {
                 var sendRequest = BuildV1SendRequest(
-                    taskId, parts, contextId, taskRequest.Skill, taskRequest.Message.Metadata);
-                return await ConsumeV1StreamUntilNonWorkingAsync(a2aClient, sendRequest, taskId, pending, c);
+                    MessageIdFor(pending), pending.RemoteTaskId, parts, contextId,
+                    taskRequest.Skill, taskRequest.Message.Metadata);
+                var round = new StreamRound();
+                try
+                {
+                    return await ConsumeV1StreamUntilNonWorkingAsync(a2aClient, sendRequest, taskId, pending, round, c);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    httpActivity?.SetTag("rockbot.a2a.transport", "streaming-fallback");
+                    streamActivity?.SetTag("rockbot.a2a.transport", "streaming-fallback");
+
+                    if (round.AgentAnswered)
+                    {
+                        logger.LogWarning(ex,
+                            "Stream for task {TaskId} to '{AgentName}' failed after the agent took the message; " +
+                            "re-attaching to agent task {RemoteTaskId}",
+                            taskId, pending.TargetAgent, pending.RemoteTaskId);
+                        return await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming: true, c);
+                    }
+
+                    logger.LogWarning(ex,
+                        "Stream for task {TaskId} to '{AgentName}' failed before the agent answered; " +
+                        "sending the message once without streaming",
+                        taskId, pending.TargetAgent);
+                    return await SendV1AndWaitAsync(a2aClient, sendRequest, taskId, pending, supportsStreaming: true, c);
+                }
             },
             ct);
     }
@@ -985,12 +1050,14 @@ internal sealed class InvokeAgentExecutor(
         A2AV1.SendMessageRequest sendRequest,
         string taskId,
         PendingA2ATask pending,
+        StreamRound round,
         CancellationToken ct)
     {
         AgentTaskResult? lastResult = null;
 
         await foreach (var evt in a2aClient.SendStreamingMessageAsync(sendRequest, ct))
         {
+            round.AgentAnswered = true;
             A2ADiagnostics.StreamingEvents.Add(1,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent),
                 new KeyValuePair<string, object?>("rockbot.a2a.event_type", evt.PayloadCase.ToString()));
@@ -998,6 +1065,7 @@ internal sealed class InvokeAgentExecutor(
             switch (evt.PayloadCase)
             {
                 case A2AV1.StreamResponseCase.StatusUpdate when evt.StatusUpdate is { } su:
+                    NoteRemoteTaskId(pending, su.TaskId);
                     lastResult = MapV1StatusUpdateEvent(su, taskId);
                     pending.ContextId ??= su.ContextId;
 
@@ -1010,6 +1078,7 @@ internal sealed class InvokeAgentExecutor(
                     break;
 
                 case A2AV1.StreamResponseCase.Task when evt.Task is { } task:
+                    NoteRemoteTaskId(pending, task.Id);
                     lastResult = MapV1TaskResponse(task, taskId);
                     pending.ContextId ??= task.ContextId;
 
@@ -1037,6 +1106,16 @@ internal sealed class InvokeAgentExecutor(
                         evt.PayloadCase, taskId);
                     break;
             }
+        }
+
+        // The stream closed while the task was still running: follow it by the agent's id
+        // rather than report "working" as the answer.
+        if (lastResult is { State: AgentTaskState.Working or AgentTaskState.Submitted })
+        {
+            logger.LogInformation(
+                "Stream for task {TaskId} to '{AgentName}' ended while agent task {RemoteTaskId} was still working; re-attaching",
+                taskId, pending.TargetAgent, pending.RemoteTaskId);
+            return await WaitForNonWorkingV1Async(a2aClient, taskId, pending, supportsStreaming: true, ct);
         }
 
         return lastResult;
@@ -1069,9 +1148,14 @@ internal sealed class InvokeAgentExecutor(
         };
     }
 
+    /// <summary>
+    /// Builds a v1 <c>SendMessage</c> request. <paramref name="remoteTaskId"/> is the agent's own
+    /// task id, set when the message answers an InputRequired task so the agent continues that
+    /// task rather than opening a new one.
+    /// </summary>
     internal static A2AV1.SendMessageRequest BuildV1SendRequest(
-        string taskId, IReadOnlyList<AgentMessagePart> parts, string? contextId, string skill,
-        IReadOnlyDictionary<string, string>? extraMetadata = null)
+        string messageId, string? remoteTaskId, IReadOnlyList<AgentMessagePart> parts, string? contextId,
+        string skill, IReadOnlyDictionary<string, string>? extraMetadata = null)
     {
         // Per A2A spec, per-message metadata (skill, providerId, count, …) belongs
         // on Message.metadata, not SendMessageRequest.metadata. Receivers like
@@ -1082,7 +1166,8 @@ internal sealed class InvokeAgentExecutor(
             Message = new A2AV1.Message
             {
                 Role = A2AV1.Role.User,
-                MessageId = taskId,
+                MessageId = messageId,
+                TaskId = remoteTaskId,
                 ContextId = contextId,
                 Parts = parts.Select(MapOutboundV1Part).ToList(),
                 Metadata = BuildOutboundMetadata(skill, extraMetadata)
@@ -1142,11 +1227,13 @@ internal sealed class InvokeAgentExecutor(
         bool supportsStreaming,
         CancellationToken ct)
     {
+        var remoteTaskId = RemoteTaskIdToFollow(pending);
+
         if (supportsStreaming)
         {
             try
             {
-                return await SubscribeV1UntilNonWorkingAsync(a2aClient, taskId, pending, ct);
+                return await SubscribeV1UntilNonWorkingAsync(a2aClient, taskId, remoteTaskId, pending, ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -1158,7 +1245,7 @@ internal sealed class InvokeAgentExecutor(
             }
         }
 
-        return await PollV1UntilNonWorkingAsync(a2aClient, taskId, pending, ct);
+        return await PollV1UntilNonWorkingAsync(a2aClient, taskId, remoteTaskId, pending, ct);
     }
 
     /// <summary>
@@ -1171,19 +1258,21 @@ internal sealed class InvokeAgentExecutor(
     private async Task<AgentTaskResult?> SubscribeV1UntilNonWorkingAsync(
         A2AV1.A2AClient a2aClient,
         string taskId,
+        string remoteTaskId,
         PendingA2ATask pending,
         CancellationToken ct)
     {
         using var subActivity = A2ADiagnostics.Source.StartActivity("rockbot.a2a.subscribe_loop");
         subActivity?.SetTag("rockbot.a2a.task_id", taskId);
+        subActivity?.SetTag("rockbot.a2a.remote_task_id", remoteTaskId);
         subActivity?.SetTag("rockbot.a2a.target_agent", pending.TargetAgent);
         subActivity?.SetTag("rockbot.a2a.session_id", pending.PrimarySessionId);
 
         logger.LogInformation(
-            "Subscribing to task {TaskId} updates from '{AgentName}' via SSE",
-            taskId, pending.TargetAgent);
+            "Subscribing to task {TaskId} (agent task {RemoteTaskId}) updates from '{AgentName}' via SSE",
+            taskId, remoteTaskId, pending.TargetAgent);
 
-        var subscribeRequest = new A2AV1.SubscribeToTaskRequest { Id = taskId };
+        var subscribeRequest = new A2AV1.SubscribeToTaskRequest { Id = remoteTaskId };
         AgentTaskResult? lastResult = null;
         int eventCount = 0;
 
@@ -1252,11 +1341,13 @@ internal sealed class InvokeAgentExecutor(
     private async Task<AgentTaskResult?> PollV1UntilNonWorkingAsync(
         A2AV1.A2AClient a2aClient,
         string taskId,
+        string remoteTaskId,
         PendingA2ATask pending,
         CancellationToken ct)
     {
         using var pollActivity = A2ADiagnostics.Source.StartActivity("rockbot.a2a.poll_loop");
         pollActivity?.SetTag("rockbot.a2a.task_id", taskId);
+        pollActivity?.SetTag("rockbot.a2a.remote_task_id", remoteTaskId);
         pollActivity?.SetTag("rockbot.a2a.target_agent", pending.TargetAgent);
         pollActivity?.SetTag("rockbot.a2a.session_id", pending.PrimarySessionId);
 
@@ -1269,13 +1360,13 @@ internal sealed class InvokeAgentExecutor(
             attempt++;
 
             logger.LogInformation(
-                "Polling task {TaskId} to '{AgentName}' (attempt {Attempt}, delay {DelayMs}ms)",
-                taskId, pending.TargetAgent, attempt, (long)delay.TotalMilliseconds);
+                "Polling task {TaskId} (agent task {RemoteTaskId}) to '{AgentName}' (attempt {Attempt}, delay {DelayMs}ms)",
+                taskId, remoteTaskId, pending.TargetAgent, attempt, (long)delay.TotalMilliseconds);
 
             A2ADiagnostics.PollingAttempts.Add(1,
                 new KeyValuePair<string, object?>("rockbot.a2a.target_agent", pending.TargetAgent));
 
-            var getRequest = new A2AV1.GetTaskRequest { Id = taskId };
+            var getRequest = new A2AV1.GetTaskRequest { Id = remoteTaskId };
             var task = await a2aClient.GetTaskAsync(getRequest, ct);
             if (task is null)
             {
@@ -1367,6 +1458,53 @@ internal sealed class InvokeAgentExecutor(
     };
 
     // ── Helpers ──────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The message id for the next outbound message: RockBot's task id for the first message,
+    /// a fresh id for each InputRequired answer (message ids must be unique).
+    /// </summary>
+    private static string MessageIdFor(PendingA2ATask pending) =>
+        pending.InputRequiredRound == 0 ? pending.TaskId : Guid.NewGuid().ToString("N");
+
+    /// <summary>
+    /// Records the task id an HTTP agent reported. The agent assigns it, so it is what every
+    /// later call about the task (GetTask, SubscribeToTask, an InputRequired answer) must carry.
+    /// </summary>
+    private void NoteRemoteTaskId(PendingA2ATask pending, string? remoteTaskId)
+    {
+        if (string.IsNullOrEmpty(remoteTaskId) || remoteTaskId == pending.RemoteTaskId)
+            return;
+
+        var previous = pending.RemoteTaskId;
+        pending.RemoteTaskId = remoteTaskId;
+        Activity.Current?.SetTag("rockbot.a2a.remote_task_id", remoteTaskId);
+
+        if (previous is null)
+            logger.LogInformation(
+                "Agent '{AgentName}' opened task {RemoteTaskId} for A2A task {TaskId}",
+                pending.TargetAgent, remoteTaskId, pending.TaskId);
+        else
+            logger.LogWarning(
+                "Agent '{AgentName}' moved A2A task {TaskId} from its task {PreviousTaskId} to {RemoteTaskId}",
+                pending.TargetAgent, pending.TaskId, previous, remoteTaskId);
+    }
+
+    /// <summary>
+    /// The task id to follow a still-working task by: the agent's own. An agent that reports a
+    /// task as working without ever giving its id breaks the protocol; RockBot's id is the only
+    /// guess left, which works for an agent that adopted the message id as its task id.
+    /// </summary>
+    private string RemoteTaskIdToFollow(PendingA2ATask pending)
+    {
+        if (pending.RemoteTaskId is { } remoteTaskId)
+            return remoteTaskId;
+
+        logger.LogWarning(
+            "Agent '{AgentName}' reported A2A task {TaskId} as unfinished without giving its own task id; " +
+            "following it up with RockBot's id",
+            pending.TargetAgent, pending.TaskId);
+        return pending.TaskId;
+    }
 
     private async Task PublishStatusUpdateAsync(
         AgentTaskResult result, string agentName, string correlationId, CancellationToken ct)
