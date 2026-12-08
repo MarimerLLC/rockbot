@@ -458,7 +458,7 @@ public class A2ACallerTests
         // on SendMessageRequest.metadata makes the values invisible to them.
         var extras = new Dictionary<string, string> { ["providerId"] = "bluesky" };
         var req = InvokeAgentExecutor.BuildV1SendRequest(
-            taskId: "t1", parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
+            messageId: "t1", remoteTaskId: null, parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
             contextId: null, skill: "recent-mentions", extraMetadata: extras);
 
         Assert.IsNotNull(req.Message.Metadata,
@@ -475,7 +475,7 @@ public class A2ACallerTests
     {
         var extras = new Dictionary<string, string> { ["providerId"] = "bluesky" };
         var p = InvokeAgentExecutor.BuildV03SendParams(
-            taskId: "t1", parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
+            messageId: "t1", remoteTaskId: null, parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
             contextId: null, skill: "recent-mentions", extraMetadata: extras);
 
         Assert.IsNotNull(p.Message.Metadata);
@@ -484,6 +484,35 @@ public class A2ACallerTests
 
         Assert.IsNull(p.Metadata,
             "MessageSendParams.metadata must remain unset — receivers read Message.metadata.");
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("agent-task-1")]
+    public void BuildV1SendRequest_CarriesMessageId_AndTheAgentsTaskId(string? remoteTaskId)
+    {
+        // #923: an InputRequired answer continues the agent's task, named by the agent's own id.
+        var req = InvokeAgentExecutor.BuildV1SendRequest(
+            messageId: "m1", remoteTaskId: remoteTaskId, parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
+            contextId: "c1", skill: "chat");
+
+        Assert.AreEqual("m1", req.Message.MessageId);
+        Assert.AreEqual(remoteTaskId, req.Message.TaskId);
+        Assert.AreEqual("c1", req.Message.ContextId);
+    }
+
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("agent-task-1")]
+    public void BuildV03SendParams_CarriesMessageId_AndTheAgentsTaskId(string? remoteTaskId)
+    {
+        var p = InvokeAgentExecutor.BuildV03SendParams(
+            messageId: "m1", remoteTaskId: remoteTaskId, parts: [new AgentMessagePart { Kind = "text", Text = "hi" }],
+            contextId: "c1", skill: "chat");
+
+        Assert.AreEqual("m1", p.Message.MessageId);
+        Assert.AreEqual(remoteTaskId, p.Message.TaskId);
+        Assert.AreEqual("c1", p.Message.ContextId);
     }
 
     [TestMethod]

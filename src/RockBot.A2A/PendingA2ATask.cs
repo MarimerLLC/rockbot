@@ -31,6 +31,15 @@ internal sealed record PendingA2ATask
     public TaskCompletionSource<A2ATaskOutcome> Completion { get; } =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>
+    /// The id an HTTP agent gave this task (A2A v1 or v0.3), once it answers with a task. The
+    /// agent assigns it, so it usually differs from <see cref="TaskId"/>, which stays RockBot's own
+    /// correlation id on the bus. Follow-up calls to the agent (GetTask, SubscribeToTask, an
+    /// InputRequired answer) use this id. Null for queue agents and for HTTP agents that answer
+    /// with a plain message.
+    /// </summary>
+    public string? RemoteTaskId { get; set; }
+
     /// <summary>Context ID for multi-turn follow-up (set from first non-terminal response).</summary>
     public string? ContextId { get; set; }
 
