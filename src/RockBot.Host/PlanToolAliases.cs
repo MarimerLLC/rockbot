@@ -24,17 +24,22 @@ internal static class PlanToolAliases
 
     /// <summary>
     /// The name a call to <paramref name="name"/> should dispatch to: the plan tool it stands for
-    /// when it is an old name, the request's tools don't hold the old name itself (an MCP server's
-    /// own <c>task_create</c> keeps its call), and they do hold the plan tool. Otherwise
-    /// <paramref name="name"/> unchanged.
+    /// when it is an old name, the run has no tool of the old name itself (an MCP server's own
+    /// <c>task_create</c>, listed or still to be activated as a typed or deferred tool, keeps its
+    /// call), and the request's tools hold the plan tool. Otherwise <paramref name="name"/> unchanged.
     /// </summary>
     public static string Resolve(string name, ChatOptions? options, ILogger? logger)
     {
         if (NewName(name) is not { } newName || options?.Tools is not { Count: > 0 } tools)
             return name;
 
-        if (tools.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
-            || !tools.Any(t => t.Name.Equals(newName, StringComparison.Ordinal)))
+        if (!tools.Any(t => t.Name.Equals(newName, StringComparison.Ordinal))
+            || tools.Any(t => t.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+            return name;
+
+        // A typed or deferred tool of the old name the run hasn't activated yet: activating it is
+        // what the dispatch would do for the call anyway, and then the call is that tool's.
+        if ((TypedToolSurfaceContext.TryActivate(options, name) ?? DeferredToolContext.TryActivate(options, name)) is not null)
             return name;
 
         logger?.LogWarning(
@@ -45,32 +50,61 @@ internal static class PlanToolAliases
 
     /// <summary>
     /// Renames each call to an old plan tool name in <paramref name="messages"/> to the plan tool
-    /// (<see cref="Resolve"/>), in place, keeping its call id and arguments, so the function-invoking
-    /// loop dispatches it and its result answers the same call id.
+    /// (<see cref="Resolve"/>), keeping its call id and arguments, so the function-invoking loop
+    /// dispatches it and its result answers the same call id. A message with such a call is
+    /// replaced in the list by a copy; the inner client's message instance is never changed.
     /// </summary>
-    public static void RewriteCalls(IEnumerable<ChatMessage> messages, ChatOptions? options, ILogger? logger)
+    public static void RewriteCalls(IList<ChatMessage> messages, ChatOptions? options, ILogger? logger)
     {
         if (options?.Tools is not { Count: > 0 })
             return;
 
-        foreach (var message in messages)
+        for (var m = 0; m < messages.Count; m++)
         {
-            for (var i = 0; i < message.Contents.Count; i++)
+            if (RewriteContents(messages[m].Contents, options, logger) is { } contents)
             {
-                if (message.Contents[i] is not FunctionCallContent call || NewName(call.Name) is null)
-                    continue;
-
-                var resolved = Resolve(call.Name, options, logger);
-                if (string.Equals(resolved, call.Name, StringComparison.Ordinal))
-                    continue;
-
-                message.Contents[i] = new FunctionCallContent(call.CallId, resolved, call.Arguments)
-                {
-                    Exception = call.Exception,
-                    RawRepresentation = call.RawRepresentation,
-                    AdditionalProperties = call.AdditionalProperties,
-                };
+                var copy = messages[m].Clone();
+                copy.Contents = contents;
+                messages[m] = copy;
             }
         }
+    }
+
+    /// <summary>
+    /// <see cref="RewriteCalls(IList{ChatMessage}, ChatOptions?, ILogger?)"/> for a streamed update:
+    /// the update itself, or a copy with the call renamed.
+    /// </summary>
+    public static ChatResponseUpdate RewriteCalls(ChatResponseUpdate update, ChatOptions? options, ILogger? logger)
+    {
+        if (options?.Tools is not { Count: > 0 } || RewriteContents(update.Contents, options, logger) is not { } contents)
+            return update;
+
+        var copy = update.Clone();
+        copy.Contents = contents;
+        return copy;
+    }
+
+    /// <summary>A new contents list with old-name calls renamed, or null when nothing needs renaming.</summary>
+    private static List<AIContent>? RewriteContents(IList<AIContent> contents, ChatOptions options, ILogger? logger)
+    {
+        List<AIContent>? rewritten = null;
+        for (var i = 0; i < contents.Count; i++)
+        {
+            if (contents[i] is not FunctionCallContent call || NewName(call.Name) is null)
+                continue;
+
+            var resolved = Resolve(call.Name, options, logger);
+            if (string.Equals(resolved, call.Name, StringComparison.Ordinal))
+                continue;
+
+            rewritten ??= [.. contents];
+            rewritten[i] = new FunctionCallContent(call.CallId, resolved, call.Arguments)
+            {
+                Exception = call.Exception,
+                RawRepresentation = call.RawRepresentation,
+                AdditionalProperties = call.AdditionalProperties,
+            };
+        }
+        return rewritten;
     }
 }

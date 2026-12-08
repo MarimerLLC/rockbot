@@ -45,6 +45,7 @@ public class TierEscalationTests
     [DataRow("save_memory")]
     [DataRow("save_to_working_memory")]
     [DataRow("plan_update")]
+    [DataRow("task_update")] // #921 alias, while it lasts
     [DataRow("spawn_subagent")]
     [DataRow("set_timezone")]
     public void ReadOnlyOrExempt_ToolNames(string name)

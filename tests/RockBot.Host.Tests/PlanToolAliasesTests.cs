@@ -48,13 +48,33 @@ public class PlanToolAliasesTests
             new FunctionCallContent("call-8", "search_memory"),
         ]);
 
-        PlanToolAliases.RewriteCalls([message], WithPlanTools(), NullLogger.Instance);
+        List<ChatMessage> messages = [message];
+        PlanToolAliases.RewriteCalls(messages, WithPlanTools(), NullLogger.Instance);
 
-        var calls = message.Contents.OfType<FunctionCallContent>().ToList();
+        var calls = messages[0].Contents.OfType<FunctionCallContent>().ToList();
         Assert.AreEqual("plan_update", calls[0].Name);
         Assert.AreEqual("call-7", calls[0].CallId);
         Assert.AreSame(args, calls[0].Arguments);
         Assert.AreEqual("search_memory", calls[1].Name);
-        Assert.IsInstanceOfType<TextContent>(message.Contents[0]);
+        Assert.IsInstanceOfType<TextContent>(messages[0].Contents[0]);
+        Assert.AreEqual("task_update", message.Contents.OfType<FunctionCallContent>().First().Name,
+            "the inner client's message is copied, not changed");
+    }
+
+    [TestMethod]
+    public void RewriteCalls_RenamesAStreamedCall_InACopyOfTheUpdate()
+    {
+        var update = new ChatResponseUpdate(ChatRole.Assistant,
+            [new FunctionCallContent("call-9", "task_create", new Dictionary<string, object?> { ["items"] = new[] { "a" } })]);
+
+        var rewritten = PlanToolAliases.RewriteCalls(update, WithPlanTools(), NullLogger.Instance);
+
+        var call = rewritten.Contents.OfType<FunctionCallContent>().Single();
+        Assert.AreEqual("plan_set", call.Name);
+        Assert.AreEqual("call-9", call.CallId);
+        Assert.AreEqual("task_create", update.Contents.OfType<FunctionCallContent>().Single().Name);
+
+        var plain = new ChatResponseUpdate(ChatRole.Assistant, "text");
+        Assert.AreSame(plain, PlanToolAliases.RewriteCalls(plain, WithPlanTools(), NullLogger.Instance));
     }
 }

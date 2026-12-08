@@ -261,7 +261,7 @@ public static class TypedToolSurfaceContext
 /// <para>
 /// It also renames calls to the plan tools' old names (<see cref="PlanToolAliases"/>, #921), so the
 /// loop runs <c>plan_set</c> / <c>plan_update</c> for a model that still says <c>task_create</c> /
-/// <c>task_update</c>. That part runs on every request, typed tools or not.
+/// <c>task_update</c>. That part runs on every request, streamed or not, typed tools or not.
 /// </para>
 /// </summary>
 internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogger? logger = null) : DelegatingChatClient(innerClient)
@@ -298,6 +298,14 @@ internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogge
     {
         TypedToolSurfaceContext.AddActivated(options);
         DeferredToolContext.AddActivated(options);
-        return base.GetStreamingResponseAsync(messages, options, cancellationToken);
+        return RewritePlanAliases(base.GetStreamingResponseAsync(messages, options, cancellationToken), options);
+    }
+
+    // #921: the plan tools' old names, renamed in streamed calls as in GetResponseAsync.
+    private async IAsyncEnumerable<ChatResponseUpdate> RewritePlanAliases(
+        IAsyncEnumerable<ChatResponseUpdate> updates, ChatOptions? options)
+    {
+        await foreach (var update in updates.ConfigureAwait(false))
+            yield return PlanToolAliases.RewriteCalls(update, options, logger);
     }
 }

@@ -198,6 +198,7 @@ public class RunFetchRegistryTests
     [DataRow("get_from_working_memory")]
     [DataRow("search_working_memory")]
     [DataRow("plan_update")]
+    [DataRow("task_update")] // #921 alias, while it lasts
     [DataRow("report_progress")]
     [DataRow("spawn_wisps")]
     [DataRow("spawn_workers")]
