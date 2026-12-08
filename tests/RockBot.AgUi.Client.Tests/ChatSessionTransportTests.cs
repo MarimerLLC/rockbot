@@ -303,7 +303,7 @@ public sealed class ChatSessionTransportTests
     [TestMethod]
     public async Task Send_PostsOneUserMessageWithTheClientsModeAndCapabilities_AndAppliesTheRun()
     {
-        var proxy = new ScriptedProxy { Run = Recorded.RunWithToolCallAndTaskList };
+        var proxy = new ScriptedProxy { Run = Recorded.RunWithToolCallAndPlan };
         var (session, chat) = Open(proxy);
         await using var _ = session;
         var attachment = new AgentAttachment { Mime = "image/png", Path = "shot-1f3a.png", FileName = "shot.png" };
@@ -425,7 +425,7 @@ public sealed class ChatSessionTransportTests
     [TestMethod]
     public async Task WithAToken_EveryRequestCarriesIt_AndAnAttachmentIsShownThroughATicket()
     {
-        var proxy = new ScriptedProxy { Run = Recorded.RunWithToolCallAndTaskList };
+        var proxy = new ScriptedProxy { Run = Recorded.RunWithToolCallAndPlan };
         proxy.Notify.Enqueue(Connected);
         var tokens = 0;
         var (session, chat) = Open(proxy, _ => ValueTask.FromResult<string?>($"token-{Interlocked.Increment(ref tokens)}"));

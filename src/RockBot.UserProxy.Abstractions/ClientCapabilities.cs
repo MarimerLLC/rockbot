@@ -36,8 +36,8 @@ public enum ClientCapabilities : ulong
 
     /// <summary>
     /// The proxy understands correlated agent events (<see cref="RunStarted"/>,
-    /// <see cref="RunHeartbeat"/>, <see cref="RunFinished"/>, <see cref="TaskListSnapshot"/>,
-    /// <see cref="TaskListDelta"/>) on the turn's reply topic. Describes the proxy service, not
+    /// <see cref="RunHeartbeat"/>, <see cref="RunFinished"/>, <see cref="PlanSnapshot"/>,
+    /// <see cref="PlanDelta"/>) on the turn's reply topic. Describes the proxy service, not
     /// the frontend, so <c>UserProxyService</c> sets it on every message it sends. Older proxies
     /// would mistake these events for replies, so the agent sends them only when this is set.
     /// </summary>

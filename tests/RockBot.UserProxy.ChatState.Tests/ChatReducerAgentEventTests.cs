@@ -17,7 +17,7 @@ public class ChatReducerAgentEventTests
         Error = error,
     };
 
-    private static TaskListItem Item(string id, string description, string status) =>
+    private static PlanItem Item(string id, string description, string status) =>
         new() { Id = id, Description = description, Status = status };
 
     // ── Tool calls ───────────────────────────────────────────────────────
@@ -148,38 +148,38 @@ public class ChatReducerAgentEventTests
         Assert.IsTrue(state.IsActivityLogOpen("seed-s2"));
     }
 
-    // ── Task lists ───────────────────────────────────────────────────────
+    // ── Plans ───────────────────────────────────────────────────────
 
     [TestMethod]
-    public void TaskList_SnapshotThenDelta_TrackedPerSource()
+    public void Plan_SnapshotThenDelta_TrackedPerSource()
     {
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary,
                 Items = [Item("1", "Search", "pending"), Item("2", "Summarize", "pending")],
             }) { Timestamp = At(1) },
-            new TaskListDeltaReceived(new TaskListDelta
+            new PlanDeltaReceived(new PlanDelta
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Search", "completed"),
             }) { Timestamp = At(2) },
-            new TaskListDeltaReceived(new TaskListDelta
+            new PlanDeltaReceived(new PlanDelta
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("2", "Summarize", "in_progress"),
             }) { Timestamp = At(3) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, Source = ReplySource.Subagent("abc"), Items = [Item("a", "Read docs", "pending")],
             }) { Timestamp = At(4) },
         ]);
 
-        var primary = state.TaskLists[ReplySourceKind.Primary];
+        var primary = state.Plans[ReplySourceKind.Primary];
         Assert.AreEqual(1, primary.CompletedCount);
         Assert.AreEqual("Summarize", primary.CurrentItem?.Description);
         Assert.AreEqual("turn-1", primary.RunId);
-        Assert.AreEqual(1, state.TaskLists["abc"].Items.Count);
+        Assert.AreEqual(1, state.Plans["abc"].Items.Count);
 
         // A new turn drops the last turn's plan; the subagent's plan goes when it finishes.
         var next = ChatReducer.Replay(
@@ -192,7 +192,7 @@ public class ChatReducerAgentEventTests
             }) { Timestamp = At(6) },
         ], state);
 
-        Assert.AreEqual(0, next.TaskLists.Count);
+        Assert.AreEqual(0, next.Plans.Count);
     }
 
     [TestMethod]
@@ -248,141 +248,141 @@ public class ChatReducerAgentEventTests
     }
 
     [TestMethod]
-    public void TaskList_FromAnOlderRun_DoesntTouchTheCurrentPlan()
+    public void Plan_FromAnOlderRun_DoesntTouchTheCurrentPlan()
     {
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-2") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-2", Source = ReplySource.Primary,
                 Items = [Item("1", "Search", "pending")],
             }) { Timestamp = At(1) },
             // turn-1 timed out earlier; its events still trickle in.
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary,
                 Items = [Item("1", "Old step", "pending")],
             }) { Timestamp = At(2) },
-            new TaskListDeltaReceived(new TaskListDelta
+            new PlanDeltaReceived(new PlanDelta
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Old step", "completed"),
             }) { Timestamp = At(3) },
         ]);
 
-        var plan = state.TaskLists[ReplySourceKind.Primary];
+        var plan = state.Plans[ReplySourceKind.Primary];
         Assert.AreEqual("turn-2", plan.RunId);
         Assert.AreEqual("Search", plan.Items.Single().Description);
         Assert.AreEqual("pending", plan.Items.Single().Status);
     }
 
     [TestMethod]
-    public void TaskList_EmptySnapshot_TakesThePlanAway()
+    public void Plan_EmptySnapshot_TakesThePlanAway()
     {
         // The agent clears a plan its run left unfinished (a turn that handed the work to a
         // subagent): it must not sit unchecked under the answer.
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary,
                 Items = [Item("1", "Research", "pending"), Item("2", "Recommend", "pending")],
             }) { Timestamp = At(1) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [],
             }) { Timestamp = At(2) },
         ]);
 
-        Assert.AreEqual(0, state.TaskLists.Count);
-        Assert.AreEqual(0, ChatVisibility.VisibleTaskLists(state, ChatDetailLevel.Detailed).Count);
+        Assert.AreEqual(0, state.Plans.Count);
+        Assert.AreEqual(0, ChatVisibility.VisiblePlans(state, ChatDetailLevel.Detailed).Count);
     }
 
     [TestMethod]
-    public void TaskList_FinishedPlan_GoesWithTheReply()
+    public void Plan_FinishedPlan_GoesWithTheReply()
     {
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Search", "pending")],
             }) { Timestamp = At(1) },
-            new TaskListDeltaReceived(new TaskListDelta
+            new PlanDeltaReceived(new PlanDelta
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Search", "completed"),
             }) { Timestamp = At(2) },
         ]);
-        Assert.AreEqual(1, state.TaskLists[ReplySourceKind.Primary].CompletedCount, "done, but the answer isn't here yet");
+        Assert.AreEqual(1, state.Plans[ReplySourceKind.Primary].CompletedCount, "done, but the answer isn't here yet");
 
         var answered = ChatReducer.Replay(
         [
             new TurnEnded("turn-1", TurnOutcome.Completed) { Reply = Reply("Found it."), Timestamp = At(3), MessageId = "reply" },
         ], state);
 
-        Assert.AreEqual(0, answered.TaskLists.Count);
+        Assert.AreEqual(0, answered.Plans.Count);
     }
 
     [TestMethod]
-    public void TaskList_UnfinishedPlan_StaysAfterTheReply()
+    public void Plan_UnfinishedPlan_StaysAfterTheReply()
     {
         // A turn that handed its work to a subagent: its plan waits for the results (#893).
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Research", "pending")],
             }) { Timestamp = At(1) },
             new TurnEnded("turn-1", TurnOutcome.Completed) { Reply = Reply("On it."), Timestamp = At(2), MessageId = "ack" },
         ]);
 
-        Assert.AreEqual(1, state.TaskLists[ReplySourceKind.Primary].Items.Count);
+        Assert.AreEqual(1, state.Plans[ReplySourceKind.Primary].Items.Count);
 
         // The run relaying the results checks it off; with no turn running, it goes once done.
         var checkedOff = ChatReducer.Replay(
         [
-            new TaskListDeltaReceived(new TaskListDelta
+            new PlanDeltaReceived(new PlanDelta
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Item = Item("1", "Research", "completed"),
             }) { Timestamp = At(3) },
         ], state);
 
-        Assert.AreEqual(0, checkedOff.TaskLists.Count);
+        Assert.AreEqual(0, checkedOff.Plans.Count);
     }
 
     [TestMethod]
-    public void TaskList_Dismissed_IsTakenAway()
+    public void Plan_Dismissed_IsTakenAway()
     {
         var state = ChatReducer.Replay(
         [
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Research", "pending")],
             }) { Timestamp = At(1) },
-            new TaskListDismissed(ReplySourceKind.Primary) { Timestamp = At(2) },
+            new PlanDismissed(ReplySourceKind.Primary) { Timestamp = At(2) },
         ]);
 
-        Assert.AreEqual(0, state.TaskLists.Count);
+        Assert.AreEqual(0, state.Plans.Count);
     }
 
     [TestMethod]
     [DataRow(ReplySourceKind.Scheduled)]
     [DataRow(ReplySourceKind.A2A)]
     [DataRow(ReplySourceKind.Primary)]
-    public void TaskList_WithoutARunId_IsNotShownAsThePlan(string kind)
+    public void Plan_WithoutARunId_IsNotShownAsThePlan(string kind)
     {
         var state = ChatReducer.Replay(
         [
             new TurnStarted("turn-1") { Timestamp = At(0) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = "scheduled", Source = new ReplySource { Kind = kind }, Items = [Item("1", "Background step", "pending")],
             }) { Timestamp = At(1) },
         ]);
 
-        Assert.AreEqual(0, state.TaskLists.Count);
+        Assert.AreEqual(0, state.Plans.Count);
     }
     // ── Heartbeats and outcomes ──────────────────────────────────────────
 

@@ -222,7 +222,7 @@ public sealed class RunFetchRegistry
         }
 
         // An explicit annotation or ConsequentialTools match decides first (#884). Otherwise a tool
-        // named like the agent's own bookkeeping (task_update, save_memory, …) is a write when it
+        // named like the agent's own bookkeeping (plan_update, save_memory, …) is a write when it
         // runs on an MCP server: it changes that server's data, so its reads must be forgotten.
         var sideEffecting = _effects.Explicit(toolName, arguments)
                             ?? (ToolSideEffects.IsSideEffectingName(tool)

@@ -29,7 +29,7 @@ reference mock; `components/chat.css` is the reference CSS.
 ## Layout
 
 Three rows filling the viewport: header (fixed), messages (scrolls), composer (fixed). The plan
-panel, when the agent has a task list, sits between messages and composer. The activity panel,
+panel, when the agent has a plan, sits between messages and composer. The activity panel,
 when open, sits between the header and the messages. Nothing floats over the chat area except
 the saved-responses modal, the agent info dialog and the version popover.
 

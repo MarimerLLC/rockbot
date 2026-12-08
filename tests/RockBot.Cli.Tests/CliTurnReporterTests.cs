@@ -11,7 +11,7 @@ public sealed class CliTurnReporterTests
         Content = content, SessionId = "s1", AgentName = "RockBot", IsFinal = false, ToolCall = call,
     };
 
-    private static TaskListItem Item(string id, string description, string status) =>
+    private static PlanItem Item(string id, string description, string status) =>
         new() { Id = id, Description = description, Status = status };
 
     [TestMethod]
@@ -40,21 +40,21 @@ public sealed class CliTurnReporterTests
     }
 
     [TestMethod]
-    public void TaskList_PrintsACompactLineOnSnapshotAndDelta()
+    public void Plan_PrintsACompactLineOnSnapshotAndDelta()
     {
         var lines = new List<string>();
         var reporter = new CliTurnReporter(lines.Add);
 
-        reporter.OnTaskListSnapshot(new TaskListSnapshot
+        reporter.OnPlanSnapshot(new PlanSnapshot
         {
             ThreadId = "s1", Source = ReplySource.Primary,
             Items = [Item("1", "Search", "pending"), Item("2", "Summarize", "pending")],
         });
-        reporter.OnTaskListDelta(new TaskListDelta
+        reporter.OnPlanDelta(new PlanDelta
         {
             ThreadId = "s1", Source = ReplySource.Primary, Item = Item("1", "Search", "completed"),
         });
-        reporter.OnTaskListDelta(new TaskListDelta
+        reporter.OnPlanDelta(new PlanDelta
         {
             ThreadId = "s1", Source = ReplySource.Primary, Item = Item("2", "Summarize", "completed"),
         });
@@ -62,7 +62,7 @@ public sealed class CliTurnReporterTests
         CollectionAssert.AreEqual(
             new[] { "[0/2] Search", "[1/2] Summarize", "[2/2] all done" },
             lines);
-        Assert.AreEqual("[2/2] all done", reporter.TaskLine);
+        Assert.AreEqual("[2/2] all done", reporter.PlanLine);
     }
 
     [TestMethod]

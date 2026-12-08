@@ -149,7 +149,7 @@ internal sealed class NotifyThread
     {
         lock (_lock)
         {
-            // Mapped under the lock: the mapper keeps the thread's task lists, and events must be
+            // Mapped under the lock: the mapper keeps the thread's plans, and events must be
             // numbered in the order they were mapped.
             var events = map(_mapper).ToList();
             if (events.Count == 0)

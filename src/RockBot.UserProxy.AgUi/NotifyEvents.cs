@@ -4,7 +4,7 @@ namespace RockBot.UserProxy.AgUi;
 
 /// <summary>
 /// What each piece of unsolicited traffic looks like on the notify stream. Replies, progress,
-/// subagent lifecycle and task lists use the same <see cref="TurnEventMapper"/> methods a run
+/// subagent lifecycle and plans use the same <see cref="TurnEventMapper"/> methods a run
 /// does; this adds the events only the notify stream has, all <c>CUSTOM rockbot.*</c>.
 /// </summary>
 internal static class NotifyEvents
@@ -46,8 +46,8 @@ internal static class NotifyEvents
     {
         yield return mapper.SubagentFinished(finished);
 
-        // Its task list goes with it, or the thread's state would grow for as long as the proxy runs.
-        if (mapper.ForgetTaskList(finished.SubagentRunId) is { } state)
+        // Its plan goes with it, or the thread's state would grow for as long as the proxy runs.
+        if (mapper.ForgetPlan(finished.SubagentRunId) is { } state)
             yield return state;
     }
 

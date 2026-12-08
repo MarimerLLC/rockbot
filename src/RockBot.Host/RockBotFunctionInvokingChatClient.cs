@@ -146,7 +146,7 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
     {
         callState = new AsyncLocal<CallState?>();
         return new IterationBudgetChatClient(
-            new TypedToolSurfaceChatClient(new ContextNoteChatClient(innerClient)), callState, logger);
+            new TypedToolSurfaceChatClient(new ContextNoteChatClient(innerClient), logger), callState, logger);
     }
 
     /// <summary>

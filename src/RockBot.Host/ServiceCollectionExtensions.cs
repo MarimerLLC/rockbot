@@ -124,7 +124,7 @@ public static class ServiceCollectionExtensions
         // #846: per-run cost of scheduled tasks — the cost guard and the dream's tier-ceiling pass.
         services.Configure<ScheduledTaskCostOptions>(_ => { });
         services.TryAddSingleton<ScheduledTaskRunCosts>();
-        // #795: structured run, task-list and subagent events for user proxies.
+        // #795: structured run, plan and subagent events for user proxies.
         services.TryAddSingleton<IAgentEventPublisher, AgentEventPublisher>();
         // #685: refuses external changes in runs whose originating user message asked for nothing.
         services.TryAddSingleton<IConsequentialActionGate, ConsequentialActionGate>();
@@ -157,7 +157,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<SkillRecallPicker>();
         services.AddTransient<AgentLoopRunner>();
         // #893: plans handed off with subagent work; outlives the transient runner.
-        services.TryAddSingleton<TaskListHandOffs>();
+        services.TryAddSingleton<PlanHandOffs>();
         // #670: which rarely used tool families each session has loaded; outlives the transient runner.
         services.TryAddSingleton(_ => new DeferredToolActivations());
         services.AddScoped<AgentContextBuilder>();

@@ -55,7 +55,7 @@ public sealed class McpToolSurfaceOptions
     /// <summary>
     /// Typed tools join a run's list only while it stays at or under this many tools. OpenAI and
     /// Azure reject a request with more than 128; the default leaves room for the tools the loop
-    /// appends after the typed ones (the task list).
+    /// appends after the typed ones (the plan).
     /// </summary>
     public int MaxToolsPerRequest { get; set; } = 120;
 

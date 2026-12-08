@@ -325,7 +325,7 @@ internal sealed class FakeAgent : IAsyncDisposable
         _publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{AgUiTestHost.AgentName}",
             payload.ToEnvelope<T>(source: AgUiTestHost.AgentName));
 
-    /// <summary>Publishes <paramref name="payload"/> on the event broadcast topic: subagent lifecycle, their task lists.</summary>
+    /// <summary>Publishes <paramref name="payload"/> on the event broadcast topic: subagent lifecycle, their plans.</summary>
     public Task EventAsync<T>(T payload) =>
         _publisher.PublishAsync($"{UserProxyTopics.UserEvent}.{AgUiTestHost.AgentName}",
             payload.ToEnvelope<T>(source: AgUiTestHost.AgentName));

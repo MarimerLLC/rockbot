@@ -130,8 +130,10 @@ code; the [CLI page](cli#json-lines---output-jsonl) lists every event and its fi
 - The first event is always `RUN_STARTED` and the last is always `RUN_FINISHED` or `RUN_ERROR`.
 - The reply arrives whole, as one `TEXT_MESSAGE_START` / `CONTENT` / `END` group. The agent doesn't
   stream tokens.
-- Progress is `ACTIVITY_SNAPSHOT` (text) and `TOOL_CALL_*` (tool calls); the agent's task list is
-  `STATE_SNAPSHOT` / `STATE_DELTA`.
+- Progress is `ACTIVITY_SNAPSHOT` (text) and `TOOL_CALL_*` (tool calls); the agent's plan is
+  `STATE_SNAPSHOT` / `STATE_DELTA`, under the state key `plans`. For one release the state carries
+  the same plans under `taskLists` too, and each patch changes both: read `plans` and ignore
+  `taskLists`, which goes away in a later release.
 - A reply's attachments are listed in `CUSTOM rockbot.attachments`. Each has a `url` to fetch its
   bytes from; see [Attachments](#attachments).
 - Subagent and worker events (`SUBAGENT_*`, their progress and their results) are not in a run's
@@ -217,7 +219,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | Progress from a subagent, a worker, a remote agent, or a run that timed out | `ACTIVITY_SNAPSHOT`, one activity per source (`messageId` is `notify-progress-<task id>`, or `notify-progress-<agent name>`), each snapshot replacing the last; `TOOL_CALL_*` for tool calls |
 | A subagent finished and handed in its result | `ACTIVITY_SNAPSHOT` for its activity with `content.done: true`, then its result as a text message with `subagentRunId` and `rockbot.origin`, as above. The agent's own answer about the result follows later as a separate message. |
 | A subagent or worker started or finished | `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` |
-| A subagent's task list changed | `STATE_SNAPSHOT`: `{"taskLists": {"<task id>": [...]}}` with every list of the thread's running background work. Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
+| A subagent's plan changed | `STATE_SNAPSHOT`: `{"plans": {"<run id>": [...]}}` with every plan of the thread's running background work (and the same under `taskLists`, for one release). Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
 | The plan of a turn that handed its work to a subagent changed | The same `STATE_SNAPSHOT`, under `primary`. The turn ends with its plan still open; the run that relays the subagent's results takes it over and checks it off, then leaves it done or empties it (`[]`) when it answers. A newer user turn on the thread ends this: its own plan replaces the old one. |
 | The agent is still working on a run that ended with `rockbot.reply_pending` | `CUSTOM rockbot.agent_run_started`, `rockbot.heartbeat` and `rockbot.run_finished` (`outcome`, `error`), each with the run's `runId` |
 | An MCP server needs a sign-in, or one finished | `CUSTOM rockbot.mcp_signin_status`: `serverName`, `state`, `signInId`, `message`. See [MCP sign-in](#mcp-sign-in). |
@@ -228,8 +230,8 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | The proxy has an error to show outside a run | `CUSTOM rockbot.error`: `message` |
 | The stream itself | `CUSTOM rockbot.connected` and `CUSTOM rockbot.resync`, see below |
 
-The task-list state on this stream is the stream's own document. Keep it apart from the state a run
-sends: each describes different lists, and a snapshot from one doesn't replace the other's.
+The plan state on this stream is the stream's own document. Keep it apart from the state a run
+sends: each describes different plans, and a snapshot from one doesn't replace the other's.
 
 **Which thread gets what.** An event goes to the stream of the thread (session) it belongs to. Three
 kinds of session belong to no one conversation and go to every thread, as the Blazor UI shows them

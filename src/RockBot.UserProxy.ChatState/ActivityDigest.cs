@@ -50,8 +50,8 @@ public sealed record ActivityItem
     /// </summary>
     public string? Status { get; init; }
 
-    /// <summary>Its task list while it runs, if it reported one.</summary>
-    public TaskListView? Plan { get; init; }
+    /// <summary>Its plan while it runs, if it reported one.</summary>
+    public PlanView? Plan { get; init; }
 
     /// <summary>Its activity log (entries and tool calls), if the chat saw one.</summary>
     public ChatMessage? Log { get; init; }
@@ -170,7 +170,7 @@ public sealed record ActivityDigest(
             // One running turn: the busy turn is the latest open log, or one with nothing logged yet.
             var current = running.Count > 0 ? running[^1] : null;
             finished.AddRange(running.Take(running.Count - 1));
-            state.TaskLists.TryGetValue(ReplySourceKind.Primary, out var plan);
+            state.Plans.TryGetValue(ReplySourceKind.Primary, out var plan);
             current = (current ?? new ActivityItem
             {
                 Id = state.CurrentTurn?.TurnId ?? "agent-turn",
@@ -234,7 +234,7 @@ public sealed record ActivityDigest(
                     Status = message.Content,
                     Log = message,
                     Plan = open && kind == ActivityKind.Subagent && ChatReducer.SubagentRunId(name) is { } runId
-                        && state.TaskLists.TryGetValue(runId, out var plan) ? plan : null,
+                        && state.Plans.TryGetValue(runId, out var plan) ? plan : null,
                 });
                 continue;
             }

@@ -381,21 +381,21 @@ public sealed class NotifyRoutingTests
     }
 
     [TestMethod]
-    public async Task TaskLists_AreAlwaysWholeSnapshots_AndAFinishedSubagentsListIsDropped()
+    public async Task Plans_AreAlwaysWholeSnapshots_AndAFinishedSubagentsListIsDropped()
     {
         var source = ReplySource.Subagent("t1");
-        await _frontend.OnTaskListSnapshotAsync(new TaskListSnapshot
+        await _frontend.OnPlanSnapshotAsync(new PlanSnapshot
         {
             ThreadId = Phone, Source = source,
-            Items = [new TaskListItem { Id = "1", Description = "search", Status = "in_progress" }],
+            Items = [new PlanItem { Id = "1", Description = "search", Status = "in_progress" }],
         });
-        await _frontend.OnTaskListDeltaAsync(new TaskListDelta
+        await _frontend.OnPlanDeltaAsync(new PlanDelta
         {
-            ThreadId = Phone, Source = source, Item = new TaskListItem { Id = "1", Description = "search", Status = "completed" },
+            ThreadId = Phone, Source = source, Item = new PlanItem { Id = "1", Description = "search", Status = "completed" },
         });
-        await _frontend.OnTaskListDeltaAsync(new TaskListDelta
+        await _frontend.OnPlanDeltaAsync(new PlanDelta
         {
-            ThreadId = Phone, Source = source, Item = new TaskListItem { Id = "2", Description = "write", Status = "pending" },
+            ThreadId = Phone, Source = source, Item = new PlanItem { Id = "2", Description = "write", Status = "pending" },
         });
         await _frontend.OnSubagentFinishedAsync(new SubagentFinished
         {
@@ -407,11 +407,11 @@ public sealed class NotifyRoutingTests
         // A client can join the stream at any event, so there is never a patch to apply.
         CollectionAssert.AreEqual(
             new[] { "STATE_SNAPSHOT", "STATE_SNAPSHOT", "STATE_SNAPSHOT", "SUBAGENT_FINISHED", "STATE_SNAPSHOT" }, Types(events));
-        var list = events[2].GetProperty("snapshot").GetProperty("taskLists").GetProperty("t1");
+        var list = events[2].GetProperty("snapshot").GetProperty("plans").GetProperty("t1");
         Assert.AreEqual(2, list.GetArrayLength());
         Assert.AreEqual("completed", list[0].GetProperty("status").GetString());
         Assert.AreEqual("pending", list[1].GetProperty("status").GetString());
-        Assert.IsFalse(events[4].GetProperty("snapshot").GetProperty("taskLists").TryGetProperty("t1", out _));
+        Assert.IsFalse(events[4].GetProperty("snapshot").GetProperty("plans").TryGetProperty("t1", out _));
     }
 
     [TestMethod]

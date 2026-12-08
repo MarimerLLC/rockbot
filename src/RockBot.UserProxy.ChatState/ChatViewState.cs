@@ -42,34 +42,34 @@ public sealed record ActiveStatusIndicator(MessageCategory Category, string? Age
 }
 
 /// <summary>
-/// A run's task list as the agent last reported it.
+/// A run's plan as the agent last reported it.
 /// </summary>
-/// <param name="Key">The key it is stored under in <see cref="ChatViewState.TaskLists"/>.</param>
+/// <param name="Key">The key it is stored under in <see cref="ChatViewState.Plans"/>.</param>
 /// <param name="Source">Whose list it is: the primary turn, or a subagent (with its run id).</param>
 /// <param name="RunId">The primary turn it belongs to, when it belongs to one.</param>
-public sealed record TaskListView(
+public sealed record PlanView(
     string Key,
     ReplySource Source,
     string? RunId,
-    ImmutableList<TaskListItem> Items,
+    ImmutableList<PlanItem> Items,
     DateTime UpdatedAt)
 {
-    public int CompletedCount => Items.Count(i => i.Status == TaskListStatus.Completed);
+    public int CompletedCount => Items.Count(i => i.Status == PlanItemStatus.Completed);
 
     /// <summary>The item being worked on, else the first one not done yet.</summary>
-    public TaskListItem? CurrentItem =>
-        Items.FirstOrDefault(i => i.Status == TaskListStatus.InProgress)
-        ?? Items.FirstOrDefault(i => i.Status != TaskListStatus.Completed);
+    public PlanItem? CurrentItem =>
+        Items.FirstOrDefault(i => i.Status == PlanItemStatus.InProgress)
+        ?? Items.FirstOrDefault(i => i.Status != PlanItemStatus.Completed);
 }
 
-/// <summary>Statuses a <see cref="TaskListItem"/> reports.</summary>
-public static class TaskListStatus
+/// <summary>Statuses a <see cref="PlanItem"/> reports.</summary>
+public static class PlanItemStatus
 {
     public const string Pending = "pending";
     public const string InProgress = "in_progress";
     public const string Completed = "completed";
 
-    /// <summary>The <see cref="ChatViewState.TaskLists"/> key for a source: <c>primary</c>, or the subagent's run id.</summary>
+    /// <summary>The <see cref="ChatViewState.Plans"/> key for a source: <c>primary</c>, or the subagent's run id.</summary>
     public static string KeyFor(ReplySource source) =>
         source.Kind is ReplySourceKind.Subagent or ReplySourceKind.Worker && !string.IsNullOrEmpty(source.RunId)
             ? source.RunId!
@@ -119,11 +119,11 @@ public sealed record ChatViewState
     public string? ThinkingMessage { get; init; }
 
     /// <summary>
-    /// Task lists ("plans") the agent reported, keyed by source: <c>primary</c> for the user's
-    /// turn, or a subagent's run id (<see cref="TaskListStatus.KeyFor"/>).
+    /// The plans the agent reported, keyed by source: <c>primary</c> for the user's
+    /// turn, or a subagent's run id (<see cref="PlanItemStatus.KeyFor"/>).
     /// </summary>
-    public ImmutableDictionary<string, TaskListView> TaskLists { get; init; } =
-        ImmutableDictionary.Create<string, TaskListView>(StringComparer.Ordinal);
+    public ImmutableDictionary<string, PlanView> Plans { get; init; } =
+        ImmutableDictionary.Create<string, PlanView>(StringComparer.Ordinal);
 
     /// <summary>
     /// Agent names (<c>subagent-{id}</c>, <c>worker-{id}</c>) of the most recent subagent and worker

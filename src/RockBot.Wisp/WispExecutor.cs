@@ -1672,7 +1672,7 @@ internal sealed class WispExecutor(
 
     /// <summary>
     /// The substantive tool calls an LLM step's loop made (#686), tagged with the wisp and step, or
-    /// null when there were none. Bookkeeping such as working memory and the task list is left out.
+    /// null when there were none. Bookkeeping such as working memory and the plan is left out.
     /// </summary>
     private static IReadOnlyList<LoopToolCall>? LlmStepCalls(LoopDiagnostics diagnostics, string wispId, WispStep step)
     {

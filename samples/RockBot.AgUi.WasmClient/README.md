@@ -38,7 +38,7 @@ dotnet run --project samples/RockBot.AgUi.WasmClient
 ```
 
 Open <http://localhost:5180>. The demo agent echoes what you send, with progress, a tool call and
-a task list. Some words make it do more:
+a plan. Some words make it do more:
 
 | Say | And the agent |
 |---|---|

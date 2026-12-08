@@ -76,11 +76,11 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
     public Task OnSubagentFinishedAsync(SubagentFinished finished, CancellationToken cancellationToken = default) =>
         ToThread(nameof(OnSubagentFinishedAsync), finished.ThreadId, m => NotifyEvents.SubagentFinished(m, finished));
 
-    public Task OnTaskListSnapshotAsync(TaskListSnapshot snapshot, CancellationToken cancellationToken = default) =>
-        ToThread(nameof(OnTaskListSnapshotAsync), snapshot.ThreadId, m => [m.TaskListSnapshot(snapshot)]);
+    public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) =>
+        ToThread(nameof(OnPlanSnapshotAsync), snapshot.ThreadId, m => [m.PlanSnapshot(snapshot)]);
 
-    public Task OnTaskListDeltaAsync(TaskListDelta delta, CancellationToken cancellationToken = default) =>
-        ToThread(nameof(OnTaskListDeltaAsync), delta.ThreadId, m => [m.TaskListDelta(delta)]);
+    public Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default) =>
+        ToThread(nameof(OnPlanDeltaAsync), delta.ThreadId, m => [m.PlanDelta(delta)]);
 
     // Run events for a turn this proxy stopped waiting for (its run ended with rockbot.reply_pending).
 

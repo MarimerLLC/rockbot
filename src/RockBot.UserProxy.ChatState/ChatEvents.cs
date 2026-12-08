@@ -136,21 +136,21 @@ public sealed record SubagentRunStarted(SubagentStarted Started) : ChatEvent
     public string MessageId { get; init; } = ChatIds.New();
 }
 
-/// <summary>A subagent or worker finished: close its activity log and drop its task list.</summary>
+/// <summary>A subagent or worker finished: close its activity log and drop its plan.</summary>
 public sealed record SubagentRunFinished(SubagentFinished Finished) : ChatEvent
 {
     /// <summary>Id for the activity log, if this event has to start one to record the outcome.</summary>
     public string MessageId { get; init; } = ChatIds.New();
 }
 
-/// <summary>A task list was created or replaced.</summary>
-public sealed record TaskListSnapshotReceived(TaskListSnapshot Snapshot) : ChatEvent;
+/// <summary>A plan was created or replaced.</summary>
+public sealed record PlanSnapshotReceived(PlanSnapshot Snapshot) : ChatEvent;
 
-/// <summary>One item of a task list changed.</summary>
-public sealed record TaskListDeltaReceived(TaskListDelta Delta) : ChatEvent;
+/// <summary>One step of a plan changed.</summary>
+public sealed record PlanDeltaReceived(PlanDelta Delta) : ChatEvent;
 
-/// <summary>The user closed the task list shown under <paramref name="Key"/>.</summary>
-public sealed record TaskListDismissed(string Key) : ChatEvent;
+/// <summary>The user closed the plan shown under <paramref name="Key"/>.</summary>
+public sealed record PlanDismissed(string Key) : ChatEvent;
 
 // ── Agent output outside a turn ─────────────────────────────────────────────
 

@@ -396,7 +396,7 @@ Triggers are checked in this order, and the first match is logged:
 | `claimed-change` | The reply claims anywhere in it that something was created, updated, sent, scheduled or verified ("I have also updated…", "Scheduled and verified seven…", "has been created"), and no call in the loop changed anything (#686). |
 | `pattern` | The pre-#666 gate: the hallucinated-action or capability-denial regex matched, the reply is under 20 characters (unless the user only said "thanks", "ok" or "hi"), or the loop hit its iteration cap. |
 
-The agent's own bookkeeping (task list, working memory, long-term memory, progress reports)
+The agent's own bookkeeping (plan, working memory, long-term memory, progress reports)
 doesn't count as a tool call for the "no tool calls" triggers, and it isn't a side effect. A loop
 that calls `spawn_subagent` or `invoke_agent` is still skipped, because its results arrive later
 (`ToolSideEffects.DelegatesLater`). An `invoke_agent` that returns its answer inline, as in a
@@ -512,7 +512,7 @@ messages an earlier one sent. So within a run, the loop treats history as **appe
   the system prompt, tool schemas and `get_from_working_memory` retrievals. Then every call
   would trim again, and cutting further would only throw away the cache. One large step leaves room for several more iterations that append onto a cached
   prefix. Trimming a little before every call would miss the cache on every call.
-- **Stash-registry and task-list notes.** A new stash key or a task-list change becomes a new
+- **Stash-registry and plan notes.** A new stash key or a plan change becomes a new
   system message at the end of the conversation. Earlier notes are never rewritten or moved.
   Inside the native loop, `ContextNoteChatClient` adds the note to the next request, so it
   never splits an assistant turn from its tool results. Afterwards `AgentLoopRunner` copies
@@ -555,7 +555,7 @@ not lead to real calendar events, sent mail or uploads (#685). Before #685 the p
 scheduled tasks (`schedule_task`, `cancel_scheduled_task` — automation that would later act
 unasked), or it is listed in `AgentHost:ConsequentialActionGate:ExternalTools`. Everything else is
 agent-local and never gated: `file_*` on the agent's volume (`drafts/`), working and long-term
-memory, the task list, skills, rules, progress reports, sandboxed scripts, and delegation itself
+memory, the plan, skills, rules, progress reports, sandboxed scripts, and delegation itself
 (`spawn_subagent`, `spawn_wisps`, `spawn_workers`, `invoke_agent`) — the gate applies to what the
 delegate does. Reads (`list_events`, `get_message`, …) always run.
 

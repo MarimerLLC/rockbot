@@ -187,7 +187,7 @@ The re-prompt hints, the capability-denial nudge, `ServiceSearchIndex`'s typed t
 - `McpManagementExecutor.InvokeDownstreamAsync`, the one downstream path, calls `McpTypedToolSurface.Pin` after every call. Pins are recorded only when some tier is pinned, and only for a server with typed tools, so an invented server name can't push a real one out.
 - A session keeps its `McpBridge:MaxPinnedServersPerSession` (default 3) most recently called servers. Pinned tools come after the session's activations, in the server's order, so the list grows at the end and the prompt cache holds.
 - Pinned tools share the activations' budget (`MaxActivatedToolsPerSession`, default 40). The activations come first, then the most recently called server's tools, then the next server's, until the budget is spent.
-- Whatever the mode, typed tools join a run's list only while it holds at most `McpBridge:MaxToolsPerRequest` tools (default 120). OpenAI and Azure reject a request with more than 128 tools, and the loop appends its task-list tools after the typed ones.
+- Whatever the mode, typed tools join a run's list only while it holds at most `McpBridge:MaxToolsPerRequest` tools (default 120). OpenAI and Azure reject a request with more than 128 tools, and the loop appends its plan tools after the typed ones.
 - Pins share the activations' lifetime: they go with the session after `ActivationIdleTimeout`, and a removed server's tools drop out because the list is rebuilt from the catalog each time.
 
 ### Orientation and server instructions

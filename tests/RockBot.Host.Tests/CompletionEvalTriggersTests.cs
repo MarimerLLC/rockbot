@@ -185,8 +185,8 @@ public class CompletionEvalTriggersTests
     [TestMethod]
     public void Decide_BookkeepingOnly_CountsAsNoTools()
     {
-        // A task-list entry or a memory save is not doing the work.
-        var calls = new[] { Call("task_create", "description=search"), Call("save_memory", "content=…") };
+        // A plan entry or a memory save is not doing the work.
+        var calls = new[] { Call("plan_set", "description=search"), Call("save_memory", "content=…") };
         var trigger = CompletionEvalTriggers.Decide(WebSearchReply, WebSearchUser, calls, subagentSynthesis: false);
         Assert.AreEqual(CompletionEvalTrigger.PromiseNoAction, trigger);
     }
@@ -1077,7 +1077,7 @@ public class CompletionEvalTriggersTests
     // The 2026-11-02 memory cleanup: a planning call, searches (two marked FAILED) and 15 deletes.
     private static List<LoopToolCall> TechoramaCleanupCalls()
     {
-        List<LoopToolCall> calls = [Call("task_create", "title=Clean up Techorama records")];
+        List<LoopToolCall> calls = [Call("plan_set", "title=Clean up Techorama records")];
         calls.AddRange([Call("search_memory"), Call("search_memory", ok: false), Call("search_memory"),
             Call("search_memory", ok: false), Call("search_memory")]);
         for (var i = 0; i < 15; i++)
@@ -1086,12 +1086,12 @@ public class CompletionEvalTriggersTests
     }
 
     [TestMethod]
-    public void FormatToolCalls_TaskListAndMemoryCalls_AreTaggedAgentsOwnState()
+    public void FormatToolCalls_PlanAndMemoryCalls_AreTaggedAgentsOwnState()
     {
         var text = CompletionEvalTriggers.FormatToolCalls(
-            [Call("task_create"), Call("delete_memory"), Call("spawn_workers"), Call("file_write"), Call("file_read")]);
+            [Call("plan_set"), Call("delete_memory"), Call("spawn_workers"), Call("file_write"), Call("file_read")]);
 
-        StringAssert.Contains(text, "- task_create (ok, agent's own state)");
+        StringAssert.Contains(text, "- plan_set (ok, agent's own state)");
         StringAssert.Contains(text, "- delete_memory (ok, agent's own state)");
         StringAssert.Contains(text, "- spawn_workers (ok)");
         StringAssert.Contains(text, "- file_write (ok, changes state)");
@@ -1099,14 +1099,14 @@ public class CompletionEvalTriggersTests
     }
 
     [TestMethod]
-    public void FormatRelayedWork_TaskListCall_IsTaggedAgentsOwnState_OnlyWhenLocal()
+    public void FormatRelayedWork_PlanCall_IsTaggedAgentsOwnState_OnlyWhenLocal()
     {
         var relayed = new RelayedSubagentWork("abc", CompletionEvalTriggers.SummarizeForRelay(
-            [Call("task_update"), Call("mcp_invoke_tool", "server_name=x, tool_name=task_create"), Call("todo__task_create")]));
+            [Call("plan_update"), Call("mcp_invoke_tool", "server_name=x, tool_name=task_create"), Call("todo__task_create")]));
 
         var section = CompletionEvalTriggers.FormatRelayedWork(relayed);
 
-        StringAssert.Contains(section, "- task_update (ok, agent's own state)");
+        StringAssert.Contains(section, "- plan_update (ok, agent's own state)");
         // The same names on an MCP server may change external data: no exemption.
         Assert.IsFalse(section.Contains("task_create (ok, agent's own state)", StringComparison.Ordinal));
     }
@@ -1141,7 +1141,7 @@ public class CompletionEvalTriggersTests
         var text = CompletionEvalTriggers.FormatToolCalls(TechoramaCleanupCalls());
 
         var tally = text[text.IndexOf(CompletionEvalTriggers.CallsByToolHeading, StringComparison.Ordinal)..];
-        StringAssert.Contains(tally, "- task_create: 1 ok");
+        StringAssert.Contains(tally, "- plan_set: 1 ok");
         StringAssert.Contains(tally, "- search_memory: 3 ok, 2 FAILED");
         StringAssert.Contains(tally, "- delete_memory: 15 ok");
         Assert.IsFalse(tally.Contains("delete_memory: 15 ok,", StringComparison.Ordinal));
@@ -1189,7 +1189,7 @@ public class CompletionEvalTriggersTests
         StringAssert.Contains(system, "compare it only with the calls of the tool that did that action");
 
         var user = messages[1].Text!;
-        StringAssert.Contains(user, "- task_create (ok, agent's own state)");
+        StringAssert.Contains(user, "- plan_set (ok, agent's own state)");
         StringAssert.Contains(user, "- delete_memory: 15 ok");
     }
 

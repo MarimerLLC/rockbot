@@ -6,7 +6,7 @@ namespace RockBot.UserProxy.ChatState.Tests;
 [TestClass]
 public class ActivityDigestTests
 {
-    private static TaskListItem Item(string id, string description, string status = TaskListStatus.Pending) =>
+    private static PlanItem Item(string id, string description, string status = PlanItemStatus.Pending) =>
         new() { Id = id, Description = description, Status = status };
 
     private static SubagentRunStarted Started(string runId, double at, string kind = ReplySourceKind.Subagent) =>
@@ -30,10 +30,10 @@ public class ActivityDigestTests
         [
             Started("abc", 0),
             new ActivityReported(MessageCategory.SubagentActivity, "subagent-abc", "Reading RFC 9438") { Timestamp = At(1) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, Source = ReplySource.Subagent("abc"),
-                Items = [Item("a", "Read RFCs", TaskListStatus.Completed), Item("b", "Compare")],
+                Items = [Item("a", "Read RFCs", PlanItemStatus.Completed), Item("b", "Compare")],
             }) { Timestamp = At(2) },
         ]);
 
@@ -181,7 +181,7 @@ public class ActivityDigestTests
             new TurnStarted("turn-1") { Timestamp = At(0) },
             new TurnProgress("turn-1", "Planning") { Timestamp = At(1), MessageId = "primary-log" },
             new TurnHeartbeat("turn-1", "Comparing the two release branches…") { Timestamp = At(2) },
-            new TaskListSnapshotReceived(new TaskListSnapshot
+            new PlanSnapshotReceived(new PlanSnapshot
             {
                 ThreadId = Session, RunId = "turn-1", Source = ReplySource.Primary, Items = [Item("1", "Diff changelogs")],
             }) { Timestamp = At(3) },

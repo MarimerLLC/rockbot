@@ -70,7 +70,7 @@ public sealed class AgUiEventMapper
 
     /// <summary>
     /// The run the client stopped waiting for (it ended with <c>rockbot.reply_pending</c>). The
-    /// notify stream reports that run's task list under the key <c>primary</c> without saying
+    /// notify stream reports that run's plan under the key <c>primary</c> without saying
     /// which run it is; the chat state only shows a primary list that names its run.
     /// </summary>
     public string? LateRunId { get; set; }
@@ -446,53 +446,63 @@ public sealed class AgUiEventMapper
         return string.IsNullOrEmpty(subagentRunId) ? null : SubagentName(subagentRunId);
     }
 
-    // ── Task lists ───────────────────────────────────────────────────────────
+    // ── Plans ───────────────────────────────────────────────────────────
 
     private void MapStateSnapshot(StateSnapshotEvent state, List<ChatEvent> events)
     {
-        if (Read(state.Snapshot, WireJson.Default.StateDocument)?.TaskLists is not { } lists)
+        // #921: the proxy sends the plans under "plans" and, for one release, "taskLists" too;
+        // a proxy from before the rename sends only "taskLists".
+        if (Read(state.Snapshot, WireJson.Default.StateDocument) is not { } document
+            || (document.Plans ?? document.TaskLists) is not { } lists)
             return;
 
         foreach (var (key, items) in lists)
         {
-            events.Add(Stamp(new TaskListSnapshotReceived(new TaskListSnapshot
+            events.Add(Stamp(new PlanSnapshotReceived(new PlanSnapshot
             {
-                ThreadId = _threadId, RunId = TaskListRunId(key), Source = TaskListSource(key), Items = items,
+                ThreadId = _threadId, RunId = PlanRunId(key), Source = PlanSource(key), Items = items,
             }), state));
         }
     }
 
     private void MapStateDelta(StateDeltaEvent state, List<ChatEvent> events)
     {
-        // The proxy's patches are always one item added to, or replaced in, /taskLists/{key}. The
+        // The proxy's patches are always one item added to, or replaced in, /plans/{key}. The
         // chat state keys items by id, so the item and its list are all it needs: no document to
         // keep and patch.
         if (Read(state.Delta, WireJson.Default.ListPatchOperation) is not { } operations)
             return;
 
+        // #921: for one release the proxy patches the same change under /plans and /taskLists;
+        // a proxy from before the rename patches only /taskLists. Take one, never both.
+        var stateKey = operations.Any(o => o.Path?.StartsWith("/plans/", StringComparison.Ordinal) == true)
+            ? "plans"
+            : "taskLists";
+
         foreach (var operation in operations)
         {
             if (operation is not { Op: "add" or "replace", Path: { } path, Value: { } value }
-                || path.Split('/') is not ["", "taskLists", var escapedKey, _]
-                || Read(value, WireJson.Default.TaskListItem) is not { } item)
+                || path.Split('/') is not ["", var opKey, var escapedKey, _]
+                || opKey != stateKey
+                || Read(value, WireJson.Default.PlanItem) is not { } item)
                 continue;
 
             // RFC 6901: "~1" is "/", "~0" is "~".
             var key = escapedKey.Replace("~1", "/").Replace("~0", "~");
-            events.Add(Stamp(new TaskListDeltaReceived(new TaskListDelta
+            events.Add(Stamp(new PlanDeltaReceived(new PlanDelta
             {
-                ThreadId = _threadId, RunId = TaskListRunId(key), Source = TaskListSource(key), Item = item,
+                ThreadId = _threadId, RunId = PlanRunId(key), Source = PlanSource(key), Item = item,
             }), state));
         }
     }
 
-    private ReplySource TaskListSource(string key) =>
-        key == RockBotEvents.PrimaryTaskListKey
+    private ReplySource PlanSource(string key) =>
+        key == RockBotEvents.PrimaryPlanKey
             ? ReplySource.Primary
             : _subagentKinds.GetValueOrDefault(key) == ReplySourceKind.Worker ? ReplySource.Worker(key) : ReplySource.Subagent(key);
 
-    private string? TaskListRunId(string key) =>
-        key == RockBotEvents.PrimaryTaskListKey ? _runId ?? LateRunId : null;
+    private string? PlanRunId(string key) =>
+        key == RockBotEvents.PrimaryPlanKey ? _runId ?? LateRunId : null;
 
     // ── Subagents ────────────────────────────────────────────────────────────
 

@@ -844,7 +844,7 @@ the agent, or a worker it spawned, later makes the same read-only call, the resu
 system note naming the wisp step and its output key. The call still runs, and the note allows
 a deliberate re-read for fresher data. A successful state-changing call on a server clears
 that server's recorded reads, so re-reading after a write is not flagged; an MCP tool named
-like the agent's own bookkeeping (`task_update`, `save_memory`) counts as such a write. Reads
+like the agent's own bookkeeping (`plan_update`, `save_memory`) counts as such a write. Reads
 meant to repeat are not tracked: names with `status`, `poll`, `progress`, `health`,
 `current`, `now`, `time` or `wait`, and MCP discovery (`mcp_list_services` and the like). A wisp
 step is cited only while its output key can still be in working memory (the shorter of

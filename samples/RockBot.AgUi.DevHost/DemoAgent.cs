@@ -8,7 +8,7 @@ namespace RockBot.AgUi.DevHost;
 
 /// <summary>
 /// Stands in for the agent on the message bus: no LLM, a script. It answers a message the way
-/// the real agent does on the wire (a run that starts, progress, a tool call, a task list, a
+/// the real agent does on the wire (a run that starts, progress, a tool call, a plan, a
 /// reply, the run's end), and certain words in the message make it do the other things a client
 /// has to handle:
 /// <list type="bullet">
@@ -154,23 +154,23 @@ public sealed class DemoAgent : IAsyncDisposable
                     ToolCallId = "call-" + Guid.NewGuid().ToString("N")[..8], ToolCallName = "web_search",
                     Phase = ToolCallPhase.Started, ArgsSummary = $"query: {Truncate(text, 40)}",
                 };
-                TaskListItem[] plan =
+                PlanItem[] plan =
                 [
                     new() { Id = "1", Description = "Look it up", Status = "in_progress" },
                     new() { Id = "2", Description = "Write the answer", Status = "pending" },
                 ];
 
                 await Reply("Thinking…", isFinal: false);
-                await Send(new TaskListSnapshot { ThreadId = session, RunId = runId, Source = ReplySource.Primary, Items = plan });
+                await Send(new PlanSnapshot { ThreadId = session, RunId = runId, Source = ReplySource.Primary, Items = plan });
                 await Reply("Calling web_search…", isFinal: false, toolCall: search);
                 await Task.Delay(TimeSpan.FromMilliseconds(150), turn.Token);
                 await Reply("web_search finished", isFinal: false,
                     toolCall: search with { Phase = ToolCallPhase.Finished, Result = "3 results", DurationMs = 150 });
-                await Send(new TaskListDelta
+                await Send(new PlanDelta
                 {
                     ThreadId = session, RunId = runId, Source = ReplySource.Primary, Item = plan[0] with { Status = "completed" },
                 });
-                await Send(new TaskListDelta
+                await Send(new PlanDelta
                 {
                     ThreadId = session, RunId = runId, Source = ReplySource.Primary, Item = plan[1] with { Status = "completed" },
                 });
@@ -253,10 +253,10 @@ public sealed class DemoAgent : IAsyncDisposable
             {
                 Content = "Reading the price list", SessionId = session, AgentName = $"subagent-{runId}", IsFinal = false, Source = source,
             });
-            await EventAsync(new TaskListSnapshot
+            await EventAsync(new PlanSnapshot
             {
                 ThreadId = session, Source = source,
-                Items = [new TaskListItem { Id = "1", Description = "Compare prices", Status = "in_progress" }],
+                Items = [new PlanItem { Id = "1", Description = "Compare prices", Status = "in_progress" }],
             });
             await Task.Delay(TimeSpan.FromMilliseconds(300), _stopping.Token);
             await BroadcastAsync(new AgentReply
@@ -422,7 +422,7 @@ public sealed class DemoAgent : IAsyncDisposable
     public Task BroadcastAsync<T>(T payload) =>
         _publisher.PublishAsync($"{UserProxyTopics.UserResponse}.{DevProxy.AgentName}", payload.ToEnvelope<T>(source: DevProxy.AgentName));
 
-    /// <summary>Publishes on the event topic: subagent lifecycle and their task lists.</summary>
+    /// <summary>Publishes on the event topic: subagent lifecycle and their plans.</summary>
     public Task EventAsync<T>(T payload) =>
         _publisher.PublishAsync($"{UserProxyTopics.UserEvent}.{DevProxy.AgentName}", payload.ToEnvelope<T>(source: DevProxy.AgentName));
 

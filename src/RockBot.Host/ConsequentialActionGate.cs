@@ -192,7 +192,7 @@ public sealed class ConsequentialActionGateOptions
     /// <summary>
     /// Native (non-MCP) tool names that change systems outside the agent and should be gated like
     /// MCP writes. Empty by default: every native tool in this repo writes only to the agent's own
-    /// state (files on its volume, memory, skills, rules, task list).
+    /// state (files on its volume, memory, skills, rules, plan).
     /// </summary>
     public List<string> ExternalTools { get; set; } = [];
 
@@ -324,7 +324,7 @@ public sealed class ApprovalPushOptions
 /// and an MCP tool's explicit <c>readOnlyHint</c> / <c>destructiveHint</c> (<see cref="IToolEffectHints"/>,
 /// #872), which override the name heuristic in both directions.
 /// Everything else is agent-local and always allowed: <c>file_*</c> on the agent's volume
-/// (drafts/), working and long-term memory, the task list, skills, rules, progress reports,
+/// (drafts/), working and long-term memory, the plan, skills, rules, progress reports,
 /// scripts in the sandbox, and delegation itself (<c>spawn_subagent</c>, <c>spawn_wisps</c>,
 /// <c>spawn_workers</c>, <c>invoke_agent</c>) — the gate applies to what the delegate does.
 /// </remarks>

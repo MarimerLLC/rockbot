@@ -40,7 +40,7 @@ public sealed partial class AgentLoopRunner(
     IToolProgressNotifier? toolProgressNotifier = null,
     IAgentEventPublisher? eventPublisher = null,
     ToolEffectClassifier? toolEffects = null,
-    TaskListHandOffs? taskListHandOffs = null,
+    PlanHandOffs? planHandOffs = null,
     IEnumerable<IToolSkillProvider>? toolSkillProviders = null)
 {
     // #910: which guide skill covers a tool call, so the skills it requires load on first use.
@@ -442,7 +442,7 @@ public sealed partial class AgentLoopRunner(
           and the reason names both numbers. A batch call marked FAILED (for example "6 of 7
           wisps failed") did not do all its work, even when parts of it succeeded.
         - A call tagged "agent's own state" changed only the agent's own bookkeeping: its per-run
-          task list (task_create, task_update, the agent's planning scratchpad), working memory,
+          plan (plan_set, plan_update, the agent's planning scratchpad), working memory,
           long-term memory, progress reports or session settings. It is never an external change
           and never an unrequested change, and the reply need not mention it. It still backs a
           claim about that state (for example delete_memory calls back "deleted 14 memories").
@@ -672,17 +672,17 @@ public sealed partial class AgentLoopRunner(
         if (useScaffolding)
             InjectReasoningScaffolding(chatMessages);
 
-        // Per-run task list (issue #336): in-memory plan that survives context trimming
-        // because a task-list note is re-rendered from this state whenever it changes.
+        // Per-run plan (issue #336): in-memory steps that survive context trimming
+        // because a plan note is re-rendered from this state whenever it changes.
         // Built fresh per RunAsync — not persisted, not shared.
-        // Workers skip the task-list tools too — a leaf gather task does not need a
+        // Workers skip the plan tools too — a leaf gather task does not need a
         // TODO list, and removing the tools shrinks the schema injection cost.
-        var taskList = new AgentTaskList();
-        AgentTaskListTools? taskListTools = null;
+        var plan = new AgentPlan();
+        AgentPlanTools? planTools = null;
         if (useScaffolding)
         {
-            taskListTools = new AgentTaskListTools(taskList, logger, eventPublisher, taskListHandOffs);
-            AppendTaskListTools(chatOptions, taskListTools);
+            planTools = new AgentPlanTools(plan, logger, eventPublisher, planHandOffs);
+            AppendPlanTools(chatOptions, planTools);
         }
 
         // #893: a user's turn supersedes the plan an earlier turn handed off with its subagent
@@ -690,10 +690,10 @@ public sealed partial class AgentLoopRunner(
         if (ToolProgressNotifier.Current is { } progressContext)
         {
             if (subagentSynthesis)
-                taskListTools?.TryTakeOver(progressContext.EffectiveThreadId);
+                planTools?.TryTakeOver(progressContext.EffectiveThreadId);
             else if (progressContext.CorrelationId is not null
                      && progressContext.EffectiveSource.Kind == UserProxy.ReplySourceKind.Primary)
-                taskListHandOffs?.Supersede(progressContext.EffectiveThreadId);
+                planHandOffs?.Supersede(progressContext.EffectiveThreadId);
         }
 
         var originalUserRequest = ExtractOriginalUserRequest(chatMessages);
@@ -706,11 +706,11 @@ public sealed partial class AgentLoopRunner(
             : (name, rawArgs, ok) => sessionWorkRegistry.RecordToolCall(sessionId!, name, rawArgs, ok));
         using var ________ = LoopToolCallLedgerContext.Set(toolCallLedger);
 
-        // #797: the tools publish task-list events in the background. On every way out, wait for
+        // #797: the tools publish plan events in the background. On every way out, wait for
         // them, so the caller's final reply (same queue) can't overtake the last one.
         // #893: a run that handed its work to a subagent leaves its open plan for the results.
-        await using var taskListFlush = taskListTools?.FlushOnDispose(
-            AgentTaskListTools.PublishFlushTimeout,
+        await using var planFlush = planTools?.FlushOnDispose(
+            AgentPlanTools.PublishFlushTimeout,
             () => toolCallLedger.Snapshot().Any(c => c.Succeeded && c.Name.Equals("spawn_subagent", StringComparison.OrdinalIgnoreCase)));
         // #683: the caller's handle on the run's calls — SubagentRunner carries them on its result.
         if (diagnostics is not null)
@@ -776,16 +776,16 @@ public sealed partial class AgentLoopRunner(
             var result = modelBehavior.UseTextBasedToolCalling
                 ? await RunTextBasedLoopAsync(
                     chatMessages, chatOptions, sessionId, firstResponse, tier,
-                    onPreToolCall, onProgress, onToolTimeout, taskList, cancellationToken)
+                    onPreToolCall, onProgress, onToolTimeout, plan, cancellationToken)
                 : await RunNativeLoopAsync(
-                    chatMessages, chatOptions, firstResponse, tier, sessionId, taskList, cancellationToken);
+                    chatMessages, chatOptions, firstResponse, tier, sessionId, plan, cancellationToken);
 
-            if (taskList.HasUnfinishedItems)
+            if (plan.HasUnfinishedItems)
             {
                 logger.LogWarning(
-                    "Task list ended with unfinished items: {Items}",
-                    string.Join("; ", taskList.Snapshot()
-                        .Where(t => !string.Equals(t.Status, AgentTaskList.StatusCompleted, StringComparison.OrdinalIgnoreCase))
+                    "Plan ended with unfinished steps: {Items}",
+                    string.Join("; ", plan.Snapshot()
+                        .Where(t => !string.Equals(t.Status, AgentPlan.StatusCompleted, StringComparison.OrdinalIgnoreCase))
                         .Select(t => $"{t.Id}=[{t.Status}] {t.Description}")));
             }
 
@@ -975,7 +975,7 @@ public sealed partial class AgentLoopRunner(
                         chatMessages, chatOptions, sessionId, result.Response,
                         originalUserRequest, tier, complexityScore,
                         onPreToolCall, onProgress, onToolTimeout, onStageProgress,
-                        taskList, cancellationToken);
+                        plan, cancellationToken);
 
                     return followUpResult ?? result.Response;
                 }
@@ -1045,7 +1045,7 @@ public sealed partial class AgentLoopRunner(
                         chatMessages, chatOptions, sessionId, result.Response,
                         originalUserRequest, tier, complexityScore,
                         onPreToolCall, onProgress, onToolTimeout, onStageProgress,
-                        taskList, cancellationToken);
+                        plan, cancellationToken);
 
                     return followUpResult ?? result.Response;
                 }
@@ -1114,18 +1114,18 @@ public sealed partial class AgentLoopRunner(
         ChatResponse? firstResponse,
         ModelTier tier,
         string? sessionId,
-        AgentTaskList taskList,
+        AgentPlan plan,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
             "Tool execution path: NATIVE (M.E.AI FunctionInvokingChatClient) — {MessageCount} messages in context",
             chatMessages.Count);
 
-        // Task-list note from the in-memory state. The native path does not expose a
+        // Plan note from the in-memory state. The native path does not expose a
         // per-iteration hook (FunctionInvokingChatClient owns the inner loop), so this is a
-        // once-per-pass snapshot. Within the inner loop the model still sees task_create /
-        // task_update tool results as it goes. Appended, never rewritten (#710).
-        AppendNote(chatMessages, ContextNotes.TakeTaskListUpdate(taskList));
+        // once-per-pass snapshot. Within the inner loop the model still sees plan_set /
+        // plan_update tool results as it goes. Appended, never rewritten (#710).
+        AppendNote(chatMessages, ContextNotes.TakePlanUpdate(plan));
 
         // #910: aging only unloads bodies from the inner loop's copy of the messages, so a body
         // unloaded in an earlier pass is back in context now. Record what is here, then add the
@@ -1428,13 +1428,13 @@ public sealed partial class AgentLoopRunner(
     }
 
     /// <summary>
-    /// Adds the per-run task-list tools (<c>task_create</c>, <c>task_update</c>) to
+    /// Adds the per-run plan tools (<c>plan_set</c>, <c>plan_update</c>) to
     /// <paramref name="chatOptions"/>. Initialises <see cref="ChatOptions.Tools"/> if null.
     /// </summary>
-    private static void AppendTaskListTools(ChatOptions chatOptions, AgentTaskListTools taskListTools)
+    private static void AppendPlanTools(ChatOptions chatOptions, AgentPlanTools planTools)
     {
         chatOptions.Tools ??= [];
-        foreach (var tool in taskListTools.Tools)
+        foreach (var tool in planTools.Tools)
             chatOptions.Tools.Add(tool);
     }
 
@@ -1459,7 +1459,7 @@ public sealed partial class AgentLoopRunner(
         Func<string, CancellationToken, Task>? onPreToolCall,
         Func<string, CancellationToken, Task>? onProgress,
         Func<string, CancellationToken, Task>? onToolTimeout,
-        AgentTaskList taskList,
+        AgentPlan plan,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
@@ -1496,10 +1496,10 @@ public sealed partial class AgentLoopRunner(
             }
             else
             {
-                // Task-list note when the in-memory plan changed, so the current plan is
+                // Plan note when the in-memory plan changed, so the current plan is
                 // always visible to the model, even after older tool results that recorded
-                // earlier task_update calls have been trimmed.
-                AppendNote(chatMessages, ContextNotes.TakeTaskListUpdate(taskList));
+                // earlier plan_update calls have been trimmed.
+                AppendNote(chatMessages, ContextNotes.TakePlanUpdate(plan));
 
                 // Typed tools activated by the previous iteration's calls (#612), and deferred
                 // families loaded by them (#670).
@@ -1591,6 +1591,8 @@ public sealed partial class AgentLoopRunner(
                     diagText.LastAssistantText = preFunctionText;
             }
 
+            // #921: a call to a plan tool's old name (task_create, task_update) runs the plan tool.
+            PlanToolAliases.RewriteCalls(response.Messages, chatOptions, logger);
             var functionCalls = response.Messages
                 .SelectMany(m => m.Contents.OfType<FunctionCallContent>())
                 .ToList();
@@ -1659,8 +1661,10 @@ public sealed partial class AgentLoopRunner(
                 if (!string.IsNullOrWhiteSpace(preToolText))
                     chatMessages.Add(new ChatMessage(ChatRole.Assistant, preToolText));
 
-                foreach (var (toolName, argsJson) in textCalls)
+                foreach (var (calledName, argsJson) in textCalls)
                 {
+                    // #921: a call to a plan tool's old name runs the plan tool.
+                    var toolName = PlanToolAliases.Resolve(calledName, chatOptions, logger);
                     if (toolName == DeferredToolFamilies.LoaderToolName)
                         DeferredToolContext.Observe(chatOptions, toolName, DeferredToolContext.GuideNameFromJson(argsJson));
                     var tool = chatOptions.Tools?
@@ -3333,7 +3337,7 @@ public sealed partial class AgentLoopRunner(
         Func<string, CancellationToken, Task>? onProgress,
         Func<string, CancellationToken, Task>? onToolTimeout,
         Func<string, CancellationToken, Task>? onStageProgress,
-        AgentTaskList taskList,
+        AgentPlan plan,
         CancellationToken cancellationToken)
     {
         var maxFollowUps = modelBehavior.MaxFollowUpPassesOverride
@@ -3407,9 +3411,9 @@ public sealed partial class AgentLoopRunner(
         var result = modelBehavior.UseTextBasedToolCalling
             ? await RunTextBasedLoopAsync(
                 chatMessages, chatOptions, sessionId, null, tier,
-                onPreToolCall, onProgress, onToolTimeout, taskList, cancellationToken)
+                onPreToolCall, onProgress, onToolTimeout, plan, cancellationToken)
             : await RunNativeLoopAsync(
-                chatMessages, chatOptions, null, tier, sessionId, taskList, cancellationToken);
+                chatMessages, chatOptions, null, tier, sessionId, plan, cancellationToken);
 
         // Native path: FunctionCallContent in response messages.
         // Text-based path: tool results appear as "[Tool result for ...]" user messages.

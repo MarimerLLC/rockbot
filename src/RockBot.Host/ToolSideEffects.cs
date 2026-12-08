@@ -16,7 +16,7 @@ namespace RockBot.Host;
 /// <list type="number">
 ///   <item>Generic proxies are unwrapped: <c>mcp_invoke_tool</c> is classified by its
 ///   <c>tool_name</c> argument, a typed wrapper <c>{server}__{tool}</c> by its tool part.</item>
-///   <item>The agent's own bookkeeping (task list, working memory, long-term memory, progress
+///   <item>The agent's own bookkeeping (plan, working memory, long-term memory, progress
 ///   reports, session settings, the MCP hand-back answer) and delegation never count — they change
 ///   nothing the user asked for, and counting them would run the evaluator (or escalate the tier)
 ///   on every turn that saves a memory.</item>
@@ -42,6 +42,8 @@ public static partial class ToolSideEffects
     /// </summary>
     private static readonly HashSet<string> BookkeepingTools = new(StringComparer.OrdinalIgnoreCase)
     {
+        "plan_set", "plan_update",
+        // #921: the old names, while PlanToolAliases still maps them to the plan tools.
         "task_create", "task_update",
         "report_progress", "feedback",
         "save_to_working_memory", "edit_working_memory", "delete_from_working_memory",
@@ -148,14 +150,14 @@ public static partial class ToolSideEffects
     /// <summary>The A2A caller tool.</summary>
     public const string InvokeAgentToolName = "invoke_agent";
 
-    /// <summary>True when the call is the agent's own bookkeeping (task list, memory, progress).</summary>
+    /// <summary>True when the call is the agent's own bookkeeping (plan, memory, progress).</summary>
     public static bool IsBookkeeping(string toolName) => BookkeepingTools.Contains(toolName);
 
     /// <summary>
     /// True when the local tool <paramref name="toolName"/> changes only the agent's own state: its
-    /// per-run task list, working or long-term memory, progress reports, session settings. The
+    /// per-run plan, working or long-term memory, progress reports, session settings. The
     /// completion evaluator is told these are never external changes (#763). The name is not
-    /// unwrapped: a <c>task_create</c> reached through <c>mcp_invoke_tool</c> or a typed
+    /// unwrapped: a <c>plan_set</c> reached through <c>mcp_invoke_tool</c> or a typed
     /// <c>{server}__{tool}</c> wrapper runs on an MCP server and may change external data, so it
     /// never matches. Bookkeeping that reaches past the agent is excluded too: <c>spawn_workers</c>
     /// hands real work to workers, and <c>mcp_answer</c> delivers an answer to the MCP caller.

@@ -130,7 +130,7 @@ public sealed class AgentHostOptions
     /// <summary>
     /// Whether to inject the reasoning-scaffolding system message (iteration budget plus
     /// "think through what steps are needed to fully complete the request") ahead of the
-    /// final user message, and to attach the task-list tools that go with it.
+    /// final user message, and to attach the plan tools that go with it.
     /// <para>
     /// Defaults to <c>true</c>, which suits task-completing agents. Set to <c>false</c> for
     /// conversational or creative agents — companions, storytelling, interactive fiction — where

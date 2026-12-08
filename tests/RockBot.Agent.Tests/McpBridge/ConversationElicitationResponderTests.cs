@@ -130,8 +130,8 @@ public class ConversationElicitationResponderTests
 
         await responder.AnswerAsync(Context(), CancellationToken.None);
 
-        // AgentLoopRunner adds its own per-run task-list tools; they live and die with the run.
-        string[] runnerOwned = ["task_create", "task_update"];
+        // AgentLoopRunner adds its own per-run plan tools; they live and die with the run.
+        string[] runnerOwned = ["plan_set", "plan_update"];
         var offered = llm.ToolNames.Except(runnerOwned).ToList();
         Assert.AreEqual(0, offered.Count, $"unexpected tools offered: {string.Join(", ", offered)}");
     }

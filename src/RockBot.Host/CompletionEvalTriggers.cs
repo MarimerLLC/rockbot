@@ -276,7 +276,7 @@ public static class CompletionEvalTriggers
 
     /// <summary>
     /// The tool calls that count as the agent doing something: everything except its own
-    /// bookkeeping (task list, memory, progress reports).
+    /// bookkeeping (plan, memory, progress reports).
     /// </summary>
     public static IReadOnlyList<LoopToolCall> SubstantiveCalls(IReadOnlyList<LoopToolCall> calls) =>
         calls.Where(c => !ToolSideEffects.IsBookkeeping(ToolSideEffects.EffectiveToolName(c.Name, c.Arguments))).ToList();

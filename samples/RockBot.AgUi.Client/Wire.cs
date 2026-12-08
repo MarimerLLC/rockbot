@@ -102,7 +102,10 @@ internal sealed record NameValue
 
 internal sealed record StateDocument
 {
-    public Dictionary<string, List<TaskListItem>>? TaskLists { get; init; }
+    public Dictionary<string, List<PlanItem>>? Plans { get; init; }
+
+    /// <summary>The plans under their key before #921, as a proxy of that time sends them.</summary>
+    public Dictionary<string, List<PlanItem>>? TaskLists { get; init; }
 }
 
 internal sealed record PatchOperation
@@ -206,5 +209,5 @@ internal sealed record ProblemBody
 [JsonSerializable(typeof(McpUrlPromptStatus))]
 [JsonSerializable(typeof(SubagentStarted))]
 [JsonSerializable(typeof(SubagentFinished))]
-[JsonSerializable(typeof(TaskListItem))]
+[JsonSerializable(typeof(PlanItem))]
 internal sealed partial class WireJson : JsonSerializerContext;

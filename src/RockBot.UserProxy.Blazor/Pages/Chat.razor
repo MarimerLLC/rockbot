@@ -358,11 +358,11 @@
     <div class="chat-messages chat-snapshot flex-grow-1" inert="@ModalOpen"></div>
 
     @{
-        var plans = ChatVisibility.VisibleTaskLists(state, _detailLevel);
+        var plans = ChatVisibility.VisiblePlans(state, _detailLevel);
     }
     @if (plans.Count > 0)
     {
-        <!-- The agent's plans: the primary turn's task list, and (Detailed) any running subagent's -->
+        <!-- The agent's plans: the primary turn's, and (Detailed) any running subagent's -->
         <div class="plan-panel" inert="@ModalOpen">
             @foreach (var list in plans)
             {
@@ -371,14 +371,14 @@
                         @(list.Key == ReplySourceKind.Primary ? "Plan" : $"Subagent {list.Key} plan")
                         <span class="plan-progress">@list.CompletedCount/@list.Items.Count</span>
                         <button type="button" class="btn-feedback plan-close" title="Hide this plan"
-                                aria-label="Hide this plan" @onclick="() => ChatState.Apply(new TaskListDismissed(list.Key))">
+                                aria-label="Hide this plan" @onclick="() => ChatState.Apply(new PlanDismissed(list.Key))">
                             <RbIcon Name="x" Size="14" />
                         </button>
                     </div>
                     @foreach (var item in list.Items)
                     {
                         <label class="plan-item plan-item-@item.Status.Replace('_', '-')">
-                            <input type="checkbox" disabled checked="@(item.Status == TaskListStatus.Completed)" />
+                            <input type="checkbox" disabled checked="@(item.Status == PlanItemStatus.Completed)" />
                             <span>@item.Description</span>
                         </label>
                     }
@@ -1005,7 +1005,7 @@
             Attachments = attachments
         };
 
-        // Progress, heartbeats and the task list go straight into the chat state as they arrive.
+        // Progress, heartbeats and the plan go straight into the chat state as they arrive.
         var observer = new ChatTurnObserver(ChatState, turnId);
 
         var sendCts = new CancellationTokenSource();

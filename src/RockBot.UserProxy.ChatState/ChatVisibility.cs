@@ -118,11 +118,11 @@ public static class ChatVisibility
     }
 
     /// <summary>
-    /// The task lists ("plans") drawn at <paramref name="level"/>: the primary turn's first, then
+    /// The plans drawn at <paramref name="level"/>: the primary turn's first, then
     /// subagents' by when they last changed. Simple draws only the primary turn's.
     /// </summary>
-    public static IReadOnlyList<TaskListView> VisibleTaskLists(ChatViewState state, ChatDetailLevel level) =>
-        state.TaskLists.Values
+    public static IReadOnlyList<PlanView> VisiblePlans(ChatViewState state, ChatDetailLevel level) =>
+        state.Plans.Values
             .Where(l => level == ChatDetailLevel.Detailed || l.Key == ReplySourceKind.Primary)
             .OrderBy(l => l.Key == ReplySourceKind.Primary ? 0 : 1)
             .ThenBy(l => l.UpdatedAt)
