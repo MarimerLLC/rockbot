@@ -423,14 +423,14 @@ internal sealed class SpawnWispsExecutor(
                 return;
 
             var filename = $"eager-{record.ShapeHash[..Math.Min(8, record.ShapeHash.Length)]}.json";
-            var description = $"Schedule pattern: {record.Description}";
+            var description = $"Pattern from schedule runs: {record.Description}";
             var entry = new SkillResource(
                 Filename: filename,
                 Type: SkillResourceType.Wisp,
                 Description: description,
                 Provisional: true,
                 CreatedAt: DateTimeOffset.UtcNow,
-                VerifyHint: $"Repeats shape {record.ShapeHash} from schedule session {record.SessionId}",
+                VerifyHint: $"Repeats shape {record.ShapeHash} from the schedule run session {record.SessionId}",
                 DefinitionHash: record.ShapeHash);
             // The MCP tools it was proven against, so a later change to one flags it (#647).
             var fingerprints = WispToolFingerprints.Capture(record.DefinitionBody, mcpToolDirectory);

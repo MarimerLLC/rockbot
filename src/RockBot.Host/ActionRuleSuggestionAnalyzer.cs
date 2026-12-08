@@ -91,7 +91,7 @@ internal static class ActionRuleSuggestionAnalyzer
 
         var candidates = new List<Candidate>();
         foreach (var group in decided
-                     .GroupBy(d => (Tool: d.Tool.ToLowerInvariant(), Target: d.Target.ToLowerInvariant(), d.Origin))
+                     .GroupBy(d => (Tool: CurrentToolName(d.Tool).ToLowerInvariant(), Target: d.Target.ToLowerInvariant(), d.Origin))
                      .OrderBy(g => g.Key.Tool, StringComparer.Ordinal)
                      .ThenBy(g => g.Key.Target, StringComparer.Ordinal)
                      .ThenBy(g => g.Key.Origin, StringComparer.Ordinal))
@@ -99,7 +99,7 @@ internal static class ActionRuleSuggestionAnalyzer
             var first = group.First();
             if (ActionGateScope.ParseOrigin(first.Origin) is not { } origin) continue;
             var decisions = group.Select(g => g.Decision).OrderBy(d => d.At).ToList();
-            if (Judge(first.Tool, first.Target, first.Origin, origin, decisions, rules, thresholds, window) is { } candidate)
+            if (Judge(CurrentToolName(first.Tool), first.Target, first.Origin, origin, decisions, rules, thresholds, window) is { } candidate)
                 candidates.Add(candidate);
         }
 
@@ -133,6 +133,12 @@ internal static class ActionRuleSuggestionAnalyzer
         var edited = ordered.Any(l => l.WasEdited);
         return (tool, target, origin.Trim().ToLowerInvariant(), new Decision(line.At, decisive.Item2, summary, session, edited));
     }
+
+    /// <summary>
+    /// The tool's current name: decisions recorded under a renamed tool's old name
+    /// (<c>schedule_task</c>, #922) count with the tool's later ones and suggest a rule for its new name.
+    /// </summary>
+    private static string CurrentToolName(string tool) => ToolNameAliases.NewName(tool) ?? tool;
 
     private static Candidate? Judge(string tool, string target, string originName, RunOrigin origin,
         IReadOnlyList<Decision> decisions, ActionRuleSet rules, Thresholds thresholds, TimeSpan window)

@@ -55,6 +55,13 @@ spec:
               # Copy every .md file no-clobber so operators can tune any directive
               # (including dream passes) on the PVC without a rebuild, and new
               # directives added in future releases get seeded automatically.
+              # #922: the schedule efficiency directive was renamed. Carry the PVC's copy (possibly
+              # tuned) over to the new name before seeding, or the default would replace it.
+              if [ -s /data/agent/scheduled-task-efficiency.md ] && [ ! -s /data/agent/schedule-efficiency.md ]; then
+                echo "  Carrying scheduled-task-efficiency.md over to schedule-efficiency.md"
+                cp /data/agent/scheduled-task-efficiency.md /data/agent/schedule-efficiency.md
+              fi
+
               for src in /app/agent/*.md; do
                 [ -f "$src" ] || continue
                 f=$(basename "$src")

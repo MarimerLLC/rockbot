@@ -1747,7 +1747,12 @@ internal sealed class WispExecutor(
         bool AddRegistry(string name)
         {
             var registration = toolRegistry.GetTools().FirstOrDefault(r =>
-                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
+                string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))
+                // #922: a saved wisp may still list a renamed tool by its old name (one release).
+                ?? (ToolNameAliases.NewName(name) is { } newName
+                    ? toolRegistry.GetTools().FirstOrDefault(r =>
+                        string.Equals(r.Name, newName, StringComparison.OrdinalIgnoreCase))
+                    : null);
             if (registration is null || toolRegistry.GetExecutor(registration.Name) is not { } executor)
                 return false;
 
@@ -2084,7 +2089,9 @@ internal sealed class WispExecutor(
     /// </summary>
     private async Task<IToolExecutor?> ResolveExecutorWithReadinessAsync(string toolName, CancellationToken ct)
     {
-        var executor = toolRegistry.GetExecutor(toolName);
+        var executor = toolRegistry.GetExecutor(toolName)
+            // #922: a saved wisp may still name a renamed tool by its old name (one release).
+            ?? (ToolNameAliases.NewName(toolName) is { } newName ? toolRegistry.GetExecutor(newName) : null);
         if (executor is not null)
             return executor;
 

@@ -7,6 +7,11 @@ namespace RockBot.Host;
 /// key still works: <see cref="Resolve"/> gives its value to the new key when the new key has none,
 /// and reports each key it carried over so the host can log a warning. A follow-up issue removes this.
 /// </summary>
+/// <remarks>
+/// A deliberate, temporary exception to "no custom config mechanisms": every value still comes from
+/// the standard sources (appsettings, environment, user secrets, Kubernetes); this only reads them
+/// under a renamed key, through a standard in-memory source, for one release.
+/// </remarks>
 public static class LegacyConfigKeys
 {
     /// <summary>
