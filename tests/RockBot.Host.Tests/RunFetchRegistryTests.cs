@@ -24,6 +24,21 @@ public class RunFetchRegistryTests
     }
 
     [TestMethod]
+    public void InvokeAgent_IsTrackedOnlyWhereItReturnsInline()
+    {
+        // #916: an inline answer is in the loop, so asking the same agent the same thing again is a
+        // repeat; a dispatched call's answer arrives elsewhere and is not tracked.
+        var dispatched = new RunFetchRegistry();
+        dispatched.Observe("invoke_agent", Args(("agent_name", "R"), ("message", "x")), true, "by direct", origin: "s");
+        Assert.IsNull(dispatched.Observe("invoke_agent", Args(("agent_name", "R"), ("message", "x")), true, "by direct", origin: "s"));
+
+        using var inline = A2AInlineResultContext.Begin();
+        var registry = new RunFetchRegistry();
+        registry.Observe("invoke_agent", Args(("agent_name", "R"), ("message", "x")), true, "by direct", origin: "s");
+        Assert.IsNotNull(registry.Observe("invoke_agent", Args(("agent_name", "R"), ("message", "x")), true, "by direct", origin: "s"));
+    }
+
+    [TestMethod]
     public void Repeats_CountsEveryRepeatedRead_ButNotFailuresOrNewCalls()
     {
         // #848: the run's waste signal for the efficiency pass.

@@ -44,6 +44,10 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
         ## invoke_agent
         Dispatch a task to an external agent by name. The task is sent asynchronously;
         the result arrives as a follow-up message in this conversation.
+        Inside a wisp or a subagent the call waits for the agent and returns its answer
+        as the tool result instead; there is no follow-up message to wait for. In a
+        subagent, use a direct call for a single question and a wisp with A2A steps for
+        anything more.
 
         Parameters:
         - agent_name (required): The name of the target agent (from list_known_agents)
@@ -58,7 +62,7 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
           hasn't answered by then, RockBot stops waiting and a timeout error arrives as the
           follow-up message instead of the result.
 
-        Returns: task_id for tracking
+        Returns: task_id for tracking (inside a wisp or a subagent: the agent's answer)
 
         Example: filter recent-mentions to a single platform
             invoke_agent(
@@ -94,10 +98,11 @@ public sealed class A2ACallerSkillProvider : IToolSkillProvider
         2. Call list_known_agents to see what agents and skills are available
         3. If the summary is insufficient, call get_agent_details for full skill metadata
         4. Call invoke_agent with the desired agent_name, skill, and message
-        5. When the agent completes, a follow-up message will arrive in the
-           conversation containing a working memory key. Call
+        5. In the primary conversation: when the agent completes, a follow-up
+           message will arrive containing a working memory key. Call
            get_from_working_memory with that key to retrieve the full result,
-           then present it to the user.
+           then present it to the user. Inside a wisp or a subagent the answer is
+           already the invoke_agent result; there is no key to fetch.
 
         ## Important: use the right skill directly
         - Call the skill that matches the user's request. Do NOT call query-availability

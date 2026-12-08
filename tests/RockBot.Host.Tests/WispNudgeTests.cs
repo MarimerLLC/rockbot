@@ -8,6 +8,7 @@ public class WispNudgeTests
     [DataRow("web_search", true)]
     [DataRow("web_browse", true)]
     [DataRow("mcp_invoke_tool", true)]
+    [DataRow("invoke_agent", true)]
     [DataRow("convert_time", false)]
     [DataRow("save_to_working_memory", false)]
     [DataRow("calendar-mcp__schedule_meeting-prompt", false)]
@@ -43,6 +44,35 @@ public class WispNudgeTests
         }
 
         Assert.IsNotNull(note);
+    }
+
+    [TestMethod]
+    public void ThirdInlineAgentCall_GetsTheNote()
+    {
+        // #916: a subagent may call invoke_agent directly; more than a one-off belongs in a wisp.
+        using var inline = A2AInlineResultContext.Begin();
+        var nudge = new WispNudge();
+
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        var note = nudge.Observe("invoke_agent");
+
+        Assert.IsNotNull(note);
+        StringAssert.Contains(note, "invoke_agent ×3");
+    }
+
+    [TestMethod]
+    public void DispatchedAgentCalls_AreNotCounted()
+    {
+        // A scheduled run's invoke_agent is dispatched and told to stop; a note to redo it in a
+        // wisp would send the task twice.
+        var nudge = new WispNudge();
+        foreach (var tool in new[] { "a__one", "a__two", "b__one", "b__two" })
+            Assert.IsNull(nudge.Observe(tool));
+
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        Assert.IsNull(nudge.Observe("invoke_agent"));
+        Assert.IsNull(nudge.Observe("invoke_agent"));
     }
 
     [TestMethod]

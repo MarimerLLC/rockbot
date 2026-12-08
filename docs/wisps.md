@@ -69,8 +69,9 @@ Unlike subagents (which are asynchronous — they return a task ID and deliver r
 later via messaging), wisps are **synchronous**. The calling agent blocks until all
 steps complete and receives the full result in the tool response.
 
-That holds for agent calls too. Outside a wisp, `invoke_agent` returns once the task is
-dispatched and the agent's answer arrives later as a new turn. A wisp runs with
+That holds for agent calls too. In the primary conversation, `invoke_agent` returns once the
+task is dispatched and the agent's answer arrives later as a new turn (a subagent's direct
+call waits, like a wisp's; see [A2A](a2a.md#where-the-answer-returns)). A wisp runs with
 `A2AInlineResultContext` set, so an A2A step (and an `invoke_agent` call made by one of its
 LLM steps) waits for the answer, up to the step's `timeout_minutes`, and returns it as the
 step's result. Such a call is exempt from `invoke_agent`'s one-pending-task-per-session

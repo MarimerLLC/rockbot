@@ -7,6 +7,20 @@ namespace RockBot.Host.Tests;
 public class ToolSideEffectsTests
 {
     [TestMethod]
+    public void DelegatesLater_InvokeAgentOnlyOutsideTheInlineScope()
+    {
+        // #916: in a subagent run invoke_agent returns its answer inline, so it is not a hand-off
+        // (the completion check runs, and the fetch registry tracks it).
+        Assert.IsTrue(ToolSideEffects.DelegatesLater("invoke_agent"));
+        Assert.IsTrue(ToolSideEffects.DelegatesLater("spawn_subagent"));
+        using (A2AInlineResultContext.Begin())
+        {
+            Assert.IsFalse(ToolSideEffects.DelegatesLater("invoke_agent"));
+            Assert.IsTrue(ToolSideEffects.DelegatesLater("spawn_subagent"));
+        }
+    }
+
+    [TestMethod]
     [DataRow("task_create", null, true)]
     [DataRow("task_update", null, true)]
     [DataRow("save_to_working_memory", null, true)]

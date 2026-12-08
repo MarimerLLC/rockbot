@@ -398,7 +398,9 @@ Triggers are checked in this order, and the first match is logged:
 
 The agent's own bookkeeping (task list, working memory, long-term memory, progress reports)
 doesn't count as a tool call for the "no tool calls" triggers, and it isn't a side effect. A loop
-that calls `spawn_subagent` or `invoke_agent` is still skipped, because its results arrive later.
+that calls `spawn_subagent` or `invoke_agent` is still skipped, because its results arrive later
+(`ToolSideEffects.DelegatesLater`). An `invoke_agent` that returns its answer inline, as in a
+subagent run (#916), is not a hand-off and doesn't skip the check.
 The loop records its tool calls in `LoopToolCallLedger` instead of reading the chat history,
 because context trimming can shorten the history.
 

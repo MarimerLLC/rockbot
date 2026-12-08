@@ -161,7 +161,9 @@ internal sealed class A2ACallerToolRegistrar(
             Description = """
                 Invoke an external A2A agent by name and skill. Dispatches the task asynchronously
                 and returns a task_id immediately. The agent's result will arrive as a follow-up
-                message in the conversation. Use list_known_agents first to discover available agents.
+                message in the conversation. Inside a wisp or a subagent the call instead waits for
+                the agent and returns its answer as the result. Use list_known_agents first to
+                discover available agents.
                 """,
             ParametersSchema = InvokeAgentSchema,
             Source = "a2a"
