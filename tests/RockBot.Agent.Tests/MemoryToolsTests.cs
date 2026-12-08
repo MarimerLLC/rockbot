@@ -670,7 +670,7 @@ public class MemoryToolsTests
     }
 
     [TestMethod]
-    public async Task SaveMemory_BenignContent_ReturnsBareQueuedMessage()
+    public async Task SaveMemory_BenignContent_ReturnsBareSavedMessage()
     {
         var memory = new StubLongTermMemory();
         var tools = MakeTools(memory);
@@ -679,6 +679,21 @@ public class MemoryToolsTests
 
         Assert.IsFalse(result.Contains("capability claim"),
             "Benign content must not produce a soft-gate hint.");
+        Assert.AreEqual(MemoryTools.SavedResult, result);
+    }
+
+    // #934: "Memory save queued." made the agent tell the user every save was unconfirmed.
+    [TestMethod]
+    [DataRow(null)]
+    [DataRow("feedback/style")]
+    public async Task SaveMemory_ReportsTheMemoryAsSaved_NotQueued(string? category)
+    {
+        var tools = MakeTools(new StubLongTermMemory());
+
+        var result = await tools.SaveMemory("user prefers concise updates", category: category);
+
+        StringAssert.StartsWith(result, "Memory saved.");
+        Assert.IsFalse(result.Contains("save queued", StringComparison.OrdinalIgnoreCase));
     }
 
     // -------------------------------------------------------------------------
