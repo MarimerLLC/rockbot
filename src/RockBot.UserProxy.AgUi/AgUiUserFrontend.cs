@@ -76,6 +76,15 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
     public Task OnSubagentFinishedAsync(SubagentFinished finished, CancellationToken cancellationToken = default) =>
         ToThread(nameof(OnSubagentFinishedAsync), finished.ThreadId, m => NotifyEvents.SubagentFinished(m, finished));
 
+    /// <summary>
+    /// A finished wisp's plan (its step list) goes with it (#933), or the thread's state would grow
+    /// for as long as the proxy runs. AG-UI has no wisp lifecycle events yet; its steps arrive as
+    /// tool calls and its plan as state.
+    /// </summary>
+    public Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default) =>
+        ToThread(nameof(OnWispFinishedAsync), finished.ThreadId,
+            m => m.ForgetPlan(finished.WispId) is { } state ? [state] : []);
+
     public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) =>
         ToThread(nameof(OnPlanSnapshotAsync), snapshot.ThreadId, m => [m.PlanSnapshot(snapshot)]);
 

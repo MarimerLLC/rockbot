@@ -131,7 +131,9 @@ code; the [CLI page](cli#json-lines---output-jsonl) lists every event and its fi
 - The reply arrives whole, as one `TEXT_MESSAGE_START` / `CONTENT` / `END` group. The agent doesn't
   stream tokens.
 - Progress is `ACTIVITY_SNAPSHOT` (text) and `TOOL_CALL_*` (tool calls); the agent's plan is
-  `STATE_SNAPSHOT` / `STATE_DELTA`, under the state key `plans`.
+  `STATE_SNAPSHOT` / `STATE_DELTA`, under the state key `plans`. A running wisp's step list is a
+  plan of its own, keyed by the wisp id (`wisp-…`), and is dropped when the wisp ends (#933). Its
+  steps arrive as `TOOL_CALL_*` with no `subagentRunId`; AG-UI has no wisp lifecycle events yet.
 - A `TOOL_CALL_RESULT`'s `metadata.rockbot` holds `status`, `failed`, `durationMs` and
   `agentName`. For a batch tool such as `spawn_wisps` it also has `detail`, the tool's own account
   (`6 of 7 wisps failed`; the call can finish without error when some of its work failed), and

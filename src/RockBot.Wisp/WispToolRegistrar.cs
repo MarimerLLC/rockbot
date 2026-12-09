@@ -20,7 +20,8 @@ internal sealed class WispToolRegistrar(
     IFeedbackStore? feedbackStore = null,
     ISkillStore? skillStore = null,
     ISkillUsageStore? skillUsageStore = null,
-    IMcpToolDirectory? mcpToolDirectory = null) : IHostedService
+    IMcpToolDirectory? mcpToolDirectory = null,
+    WispActivityReporter? activity = null) : IHostedService
 {
     internal const string SpawnWispsSchema = """
         {
@@ -166,7 +167,7 @@ internal sealed class WispToolRegistrar(
             Source = "wisp"
         }, new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore, workingMemory, options,
             loggerFactory.CreateLogger<SpawnWispsExecutor>(), circuitBreaker, skillStore, skillUsageStore,
-            mcpToolDirectory));
+            mcpToolDirectory, activity));
         logger.LogInformation("Registered tool: spawn_wisps");
 
         return Task.CompletedTask;

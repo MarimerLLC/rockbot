@@ -153,6 +153,10 @@ internal sealed class StubUserFrontend : IUserFrontend
     public Task OnRunFinishedAsync(RunFinished run, CancellationToken cancellationToken = default) => Add(RunsFinished, run);
     public Task OnSubagentStartedAsync(SubagentStarted started, CancellationToken cancellationToken = default) => Add(SubagentsStarted, started);
     public Task OnSubagentFinishedAsync(SubagentFinished finished, CancellationToken cancellationToken = default) => Add(SubagentsFinished, finished);
+    public List<WispStarted> WispsStarted { get; } = [];
+    public List<WispFinished> WispsFinished { get; } = [];
+    public Task OnWispStartedAsync(WispStarted started, CancellationToken cancellationToken = default) => Add(WispsStarted, started);
+    public Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default) => Add(WispsFinished, finished);
     public Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default) => Add(WorkSnapshots, snapshot);
     public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) => Add(PlanSnapshots, snapshot);
     public Task OnPlanDeltaAsync(PlanDelta delta, CancellationToken cancellationToken = default) => Add(PlanDeltas, delta);

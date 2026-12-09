@@ -24,7 +24,8 @@ internal sealed class SpawnWispsExecutor(
     WispDispatchCircuitBreaker? circuitBreaker = null,
     ISkillStore? skillStore = null,
     ISkillUsageStore? skillUsageStore = null,
-    IMcpToolDirectory? mcpToolDirectory = null) : IToolExecutor
+    IMcpToolDirectory? mcpToolDirectory = null,
+    WispActivityReporter? activity = null) : IToolExecutor
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -284,11 +285,35 @@ internal sealed class SpawnWispsExecutor(
                 }
             }
 
-            var result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+            startedBy ??= StartedByFor(sessionId);
+
+            // #933: the UI sees the wisp run, step by step, once it has run for a second.
+            var run = activity?.Begin(definition, wispId, batchId, savedFrom, startedBy);
+            WispExecutionResult result;
+            try
+            {
+                using (run?.Scope())
+                    result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+            }
+            catch (Exception ex) when (run is not null)
+            {
+                await run.FinishAsync(new WispExecutionResult
+                {
+                    WispId = wispId,
+                    IsSuccess = false,
+                    StepResults = [],
+                    Duration = run.Elapsed,
+                    Definition = definition,
+                }, ex is OperationCanceledException ? "cancelled" : ex.Message,
+                    // A cancelled run (preemption, shutdown) mustn't wait on the bus.
+                    wait: ex is not OperationCanceledException);
+                throw;
+            }
+            if (run is not null)
+                await run.FinishAsync(result);
 
             // Log execution (fire-and-forget, don't block the batch)
-            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom,
-                startedBy ?? StartedByFor(sessionId));
+            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom, startedBy);
 
             return result;
         }

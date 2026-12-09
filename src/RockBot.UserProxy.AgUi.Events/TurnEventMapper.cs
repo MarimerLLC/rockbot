@@ -98,6 +98,23 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Dictionary<string, List<PlanItem>> _plans = new(StringComparer.Ordinal);
 
+    /// <summary>Tool calls started and not yet finished, so a call is started only once.</summary>
+    private readonly HashSet<string> _startedToolCalls = new(StringComparer.Ordinal);
+
+    /// <summary>At most this many open calls are remembered; past it the set starts over (a call whose end was lost).</summary>
+    private const int MaxStartedToolCalls = 1000;
+
+    /// <summary>True the first time <paramref name="toolCallId"/> starts.</summary>
+    private bool StartToolCall(string toolCallId)
+    {
+        lock (_startedToolCalls)
+        {
+            if (_startedToolCalls.Count >= MaxStartedToolCalls)
+                _startedToolCalls.Clear();
+            return _startedToolCalls.Add(toolCallId);
+        }
+    }
+
     public string ThreadId => threadId;
     public string RunId => runId;
 
@@ -149,7 +166,9 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
         {
             switch (call.Phase)
             {
-                case ToolCallPhase.Started:
+                // A call is started once. A repeated start for the same id (a wisp's for_each step
+                // re-reporting its item count, #933) is progress text instead: see below.
+                case ToolCallPhase.Started when StartToolCall(call.ToolCallId):
                 {
                     var events = new List<BaseEvent>(3)
                     {
@@ -178,6 +197,8 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
                 case ToolCallPhase.Finished:
                 case ToolCallPhase.Failed:
                 {
+                    lock (_startedToolCalls)
+                        _startedToolCalls.Remove(call.ToolCallId);
                     var failed = call.Phase == ToolCallPhase.Failed;
                     var content = failed ? call.Error ?? "unknown error" : call.Result ?? "";
                     return
@@ -447,7 +468,13 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     private static string? SubagentRunId(ReplySource? source) =>
         source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } id } ? id : null;
 
-    private static string PlanKey(ReplySource source) => SubagentRunId(source) ?? PrimaryPlanKey;
+    /// <summary>
+    /// The plans state key: the subagent's or worker's run id, a wisp's id (#933), else the
+    /// primary key, so a wisp's step list doesn't replace the user's plan.
+    /// </summary>
+    private static string PlanKey(ReplySource source) =>
+        SubagentRunId(source)
+        ?? (source is { Kind: ReplySourceKind.Wisp, RunId: { Length: > 0 } wispId } ? wispId : PrimaryPlanKey);
 
     /// <summary>RFC 6901 escaping for one JSON Pointer segment.</summary>
     private static string EscapePointer(string segment) => segment.Replace("~", "~0").Replace("/", "~1");

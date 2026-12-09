@@ -1151,11 +1151,13 @@
     private static bool IsCollapsibleCategory(MessageCategory category)
         => category is MessageCategory.SubagentActivity
             or MessageCategory.A2AActivity
-            or MessageCategory.ScheduledSystem;
+            or MessageCategory.ScheduledSystem
+            or MessageCategory.WispActivity;
 
     private static string GetCategoryLabel(MessageCategory category) => category switch
     {
         MessageCategory.SubagentActivity => "Subagent",
+        MessageCategory.WispActivity => "Wisp",
         MessageCategory.A2AActivity => "Inbound A2A",
         MessageCategory.ScheduledSystem => "Background Task",
         _ => "Agent"
@@ -1175,6 +1177,8 @@
     private static string? CategoryKind(MessageCategory category) => category switch
     {
         MessageCategory.SubagentActivity => "subagent",
+        // #933: wisps get their own glyph with the activity panel's Wisps tab (stage 4).
+        MessageCategory.WispActivity => "subagent",
         MessageCategory.A2AActivity => "a2a",
         MessageCategory.ScheduledSystem => "scheduled",
         _ => null

@@ -143,6 +143,20 @@ public sealed record SubagentRunFinished(SubagentFinished Finished) : ChatEvent
     public string MessageId { get; init; } = ChatIds.New();
 }
 
+/// <summary>A wisp has run for about a second (#933): open its activity log.</summary>
+public sealed record WispRunStarted(WispStarted Started) : ChatEvent
+{
+    /// <summary>Id for the activity log this event starts.</summary>
+    public string MessageId { get; init; } = ChatIds.New();
+}
+
+/// <summary>A wisp finished (#933): close its activity log, or make a closed one for a short wisp, and drop its plan.</summary>
+public sealed record WispRunFinished(WispFinished Finished) : ChatEvent
+{
+    /// <summary>Id for the activity log, if this event has to start one to record the outcome.</summary>
+    public string MessageId { get; init; } = ChatIds.New();
+}
+
 /// <summary>A plan was created or replaced.</summary>
 public sealed record PlanSnapshotReceived(PlanSnapshot Snapshot) : ChatEvent;
 

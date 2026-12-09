@@ -59,7 +59,8 @@ public static class ChatVisibility
         || message.Category is MessageCategory.PrimaryProgress
             or MessageCategory.SubagentActivity
             or MessageCategory.A2AActivity
-            or MessageCategory.ScheduledSystem;
+            or MessageCategory.ScheduledSystem
+            or MessageCategory.WispActivity;
 
     /// <summary>
     /// Whether the message at <paramref name="index"/> is a subagent's or worker's result that

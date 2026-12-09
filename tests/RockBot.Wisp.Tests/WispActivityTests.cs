@@ -1,0 +1,351 @@
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+using RockBot.Host;
+using RockBot.Messaging;
+using RockBot.Tools;
+using RockBot.UserProxy;
+using RockBot.Wisp;
+
+namespace RockBot.Wisp.Tests;
+
+/// <summary>
+/// Running wisps reported to the UI (#933): announced after a second with their step list as a
+/// plan, each step a tool-call card, the end as an event; quick wisps send only their end; and
+/// nothing carries a step's values.
+/// </summary>
+[TestClass]
+public sealed class WispActivityTests
+{
+    private const string Secret = "secret-value-42";
+    private static readonly DateTimeOffset Start = new(2026, 12, 9, 12, 0, 0, TimeSpan.Zero);
+
+    private FakeTimeProvider _clock = null!;
+    private RecordingPublisher _publisher = null!;
+    private RecordingEvents _events = null!;
+    private WispActivityReporter _reporter = null!;
+
+    [TestInitialize]
+    public void Init()
+    {
+        _clock = new FakeTimeProvider(Start);
+        _publisher = new RecordingPublisher();
+        _events = new RecordingEvents();
+        _reporter = new WispActivityReporter(_publisher, _events, new AgentIdentity("RockBot"),
+            NullLogger<WispActivityReporter>.Instance, _clock);
+    }
+
+    private static ToolProgressContext UserTurn() => new()
+    {
+        SessionId = "blazor-session",
+        AgentName = "RockBot",
+        ReplyTo = "user.response.proxy-1",
+        CorrelationId = "turn-1",
+        Source = ReplySource.Primary,
+        EventsEnabled = true,
+    };
+
+    private static readonly WispStep Search = new()
+    {
+        Id = "search",
+        Mode = StepMode.Direct,
+        Gateway = GatewayType.Mcp,
+        Server = "mail",
+        Tool = "search_messages",
+        Params = JsonDocument.Parse($$"""{"q":"{{Secret}}"}""").RootElement.Clone(),
+    };
+
+    private static readonly WispStep Fetch = new()
+    {
+        Id = "fetch",
+        Mode = StepMode.Direct,
+        Gateway = GatewayType.Web,
+        Tool = "web_browse",
+        ForEach = "{{steps.search.result}}",
+    };
+
+    private static readonly WispStep Count = new() { Id = "count", Mode = StepMode.Set };
+
+    private static WispDefinition Definition() => new() { Description = "check mail", Steps = [Search, Fetch, Count] };
+
+    private static WispStepResult Ok(WispStep step, int index) =>
+        new() { StepId = step.Id, StepIndex = index, IsSuccess = true, Content = Secret, Duration = TimeSpan.FromMilliseconds(40) };
+
+    private static WispExecutionResult Result(WispDefinition definition, bool success, params WispStepResult[] steps) => new()
+    {
+        WispId = "wisp-0123456789a",
+        IsSuccess = success,
+        StepResults = steps,
+        Duration = TimeSpan.FromMilliseconds(1500),
+        Definition = definition,
+    };
+
+    [TestMethod]
+    public void WithNoRunToReportTo_NothingIsStarted()
+    {
+        Assert.IsNull(ToolProgressNotifier.Current);
+        Assert.IsNull(_reporter.Begin(Definition(), "wisp-0123456789a", "batch-1", null, null));
+        Assert.AreEqual(0, _reporter.ListActive().Count);
+    }
+
+    [TestMethod]
+    public async Task AQuickWisp_SendsOnlyItsEnd()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, new WispStartedBy(WispStartedBy.User))!;
+            run.StepStarted(0, Search);
+            run.StepFinished(0, Search, Ok(Search, 0), TimeSpan.FromMilliseconds(40));
+            _clock.Advance(TimeSpan.FromMilliseconds(500));
+            await run.FinishAsync(Result(definition, true, Ok(Search, 0)));
+        }
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        var finished = (WispFinished)_events.Events.Single();
+        Assert.AreEqual("wisp-0123456789a", finished.WispId);
+        Assert.AreEqual("batch-1", finished.BatchId);
+        Assert.AreEqual("blazor-session", finished.ThreadId);
+        Assert.AreEqual("user", finished.StartedByKind);
+        Assert.IsTrue(finished.Succeeded);
+        Assert.AreEqual(0, _publisher.Published.Count, "no step cards for a wisp the UI was never shown");
+        Assert.AreEqual(0, _reporter.ListActive().Count);
+    }
+
+    [TestMethod]
+    public async Task ALongerWisp_IsAnnouncedWithItsPlan_ThenItsStepsAndItsEnd()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", "mail/unread.json", new WispStartedBy(WispStartedBy.User))!;
+            run.StepStarted(0, Search);                                   // held until the announcement
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            Assert.AreEqual("wisp-0123456789a", _reporter.ListActive().Single().RunId);
+
+            run.StepFinished(0, Search, Ok(Search, 0), TimeSpan.FromMilliseconds(1200));
+            run.StepStarted(1, Fetch);
+            run.StepFinished(1, Fetch, Ok(Fetch, 1) with { ItemOutcome = new ForEachItemOutcome(3, 2, 1, 0, [2], true) },
+                TimeSpan.FromMilliseconds(300));
+            run.StepStarted(2, Count);
+            run.StepFinished(2, Count, Ok(Count, 2), TimeSpan.Zero);
+            await run.FinishAsync(Result(definition, true, Ok(Search, 0), Ok(Fetch, 1), Ok(Count, 2)));
+        }
+
+        var events = _events.Events;
+        Assert.IsInstanceOfType<WispStarted>(events[0]);
+        var plan = (PlanSnapshot)events[1];
+        Assert.AreEqual(ReplySourceKind.Wisp, plan.Source.Kind);
+        Assert.AreEqual("wisp-0123456789a", plan.Source.RunId);
+        CollectionAssert.AreEqual(new[] { "search · mail__search_messages", "fetch · web_browse", "count" },
+            plan.Items.Select(i => i.Description).ToArray());
+        // The snapshot and every delta read the statuses as they are when sent, so none goes backwards.
+        Assert.AreNotEqual("pending", plan.Items[0].Status, "the step was already running when the wisp was announced");
+        Assert.AreEqual("completed", events.OfType<PlanDelta>().Last(d => d.Item.Id == "search").Item.Status);
+        Assert.IsInstanceOfType<WispFinished>(events[^1]);
+        Assert.IsTrue(events.OfType<PlanDelta>().Any(d => d.Item.Id == "count" && d.Item.Status == "completed"));
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        Assert.IsTrue(_publisher.Replies.All(r => r.Source?.Kind == ReplySourceKind.Wisp && r.AgentName == "wisp-0123456789a"
+                                                 && r.SessionId == "blazor-session" && !r.IsFinal));
+        Assert.IsTrue(_publisher.Topics.All(t => t == "user.response.RockBot"), "uncorrelated, like a subagent's progress");
+        CollectionAssert.AreEqual(
+            new[] { "search:started", "search:finished", "fetch:started", "fetch:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray(), "a Set step has no card");
+        Assert.AreEqual("mail__search_messages", cards[0].ArgsSummary);
+        Assert.AreEqual("wisp-0123456789a:fetch", cards[3].ToolCallId);
+        Assert.AreEqual("item 3 of 3 · 1 failed", cards[3].Result);
+    }
+
+    [TestMethod]
+    public async Task ForEachProgress_IsCoalesced()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter + WispActivityReporter.ItemProgressInterval);
+            for (var i = 0; i < 40; i++)
+            {
+                run.ItemDone("fetch", 40, failed: i == 3);
+                if (i % 10 == 9)
+                    _clock.Advance(TimeSpan.FromSeconds(1));
+            }
+            await run.FinishAsync(Result(definition, true));
+        }
+
+        var updates = _publisher.Replies.Where(r => r.ToolCall?.ToolCallName == "fetch").Select(r => r.Content).ToList();
+        Assert.IsTrue(updates.Count is >= 1 and <= 3, $"at most one update per 2 s: {string.Join(" | ", updates)}");
+        Assert.AreEqual("fetch: item 1 of 40", updates[0]);
+        Assert.IsTrue(updates.Skip(1).All(u => u.Contains("· 1 failed", StringComparison.Ordinal)));
+    }
+
+    [TestMethod]
+    public async Task NothingSent_CarriesAStepsValues()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Search);
+            var failed = new WispStepResult
+            {
+                StepId = "search", StepIndex = 0, IsSuccess = false, Duration = TimeSpan.FromSeconds(1),
+                Error = new WispStepError { Category = FailureCategory.External, Message = new string('x', 500) },
+            };
+            run.StepFinished(0, Search, failed, TimeSpan.FromSeconds(1));
+            await run.FinishAsync(Result(definition, false, failed));
+        }
+
+        var everything = string.Join("\n", _publisher.Bodies.Concat(_events.Events.Select(e => JsonSerializer.Serialize(e, e.GetType()))));
+        Assert.IsFalse(everything.Contains(Secret, StringComparison.Ordinal), everything);
+        var finished = _events.Events.OfType<WispFinished>().Single();
+        Assert.AreEqual(WispFinished.MaxErrorChars, finished.Error!.Length, "the error is cut short");
+        Assert.AreEqual("search", finished.FailedStepId);
+        Assert.AreEqual("External", finished.FailureCategory);
+    }
+
+    [TestMethod]
+    public async Task AStepWhoseFailureSkipToHandles_IsNotAFailedCard()
+    {
+        var guarded = Search with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "count" } };
+        var definition = new WispDefinition { Description = "check mail", Steps = [guarded, Fetch, Count] };
+        var failed = new WispStepResult
+        {
+            StepId = "search", StepIndex = 0, IsSuccess = false, Duration = TimeSpan.FromSeconds(1),
+            Error = new WispStepError { Category = FailureCategory.External, Message = "offline" },
+        };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepFinished(0, guarded, failed, TimeSpan.FromSeconds(1));
+            run.StepSkipped(1);
+            await run.FinishAsync(Result(definition, true, failed with { FailureHandled = true }));
+        }
+
+        var card = _publisher.Replies.Single().ToolCall!;
+        Assert.AreEqual(ToolCallPhase.Finished, card.Phase, "on_failure handled it; the wisp went on");
+        Assert.AreEqual("failed, handled by on_failure", card.Result);
+        Assert.IsTrue(_events.Events.OfType<PlanDelta>().Any(d => d.Item.Id == "fetch" && d.Item.Status == "completed"),
+            "the step skip_to passed over isn't left pending");
+    }
+
+    [TestMethod]
+    public async Task AnLlmStep_AnnouncesTheWispAtOnce()
+    {
+        // Its own tool calls report as the wisp's straight away, so the UI must know the wisp first.
+        var think = new WispStep { Id = "think", Mode = StepMode.Llm, Prompt = "summarize" };
+        var definition = new WispDefinition { Description = "summarize mail", Steps = [think] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            run.StepStarted(0, think);
+            Assert.IsTrue(run.Announced, "no waiting for the timer");
+            await run.FinishAsync(Result(definition, true));
+        }
+
+        Assert.IsInstanceOfType<WispStarted>(_events.Events[0]);
+        Assert.AreEqual("LLM step", _publisher.Replies.First().ToolCall!.ArgsSummary);
+    }
+
+    [TestMethod]
+    public void Scope_ReportsTheWispsOwnToolCallsAsTheWisps_AndRestoresTheCaller()
+    {
+        var caller = UserTurn();
+        using (ToolProgressNotifier.SetContext(caller))
+        {
+            var run = _reporter.Begin(Definition(), "wisp-0123456789a", "batch-1", null, null)!;
+            using (run.Scope())
+            {
+                var inside = ToolProgressNotifier.Current!;
+                Assert.AreEqual(ReplySourceKind.Wisp, inside.EffectiveSource.Kind);
+                Assert.AreEqual("wisp-0123456789a", inside.AgentName);
+                Assert.IsNull(inside.CorrelationId, "so an LLM step's plan_set doesn't replace the caller's plan");
+                Assert.AreEqual("blazor-session", inside.EffectiveThreadId);
+                Assert.AreSame(run, WispRunContext.Current);
+            }
+            Assert.AreSame(caller, ToolProgressNotifier.Current);
+            Assert.IsNull(WispRunContext.Current);
+        }
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_ReportsTheWispItRuns()
+    {
+        // The executor's hooks, end to end: a step that takes longer than the announcement delay.
+        var registry = new FakeToolRegistry();
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                _clock.Advance(TimeSpan.FromSeconds(2));
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "results" });
+            }));
+        var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance);
+        var spawn = new SpawnWispsExecutor(wispExecutor, executionLog: null, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"find things","steps":[{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var started = _events.Events.OfType<WispStarted>().Single();
+        Assert.AreEqual("find things", started.Description);
+        Assert.AreEqual("user", started.StartedByKind);
+        var finished = _events.Events.OfType<WispFinished>().Single();
+        Assert.AreEqual(started.WispId, finished.WispId);
+        Assert.IsTrue(finished.Succeeded);
+        CollectionAssert.AreEqual(new[] { "started", "finished" },
+            _publisher.Replies.Select(r => r.ToolCall!.Phase).ToArray(), "the held start, then the finish");
+        Assert.AreEqual(0, _reporter.ListActive().Count, "it's forgotten once it ends");
+    }
+
+    // ── Fakes ───────────────────────────────────────────────────────────────
+
+    private sealed class RecordingPublisher : IMessagePublisher
+    {
+        private readonly List<(string Topic, MessageEnvelope Envelope)> _published = [];
+
+        public IReadOnlyList<(string Topic, MessageEnvelope Envelope)> Published { get { lock (_published) return [.. _published]; } }
+        public IReadOnlyList<string> Topics => [.. Published.Select(p => p.Topic)];
+        public IReadOnlyList<string> Bodies => [.. Published.Select(p => Encoding.UTF8.GetString(p.Envelope.Body.Span))];
+        public IReadOnlyList<AgentReply> Replies => [.. Published.Select(p => p.Envelope.GetPayload<AgentReply>()!)];
+
+        public Task PublishAsync(string topic, MessageEnvelope envelope, CancellationToken cancellationToken = default)
+        {
+            lock (_published) _published.Add((topic, envelope));
+            return Task.CompletedTask;
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class RecordingEvents : IAgentEventPublisher
+    {
+        private readonly List<object> _events = [];
+
+        public IReadOnlyList<object> Events { get { lock (_events) return [.. _events]; } }
+
+        public Task PublishForRunAsync<T>(T evt, ToolProgressContext context, CancellationToken ct = default) where T : class => Record(evt);
+        public Task PublishForRunAsync<T>(T evt, CancellationToken ct = default) where T : class => Record(evt);
+        public Task BroadcastAsync<T>(T evt, CancellationToken ct = default) where T : class => Record(evt);
+
+        private Task Record(object evt)
+        {
+            lock (_events) _events.Add(evt);
+            return Task.CompletedTask;
+        }
+    }
+}

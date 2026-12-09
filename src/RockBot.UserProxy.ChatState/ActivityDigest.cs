@@ -16,6 +16,9 @@ public enum ActivityKind
 
     /// <summary>Background tasks: system jobs and the user's own schedules.</summary>
     Scheduled,
+
+    /// <summary>Wisps: the agent's deterministic pipelines (#933).</summary>
+    Wisp,
 }
 
 /// <summary>One piece of work in the <see cref="ActivityDigest"/>: running, or finished recently.</summary>
@@ -58,6 +61,9 @@ public sealed record ActivityItem
 
     /// <summary>The reply it produced, if the chat saw one.</summary>
     public ChatMessage? Result { get; init; }
+
+    /// <summary>For a wisp (#933): its batch, what started it and, once it ended, how.</summary>
+    public WispRunView? Wisp { get; init; }
 }
 
 /// <summary>The running and recently finished work of one <see cref="ActivityKind"/>.</summary>
@@ -82,6 +88,12 @@ public sealed record ActivityDigest(
     /// <summary>How many finished items each kind keeps by default.</summary>
     public const int DefaultMaxFinished = 5;
 
+    /// <summary>
+    /// The agent's wisps (#933). An init property rather than a constructor parameter, so the
+    /// record's constructor is unchanged for code that builds one.
+    /// </summary>
+    public ActivityGroup Wisps { get; init; } = ActivityGroup.Empty;
+
     public static ActivityDigest Empty { get; } =
         new(ActivityGroup.Empty, ActivityGroup.Empty, ActivityGroup.Empty, ActivityGroup.Empty);
 
@@ -91,6 +103,7 @@ public sealed record ActivityDigest(
         ActivityKind.Subagent => Subagents,
         ActivityKind.A2A => A2A,
         ActivityKind.Scheduled => Scheduled,
+        ActivityKind.Wisp => Wisps,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -101,6 +114,7 @@ public sealed record ActivityDigest(
         MessageCategory.SubagentActivity => ActivityKind.Subagent,
         MessageCategory.A2AActivity => ActivityKind.A2A,
         MessageCategory.ScheduledSystem or MessageCategory.ScheduledUser => ActivityKind.Scheduled,
+        MessageCategory.WispActivity => ActivityKind.Wisp,
         _ => null,
     };
 
@@ -120,7 +134,10 @@ public sealed record ActivityDigest(
             AgentGroup(state, busy, maxFinished),
             RunGroup(state, ActivityKind.Subagent, maxFinished),
             RunGroup(state, ActivityKind.A2A, maxFinished),
-            RunGroup(state, ActivityKind.Scheduled, maxFinished));
+            RunGroup(state, ActivityKind.Scheduled, maxFinished))
+        {
+            Wisps = RunGroup(state, ActivityKind.Wisp, maxFinished),
+        };
         Cache.AddOrUpdate(state, new CacheEntry(busy, maxFinished, digest));
         return digest;
     }
@@ -233,9 +250,11 @@ public sealed record ActivityDigest(
                     FinishedAt = open ? null : LastEntryTime(message),
                     Status = message.Content,
                     Log = message,
-                    Plan = open && kind == ActivityKind.Subagent && ChatReducer.SubagentRunId(name) is { } runId
-                        && state.Plans.TryGetValue(runId, out var plan) ? plan : null,
+                    Plan = open && PlanKey(kind, name) is { } planKey && state.Plans.TryGetValue(planKey, out var plan) ? plan : null,
                 });
+                // #933: a wisp's card is named by its saved wisp or description, not its id.
+                if (kind == ActivityKind.Wisp && name is not null && state.Wisps.TryGetValue(name, out var wisp))
+                    items[^1] = items[^1] with { Wisp = wisp, DisplayName = wisp.SavedFrom ?? wisp.Description };
                 continue;
             }
 
@@ -262,10 +281,40 @@ public sealed record ActivityDigest(
             }
         }
 
+        // #933: a quick wisp has no log, only its record of how it ended.
+        if (kind == ActivityKind.Wisp)
+        {
+            var logged = items.Select(i => i.AgentName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var wisp in state.Wisps.Values)
+            {
+                if (wisp.Finished is not { } finished || logged.Contains(wisp.WispId))
+                    continue;
+                items.Add(new ActivityItem
+                {
+                    Id = wisp.WispId,
+                    Kind = ActivityKind.Wisp,
+                    AgentName = wisp.WispId,
+                    DisplayName = wisp.SavedFrom ?? wisp.Description,
+                    StartedAt = wisp.StartedAt.UtcDateTime,
+                    FinishedAt = finished.FinishedAt.UtcDateTime,
+                    Status = WispRunView.Summary(finished),
+                    Wisp = wisp,
+                });
+            }
+        }
+
         return new ActivityGroup(
             items.Where(i => i.IsRunning).OrderBy(i => i.StartedAt).ToList(),
             Latest(items.Where(i => !i.IsRunning), maxFinished));
     }
+
+    /// <summary>The <see cref="ChatViewState.Plans"/> key of a run's plan: a subagent's or worker's run id, or a wisp's id.</summary>
+    private static string? PlanKey(ActivityKind kind, string? name) => kind switch
+    {
+        ActivityKind.Subagent => ChatReducer.SubagentRunId(name),
+        ActivityKind.Wisp => name,
+        _ => null,
+    };
 
     private static ActivityItem NewRun(ActivityKind kind, string? name, string id, DateTime startedAt)
     {

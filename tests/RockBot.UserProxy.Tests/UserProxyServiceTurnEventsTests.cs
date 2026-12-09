@@ -354,6 +354,26 @@ public sealed class UserProxyServiceTurnEventsTests
         Assert.AreEqual("t2", _frontend.PlanSnapshots.Single().Source.RunId);
     }
 
+    [TestMethod]
+    public async Task EventTopic_WispEvents_ReachTheFrontend()
+    {
+        // #933
+        var now = DateTimeOffset.UtcNow;
+        await Events(TestEnvelopeHelper.CreateEnvelope(new WispStarted
+        {
+            WispId = "wisp-1", BatchId = "batch-1", ThreadId = "s1", Description = "check mail", StepCount = 2, StartedAt = now,
+        }), CancellationToken.None);
+        await Events(TestEnvelopeHelper.CreateEnvelope(new WispFinished
+        {
+            WispId = "wisp-1", BatchId = "batch-1", ThreadId = "s1", Description = "check mail", StepCount = 2,
+            Succeeded = true, StepsCompleted = 2, DurationMs = 1200, StartedAt = now, FinishedAt = now,
+        }), CancellationToken.None);
+        await Task.Delay(20);
+
+        Assert.AreEqual("wisp-1", _frontend.WispsStarted.Single().WispId);
+        Assert.IsTrue(_frontend.WispsFinished.Single().Succeeded);
+    }
+
     // #921: the agent of the release that renamed the records published under the old names; the
     // agent publishes under the new ones since #931, and the proxy takes both until a later release.
     [TestMethod]

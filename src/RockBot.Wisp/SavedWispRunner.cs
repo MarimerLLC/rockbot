@@ -26,11 +26,12 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         IFeedbackStore? feedbackStore = null,
         ISkillStore? skillStore = null,
         ISkillUsageStore? skillUsageStore = null,
-        IMcpToolDirectory? mcpToolDirectory = null)
+        IMcpToolDirectory? mcpToolDirectory = null,
+        WispActivityReporter? activity = null)
     {
         _executor = new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore, workingMemory, options,
             loggerFactory.CreateLogger<SpawnWispsExecutor>(), circuitBreaker, skillStore, skillUsageStore,
-            mcpToolDirectory);
+            mcpToolDirectory, activity);
         _mcpToolDirectory = mcpToolDirectory;
         _logger = loggerFactory.CreateLogger<SavedWispRunner>();
         _toolEffects = wispExecutor.ToolEffects;
