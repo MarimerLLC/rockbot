@@ -295,9 +295,16 @@ internal sealed class SpawnWispsExecutor(
             var cost = WispCostContext.Begin(sessionId);
             try
             {
-                using (run?.Scope())
-                    result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
-                cost.Dispose();
+                try
+                {
+                    using (run?.Scope())
+                        result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+                }
+                finally
+                {
+                    // Closed whether the wisp returned or threw: nothing after it is the wisp's.
+                    cost.Dispose();
+                }
             }
             catch (Exception ex) when (run is not null)
             {
@@ -433,7 +440,8 @@ internal sealed class SpawnWispsExecutor(
                 LlmSteps = cost is { Requests: > 0 } ? LlmStepsRun(result) : null,
                 InputTokens = cost is { Requests: > 0 } ? cost.InputTokens : null,
                 OutputTokens = cost is { Requests: > 0 } ? cost.OutputTokens : null,
-                CostUsd = cost is { Requests: > 0 } ? cost.CostUsd : null,
+                // A request on an unpriced model makes the cost unknown, not lower.
+                CostUsd = cost is { Requests: > 0, UnpricedRequests: 0 } ? cost.CostUsd : null,
             };
 
             await executionLog.AppendAsync(record, ct);

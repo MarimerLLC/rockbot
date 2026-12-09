@@ -140,7 +140,10 @@ public sealed record WispExecutionRecord
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? OutputTokens { get; init; }
 
-    /// <summary>The estimated cost of the run's LLM requests, from the agent's pricing table (#933). See <see cref="LlmSteps"/>.</summary>
+    /// <summary>
+    /// The estimated cost of the run's LLM requests, from the agent's pricing table (#933). Null as well
+    /// when any request was on a model no pricing row matches, whose cost isn't known. See <see cref="LlmSteps"/>.
+    /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? CostUsd { get; init; }
 }

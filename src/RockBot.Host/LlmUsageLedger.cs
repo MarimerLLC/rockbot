@@ -254,7 +254,7 @@ public sealed class LlmUsageLedger : IDisposable
         // the run that started the wisp, not to the LLM step's own session, and counted among the
         // wisp LLM steps as well.
         var wisp = WispCostContext.Current;
-        var chargedSession = wisp is null ? runSessionId : wisp.CallerSessionId;
+        var chargedSession = wisp?.CallerSessionId ?? runSessionId;
 
         // A request outside any run (the dream pass, memory audits) is the agent's own background work.
         var kind = chargedSession is null ? "background" : AgentLoopRunner.ClassifySessionKind(chargedSession);
@@ -287,7 +287,7 @@ public sealed class LlmUsageLedger : IDisposable
             _dirty = true;
         }
 
-        wisp?.Add(input, output, cost);
+        wisp?.Add(input, output, cost, priced: cost > 0);
     }
 
     /// <summary>

@@ -763,7 +763,7 @@
                                 </td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.MedianDurationMs)</td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.P95DurationMs)</td>
-                                <td class="num narrow-hide">@(w.CostUsd is { } rowCost ? AgentInfoFormat.Cost(rowCost) : "–")</td>
+                                <td class="num narrow-hide">@(w.CostUsd is { } rowCost ? AgentInfoFormat.Cost(rowCost) : "—")</td>
                                 <td class="narrow-hide nowrap">@AgentInfoFormat.Ago(DateTimeOffset.UtcNow - w.LastRunAt)</td>
                                 <td class="narrow-hide info-muted wisp-failure">@AgentInfoFormat.WispFailure(w.LastFailedStep, w.LastFailureCategory, w.LastFailureAt, DateTimeOffset.UtcNow)</td>
                             </tr>

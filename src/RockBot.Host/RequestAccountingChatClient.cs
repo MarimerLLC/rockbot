@@ -79,7 +79,8 @@ public sealed class RequestAccountingChatClient(
             new LlmRequestMeasurement(input, cached, output, toolCount, messageChars, toolSchemaChars));
 
         var sessionId = RequestAccountingContext.Value?.SessionId ?? ToolCallSessionContext.SessionId;
-        var kind = AgentLoopRunner.ClassifySessionKind(sessionId);
+        // #933: a wisp's request is the caller's workload, as the usage ledger charges it.
+        var kind = AgentLoopRunner.ClassifySessionKind(WispCostContext.Current?.CallerSessionId ?? sessionId);
 
         // #834: the running usage totals. Charged to the conversation the run belongs to, which
         // for a subagent or worker is the thread that started it.
