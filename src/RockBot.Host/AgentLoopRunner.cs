@@ -55,14 +55,15 @@ public sealed partial class AgentLoopRunner(
     /// </summary>
     private async Task NotifyToolCallAsync(
         string callId, string toolName, string phase, string? argsSummary = null, string? result = null,
-        long? durationMs = null, string? error = null, CancellationToken cancellationToken = default)
+        long? durationMs = null, string? error = null, CancellationToken cancellationToken = default,
+        ToolCallOutcome? outcome = null)
     {
         if (toolProgressNotifier is null)
             return;
 
         try
         {
-            await toolProgressNotifier.OnToolCallAsync(new UserProxy.ToolCallInfo
+            var info = new UserProxy.ToolCallInfo
             {
                 ToolCallId = callId,
                 ToolCallName = toolName,
@@ -71,7 +72,8 @@ public sealed partial class AgentLoopRunner(
                 Result = result,
                 DurationMs = durationMs,
                 Error = error,
-            }, cancellationToken);
+            };
+            await toolProgressNotifier.OnToolCallAsync(outcome?.ApplyTo(info) ?? info, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -89,7 +91,7 @@ public sealed partial class AgentLoopRunner(
             failed ? UserProxy.ToolCallPhase.Failed : UserProxy.ToolCallPhase.Finished,
             result: summary, durationMs: durationMs,
             error: failed ? (outcome.Succeeded == false ? outcome.Detail : null) ?? summary : null,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken, outcome: outcome);
     }
 
     // Second opinion for the completion-evaluator gate when its regexes find nothing.

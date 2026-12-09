@@ -395,6 +395,10 @@ public sealed class AgUiEventMapper
             Result = failed ? null : text,
             Error = failed ? text : null,
             DurationMs = detail?.DurationMs,
+            Detail = detail?.Detail,
+            NestedCalls = detail?.NestedCalls,
+            NestedCallCount = detail?.NestedCallCount,
+            NestedFailedCount = detail?.NestedFailedCount,
         }), result));
     }
 

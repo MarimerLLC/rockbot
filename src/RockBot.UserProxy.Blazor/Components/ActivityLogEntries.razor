@@ -2,6 +2,8 @@
    call finishes (#795). Shared by the transcript's activity-log bubbles (Detailed view) and the
    activity panel's cards, so the two always show a log the same way. *@
 
+@using RockBot.UserProxy.Blazor.Services
+
 <div class="activity-log-entries">
     @foreach (var entry in Entries)
     {
@@ -20,6 +22,10 @@
                         {
                             <span class="tool-call-duration">@FormatDuration(ms)</span>
                         }
+                        @if (call.Phase == ToolCallPhase.Finished && !string.IsNullOrEmpty(call.Detail))
+                        {
+                            <span class="tool-call-outcome">@call.Detail</span>
+                        }
                     </summary>
                     @if (!string.IsNullOrEmpty(call.ArgsSummary))
                     {
@@ -32,6 +38,24 @@
                     @if (!string.IsNullOrEmpty(call.Error))
                     {
                         <div class="tool-call-field tool-call-error"><span class="tool-call-label">Error</span> @call.Error</div>
+                    }
+                    @* A batch tool's own account (#933), e.g. "6 of 7 wisps failed". A finished call shows it
+                       beside its name; a failed one usually has it as its error already. *@
+                    @if (call.Phase == ToolCallPhase.Failed && !string.IsNullOrEmpty(call.Detail) && call.Detail != call.Error)
+                    {
+                        <div class="tool-call-field tool-call-detail"><span class="tool-call-label">Outcome</span> @call.Detail</div>
+                    }
+                    @if (call.NestedCalls is { Count: > 0 } nested)
+                    {
+                        <div class="tool-call-field">
+                            <span class="tool-call-label">Calls made (@ToolCallDisplay.NestedSummary(call))</span>
+                            <ul class="tool-call-nested">
+                                @foreach (var line in nested)
+                                {
+                                    <li class="@(ToolCallDisplay.IsFailedLine(line) ? "tool-call-nested-failed" : null)">@line</li>
+                                }
+                            </ul>
+                        </div>
                     }
                 </details>
             </div>

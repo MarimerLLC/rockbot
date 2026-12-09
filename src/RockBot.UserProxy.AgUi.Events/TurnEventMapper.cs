@@ -197,6 +197,11 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
                                 failed,
                                 call.DurationMs,
                                 reply.AgentName,
+                                // A batch tool's own account and the calls it made (#933).
+                                call.Detail,
+                                call.NestedCalls,
+                                call.NestedCallCount,
+                                call.NestedFailedCount,
                             }),
                         }),
                     ];

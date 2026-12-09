@@ -129,6 +129,11 @@ While the agent is processing, a spinner bubble appears. The text updates in rea
 intermediate `AgentReply` messages (`IsFinal = false`) — these show the agent's current tool
 call or reasoning step without a full re-render.
 
+In an activity log (the Detailed view's log bubbles and the activity panel's cards), each tool call
+is a card that expands to its arguments, result and error. A batch tool such as `spawn_wisps` also
+reports its own outcome and the calls it made (#933): a finished call shows the outcome beside its
+name ("6 of 7 wisps failed"), and the expanded card lists the calls, with failed ones marked.
+
 ### Scroll behaviour
 
 When a new message arrives the page scrolls to the **top** of the new message bubble, not the

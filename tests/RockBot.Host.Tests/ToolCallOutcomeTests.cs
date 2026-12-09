@@ -109,10 +109,99 @@ public class ToolCallOutcomeTests
             ToolCallOutcome.FormatNested([SevenCreates[0], new LoopToolCall("file_write", null, false)])!.ToArray());
     }
 
+    [TestMethod]
+    [DataRow(false, DisplayName = "native (FICC)")]
+    [DataRow(true, DisplayName = "text-based loop")]
+    public async Task ProgressReport_CarriesTheOutcomeAndNestedCalls(bool textBased)
+    {
+        // #933: the UI's spawn_wisps row says what the batch did, not just "finished".
+        var notifier = new RecordingNotifier();
+        await RunAsync(textBased, outcome =>
+        {
+            outcome.AddNested(SevenCreates);
+            outcome.Report(succeeded: false, detail: "6 of 7 wisps failed");
+        }, notifier: notifier);
+
+        var started = notifier.Calls.Single(c => c.Phase == UserProxy.ToolCallPhase.Started);
+        var ended = notifier.Calls.Single(c => c.Phase != UserProxy.ToolCallPhase.Started);
+        Assert.IsNull(started.Detail);
+        Assert.IsNull(started.NestedCalls);
+        Assert.AreEqual(UserProxy.ToolCallPhase.Failed, ended.Phase);
+        Assert.AreEqual("6 of 7 wisps failed", ended.Detail);
+        Assert.AreEqual(7, ended.NestedCalls!.Count);
+        Assert.AreEqual("calendar-mcp__create_event FAILED (wisp wisp-0002 step create)", ended.NestedCalls[1]);
+        Assert.AreEqual((7, 6), (ended.NestedCallCount, ended.NestedFailedCount));
+    }
+
+    [TestMethod]
+    [DataRow(false, DisplayName = "native (FICC)")]
+    [DataRow(true, DisplayName = "text-based loop")]
+    public async Task ProgressReport_OfAToolThatReportsNothing_HasNoOutcome(bool textBased)
+    {
+        var notifier = new RecordingNotifier();
+        await RunAsync(textBased, _ => { }, notifier: notifier);
+
+        var ended = notifier.Calls.Single(c => c.Phase != UserProxy.ToolCallPhase.Started);
+        Assert.AreEqual(UserProxy.ToolCallPhase.Finished, ended.Phase);
+        Assert.IsNull(ended.Detail);
+        Assert.IsNull(ended.NestedCalls);
+    }
+
+    [TestMethod]
+    public void ProgressNestedCalls_IsCapped_AndSaysHowManyMore()
+    {
+        var max = UserProxy.ToolCallInfo.MaxNestedCalls;
+        var many = new ToolCallOutcome();
+        many.AddNested(Enumerable.Range(0, max + 10).Select(i => new LoopToolCall($"t{i}", null, true)));
+        var trimmed = new ToolCallOutcome();
+        trimmed.AddNested([new LoopToolCall("a", null, true), new LoopToolCall("b", null, false)]);
+        trimmed.ReportNestedTotals([new ToolCallTally("a", 30, 0), new ToolCallTally("b", 2, 8)]);
+        var few = new ToolCallOutcome();
+        few.AddNested([new LoopToolCall("a", null, true)]);
+
+        var (manyLines, manyTotal, manyFailed) = many.ProgressNestedCalls();
+        Assert.AreEqual(max, manyLines!.Count);
+        Assert.AreEqual($"… and {max + 10 - (max - 1)} more call(s)", manyLines[^1]);
+        Assert.AreEqual((max + 10, 0), (manyTotal, manyFailed));
+
+        var (trimmedLines, trimmedTotal, trimmedFailed) = trimmed.ProgressNestedCalls();
+        CollectionAssert.AreEqual(new[] { "a ok", "b FAILED", "… and 38 more call(s)" }, trimmedLines!.ToArray(),
+            "the tool attached 2 of the 40 calls it made");
+        Assert.AreEqual((40, 8), (trimmedTotal, trimmedFailed), "counted from the tool's totals");
+
+        var (fewLines, fewTotal, fewFailed) = few.ProgressNestedCalls();
+        CollectionAssert.AreEqual(new[] { "a ok" }, fewLines!.ToArray());
+        Assert.AreEqual((1, 0), (fewTotal, fewFailed));
+        var none = new ToolCallOutcome().ProgressNestedCalls();
+        Assert.IsNull(none.Lines);
+        Assert.IsNull(none.Total);
+        Assert.IsNull(none.Failed);
+    }
+
     // ── Harness ─────────────────────────────────────────────────────────────
 
+    private sealed class RecordingNotifier : IToolProgressNotifier
+    {
+        private readonly List<UserProxy.ToolCallInfo> _calls = [];
+
+        public IReadOnlyList<UserProxy.ToolCallInfo> Calls
+        {
+            get { lock (_calls) return [.. _calls]; }
+        }
+
+        public Task OnToolInvokingAsync(string toolName, string? argsSummary, CancellationToken ct) => Task.CompletedTask;
+
+        public Task OnToolInvokedAsync(string toolName, string? resultSummary, CancellationToken ct) => Task.CompletedTask;
+
+        public Task OnToolCallAsync(UserProxy.ToolCallInfo info, CancellationToken ct)
+        {
+            lock (_calls) _calls.Add(info);
+            return Task.CompletedTask;
+        }
+    }
+
     private static async Task<(IReadOnlyList<LoopToolCall> Ledger, string ToolResult)> RunAsync(
-        bool textBased, Action<ToolCallOutcome> report, IToolCallLog? log = null)
+        bool textBased, Action<ToolCallOutcome> report, IToolCallLog? log = null, IToolProgressNotifier? notifier = null)
     {
         var model = new ConsequentialActionGateTests.ToolThenTextChatClient(
             new FunctionCallContent("call-1", "spawn_wisps", new Dictionary<string, object?> { ["count"] = 7 }),
@@ -129,7 +218,7 @@ public class ToolCallOutcomeTests
             }, "spawn_wisps")]
         };
         var diagnostics = new LoopDiagnostics();
-        var runner = ConsequentialActionGateTests.CreateRunner(model, textBased, new AgentHostOptions(), log);
+        var runner = ConsequentialActionGateTests.CreateRunner(model, textBased, new AgentHostOptions(), log, progressNotifier: notifier);
 
         await runner.RunAsync(
             [new(ChatRole.System, "You are a test agent."), new(ChatRole.User, "Schedule seven prep blocks.")],

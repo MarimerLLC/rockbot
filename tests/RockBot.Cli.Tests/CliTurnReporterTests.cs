@@ -40,6 +40,23 @@ public sealed class CliTurnReporterTests
     }
 
     [TestMethod]
+    public void Progress_ABatchToolsOutcome_ComesBeforeItsResult()
+    {
+        // #933: "6 of 7 wisps failed" says more than the result's first characters, so it leads.
+        var finished = new ToolCallInfo
+        {
+            ToolCallId = "c1", ToolCallName = "spawn_wisps", Phase = ToolCallPhase.Finished,
+            Result = "PARTIAL FAILURE: 6 of 7 wisps failed. 7 wisp(s) completed…", DurationMs = 2100,
+            Detail = "6 of 7 wisps failed", NestedCalls = ["calendar-mcp__create_event FAILED (wisp w1 step create)"],
+        };
+
+        Assert.AreEqual("[RockBot] ✓ spawn_wisps: 6 of 7 wisps failed → PARTIAL FAILURE: 6 of 7 wisps failed. 7 wisp(s) completed… (2.1 s)",
+            CliTurnReporter.FormatProgress(Progress("spawn_wisps → …", finished)));
+        Assert.AreEqual("[RockBot] ✓ spawn_wisps: all 3 wisps succeeded (900 ms)",
+            CliTurnReporter.FormatProgress(Progress("spawn_wisps", finished with { Result = null, Detail = "all 3 wisps succeeded", DurationMs = 900 })));
+    }
+
+    [TestMethod]
     public void Plan_PrintsACompactLineOnSnapshotAndDelta()
     {
         var lines = new List<string>();

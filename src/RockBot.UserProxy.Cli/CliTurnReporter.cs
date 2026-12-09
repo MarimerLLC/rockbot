@@ -105,6 +105,11 @@ internal sealed class CliTurnReporter(Action<string>? writeLine = null) : ITurnO
         var duration = call.DurationMs is { } ms ? $" ({FormatDuration(ms)})" : "";
         return call.Phase switch
         {
+            // A batch tool's own account (#933) goes first; the result preview still follows it.
+            ToolCallPhase.Finished when !string.IsNullOrWhiteSpace(call.Detail)
+                => string.IsNullOrWhiteSpace(call.Result)
+                    ? $"✓ {call.ToolCallName}: {OneLine(call.Detail)}{duration}"
+                    : $"✓ {call.ToolCallName}: {OneLine(call.Detail)} → {OneLine(call.Result)}{duration}",
             ToolCallPhase.Finished => string.IsNullOrWhiteSpace(call.Result)
                 ? $"✓ {call.ToolCallName}{duration}"
                 : $"✓ {call.ToolCallName} → {OneLine(call.Result)}{duration}",
