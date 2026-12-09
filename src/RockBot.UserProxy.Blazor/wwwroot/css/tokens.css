@@ -99,6 +99,15 @@
   --rb-cat-scheduled-bg-dark: #2a271c;
   --rb-cat-scheduled-badge-bg-dark: #44380d;
   --rb-cat-scheduled-badge-fg-dark: #fcd34d;
+  /* Wisps (#933): the agent's deterministic pipelines. */
+  --rb-cat-wisp-bg: #faf7ff;
+  --rb-cat-wisp-badge-bg: #ede9fe;
+  --rb-cat-wisp-badge-fg: #6d28d9;
+  --rb-cat-wisp-accent: #8b5cf6;
+  --rb-cat-wisp-glyph: #a78bfa;
+  --rb-cat-wisp-bg-dark: #241f33;
+  --rb-cat-wisp-badge-bg-dark: #3b2a63;
+  --rb-cat-wisp-badge-fg-dark: #c4b5fd;
   --rb-saved-border: #6366f1;
   --rb-saved-bg: #f5f3ff;
   --rb-saved-badge-bg: #6366f1;

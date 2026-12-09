@@ -129,6 +129,17 @@ While the agent is processing, a spinner bubble appears. The text updates in rea
 intermediate `AgentReply` messages (`IsFinal = false`) — these show the agent's current tool
 call or reasoning step without a full re-render.
 
+The activity panel's **Wisps** tab (#933), opened from the header's wisp slot, shows running
+and recently finished wisps:
+- Each card shows what started the wisp, which links to its subagent's or worker's card, and the
+  step running in its plan bar.
+- Expanded, the card shows each step as a tool-call card.
+- Wisps from one `spawn_wisps` call are grouped under their batch.
+- A subagent's or worker's card lists the wisps it started.
+- Schedule gates' wisps also show on the Background tasks tab.
+- A wisp that finishes within a second appears only among the recently finished, not in the
+  transcript.
+
 In an activity log (the Detailed view's log bubbles and the activity panel's cards), each tool call
 is a card that expands to its arguments, result and error. A batch tool such as `spawn_wisps` also
 reports its own outcome and the calls it made (#933): a finished call shows the outcome beside its
