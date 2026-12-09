@@ -88,17 +88,17 @@ public sealed record ConversationTurnOrigin(
 public sealed record ConversationTurnSource(string Kind, string? RunId = null)
 {
     /// <summary>
-    /// The name <see cref="RunId"/> was stored under before #920. Read, so conversation files
-    /// written by an older build keep their source id. Also still written for one release (#929),
-    /// so a build rolled back to before #920 reads the id of turns stored after the upgrade.
-    /// The tolerant reader absorbs both names, so the store needs no migration.
+    /// The name <see cref="RunId"/> was stored under before #920. Read only, so conversation files
+    /// written by an older build keep their source id; never written (#929: the getter is null,
+    /// so the property is left out). The tolerant reader absorbs both names, so the store needs
+    /// no migration.
     /// </summary>
     [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
     [System.Text.Json.Serialization.JsonPropertyName("taskId")]
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? LegacyTaskId
     {
-        get => RunId;
+        get => null;
         init { if (!string.IsNullOrEmpty(value) && string.IsNullOrEmpty(RunId)) RunId = value; }
     }
 }

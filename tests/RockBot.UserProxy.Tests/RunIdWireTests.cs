@@ -5,31 +5,31 @@ using RockBot.Messaging;
 namespace RockBot.UserProxy.Tests;
 
 /// <summary>
-/// #920: the agent and the proxy are deployed separately, so for one release the run id travels
-/// under its new name <c>runId</c> and its old name <c>taskId</c>, and either is read.
+/// #920 renamed the run id's wire name from <c>taskId</c> to <c>runId</c> and kept both for one
+/// release; #929 dropped the old name. Only <c>runId</c> is written or read.
 /// </summary>
 [TestClass]
 public class RunIdWireTests
 {
     [TestMethod]
-    public void ReplySource_FromOlderAgent_ReadsTaskIdAsRunId()
+    public void ReplySource_WithOnlyTheOldName_HasNoRunId()
     {
         var reply = Read<ReplySource>("""{"kind":"subagent","taskId":"t1"}""");
 
-        Assert.AreEqual("t1", reply.RunId);
+        Assert.IsNull(reply.RunId);
     }
 
     [TestMethod]
-    public void ReplySource_IsWrittenUnderBothNames()
+    public void ReplySource_IsWrittenAsRunIdOnly()
     {
         using var json = Write(ReplySource.Worker("w1"));
 
         Assert.AreEqual("w1", json.RootElement.GetProperty("runId").GetString());
-        Assert.AreEqual("w1", json.RootElement.GetProperty("taskId").GetString(), "an older proxy reads taskId");
+        Assert.IsFalse(json.RootElement.TryGetProperty("taskId", out _));
     }
 
     [TestMethod]
-    public void ActiveStatusResponse_FromOlderAgent_ReadsTaskIdAsRunId()
+    public void ActiveStatusResponse_WithOnlyTheOldName_HasNoRunIds()
     {
         var status = Read<ActiveStatusResponse>("""
             {"subagents":[{"taskId":"s1","description":"research","startedAt":"2026-12-08T10:00:00+00:00"}],
@@ -37,12 +37,12 @@ public class RunIdWireTests
              "work":[{"taskId":"w1","kind":"worker","description":"summarize","startedAt":"2026-12-08T10:00:00+00:00"}]}
             """);
 
-        Assert.AreEqual("s1", status.Subagents.Single().RunId);
-        Assert.AreEqual("w1", status.Work!.Single().RunId);
+        Assert.AreEqual(string.Empty, status.Subagents.Single().RunId);
+        Assert.AreEqual(string.Empty, status.Work!.Single().RunId);
     }
 
     [TestMethod]
-    public void ActiveStatusResponse_IsWrittenUnderBothNames()
+    public void ActiveStatusResponse_IsWrittenAsRunIdOnly()
     {
         var at = DateTimeOffset.UtcNow;
         using var json = Write(new ActiveStatusResponse
@@ -55,9 +55,9 @@ public class RunIdWireTests
         var subagent = json.RootElement.GetProperty("subagents")[0];
         var work = json.RootElement.GetProperty("work")[0];
         Assert.AreEqual("s1", subagent.GetProperty("runId").GetString());
-        Assert.AreEqual("s1", subagent.GetProperty("taskId").GetString());
+        Assert.IsFalse(subagent.TryGetProperty("taskId", out _));
         Assert.AreEqual("w1", work.GetProperty("runId").GetString());
-        Assert.AreEqual("w1", work.GetProperty("taskId").GetString());
+        Assert.IsFalse(work.TryGetProperty("taskId", out _));
     }
 
     private static T Read<T>(string json) =>

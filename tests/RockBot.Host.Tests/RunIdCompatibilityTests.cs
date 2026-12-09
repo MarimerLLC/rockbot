@@ -7,9 +7,9 @@ using RockBot.Messaging;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// #920: a subagent's "task id" became its "run id". Bus messages carry both names for one
-/// release, stored conversation turns read the old name, and relay turns written with the old
-/// wording are still recognised.
+/// #920: a subagent's "task id" became its "run id". Since #929 bus messages carry only the new
+/// name; stored conversation turns still read the old one (but no longer write it), and relay
+/// turns written with the old wording are still recognised.
 /// </summary>
 [TestClass]
 public class RunIdCompatibilityTests
@@ -19,8 +19,9 @@ public class RunIdCompatibilityTests
     // ── Bus messages ─────────────────────────────────────────────────────────
 
     [TestMethod]
-    public void SubagentResultMessage_FromOlderSender_ReadsTaskIdAsRunId()
+    public void SubagentResultMessage_WithOnlyTheOldName_HasNoRunId()
     {
+        // #929: taskId is no longer read. The result handler dead-letters a message with no run id.
         var old = Envelope<SubagentResultMessage>("""
             {"taskId":"abc123","subagentSessionId":"subagent-abc123","primarySessionId":"s1",
              "output":"done","isSuccess":true,"timestamp":"2026-12-08T10:00:00+00:00"}
@@ -28,11 +29,11 @@ public class RunIdCompatibilityTests
 
         var message = old.GetPayload<SubagentResultMessage>()!;
 
-        Assert.AreEqual("abc123", message.RunId);
+        Assert.AreEqual(string.Empty, message.RunId);
     }
 
     [TestMethod]
-    public void SubagentResultMessage_IsWrittenUnderBothNames()
+    public void SubagentResultMessage_IsWrittenAsRunIdOnly()
     {
         var envelope = new SubagentResultMessage
         {
@@ -42,23 +43,23 @@ public class RunIdCompatibilityTests
 
         using var json = JsonDocument.Parse(envelope.Body);
         Assert.AreEqual("abc123", json.RootElement.GetProperty("runId").GetString());
-        Assert.AreEqual("abc123", json.RootElement.GetProperty("taskId").GetString(), "an older receiver reads taskId");
+        Assert.IsFalse(json.RootElement.TryGetProperty("taskId", out _), "the old name is no longer written");
         Assert.AreEqual("abc123", envelope.GetPayload<SubagentResultMessage>()!.RunId, "round trip");
     }
 
     [TestMethod]
-    public void SubagentProgressMessage_FromOlderSender_ReadsTaskIdAsRunId()
+    public void SubagentProgressMessage_WithOnlyTheOldName_HasNoRunId()
     {
         var old = Envelope<SubagentProgressMessage>("""
             {"taskId":"w1","subagentSessionId":"worker-w1","primarySessionId":"s1",
              "message":"halfway","timestamp":"2026-12-08T10:00:00+00:00","kind":"worker"}
             """);
 
-        Assert.AreEqual("w1", old.GetPayload<SubagentProgressMessage>()!.RunId);
+        Assert.AreEqual(string.Empty, old.GetPayload<SubagentProgressMessage>()!.RunId);
     }
 
     [TestMethod]
-    public void SubagentProgressMessage_IsWrittenUnderBothNames()
+    public void SubagentProgressMessage_IsWrittenAsRunIdOnly()
     {
         var envelope = new SubagentProgressMessage
         {
@@ -68,7 +69,7 @@ public class RunIdCompatibilityTests
 
         using var json = JsonDocument.Parse(envelope.Body);
         Assert.AreEqual("w1", json.RootElement.GetProperty("runId").GetString());
-        Assert.AreEqual("w1", json.RootElement.GetProperty("taskId").GetString());
+        Assert.IsFalse(json.RootElement.TryGetProperty("taskId", out _), "the old name is no longer written");
     }
 
     // ── Stored conversation turns ────────────────────────────────────────────
@@ -99,7 +100,7 @@ public class RunIdCompatibilityTests
     }
 
     [TestMethod]
-    public async Task ConversationTurnSource_IsStoredUnderBothNames()
+    public async Task ConversationTurnSource_IsStoredAsRunIdOnly()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"rockbot-runid-{Guid.NewGuid():N}");
         try
@@ -113,7 +114,7 @@ public class RunIdCompatibilityTests
 
             var stored = await File.ReadAllTextAsync(Path.Combine(dir, "conversations", "s1.json"));
             StringAssert.Contains(stored, "\"runId\":\"abc\"");
-            StringAssert.Contains(stored, "\"taskId\":\"abc\"", "a build rolled back to before #920 reads taskId");
+            Assert.IsFalse(stored.Contains("taskId", StringComparison.Ordinal), "#929: the old name is read, never written");
 
             var restored = CreateMemory(dir);
             await restored.StartAsync(CancellationToken.None);

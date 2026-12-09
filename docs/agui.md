@@ -216,7 +216,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | A question changed state | `CUSTOM rockbot.mcp_question_status`: `sessionId`, `questionId`, `state` (`answered`, `declined`, `expired`, `cancelled`, `interrupted`, `unavailable`, or `rejected`, which leaves it open), `answeredBy` (`user` or `agent`), `reason` |
 | An MCP server needs the user to finish a step in its browser (a sign-in, captcha or 2FA in Foragent), when no run is open on the thread | `CUSTOM rockbot.mcp_url`: `prompt` (`elicitationId`, `server`, `url`, `message`, `host`), `text` (the same request as a line with the link), `sessionId`, `agentName`. In an open run it arrives in the run's stream instead. Open `url` only when the user clicks, in a new tab without an opener; it is never shown to the model. A link from a background run (`sessionId` `scheduled`) goes to every thread. |
 | The server finished the step a link was for | `CUSTOM rockbot.mcp_url_status`: `sessionId`, `elicitationId`, `state` (`completed`). Close the card. |
-| Progress from a subagent, a worker, a remote agent, or a run that timed out | `ACTIVITY_SNAPSHOT`, one activity per source (`messageId` is `notify-progress-<task id>`, or `notify-progress-<agent name>`), each snapshot replacing the last; `TOOL_CALL_*` for tool calls |
+| Progress from a subagent, a worker, a remote agent, or a run that timed out | `ACTIVITY_SNAPSHOT`, one activity per source (`messageId` is `notify-progress-<run id>`, or `notify-progress-<agent name>`), each snapshot replacing the last; `TOOL_CALL_*` for tool calls |
 | A subagent finished and handed in its result | `ACTIVITY_SNAPSHOT` for its activity with `content.done: true`, then its result as a text message with `subagentRunId` and `rockbot.origin`, as above. The agent's own answer about the result follows later as a separate message. |
 | A subagent or worker started or finished | `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` |
 | A subagent's plan changed | `STATE_SNAPSHOT`: `{"plans": {"<run id>": [...]}}` with every plan of the thread's running background work (and the same under `taskLists`, for one release). Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
@@ -658,8 +658,8 @@ Two kinds of message are not what the user typed or the agent answered:
   after a subagent finishes. Leave these out of what you show.
 - **A `user` message with a `metadata.rockbot.source`** (`subagent`, `worker`, `a2a`, `bridge`) is
   a result the agent stored as input to itself. Show it as that source's output, not as the user's
-  words. From an older agent, which records no source, tell them by `agentName`: `subagent-<task
-  id>` or `worker-<task id>` for a subagent's or worker's output, another agent's name for an A2A
+  words. From an older agent, which records no source, tell them by `agentName`: `subagent-<run
+  id>` or `worker-<run id>` for a subagent's or worker's output, another agent's name for an A2A
   result.
 
 `403` for a thread that isn't allowed, and `504` when the agent doesn't answer in time.
@@ -1016,15 +1016,14 @@ curl 'http://rockbot-agui/agent?threadId=agui-session'
 ```json
 { "agentName": "RockBot", "agentVersion": "1.4.0", "threadId": "agui-session",
   "isProcessing": true,
-  "work": [ { "runId": "t1", "taskId": "t1", "kind": "subagent", "description": "Research the vendors",
+  "work": [ { "runId": "t1", "kind": "subagent", "description": "Research the vendors",
               "threadId": "agui-session", "startedAt": "2026-11-14T09:30:00+00:00" } ] }
 ```
 
 For a client that is starting up: the name to show, whether the agent is in the middle of the
 thread's turn right now (`isProcessing`), and the thread's running subagents and workers (`work`),
 so it can show a busy indicator without having seen the events that started them. Each item's id
-is `runId`; it is also sent as `taskId`, its name before #920, for one release, and the same goes
-for `source.runId` on replies. After that the
+is `runId`, as is `source.runId` on replies. After that the
 notify stream keeps it current (`SUBAGENT_*`, `rockbot.agent_name`, `rockbot.active_work`).
 
 ### Introspection: `GET /agent/introspection`

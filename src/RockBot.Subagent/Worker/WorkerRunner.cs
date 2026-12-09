@@ -177,8 +177,6 @@ internal sealed class WorkerRunner(
 
         using var workerActivity = WorkerDiagnostics.Source.StartActivity("rockbot.worker.task");
         workerActivity?.SetTag("rockbot.worker.run_id", runId);
-        // The tag's name before #920, kept for one release so saved trace queries still match (#929).
-        workerActivity?.SetTag("rockbot.worker.task_id", runId);
         workerActivity?.SetTag("rockbot.worker.batch_id", batchId);
         workerActivity?.SetTag("rockbot.worker.primary_session", primarySessionId);
         workerActivity?.SetTag("rockbot.subagent_type", "worker");

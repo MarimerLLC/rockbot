@@ -284,8 +284,6 @@ internal sealed class SubagentRunner(
 
         using var subagentActivity = SubagentDiagnostics.Source.StartActivity("rockbot.subagent.task");
         subagentActivity?.SetTag("rockbot.subagent.run_id", runId);
-        // The tag's name before #920, kept for one release so saved trace queries still match (#929).
-        subagentActivity?.SetTag("rockbot.subagent.task_id", runId);
         subagentActivity?.SetTag("rockbot.subagent.primary_session", primarySessionId);
         subagentActivity?.SetTag("rockbot.llm.tier", tier.ToString());
         subagentActivity?.SetTag("rockbot.subagent.description",

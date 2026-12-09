@@ -47,8 +47,8 @@ internal sealed class SubagentResultHandler(
     {
         var ct = context.CancellationToken;
 
-        // RunId is not `required` (#920: an older sender writes only taskId), so the compiler no
-        // longer stops a sender that leaves it out. Without one the result would land under
+        // RunId is not `required`, so a payload without runId (such as one from a sender older than
+        // #920, which wrote only taskId) reads with an empty run id. Without one the result would land under
         // "subagent//…" and every such result would look like the same run to the batch gate.
         if (string.IsNullOrWhiteSpace(message.RunId))
         {
