@@ -92,10 +92,10 @@ public class SubagentToolExecutorTests
     }
 
     [TestMethod]
-    public async Task CancelSubagentExecutor_OldTaskIdArgument_StillCancels()
+    public async Task CancelSubagentExecutor_OldTaskIdArgument_IsRejected()
     {
-        // #920: the argument was "task_id" before it became "run_id". Learned skills, memories and
-        // model habit still send the old name, so it is accepted as an alias.
+        // #920 renamed the argument from "task_id" to "run_id" and accepted the old name for a
+        // while; the alias is gone now that no learned skill or memory uses it.
         var manager = new FakeSubagentManager([]) { CancelResult = true };
         var executor = new CancelSubagentExecutor(manager);
         var request = new ToolInvokeRequest
@@ -107,25 +107,9 @@ public class SubagentToolExecutorTests
 
         var response = await executor.ExecuteAsync(request, CancellationToken.None);
 
-        Assert.IsFalse(response.IsError);
-        Assert.AreEqual("abc123", manager.LastCancelled);
-    }
-
-    [TestMethod]
-    public async Task CancelSubagentExecutor_BothNames_PrefersRunId()
-    {
-        var manager = new FakeSubagentManager([]) { CancelResult = true };
-        var executor = new CancelSubagentExecutor(manager);
-        var request = new ToolInvokeRequest
-        {
-            ToolCallId = "call-1",
-            ToolName = "cancel_subagent",
-            Arguments = JsonSerializer.Serialize(new { run_id = "new1", task_id = "old1" })
-        };
-
-        await executor.ExecuteAsync(request, CancellationToken.None);
-
-        Assert.AreEqual("new1", manager.LastCancelled);
+        Assert.IsTrue(response.IsError);
+        StringAssert.Contains(response.Content, "run_id");
+        Assert.IsNull(manager.LastCancelled);
     }
 
     [TestMethod]
