@@ -10,19 +10,26 @@ namespace RockBot.UserProxy.Blazor.Services;
 public static class WispActivityView
 {
     /// <summary>Wisps from one <c>spawn_wisps</c> call, in the order they appear.</summary>
-    /// <param name="Items">One or more; a batch of one is drawn as a plain card.</param>
-    public sealed record Batch(string Key, IReadOnlyList<ActivityItem> Items)
+    /// <param name="Items">The members the tab lists; a batch of one is drawn as a plain card.</param>
+    /// <param name="Tally">
+    /// The whole batch as the view has seen it, including members the tab no longer lists (it keeps
+    /// only the most recent finished wisps); null when unknown.
+    /// </param>
+    public sealed record Batch(string Key, IReadOnlyList<ActivityItem> Items, WispBatchTally? Tally = null)
     {
         public bool IsRunning => Items.Any(i => i.IsRunning);
+
+        /// <summary>How many wisps the batch had, listed or not.</summary>
+        public int Total => Math.Max(Tally?.Total ?? 0, Items.Count);
 
         /// <summary>"batch of 4 · 2 running · 1 failed".</summary>
         public string Header
         {
             get
             {
-                var parts = new List<string> { $"batch of {Items.Count}" };
+                var parts = new List<string> { $"batch of {Total}" };
                 var running = Items.Count(i => i.IsRunning);
-                var failed = Items.Count(i => i.Wisp?.Finished is { Succeeded: false });
+                var failed = Math.Max(Tally?.Failed ?? 0, Items.Count(i => i.Wisp?.Finished is { Succeeded: false }));
                 if (running > 0)
                     parts.Add($"{running} running");
                 if (failed > 0)
@@ -36,11 +43,12 @@ public static class WispActivityView
     /// The tab's wisps grouped by batch, in the order their first member appears. Running batches
     /// (any member still running) come first, then finished ones.
     /// </summary>
-    public static (IReadOnlyList<Batch> Running, IReadOnlyList<Batch> Finished) Batches(ActivityGroup group)
+    public static (IReadOnlyList<Batch> Running, IReadOnlyList<Batch> Finished) Batches(
+        ActivityGroup group, IReadOnlyDictionary<string, WispBatchTally>? tallies = null)
     {
         var batches = group.Running.Concat(group.Finished)
             .GroupBy(i => i.Wisp?.BatchId ?? i.Id, StringComparer.Ordinal)
-            .Select(g => new Batch(g.Key, [.. g]))
+            .Select(g => new Batch(g.Key, [.. g], tallies?.GetValueOrDefault(g.Key)))
             .ToList();
         return ([.. batches.Where(b => b.IsRunning)], [.. batches.Where(b => !b.IsRunning)]);
     }

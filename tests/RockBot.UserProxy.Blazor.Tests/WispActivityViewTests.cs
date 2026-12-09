@@ -48,6 +48,23 @@ public sealed class WispActivityViewTests
     }
 
     [TestMethod]
+    public void ABatchsHeader_CountsTheWholeBatch_NotJustTheMembersStillListed()
+    {
+        // Ten wisps, nine finished (two failed), one still running; the digest keeps two finished.
+        var events = new List<ChatEvent>();
+        for (var i = 0; i < 10; i++)
+            events.Add(Started($"wisp-{i}", "batch-1", at: i));
+        for (var i = 0; i < 9; i++)
+            events.Add(Finished($"wisp-{i}", "batch-1", ok: i >= 2, at: 20 + i));
+        var digest = ActivityDigest.From(ChatReducer.Replay(events), T0.AddSeconds(60), maxFinished: 2);
+
+        var batch = WispActivityView.Batches(digest.Wisps, digest.WispBatches).Running.Single();
+
+        Assert.AreEqual(3, batch.Items.Count);
+        Assert.AreEqual("batch of 10 · 1 running · 2 failed", batch.Header);
+    }
+
+    [TestMethod]
     [DataRow("user", null, "Started by RockBot in this chat")]
     [DataRow("schedule", "morning-brief", "Started by schedule morning-brief")]
     [DataRow("gate", "morning-brief", "Gate of schedule morning-brief")]

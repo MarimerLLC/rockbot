@@ -707,6 +707,11 @@ button.activity-icon:not(.active):focus-visible,
     color: var(--rb-cat-scheduled-badge-fg);
 }
 
+.category-wispactivity .category-badge {
+    background-color: var(--rb-cat-wisp-badge-bg);
+    color: var(--rb-cat-wisp-badge-fg);
+}
+
 .chevron-indicator {
     flex-shrink: 0;
     color: var(--rb-fg-subtle);
@@ -742,6 +747,10 @@ button.activity-icon:not(.active):focus-visible,
 
 .message-bubble.category-scheduledsystem {
     background-color: var(--rb-cat-scheduled-bg);
+}
+
+.message-bubble.category-wispactivity {
+    background-color: var(--rb-cat-wisp-bg);
 }
 
 .collapsible-header {
@@ -1216,6 +1225,14 @@ button.activity-icon:not(.active):focus-visible,
     cursor: pointer;
 }
 .activity-tab-icon { display: none; }
+
+/* A short card's head that isn't a toggle (a background wisp's link card): the head's layout, no button affordances. */
+.activity-card-head-static {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
 
 .activity-card-head {
     display: flex;
@@ -1862,6 +1879,15 @@ body.dark-mode .message-bubble.category-subagentactivity {
 
 body.dark-mode .message-bubble.category-a2aactivity {
     background-color: var(--rb-cat-a2a-bg-dark);
+}
+
+body.dark-mode .message-bubble.category-wispactivity {
+    background-color: var(--rb-cat-wisp-bg-dark);
+}
+
+body.dark-mode .category-wispactivity .category-badge {
+    background-color: var(--rb-cat-wisp-badge-bg-dark);
+    color: var(--rb-cat-wisp-badge-fg-dark);
 }
 
 body.dark-mode .message-bubble.category-scheduledsystem {

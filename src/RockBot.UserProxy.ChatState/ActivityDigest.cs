@@ -66,6 +66,11 @@ public sealed record ActivityItem
     public WispRunView? Wisp { get; init; }
 }
 
+/// <summary>A batch of wisps as the view has seen it (#933).</summary>
+/// <param name="Total">Wisps in the batch.</param>
+/// <param name="Failed">Of those, the ones that finished failed.</param>
+public sealed record WispBatchTally(int Total, int Failed);
+
 /// <summary>The running and recently finished work of one <see cref="ActivityKind"/>.</summary>
 /// <param name="Running">In the order it started.</param>
 /// <param name="Finished">Most recent first.</param>
@@ -93,6 +98,13 @@ public sealed record ActivityDigest(
     /// record's constructor is unchanged for code that builds one.
     /// </summary>
     public ActivityGroup Wisps { get; init; } = ActivityGroup.Empty;
+
+    /// <summary>
+    /// Every batch of wisps this view has seen, by batch id (#933): how many wisps it had and how
+    /// many failed, counting those <see cref="Wisps"/> no longer lists.
+    /// </summary>
+    public IReadOnlyDictionary<string, WispBatchTally> WispBatches { get; init; } =
+        new Dictionary<string, WispBatchTally>(StringComparer.Ordinal);
 
     public static ActivityDigest Empty { get; } =
         new(ActivityGroup.Empty, ActivityGroup.Empty, ActivityGroup.Empty, ActivityGroup.Empty);
@@ -137,6 +149,10 @@ public sealed record ActivityDigest(
             RunGroup(state, ActivityKind.Scheduled, maxFinished))
         {
             Wisps = RunGroup(state, ActivityKind.Wisp, maxFinished),
+            WispBatches = state.Wisps.Values
+                .GroupBy(w => w.BatchId, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => new WispBatchTally(g.Count(), g.Count(w => w.Finished is { Succeeded: false })),
+                    StringComparer.Ordinal),
         };
         Cache.AddOrUpdate(state, new CacheEntry(busy, maxFinished, digest));
         return digest;

@@ -41,7 +41,8 @@
             @{
                 var subagents = digest.Subagents.Running;
                 var a2aCalls = digest.A2A.Running;
-                var tasks = digest.Scheduled.Running;
+                // #933: Background tasks also counts the schedule gates' and the dream's wisps it lists.
+                IReadOnlyList<ActivityItem> tasks = [.. digest.Scheduled.Running, .. WispActivityView.Background(digest).Running];
                 var wisps = digest.Wisps.Running;
             }
             @* Fixed order, every slot always present: the row is the status map. Each slot opens the

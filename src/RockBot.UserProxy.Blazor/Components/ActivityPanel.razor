@@ -5,6 +5,7 @@
    and Detailed views: in Simple it is the only place the agent's working detail appears. *@
 @using RockBot.UserProxy.Blazor.Services
 @inject ChatStateService ChatState
+@inject IJSRuntime JS
 @implements IDisposable
 
 <section id="@Id" class="activity-panel" aria-label="Activity details" @onkeydown="OnKeyDown">
@@ -12,7 +13,7 @@
         <div role="tablist" aria-label="Activity">
             @foreach (var kind in Kinds)
             {
-                var running = Digest[kind].Running.Count;
+                var running = RunningCount(Digest, kind);
                 <button type="button" role="tab" id="@TabId(kind)" title="@TabLabel(kind)"
                         class="activity-tab @Css(kind) @(running > 0 ? "live" : null)"
                         aria-selected="@(kind == Kind ? "true" : "false")" aria-controls="@BodyId"
@@ -52,7 +53,7 @@
         @if (Kind == ActivityKind.Wisp)
         {
             @* #933: wisps from one spawn_wisps call are grouped under their batch. *@
-            var (runningBatches, finishedBatches) = WispActivityView.Batches(group);
+            var (runningBatches, finishedBatches) = WispActivityView.Batches(group, Digest.WispBatches);
             <h3 class="activity-section-title">Running</h3>
             @if (runningBatches.Count == 0)
             {
@@ -138,6 +139,9 @@
     // whichever the arrow keys select.
     private ActivityKind? _focusTab;
 
+    // A card a link opened (#933): focused after the next render, which brings it into view.
+    private string? _focusCard;
+
     // Ticks the running items' elapsed time while the panel is open.
     private Timer? _clock;
 
@@ -153,12 +157,27 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_focusTab is { } tab)
+        if (_focusCard is { } card)
+        {
+            // Focusing the opened card's head brings it into view; the tab it is on is already selected.
+            _focusCard = null;
+            await JS.InvokeVoidAsync("chatHelpers.focusSelector", $"[id=\"{HeadId(card)}\"]");
+        }
+        else if (_focusTab is { } tab)
         {
             _focusTab = null;
             await _tabs[(int)tab].FocusAsync();
         }
     }
+
+    /// <summary>A tab's running count: Background tasks also counts the schedule gates' and the dream's wisps it lists (#933).</summary>
+    internal static int RunningCount(ActivityDigest digest, ActivityKind kind) =>
+        digest[kind].Running.Count
+        + (kind == ActivityKind.Scheduled ? WispActivityView.Background(digest).Running.Count : 0);
+
+    private string HeadId(ActivityItem item) => HeadId(item.Id);
+
+    private string HeadId(string itemId) => $"{Id}-head-{itemId}";
 
     private Task SelectAsync(ActivityKind kind) => OnKindChanged.InvokeAsync(kind);
 
@@ -194,7 +213,7 @@
         var open = hasDetail && IsOpen(item);
         var bodyId = $"{Id}-card-{item.Id}";
         <article class="activity-card @Css(item.Kind) @(item.IsRunning ? "running" : "finished")">
-            <button type="button" class="activity-card-head" disabled="@(!hasDetail)"
+            <button type="button" class="activity-card-head" id="@HeadId(item)" disabled="@(!hasDetail)"
                     aria-expanded="@(hasDetail ? (open ? "true" : "false") : null)"
                     aria-controls="@(hasDetail ? bodyId : null)" @onclick="() => Toggle(item)">
                 <RbIcon Name="chevron-right" Size="12" Class="@($"activity-card-chevron {(open ? "open" : "")}")" />
@@ -289,7 +308,7 @@
     /// <summary>A batch of wisps under its header, or a lone wisp's card.</summary>
     private RenderFragment BatchCards(WispActivityView.Batch batch) => __builder =>
     {
-        if (batch.Items.Count == 1)
+        if (batch.Total == 1)
         {
             @Card(batch.Items[0])
             return;
@@ -310,7 +329,7 @@
     private RenderFragment WispLinkCard(ActivityItem item) => __builder =>
     {
         <article class="activity-card scheduled @(item.IsRunning ? "running" : "finished")">
-            <div class="activity-card-head">
+            <div class="activity-card-head-static">
                 <span class="category-badge wisp-badge">Wisp</span>
                 <span class="activity-card-name">@item.DisplayName</span>
                 @if (item.IsRunning)
@@ -342,7 +361,7 @@
     {
         // A card's open state is its toggle against its default, and only RockBot's running turn opens by default.
         _toggled.Add(itemId);
-        _focusTab = kind;
+        _focusCard = itemId;
         await OnKindChanged.InvokeAsync(kind);
     }
 
