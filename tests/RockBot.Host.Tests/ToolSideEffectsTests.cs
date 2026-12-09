@@ -23,8 +23,8 @@ public class ToolSideEffectsTests
     [TestMethod]
     [DataRow("plan_set", null, true)]
     [DataRow("plan_update", null, true)]
-    [DataRow("task_create", null, true)] // #921 alias, while it lasts
-    [DataRow("task_update", null, true)]
+    [DataRow("task_create", null, false)] // #921 alias, dropped in #931: no longer the agent's own
+    [DataRow("task_update", null, false)]
     [DataRow("save_to_working_memory", null, true)]
     [DataRow("delete_memory", null, true)]
     [DataRow("report_progress", null, true)]

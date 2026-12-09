@@ -450,10 +450,7 @@ public sealed class AgUiEventMapper
 
     private void MapStateSnapshot(StateSnapshotEvent state, List<ChatEvent> events)
     {
-        // #921: the proxy sends the plans under "plans" and, for one release, "taskLists" too;
-        // a proxy from before the rename sends only "taskLists".
-        if (Read(state.Snapshot, WireJson.Default.StateDocument) is not { } document
-            || (document.Plans ?? document.TaskLists) is not { } lists)
+        if (Read(state.Snapshot, WireJson.Default.StateDocument) is not { Plans: { } lists })
             return;
 
         foreach (var (key, items) in lists)
@@ -473,17 +470,10 @@ public sealed class AgUiEventMapper
         if (Read(state.Delta, WireJson.Default.ListPatchOperation) is not { } operations)
             return;
 
-        // #921: for one release the proxy patches the same change under /plans and /taskLists;
-        // a proxy from before the rename patches only /taskLists. Take one, never both.
-        var stateKey = operations.Any(o => o.Path?.StartsWith("/plans/", StringComparison.Ordinal) == true)
-            ? "plans"
-            : "taskLists";
-
         foreach (var operation in operations)
         {
             if (operation is not { Op: "add" or "replace", Path: { } path, Value: { } value }
-                || path.Split('/') is not ["", var opKey, var escapedKey, _]
-                || opKey != stateKey
+                || path.Split('/') is not ["", "plans", var escapedKey, _]
                 || Read(value, WireJson.Default.PlanItem) is not { } item)
                 continue;
 

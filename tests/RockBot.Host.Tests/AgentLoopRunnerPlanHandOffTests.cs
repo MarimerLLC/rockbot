@@ -94,52 +94,6 @@ public class AgentLoopRunnerPlanHandOffTests
         Assert.IsNull(handOffs.Find("s1"));
     }
 
-    // #921: task_create / task_update are hidden aliases of plan_set / plan_update for one release.
-    [TestMethod]
-    [DataRow(false, DisplayName = "native (function-invoking client)")]
-    [DataRow(true, DisplayName = "the loop's own dispatch")]
-    public async Task OldPlanToolNames_RunThePlanTools_UnderTheSameCallIds(bool loopDispatch)
-    {
-        var events = new RecordingEventPublisher();
-        var model = new ScriptedChatClient(
-            new ChatMessage(ChatRole.Assistant,
-            [
-                new FunctionCallContent("c1", "task_create",
-                    new Dictionary<string, object?> { ["items"] = new[] { "Research", "Recommend" } }),
-            ]),
-            new ChatMessage(ChatRole.Assistant,
-            [
-                new FunctionCallContent("c2", "task_update", new Dictionary<string, object?> { ["id"] = 1, ["status"] = "completed" }),
-            ]),
-            new ChatMessage(ChatRole.Assistant, "Done."));
-        var runner = CreateRunner(model, new PlanHandOffs(), events,
-            loopDispatch ? new ModelBehavior { UseTextBasedToolCalling = true } : null);
-
-        using (ToolProgressNotifier.SetContext(Context("turn-1")))
-        {
-            await runner.RunAsync(
-                [new(ChatRole.System, "You are a test agent."), new(ChatRole.User, "Research it")],
-                new ChatOptions(), "s1",
-                enableFollowUp: false, enableCompletionEval: false, enableReasoningScaffolding: true,
-                cancellationToken: CancellationToken.None);
-        }
-
-        var offered = model.ToolNames.First();
-        CollectionAssert.Contains(offered, "plan_set");
-        CollectionAssert.Contains(offered, "plan_update");
-        CollectionAssert.DoesNotContain(offered, "task_create", "the old names are never offered");
-        CollectionAssert.DoesNotContain(offered, "task_update", "the old names are never offered");
-
-        // The set, then (one step left open as the run ends) the plan taken off.
-        Assert.AreEqual(2, events.Events.OfType<PlanSnapshot>().First().Items.Count);
-        Assert.AreEqual("completed", events.Events.OfType<PlanDelta>().Single().Item.Status);
-
-        var results = model.LastMessages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
-            .ToDictionary(r => r.CallId, r => r.Result?.ToString() ?? "");
-        StringAssert.StartsWith(results["c1"], "Plan set (2 steps)");
-        StringAssert.StartsWith(results["c2"], "Step 1");
-    }
-
     // #922: the scheduled-task tools' old names are hidden aliases of the schedule tools for one release.
     [TestMethod]
     [DataRow(false, DisplayName = "native (function-invoking client)")]

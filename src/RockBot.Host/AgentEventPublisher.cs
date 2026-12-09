@@ -57,21 +57,11 @@ public sealed class AgentEventPublisher(
         PublishAsync($"{UserProxyTopics.UserEvent}.{agent.Name}", ToEnvelope(evt, correlationId: null), ct);
 
     /// <summary>
-    /// The event's envelope. #921: plan events go out under the message types they had before the
-    /// rename (<see cref="PlanEventTypes.LegacySnapshot"/>, <see cref="PlanEventTypes.LegacyDelta"/>)
-    /// for one release, so a proxy that predates it still takes them; the payload JSON is unchanged.
-    /// The follow-up issue switches to the new names once every proxy accepts both.
+    /// The event's envelope, under the event type's own name (#931: plan events too, now that every
+    /// proxy accepts <see cref="PlanEventTypes.Snapshot"/> and <see cref="PlanEventTypes.Delta"/>).
     /// </summary>
-    private MessageEnvelope ToEnvelope<T>(T evt, string? correlationId) where T : class
-    {
-        var envelope = evt.ToEnvelope<T>(source: agent.Name, correlationId: correlationId);
-        return evt switch
-        {
-            PlanSnapshot => envelope with { MessageType = PlanEventTypes.LegacySnapshot },
-            PlanDelta => envelope with { MessageType = PlanEventTypes.LegacyDelta },
-            _ => envelope,
-        };
-    }
+    private MessageEnvelope ToEnvelope<T>(T evt, string? correlationId) where T : class =>
+        evt.ToEnvelope<T>(source: agent.Name, correlationId: correlationId);
 
     private async Task PublishAsync(string topic, MessageEnvelope envelope, CancellationToken ct)
     {

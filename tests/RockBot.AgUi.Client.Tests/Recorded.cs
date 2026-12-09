@@ -6,7 +6,9 @@ namespace RockBot.AgUi.Client.Tests;
 /// <summary>
 /// Event streams recorded from the real proxy (<c>RockBot.UserProxy.AgUi</c> behind the dev host,
 /// with the demo agent), as it wrote them, lightly edited: ids are shortened, and the first run
-/// was given a keepalive comment, an attachment and an "add" patch so one stream covers them.
+/// was given a keepalive comment, an attachment and an "add" patch so one stream covers them. The
+/// streams predate #921, so their plan state key was rewritten from <c>taskLists</c> to <c>plans</c>
+/// (#931), the shape the proxy sends now.
 /// Where a stream is marked "composed", the proxy's events were put together by hand from the
 /// shapes in <c>docs/agui.md</c>, because the dev host has no quick way to produce them.
 /// </summary>
@@ -22,7 +24,7 @@ internal static class Recorded
 
         data: {"type":"ACTIVITY_SNAPSHOT","messageId":"run-1-progress","activityType":"rockbot.progress","content":{"agentName":"RockBot","text":"Thinking…"},"replace":true,"timestamp":1794689046180}
 
-        data: {"type":"STATE_SNAPSHOT","snapshot":{"taskLists":{"primary":[{"id":"1","description":"Look it up","status":"in_progress"},{"id":"2","description":"Write the answer","status":"pending"}]}},"timestamp":1794689046182}
+        data: {"type":"STATE_SNAPSHOT","snapshot":{"plans":{"primary":[{"id":"1","description":"Look it up","status":"in_progress"},{"id":"2","description":"Write the answer","status":"pending"}]}},"timestamp":1794689046182}
 
         data: {"type":"TOOL_CALL_START","toolCallId":"call-633ad0ef","toolCallName":"web_search","timestamp":1794689046183}
 
@@ -34,9 +36,9 @@ internal static class Recorded
 
         data: {"type":"TOOL_CALL_RESULT","messageId":"6d9a03cf","toolCallId":"call-633ad0ef","content":"3 results","role":"tool","timestamp":1794689046323,"metadata":{"rockbot":{"status":"finished","failed":false,"durationMs":150,"agentName":"RockBot"}}}
 
-        data: {"type":"STATE_DELTA","delta":[{"op":"replace","path":"/taskLists/primary/0","value":{"id":"1","description":"Look it up","status":"completed"}}],"timestamp":1794689046325}
+        data: {"type":"STATE_DELTA","delta":[{"op":"replace","path":"/plans/primary/0","value":{"id":"1","description":"Look it up","status":"completed"}}],"timestamp":1794689046325}
 
-        data: {"type":"STATE_DELTA","delta":[{"op":"add","path":"/taskLists/primary/-","value":{"id":"3","description":"Check it","status":"pending"}}],"timestamp":1794689046325}
+        data: {"type":"STATE_DELTA","delta":[{"op":"add","path":"/plans/primary/-","value":{"id":"3","description":"Check it","status":"pending"}}],"timestamp":1794689046325}
 
         data: {"type":"TEXT_MESSAGE_START","messageId":"2f3dead3","role":"assistant","name":"RockBot","timestamp":1794689046328}
 
@@ -71,7 +73,7 @@ internal static class Recorded
         data: {"type":"CUSTOM","name":"rockbot.agent_run_started","value":{"runId":"run-silent","agentName":"RockBot","heartbeatIntervalSeconds":10},"timestamp":1794689050000}
 
         id: 5f0c-2
-        data: {"type":"STATE_SNAPSHOT","snapshot":{"taskLists":{"primary":[{"id":"1","description":"Catch up","status":"in_progress"}]}},"timestamp":1794689050500}
+        data: {"type":"STATE_SNAPSHOT","snapshot":{"plans":{"primary":[{"id":"1","description":"Catch up","status":"in_progress"}]}},"timestamp":1794689050500}
 
         id: 5f0c-3
         data: {"type":"CUSTOM","name":"rockbot.heartbeat","value":{"runId":"run-silent","elapsedSeconds":10,"status":"Reading the report"},"timestamp":1794689060000}
@@ -106,7 +108,7 @@ internal static class Recorded
         data: {"type":"SUBAGENT_STARTED","subagentRunId":"t36d90f","name":"subagent","description":"Research the vendors","timestamp":1794689046424,"rawEvent":{"subagentRunId":"t36d90f","kind":"subagent","description":"Research the vendors","threadId":"agui-session","startedAt":"2026-11-14T20:44:06.4241574+00:00"}}
 
         id: 636e-3
-        data: {"type":"STATE_SNAPSHOT","snapshot":{"taskLists":{"t36d90f":[{"id":"1","description":"Compare prices","status":"in_progress"}]}},"timestamp":1794689046429}
+        data: {"type":"STATE_SNAPSHOT","snapshot":{"plans":{"t36d90f":[{"id":"1","description":"Compare prices","status":"in_progress"}]}},"timestamp":1794689046429}
 
         id: 636e-4
         data: {"type":"ACTIVITY_SNAPSHOT","subagentRunId":"t36d90f","messageId":"notify-progress-t36d90f","activityType":"rockbot.progress","content":{"agentName":"subagent-t36d90f","text":"","done":true},"replace":true,"timestamp":1794689046729}
@@ -127,7 +129,7 @@ internal static class Recorded
         data: {"type":"SUBAGENT_FINISHED","subagentRunId":"t36d90f","timestamp":1794689046727,"rawEvent":{"subagentRunId":"t36d90f","kind":"subagent","threadId":"agui-session","outcome":"success","finishedAt":"2026-11-14T20:44:06.7271325+00:00"}}
 
         id: 636e-10
-        data: {"type":"STATE_SNAPSHOT","snapshot":{"taskLists":{}},"timestamp":1794689046732}
+        data: {"type":"STATE_SNAPSHOT","snapshot":{"plans":{}},"timestamp":1794689046732}
 
         id: 636e-11
         data: {"type":"TEXT_MESSAGE_START","messageId":"08cb523c","role":"assistant","name":"RockBot","timestamp":1794689046733}

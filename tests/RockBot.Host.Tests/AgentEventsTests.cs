@@ -108,13 +108,13 @@ public sealed class AgentEventsTests
         var (topic, envelope) = publisher.Published.Single();
         Assert.AreEqual("user.response.test-agent.proxy", topic);
         Assert.AreEqual("corr-1", envelope.CorrelationId);
-        // #921: under the pre-rename type name for one release, so an older proxy still takes it.
-        Assert.AreEqual(PlanEventTypes.LegacySnapshot, envelope.MessageType);
-        Assert.AreEqual("RockBot.UserProxy.TaskListSnapshot", envelope.MessageType);
+        // #931: under the record's own type name (#921 sent the pre-rename name for one release).
+        Assert.AreEqual(PlanEventTypes.Snapshot, envelope.MessageType);
+        Assert.AreEqual("RockBot.UserProxy.PlanSnapshot", envelope.MessageType);
     }
 
     [TestMethod]
-    public async Task AgentEventPublisher_PlanEvents_GoOutUnderTheLegacyTypeNames_OnBothPaths()
+    public async Task AgentEventPublisher_PlanEvents_GoOutUnderTheirOwnTypeNames_OnBothPaths()
     {
         var publisher = new RecordingPublisher();
         var events = new AgentEventPublisher(publisher, Agent, NullLogger<AgentEventPublisher>.Instance);
@@ -133,9 +133,9 @@ public sealed class AgentEventsTests
         CollectionAssert.AreEqual(
             new[]
             {
-                "RockBot.UserProxy.TaskListDelta",
-                "RockBot.UserProxy.TaskListSnapshot",
-                "RockBot.UserProxy.TaskListDelta",
+                "RockBot.UserProxy.PlanDelta",
+                "RockBot.UserProxy.PlanSnapshot",
+                "RockBot.UserProxy.PlanDelta",
                 typeof(RunHeartbeat).FullName,
             },
             publisher.Published.Select(p => p.Envelope.MessageType).ToArray());

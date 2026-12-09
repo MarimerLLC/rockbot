@@ -121,12 +121,11 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual("image/png", reply.Attachments!.Single().Mime);
     }
 
-    // ── #921: plans under "plans", and "taskLists" for one release ─────────────
+    // ── Plans, under the state key "plans" ────────────────────────────────────
 
     [TestMethod]
-    public void Plan_FromTheProxy_IsReadFromPlans_AndEachDualPatchIsTakenOnce()
+    public void Plan_FromTheProxy_IsReadFromPlans()
     {
-        // What the proxy sends today: the same plans under both keys, and two ops per patch.
         var proxy = new RockBot.UserProxy.AgUi.TurnEventMapper(Thread, "run-1");
         var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
         mapper.Map(new RunStartedEvent { ThreadId = Thread, RunId = "run-1" });
@@ -141,13 +140,14 @@ public sealed class AgUiEventMapperTests
             ThreadId = Thread, RunId = "run-1", Source = ReplySource.Primary, Item = PlanStep("1", "completed"),
         }));
 
-        Assert.AreEqual(2, set.OfType<PlanSnapshotReceived>().Single().Snapshot.Items.Count, "one per plan, not one per state key");
-        Assert.AreEqual("completed", done.OfType<PlanDeltaReceived>().Single().Delta.Item.Status, "one per change, not one per op");
+        Assert.AreEqual(2, set.OfType<PlanSnapshotReceived>().Single().Snapshot.Items.Count);
+        Assert.AreEqual("completed", done.OfType<PlanDeltaReceived>().Single().Delta.Item.Status);
     }
 
     [TestMethod]
-    public void Plan_FromAProxyBeforeTheRename_IsReadFromTaskLists()
+    public void Plan_UnderAnotherStateKey_IsIgnored()
     {
+        // #931: "taskLists" was the key before #921; the client reads "plans" only.
         var mapper = AgUiEventMapper.ForRun(Thread, "run-1");
         mapper.Map(new RunStartedEvent { ThreadId = Thread, RunId = "run-1" });
 
@@ -160,8 +160,8 @@ public sealed class AgUiEventMapperTests
             Delta = JsonDocument.Parse("""[{"op":"replace","path":"/taskLists/primary/0","value":{"id":"1","description":"Read","status":"completed"}}]""").RootElement.Clone(),
         });
 
-        Assert.AreEqual("Read", set.OfType<PlanSnapshotReceived>().Single().Snapshot.Items.Single().Description);
-        Assert.AreEqual("completed", done.OfType<PlanDeltaReceived>().Single().Delta.Item.Status);
+        Assert.AreEqual(0, set.OfType<PlanSnapshotReceived>().Count());
+        Assert.AreEqual(0, done.OfType<PlanDeltaReceived>().Count());
     }
 
     private static PlanItem PlanStep(string id, string status) => new() { Id = id, Description = "Step " + id, Status = status };

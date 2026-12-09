@@ -4,8 +4,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// Renamed tools keep their old names as hidden aliases for one release: <c>task_create</c> /
-/// <c>task_update</c> for the plan tools (#921), the scheduled-task tools for the schedule tools (#922).
+/// Renamed tools keep their old names as hidden aliases for one release: the scheduled-task tools
+/// for the schedule tools (#922). The plan tools' old names (<c>task_create</c> / <c>task_update</c>,
+/// #921) were dropped in #931.
 /// </summary>
 [TestClass]
 public class ToolNameAliasesTests
@@ -27,13 +28,12 @@ public class ToolNameAliasesTests
     };
 
     [TestMethod]
-    [DataRow("task_create", "plan_set")]
-    [DataRow("task_update", "plan_update")]
-    [DataRow("TASK_UPDATE", "plan_update")]
-    [DataRow("plan_set", "plan_set")]
-    [DataRow("search_memory", "search_memory")]
-    public void Resolve_MapsOnlyTheOldPlanNames(string called, string expected) =>
-        Assert.AreEqual(expected, ToolNameAliases.Resolve(called, WithPlanTools(), NullLogger.Instance));
+    [DataRow("task_create")]
+    [DataRow("task_update")]
+    [DataRow("plan_set")]
+    [DataRow("search_memory")]
+    public void Resolve_NoLongerMapsTheOldPlanNames(string called) =>
+        Assert.AreEqual(called, ToolNameAliases.Resolve(called, WithPlanTools(), NullLogger.Instance));
 
     [TestMethod]
     [DataRow("schedule_task", "create_schedule")]
@@ -53,7 +53,8 @@ public class ToolNameAliasesTests
     public void OldNames_ListTheAliasesOfANewName()
     {
         CollectionAssert.AreEqual(new[] { "schedule_task" }, ToolNameAliases.OldNames("create_schedule").ToArray());
-        CollectionAssert.AreEqual(new[] { "task_update" }, ToolNameAliases.OldNames("plan_update").ToArray());
+        Assert.AreEqual(0, ToolNameAliases.OldNames("plan_update").Count);
+        Assert.IsNull(ToolNameAliases.NewName("task_create"));
         Assert.AreEqual(0, ToolNameAliases.OldNames("search_memory").Count);
         Assert.AreEqual("create_schedule", ToolNameAliases.NewName("SCHEDULE_TASK"));
         Assert.IsNull(ToolNameAliases.NewName("create_schedule"));
@@ -63,9 +64,6 @@ public class ToolNameAliasesTests
     public void Resolve_LeavesAToolOfThatNameAlone()
     {
         // A tool the run really holds under the old name (an MCP server's own) keeps its calls.
-        var own = AIFunctionFactory.Create(() => "created", "task_create");
-        Assert.AreEqual("task_create", ToolNameAliases.Resolve("task_create", WithPlanTools(own), NullLogger.Instance));
-
         var ownSchedule = AIFunctionFactory.Create(() => "scheduled", "schedule_task");
         Assert.AreEqual("schedule_task", ToolNameAliases.Resolve("schedule_task", WithScheduleTools(ownSchedule), NullLogger.Instance));
     }
@@ -73,9 +71,8 @@ public class ToolNameAliasesTests
     [TestMethod]
     public void Resolve_WithoutTheNewTool_LeavesTheName()
     {
-        // A worker run has no plan or schedule tools: the call stays unknown rather than pointing at a missing tool.
+        // A worker run has no schedule tools: the call stays unknown rather than pointing at a missing tool.
         var options = new ChatOptions { Tools = [AIFunctionFactory.Create(() => "x", "search_memory")] };
-        Assert.AreEqual("task_create", ToolNameAliases.Resolve("task_create", options, NullLogger.Instance));
         Assert.AreEqual("schedule_task", ToolNameAliases.Resolve("schedule_task", options, NullLogger.Instance));
     }
 
@@ -98,24 +95,24 @@ public class ToolNameAliasesTests
     [TestMethod]
     public void RewriteCalls_RenamesTheCall_KeepingItsIdAndArguments()
     {
-        var args = new Dictionary<string, object?> { ["id"] = 2, ["status"] = "completed" };
+        var args = new Dictionary<string, object?> { ["name"] = "brief" };
         var message = new ChatMessage(ChatRole.Assistant,
         [
-            new TextContent("Checking it off."),
-            new FunctionCallContent("call-7", "task_update", args),
+            new TextContent("Cancelling it."),
+            new FunctionCallContent("call-7", "cancel_scheduled_task", args),
             new FunctionCallContent("call-8", "search_memory"),
         ]);
 
         List<ChatMessage> messages = [message];
-        ToolNameAliases.RewriteCalls(messages, WithPlanTools(), NullLogger.Instance);
+        ToolNameAliases.RewriteCalls(messages, WithScheduleTools(), NullLogger.Instance);
 
         var calls = messages[0].Contents.OfType<FunctionCallContent>().ToList();
-        Assert.AreEqual("plan_update", calls[0].Name);
+        Assert.AreEqual("cancel_schedule", calls[0].Name);
         Assert.AreEqual("call-7", calls[0].CallId);
         Assert.AreSame(args, calls[0].Arguments);
         Assert.AreEqual("search_memory", calls[1].Name);
         Assert.IsInstanceOfType<TextContent>(messages[0].Contents[0]);
-        Assert.AreEqual("task_update", message.Contents.OfType<FunctionCallContent>().First().Name,
+        Assert.AreEqual("cancel_scheduled_task", message.Contents.OfType<FunctionCallContent>().First().Name,
             "the inner client's message is copied, not changed");
     }
 
@@ -137,16 +134,16 @@ public class ToolNameAliasesTests
     public void RewriteCalls_RenamesAStreamedCall_InACopyOfTheUpdate()
     {
         var update = new ChatResponseUpdate(ChatRole.Assistant,
-            [new FunctionCallContent("call-9", "task_create", new Dictionary<string, object?> { ["items"] = new[] { "a" } })]);
+            [new FunctionCallContent("call-9", "list_scheduled_tasks", new Dictionary<string, object?>())]);
 
-        var rewritten = ToolNameAliases.RewriteCalls(update, WithPlanTools(), NullLogger.Instance);
+        var rewritten = ToolNameAliases.RewriteCalls(update, WithScheduleTools(), NullLogger.Instance);
 
         var call = rewritten.Contents.OfType<FunctionCallContent>().Single();
-        Assert.AreEqual("plan_set", call.Name);
+        Assert.AreEqual("list_schedules", call.Name);
         Assert.AreEqual("call-9", call.CallId);
-        Assert.AreEqual("task_create", update.Contents.OfType<FunctionCallContent>().Single().Name);
+        Assert.AreEqual("list_scheduled_tasks", update.Contents.OfType<FunctionCallContent>().Single().Name);
 
         var plain = new ChatResponseUpdate(ChatRole.Assistant, "text");
-        Assert.AreSame(plain, ToolNameAliases.RewriteCalls(plain, WithPlanTools(), NullLogger.Instance));
+        Assert.AreSame(plain, ToolNameAliases.RewriteCalls(plain, WithScheduleTools(), NullLogger.Instance));
     }
 }

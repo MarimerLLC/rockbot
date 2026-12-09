@@ -259,9 +259,9 @@ public static class TypedToolSurfaceContext
 /// a family, or a call to one of its tools, adds that family's tools before the loop dispatches.
 /// </para>
 /// <para>
-/// It also renames calls to the plan tools' old names (<see cref="ToolNameAliases"/>, #921), so the
-/// loop runs <c>plan_set</c> / <c>plan_update</c> for a model that still says <c>task_create</c> /
-/// <c>task_update</c>. That part runs on every request, streamed or not, typed tools or not.
+/// It also renames calls to renamed tools' old names (<see cref="ToolNameAliases"/>, #922), so the
+/// loop runs <c>create_schedule</c> for a model that still says <c>schedule_task</c>. That part
+/// runs on every request, streamed or not, typed tools or not.
 /// </para>
 /// </summary>
 internal sealed class TypedToolSurfaceChatClient(IChatClient innerClient, ILogger? logger = null) : DelegatingChatClient(innerClient)

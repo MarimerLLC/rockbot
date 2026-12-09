@@ -9,7 +9,6 @@ namespace RockBot.Host;
 /// name runs the new tool (same call id and arguments) and logs a warning. A follow-up issue removes
 /// each set.
 /// <list type="bullet">
-///   <item>#921: <c>task_create</c> is now <c>plan_set</c> and <c>task_update</c> is <c>plan_update</c> (removal #931).</item>
 ///   <item>#922: the scheduled-task tools are now the schedule tools (<c>schedule_task</c> is <c>create_schedule</c>, …).</item>
 /// </list>
 /// </summary>
@@ -17,8 +16,6 @@ public static class ToolNameAliases
 {
     private static readonly Dictionary<string, (string NewName, int Issue)> ByOldName = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["task_create"] = (AgentPlanTools.PlanSetName, 921),
-        ["task_update"] = (AgentPlanTools.PlanUpdateName, 921),
         ["schedule_task"] = ("create_schedule", 922),
         ["cancel_scheduled_task"] = ("cancel_schedule", 922),
         ["list_scheduled_tasks"] = ("list_schedules", 922),
@@ -44,7 +41,7 @@ public static class ToolNameAliases
     /// <summary>
     /// The name a call to <paramref name="name"/> should dispatch to: the tool it stands for when it
     /// is an old name, the run has no tool of the old name itself (an MCP server's own
-    /// <c>task_create</c>, listed or still to be activated as a typed or deferred tool, keeps its
+    /// <c>schedule_task</c>, listed or still to be activated as a typed or deferred tool, keeps its
     /// call), and the request's tools hold the new tool or can load it (a deferred family such as
     /// <c>scheduling</c> is loaded for the session, as a call to the new name would). Otherwise
     /// <paramref name="name"/> unchanged.

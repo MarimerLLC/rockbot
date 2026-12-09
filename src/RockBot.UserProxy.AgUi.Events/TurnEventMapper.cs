@@ -89,13 +89,6 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     /// <summary>The state document's key for the plans: <c>{"plans": {"&lt;key&gt;": [...]}}</c>.</summary>
     public const string PlansStateKey = "plans";
 
-    /// <summary>
-    /// The key the plans had in the state before #921. For one release the state carries the same
-    /// plans under both keys, and a patch changes both, so a client that predates the rename keeps
-    /// working; the follow-up issue drops it.
-    /// </summary>
-    public const string LegacyPlansStateKey = "taskLists";
-
     /// <summary>RockBot payloads (<c>rawEvent</c>, custom values) use the bus's camelCase JSON.</summary>
     public static readonly JsonSerializerOptions PayloadJson = new(JsonSerializerDefaults.Web)
     {
@@ -274,7 +267,6 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
             return Stamp(new StateSnapshotEvent { Snapshot = StateDocument() });
         }
 
-        // #921: one op per state key (plans, and taskLists while it lasts), the same change in each.
         string op, suffix;
         if (list.FindIndex(t => t.Id == delta.Item.Id) is var index and >= 0)
         {
@@ -287,16 +279,12 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
             (op, suffix) = ("add", "-");
         }
 
-        var ops = new JsonArray();
-        foreach (var stateKey in (string[])[PlansStateKey, LegacyPlansStateKey])
+        var ops = new JsonArray(new JsonObject
         {
-            ops.Add(new JsonObject
-            {
-                ["op"] = op,
-                ["path"] = $"/{stateKey}/{EscapePointer(key)}/{suffix}",
-                ["value"] = ToNode(delta.Item),
-            });
-        }
+            ["op"] = op,
+            ["path"] = $"/{PlansStateKey}/{EscapePointer(key)}/{suffix}",
+            ["value"] = ToNode(delta.Item),
+        });
 
         return Stamp(new StateDeltaEvent { Delta = ToElement(ops) });
     }
@@ -445,16 +433,10 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
 
     private JsonElement StateDocument()
     {
-        // #921: the same plans under the new key and, for one release, the old one.
-        var state = new JsonObject();
-        foreach (var stateKey in (string[])[PlansStateKey, LegacyPlansStateKey])
-        {
-            var plans = new JsonObject();
-            foreach (var (key, items) in _plans)
-                plans[key] = new JsonArray([.. items.Select(ToNode)]);
-            state[stateKey] = plans;
-        }
-        return ToElement(state);
+        var plans = new JsonObject();
+        foreach (var (key, items) in _plans)
+            plans[key] = new JsonArray([.. items.Select(ToNode)]);
+        return ToElement(new JsonObject { [PlansStateKey] = plans });
     }
 
     private static string? SubagentRunId(ReplySource? source) =>
