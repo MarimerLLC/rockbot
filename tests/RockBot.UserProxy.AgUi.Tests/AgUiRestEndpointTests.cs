@@ -1344,6 +1344,32 @@ public sealed class AgUiRestEndpointTests
     }
 
     [TestMethod]
+    public async Task Introspection_PassesWispsThrough()
+    {
+        _agent.OnIntrospection = request => new AgentIntrospectionResponse
+        {
+            AgentName = "Rocky",
+            AgentVersion = "0.21.0",
+            Wisps = request.Sections?.Contains(IntrospectionSections.Wisps) == true
+                ? new WispsIntrospection
+                {
+                    WindowDays = 30,
+                    RunsLast30Days = 4,
+                    Saved = [new SavedWispIntrospection { Id = "mail/unread.json", RunsByReference = 2 }],
+                }
+                : null,
+        };
+
+        using var response = await _client.GetAsync("/agent/introspection?sections=wisps");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        var wisps = (await BodyAsync(response)).GetProperty("wisps");
+        Assert.AreEqual(4, wisps.GetProperty("runsLast30Days").GetInt32());
+        Assert.AreEqual("mail/unread.json", wisps.GetProperty("saved")[0].GetProperty("id").GetString());
+        CollectionAssert.AreEqual(new[] { "wisps" }, _agent.Received<AgentIntrospectionRequest>().Single().Sections!.ToArray());
+    }
+
+    [TestMethod]
     public async Task Introspection_AsksAboutTheThread_TheOneNamedOrTheOnlyOne()
     {
         AgentDescribesItself();

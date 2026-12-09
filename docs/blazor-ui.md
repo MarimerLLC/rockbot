@@ -154,7 +154,7 @@ store rather than starting blank.
 
 The header's info button (and the link at the foot of the version popover) opens the agent info
 dialog. It asks the agent with `GetIntrospectionAsync`, which the agent answers from its own state
-without calling its LLM, so it works while the LLM is failing and costs no tokens. Three tabs:
+without calling its LLM, so it works while the LLM is failing and costs no tokens. Its tabs:
 
 - **Agent**: name, agent and UI versions, message-bus state, when the agent started and how long
   it has been up, when its models were loaded.
@@ -172,6 +172,15 @@ without calling its LLM, so it works while the LLM is failing and costs no token
   to connect and why), host, OAuth, version and tool count.
 - **Skills**: how many skills the agent has (learned, starter, from MCP servers), then each, most
   recently used first, with its summary.
+- **Wisps**: the last 30 days of wisp runs, from the agent's wisp execution log (#933). Cards for
+  runs today, in 7 and 30 days, the 7-day success rate, the median run and the number of saved
+  wisps; then runs and failures by day; then by wisp: a saved wisp run by reference (schedule
+  gates included) is one row, other runs are grouped by their shape. Each row shows runs, success
+  rate, median and p95 duration, last run and last failure (step and category), tagged saved or ad
+  hoc, and flagged when it has been failing more often in the last 7 days. Then failures by
+  category and by tool, every saved wisp with its runs by reference and the schedules gated on it
+  (with their skip counts), and a note when the dispatch circuit breaker has refused wisps since
+  the agent started.
 - **Memory**: the latest memory audit's status, counts and findings, the last eval's soundness,
   and a prominent note when dream consolidation is paused.
 - **Routing**: the last week's routed requests per model tier, with share, average latency,

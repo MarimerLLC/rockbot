@@ -8,10 +8,24 @@ public interface ISavedWispRunner
 {
     /// <summary>
     /// Runs the wisp in <paramref name="definitionJson"/> on behalf of <paramref name="sessionId"/>.
-    /// The run is logged like any other wisp run, so it counts toward promotion. Never throws for a
-    /// bad definition or a failed step; the result says what happened.
+    /// The run is logged like any other wisp run; given <paramref name="savedFrom"/>, as a run by
+    /// reference, which promotion passes leave alone. Never throws for a bad definition or a failed
+    /// step; the result says what happened.
     /// </summary>
-    Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct);
+    /// <param name="definitionJson">The wisp definition.</param>
+    /// <param name="sessionId">The session the run belongs to.</param>
+    /// <param name="ct">Cancels the run.</param>
+    /// <param name="savedFrom">
+    /// The saved wisp's <c>skill/resource</c>, logged as the run's
+    /// <see cref="WispExecutionRecord.SavedFrom"/> so the run counts as a use of that resource.
+    /// </param>
+    /// <param name="startedBy">
+    /// What started the run, logged as <see cref="WispExecutionRecord.StartedBy"/>. When null it is
+    /// worked out from <paramref name="sessionId"/>.
+    /// </param>
+    Task<SavedWispRun> RunAsync(
+        string definitionJson, string? sessionId, CancellationToken ct,
+        string? savedFrom = null, WispStartedBy? startedBy = null);
 
     /// <summary>
     /// Whether <paramref name="definitionJson"/> is a valid wisp whose every step is known to only

@@ -27,6 +27,24 @@ public sealed class AgentInfoFormatTests
     }
 
     [TestMethod]
+    public void Rate_IsAPercentage_OrADashWithNothingToRate()
+    {
+        Assert.AreEqual("75%", AgentInfoFormat.Rate(0.75));
+        Assert.AreEqual("—", AgentInfoFormat.Rate(null));
+    }
+
+    [TestMethod]
+    public void WispFailure_NamesTheStepAndCategory_AndHowLongAgo()
+    {
+        var now = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+
+        Assert.AreEqual("—", AgentInfoFormat.WispFailure(null, null, null, now));
+        Assert.AreEqual("at fetch-events (Timeout) · 2d ago",
+            AgentInfoFormat.WispFailure("fetch-events", "Timeout", now.AddDays(-2), now));
+        Assert.AreEqual("failed · 3h ago", AgentInfoFormat.WispFailure(null, null, now.AddHours(-3), now));
+    }
+
+    [TestMethod]
     public void CacheRate_ShowsTheDefaultWhenTheRowLeavesItOut()
     {
         Assert.AreEqual("1.25×", AgentInfoFormat.CacheRate(null, "1.25×"));

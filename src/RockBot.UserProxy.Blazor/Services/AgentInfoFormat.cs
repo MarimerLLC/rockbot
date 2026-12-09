@@ -132,6 +132,22 @@ public static class AgentInfoFormat
     public static string Percent(double share) =>
         Math.Round(share * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
 
+    /// <summary>A 0–1 share as a percentage, or "—" when there is nothing to take a share of.</summary>
+    public static string Rate(double? share) => share is { } s ? Percent(s) : "—";
+
+    /// <summary>
+    /// A wisp's latest failure: "at fetch-events (Timeout) · 2d ago", "—" when it hasn't failed.
+    /// </summary>
+    public static string WispFailure(string? step, string? category, DateTimeOffset? at, DateTimeOffset now)
+    {
+        if (at is not { } when)
+            return "—";
+        var what = step is null ? "failed" : $"at {step}";
+        if (!string.IsNullOrEmpty(category))
+            what += $" ({category})";
+        return $"{what} · {Ago(now - when)}";
+    }
+
     /// <summary>A signed daily change: "+2.5", "-1.0", "0".</summary>
     public static string Growth(double perDay) => perDay.ToString("+0.0;-0.0;0", CultureInfo.InvariantCulture);
 

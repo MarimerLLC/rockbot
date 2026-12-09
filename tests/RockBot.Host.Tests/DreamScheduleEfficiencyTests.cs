@@ -346,7 +346,8 @@ public sealed class DreamScheduleEfficiencyTests
     /// <summary>Valid when the body is JSON; read-only unless it says "send".</summary>
     private sealed class FakeWisps : ISavedWispRunner
     {
-        public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct) =>
+        public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct,
+            string? savedFrom = null, WispStartedBy? startedBy = null) =>
             throw new NotSupportedException();
 
         public SavedWispCheck Inspect(string definitionJson) =>

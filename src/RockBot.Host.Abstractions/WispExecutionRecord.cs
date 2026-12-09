@@ -114,6 +114,45 @@ public sealed record WispExecutionRecord
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GuardSkippedSteps { get; init; }
+
+    /// <summary>
+    /// What started this run (#933): the user's turn, a schedule, a schedule's gate, a subagent, a
+    /// worker, or other agent work. Null, and left out of the JSONL line, on records from before this
+    /// field existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WispStartedBy? StartedBy { get; init; }
+}
+
+/// <summary>What started a wisp run (#933).</summary>
+/// <param name="Kind">One of the <see cref="WispStartedBy"/> kind constants.</param>
+/// <param name="Name">
+/// The schedule's name (<see cref="Schedule"/>, <see cref="Gate"/>), the run id
+/// (<see cref="Subagent"/>, <see cref="Worker"/>) or the session id (<see cref="Agent"/>). Null for
+/// <see cref="User"/> and <see cref="Dream"/>.
+/// </param>
+public sealed record WispStartedBy(string Kind, string? Name = null)
+{
+    /// <summary>A turn in a user's conversation.</summary>
+    public const string User = "user";
+
+    /// <summary>A schedule's agent turn.</summary>
+    public const string Schedule = "schedule";
+
+    /// <summary>A schedule's gate, run before the schedule's turn.</summary>
+    public const string Gate = "gate";
+
+    /// <summary>A subagent.</summary>
+    public const string Subagent = "subagent";
+
+    /// <summary>A worker.</summary>
+    public const string Worker = "worker";
+
+    /// <summary>The dream service. Reserved: the dream inspects wisps but doesn't run them yet.</summary>
+    public const string Dream = "dream";
+
+    /// <summary>Other agent work, such as a turn handling an A2A or MCP task result.</summary>
+    public const string Agent = "agent";
 }
 
 /// <summary>

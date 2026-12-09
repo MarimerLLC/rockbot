@@ -24,6 +24,12 @@ public static class IntrospectionSections
     /// <summary>The skills the agent has: starter, learned and from MCP servers.</summary>
     public const string Skills = "skills";
 
+    /// <summary>
+    /// Wisp run history over the last 30 days: runs by day and by wisp, failures, saved wisps and
+    /// the schedules gated on them (#933).
+    /// </summary>
+    public const string Wisps = "wisps";
+
     /// <summary>Memory health from the latest memory audit, and whether consolidation is paused.</summary>
     public const string Memory = "memory";
 
@@ -31,7 +37,7 @@ public static class IntrospectionSections
     public const string Routing = "routing";
 
     /// <summary>Every section this version knows, in display order.</summary>
-    public static IReadOnlyList<string> All { get; } = [Models, Pricing, Usage, Mcp, Skills, Memory, Routing];
+    public static IReadOnlyList<string> All { get; } = [Models, Pricing, Usage, Mcp, Skills, Wisps, Memory, Routing];
 }
 
 /// <summary>
@@ -79,6 +85,9 @@ public sealed record AgentIntrospectionResponse
     public McpIntrospection? Mcp { get; init; }
 
     public SkillsIntrospection? Skills { get; init; }
+
+    /// <summary>Wisp run history (#933). Null from an agent that predates it.</summary>
+    public WispsIntrospection? Wisps { get; init; }
 
     public MemoryIntrospection? Memory { get; init; }
 

@@ -2477,6 +2477,7 @@ body.dark-mode .info-table thead th { background: var(--rb-bg-dark-muted); color
 
 .info-panel .activity-section-title + .info-table-wrap { margin-top: 0.4rem; }
 .info-table-wrap + .activity-section-title { margin-top: 0.9rem; }
+.info-table-wrap + .info-table-wrap { margin-top: 0.5rem; }
 
 .usage-bar-col { width: 22%; min-width: 4rem; }
 
