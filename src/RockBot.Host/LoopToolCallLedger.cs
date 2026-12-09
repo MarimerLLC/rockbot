@@ -187,23 +187,39 @@ public sealed class ToolCallOutcome
     /// <summary>
     /// The nested calls as they go out on a tool call's progress report (#933): the
     /// <see cref="FormatNested"/> lines, at most <see cref="UserProxy.ToolCallInfo.MaxNestedCalls"/>,
-    /// the last saying how many more there were (counted from <see cref="NestedTotals"/> when the tool
-    /// attached only some). Null when there are none.
+    /// the last saying how many more there were; and how many calls there were in all and how many
+    /// failed, counted from <see cref="NestedTotals"/> when the tool attached only some. Lines are
+    /// null when there are none.
     /// </summary>
-    public IReadOnlyList<string>? ProgressNestedCalls()
+    public (IReadOnlyList<string>? Lines, int? Total, int? Failed) ProgressNestedCalls()
     {
         IReadOnlyList<ToolCallTally>? totals;
-        lock (_lock) totals = NestedTotals;
-        var lines = FormatNested(NestedSnapshot());
+        List<LoopToolCall> nested;
+        lock (_lock)
+        {
+            totals = NestedTotals;
+            nested = [.. _nested];
+        }
+        var lines = FormatNested(nested);
         if (lines is null)
-            return null;
+            return (null, null, null);
 
-        var total = totals is { Count: > 0 } ? Math.Max(totals.Sum(t => t.Ok + t.Failed), lines.Count) : lines.Count;
+        var (total, failed) = totals is { Count: > 0 }
+            ? (Math.Max(totals.Sum(t => t.Ok + t.Failed), nested.Count),
+               Math.Max(totals.Sum(t => t.Failed), nested.Count(c => !c.Succeeded)))
+            : (nested.Count, nested.Count(c => !c.Succeeded));
         if (total == lines.Count && lines.Count <= UserProxy.ToolCallInfo.MaxNestedCalls)
-            return lines;
+            return (lines, total, failed);
 
         var shown = Math.Min(lines.Count, UserProxy.ToolCallInfo.MaxNestedCalls - 1);
-        return [.. lines.Take(shown), $"… and {total - shown} more call(s)"];
+        return ([.. lines.Take(shown), $"… and {total - shown} more call(s)"], total, failed);
+    }
+
+    /// <summary><paramref name="info"/> with this outcome's detail and nested calls (#933).</summary>
+    public UserProxy.ToolCallInfo ApplyTo(UserProxy.ToolCallInfo info)
+    {
+        var (lines, total, failed) = ProgressNestedCalls();
+        return info with { Detail = Detail, NestedCalls = lines, NestedCallCount = total, NestedFailedCount = failed };
     }
 }
 

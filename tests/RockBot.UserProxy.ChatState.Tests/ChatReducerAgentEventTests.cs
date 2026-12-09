@@ -53,6 +53,33 @@ public class ChatReducerAgentEventTests
     }
 
     [TestMethod]
+    public void ToolCall_KeepsABatchToolsOutcomeAndNestedCalls_WhenItFinishes()
+    {
+        // #933: the finished report replaces the started one; what it adds must survive the merge.
+        var finished = Call("c1", ToolCallPhase.Finished, "PARTIAL FAILURE", 2100) with
+        {
+            ArgsSummary = null,
+            Detail = "6 of 7 wisps failed",
+            NestedCalls = ["calendar-mcp__create_event FAILED (wisp w2 step create)"],
+            NestedCallCount = 7,
+            NestedFailedCount = 6,
+        };
+        var state = ChatReducer.Replay(
+        [
+            new TurnStarted("turn-1") { Timestamp = At(0) },
+            new ToolCallReported(MessageCategory.PrimaryProgress, null, Call("c1", ToolCallPhase.Started), "Calling spawn_wisps…")
+                { Timestamp = At(1), MessageId = "log" },
+            new ToolCallReported(MessageCategory.PrimaryProgress, null, finished, "spawn_wisps → …") { Timestamp = At(2) },
+        ]);
+
+        var call = state.FindMessage("log")!.ActivityLogEntries.Single().ToolCall!;
+        Assert.AreEqual("6 of 7 wisps failed", call.Detail);
+        Assert.AreEqual(1, call.NestedCalls!.Count);
+        Assert.AreEqual((7, 6), (call.NestedCallCount, call.NestedFailedCount));
+        Assert.AreEqual("web_search(query: rockbot)", call.ArgsSummary, "the started report's arguments are kept");
+    }
+
+    [TestMethod]
     public void ToolCall_MixesWithPlainProgressInTheSameLog()
     {
         var state = ChatReducer.Replay(

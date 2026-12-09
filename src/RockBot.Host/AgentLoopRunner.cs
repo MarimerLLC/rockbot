@@ -63,7 +63,7 @@ public sealed partial class AgentLoopRunner(
 
         try
         {
-            await toolProgressNotifier.OnToolCallAsync(new UserProxy.ToolCallInfo
+            var info = new UserProxy.ToolCallInfo
             {
                 ToolCallId = callId,
                 ToolCallName = toolName,
@@ -72,9 +72,8 @@ public sealed partial class AgentLoopRunner(
                 Result = result,
                 DurationMs = durationMs,
                 Error = error,
-                Detail = outcome?.Detail,
-                NestedCalls = outcome?.ProgressNestedCalls(),
-            }, cancellationToken);
+            };
+            await toolProgressNotifier.OnToolCallAsync(outcome?.ApplyTo(info) ?? info, cancellationToken);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

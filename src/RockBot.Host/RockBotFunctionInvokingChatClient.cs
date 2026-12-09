@@ -556,7 +556,7 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
         {
             var summary = resultStr is { Length: > 100 } ? resultStr[..100] + "..." : resultStr;
             var failed = status != "ok";
-            await _progressNotifier.OnToolCallAsync(new UserProxy.ToolCallInfo
+            await _progressNotifier.OnToolCallAsync(outcome.ApplyTo(new UserProxy.ToolCallInfo
             {
                 ToolCallId = toolCallId,
                 ToolCallName = callContent.Name,
@@ -564,9 +564,7 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
                 Result = summary,
                 DurationMs = sw.ElapsedMilliseconds,
                 Error = failed ? (outcome.Succeeded == false ? outcome.Detail : null) ?? summary : null,
-                Detail = outcome.Detail,
-                NestedCalls = outcome.ProgressNestedCalls(),
-            }, cancellationToken);
+            }), cancellationToken);
         }
 
         return result;

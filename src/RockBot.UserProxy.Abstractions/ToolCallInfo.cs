@@ -42,6 +42,15 @@ public sealed record ToolCallInfo
     /// </summary>
     public IReadOnlyList<string>? NestedCalls { get; init; }
 
+    /// <summary>
+    /// How many calls the batch tool made in all, including any <see cref="NestedCalls"/> leaves out.
+    /// Set with <see cref="NestedCalls"/>.
+    /// </summary>
+    public int? NestedCallCount { get; init; }
+
+    /// <summary>How many of those calls failed. Set with <see cref="NestedCalls"/>.</summary>
+    public int? NestedFailedCount { get; init; }
+
     /// <summary>At most this many <see cref="NestedCalls"/> lines go out with one call.</summary>
     public const int MaxNestedCalls = 50;
 }

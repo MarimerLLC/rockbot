@@ -92,6 +92,27 @@ public sealed class JsonLinesTurnWriterTests
     }
 
     [TestMethod]
+    public void ToolCallResult_CarriesABatchToolsOutcomeAndNestedCalls()
+    {
+        // #933: what a spawn_wisps call did reaches --output jsonl in the result's metadata.
+        var finished = new ToolCallInfo
+        {
+            ToolCallId = "c1", ToolCallName = "spawn_wisps", Phase = ToolCallPhase.Finished, Result = "PARTIAL FAILURE",
+            DurationMs = 2100, Detail = "6 of 7 wisps failed",
+            NestedCalls = ["calendar-mcp__create_event FAILED (wisp w2 step create)"], NestedCallCount = 7, NestedFailedCount = 6,
+        };
+        _writer.Start();
+        _writer.Report(Progress("Calling spawn_wisps…", finished with { Phase = ToolCallPhase.Started }));
+        _writer.Report(Progress("done", finished));
+
+        var meta = Lines().Single(l => Type(l) == "TOOL_CALL_RESULT").GetProperty("metadata").GetProperty("rockbot");
+        Assert.AreEqual("6 of 7 wisps failed", Str(meta, "detail"));
+        Assert.AreEqual("calendar-mcp__create_event FAILED (wisp w2 step create)", meta.GetProperty("nestedCalls")[0].GetString());
+        Assert.AreEqual(7, meta.GetProperty("nestedCallCount").GetInt32());
+        Assert.AreEqual(6, meta.GetProperty("nestedFailedCount").GetInt32());
+    }
+
+    [TestMethod]
     public void ToolCall_StartArgsEndThenResult_WithDurationAndFailure()
     {
         var started = new ToolCallInfo

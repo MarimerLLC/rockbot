@@ -130,6 +130,7 @@ public class ToolCallOutcomeTests
         Assert.AreEqual("6 of 7 wisps failed", ended.Detail);
         Assert.AreEqual(7, ended.NestedCalls!.Count);
         Assert.AreEqual("calendar-mcp__create_event FAILED (wisp wisp-0002 step create)", ended.NestedCalls[1]);
+        Assert.AreEqual((7, 6), (ended.NestedCallCount, ended.NestedFailedCount));
     }
 
     [TestMethod]
@@ -158,15 +159,23 @@ public class ToolCallOutcomeTests
         var few = new ToolCallOutcome();
         few.AddNested([new LoopToolCall("a", null, true)]);
 
-        var manyLines = many.ProgressNestedCalls()!;
-        Assert.AreEqual(max, manyLines.Count);
+        var (manyLines, manyTotal, manyFailed) = many.ProgressNestedCalls();
+        Assert.AreEqual(max, manyLines!.Count);
         Assert.AreEqual($"… and {max + 10 - (max - 1)} more call(s)", manyLines[^1]);
+        Assert.AreEqual((max + 10, 0), (manyTotal, manyFailed));
 
-        CollectionAssert.AreEqual(new[] { "a ok", "b FAILED", "… and 38 more call(s)" }, trimmed.ProgressNestedCalls()!.ToArray(),
+        var (trimmedLines, trimmedTotal, trimmedFailed) = trimmed.ProgressNestedCalls();
+        CollectionAssert.AreEqual(new[] { "a ok", "b FAILED", "… and 38 more call(s)" }, trimmedLines!.ToArray(),
             "the tool attached 2 of the 40 calls it made");
+        Assert.AreEqual((40, 8), (trimmedTotal, trimmedFailed), "counted from the tool's totals");
 
-        CollectionAssert.AreEqual(new[] { "a ok" }, few.ProgressNestedCalls()!.ToArray());
-        Assert.IsNull(new ToolCallOutcome().ProgressNestedCalls());
+        var (fewLines, fewTotal, fewFailed) = few.ProgressNestedCalls();
+        CollectionAssert.AreEqual(new[] { "a ok" }, fewLines!.ToArray());
+        Assert.AreEqual((1, 0), (fewTotal, fewFailed));
+        var none = new ToolCallOutcome().ProgressNestedCalls();
+        Assert.IsNull(none.Lines);
+        Assert.IsNull(none.Total);
+        Assert.IsNull(none.Failed);
     }
 
     // ── Harness ─────────────────────────────────────────────────────────────

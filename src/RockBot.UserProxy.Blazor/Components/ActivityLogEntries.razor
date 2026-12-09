@@ -48,7 +48,7 @@
                     @if (call.NestedCalls is { Count: > 0 } nested)
                     {
                         <div class="tool-call-field">
-                            <span class="tool-call-label">Calls made (@ToolCallDisplay.NestedSummary(nested))</span>
+                            <span class="tool-call-label">Calls made (@ToolCallDisplay.NestedSummary(call))</span>
                             <ul class="tool-call-nested">
                                 @foreach (var line in nested)
                                 {

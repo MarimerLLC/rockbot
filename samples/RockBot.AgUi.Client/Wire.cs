@@ -88,6 +88,10 @@ internal sealed record ToolResultDetail
 
     /// <summary>The calls a batch tool made, one line each (#933).</summary>
     public IReadOnlyList<string>? NestedCalls { get; init; }
+
+    public int? NestedCallCount { get; init; }
+
+    public int? NestedFailedCount { get; init; }
 }
 
 internal sealed record ToolArgs

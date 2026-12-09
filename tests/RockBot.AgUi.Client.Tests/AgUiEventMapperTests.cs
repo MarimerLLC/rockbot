@@ -457,11 +457,14 @@ public sealed class AgUiEventMapperTests
             Phase = ToolCallPhase.Finished, Result = "PARTIAL FAILURE", DurationMs = 2100,
             Detail = "6 of 7 wisps failed",
             NestedCalls = ["calendar-mcp__create_event ok (wisp w1 step create)", "calendar-mcp__create_event FAILED (wisp w2 step create)"],
+            NestedCallCount = 7,
+            NestedFailedCount = 6,
         };
         var reported = proxy.Progress(Reply(finished)).SelectMany(mapper.Map).OfType<ToolCallReported>().Single();
 
         Assert.AreEqual("6 of 7 wisps failed", reported.ToolCall.Detail);
         CollectionAssert.AreEqual(finished.NestedCalls.ToArray(), reported.ToolCall.NestedCalls!.ToArray());
+        Assert.AreEqual((7, 6), (reported.ToolCall.NestedCallCount, reported.ToolCall.NestedFailedCount));
 
         static AgentReply Reply(ToolCallInfo info) => new()
         {

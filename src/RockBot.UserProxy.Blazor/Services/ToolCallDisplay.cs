@@ -6,18 +6,28 @@ namespace RockBot.UserProxy.Blazor.Services;
 /// </summary>
 public static class ToolCallDisplay
 {
-    /// <summary>A nested-call line the agent marked as failed: <c>tool FAILED (…)</c>.</summary>
-    public static bool IsFailedLine(string line) => line.Contains(" FAILED", StringComparison.Ordinal);
+    /// <summary>
+    /// A nested-call line the agent marked as failed. Lines read <c>{tool} {ok|FAILED} ({where})</c>,
+    /// so the outcome is the second word; text in the <c>(where)</c> part, such as a step id, doesn't count.
+    /// </summary>
+    public static bool IsFailedLine(string line)
+    {
+        var parts = line.Split(' ', 3);
+        return parts.Length >= 2 && parts[1] == "FAILED";
+    }
 
     /// <summary>
-    /// The nested calls' count for the card's heading: "7", "7, 6 failed", or "50+" when the agent
-    /// sent only some of them. The closing "… and N more" line is not a call.
+    /// The nested calls' count for the card's heading: "7", "7, 6 failed". Taken from the call's
+    /// totals when the agent sent them, since the lines may cover only some of the calls; otherwise
+    /// counted from the lines, where the closing "… and N more" line is not a call.
     /// </summary>
-    public static string NestedSummary(IReadOnlyList<string> lines)
+    public static string NestedSummary(ToolCallInfo call)
     {
+        var lines = call.NestedCalls ?? [];
         var calls = lines.Where(l => !l.StartsWith('…')).ToList();
-        var failed = calls.Count(IsFailedLine);
-        var more = lines.Count > calls.Count ? "+" : "";
-        return failed > 0 ? $"{calls.Count}{more}, {failed} failed" : $"{calls.Count}{more}";
+        var total = call.NestedCallCount ?? calls.Count;
+        var failed = call.NestedFailedCount ?? calls.Count(IsFailedLine);
+        var more = call.NestedCallCount is null && lines.Count > calls.Count ? "+" : "";
+        return failed > 0 ? $"{total}{more}, {failed} failed" : $"{total}{more}";
     }
 }
