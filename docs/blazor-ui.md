@@ -174,7 +174,8 @@ without calling its LLM, so it works while the LLM is failing and costs no token
   recently used first, with its summary.
 - **Wisps**: the last 30 days of wisp runs, from the agent's wisp execution log (#933). Cards for
   runs today, in 7 and 30 days, the 7-day success rate, the median run and the number of saved
-  wisps; then runs and failures by day; then by wisp: a saved wisp run by reference (schedule
+  wisps; then runs and failures for each day that had runs; then by wisp (the 15 busiest, with a
+  button to show all): a saved wisp run by reference (schedule
   gates included) is one row, other runs are grouped by their shape. Each row shows runs, success
   rate, median and p95 duration, last run and last failure (step and category), tagged saved or ad
   hoc, and flagged when it has been failing more often in the last 7 days. Then failures by

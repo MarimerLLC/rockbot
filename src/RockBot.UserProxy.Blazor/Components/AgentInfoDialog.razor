@@ -102,6 +102,10 @@
     private readonly ElementReference[] _tabRefs = new ElementReference[Tabs.Length];
     private ElementReference _dialog;
     private Tab _tab = Tab.Agent;
+
+    /// <summary>The Wisps tab lists this many of the busiest wisps until asked for all of them.</summary>
+    private const int WispRowsShown = 15;
+    private bool _showAllWisps;
     private Tab? _focusTab;
     private bool _focusDialog = true;
     private bool _loading;
@@ -692,7 +696,8 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var day in wisps.Days.AsEnumerable().Reverse())
+                        @* Only days that had runs, newest first, as Usage shows its days. *@
+                        @foreach (var day in wisps.Days.Where(d => d.Runs > 0).Reverse())
                         {
                             <tr>
                                 <th scope="row">@AgentInfoFormat.Day(day.Date)@(day.Date == today ? " (today)" : "")</th>
@@ -723,10 +728,10 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @foreach (var w in wisps.Wisps)
+                        @foreach (var w in _showAllWisps ? wisps.Wisps : wisps.Wisps.Take(WispRowsShown))
                         {
                             <tr>
-                                <th scope="row">
+                                <th scope="row" class="wrap">
                                     @if (w.Saved)
                                     {
                                         <code>@w.Label</code>
@@ -748,12 +753,18 @@
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.MedianDurationMs)</td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.P95DurationMs)</td>
                                 <td class="narrow-hide nowrap">@AgentInfoFormat.Ago(DateTimeOffset.UtcNow - w.LastRunAt)</td>
-                                <td class="narrow-hide info-muted wrap">@AgentInfoFormat.WispFailure(w.LastFailedStep, w.LastFailureCategory, w.LastFailureAt, DateTimeOffset.UtcNow)</td>
+                                <td class="narrow-hide info-muted wisp-failure">@AgentInfoFormat.WispFailure(w.LastFailedStep, w.LastFailureCategory, w.LastFailureAt, DateTimeOffset.UtcNow)</td>
                             </tr>
                         }
                     </tbody>
                 </table>
             </div>
+            if (wisps.Wisps.Count > WispRowsShown)
+            {
+                <button type="button" class="info-more" @onclick="() => _showAllWisps = !_showAllWisps">
+                    @(_showAllWisps ? "Show the busiest only" : $"Show all {wisps.Wisps.Count} wisps")
+                </button>
+            }
         }
 
         if (wisps.FailureCategories.Count > 0)
@@ -820,7 +831,7 @@
                         @foreach (var s in wisps.Saved)
                         {
                             <tr>
-                                <th scope="row" title="@s.Description"><code>@s.Id</code></th>
+                                <th scope="row" class="wrap" title="@s.Description"><code>@s.Id</code></th>
                                 <td class="num">@s.RunsByReference.ToString("N0")</td>
                                 <td class="num">@AgentInfoFormat.Rate(s.SuccessRate)</td>
                                 <td class="narrow-hide nowrap">@(s.LastRunAt is { } last ? AgentInfoFormat.Ago(DateTimeOffset.UtcNow - last) : "never")</td>
