@@ -28,6 +28,8 @@ public static class ReplyCategories
         {
             case ReplySourceKind.Subagent or ReplySourceKind.Worker:
                 return MessageCategory.SubagentActivity;
+            case ReplySourceKind.Wisp:
+                return MessageCategory.WispActivity;
             case ReplySourceKind.A2A:
                 // Inbound notifications are A2A activity. The A2A result handlers, though, post the
                 // agent's own answer in the user's session: that is the agent's reply, and their

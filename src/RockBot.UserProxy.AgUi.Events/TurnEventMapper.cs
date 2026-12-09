@@ -447,7 +447,13 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
     private static string? SubagentRunId(ReplySource? source) =>
         source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } id } ? id : null;
 
-    private static string PlanKey(ReplySource source) => SubagentRunId(source) ?? PrimaryPlanKey;
+    /// <summary>
+    /// The plans state key: the subagent's or worker's run id, a wisp's id (#933), else the
+    /// primary key, so a wisp's step list doesn't replace the user's plan.
+    /// </summary>
+    private static string PlanKey(ReplySource source) =>
+        SubagentRunId(source)
+        ?? (source is { Kind: ReplySourceKind.Wisp, RunId: { Length: > 0 } wispId } ? wispId : PrimaryPlanKey);
 
     /// <summary>RFC 6901 escaping for one JSON Pointer segment.</summary>
     private static string EscapePointer(string segment) => segment.Replace("~", "~0").Replace("/", "~1");

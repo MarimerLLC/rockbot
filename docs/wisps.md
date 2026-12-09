@@ -859,6 +859,40 @@ wisp. Each wisp can still have its own multi-step pipeline internally (e.g.,
 Direct fetch → LLM summarize). When a later step of the same wisp needs several independent
 results, run those steps as a [parallel group](#parallel-steps-parallel) instead.
 
+### Live activity in the UI (#933)
+
+While a wisp runs, `WispActivityReporter` reports it to the UI through the same reply path
+subagent progress uses. The routing comes from the caller's `ToolProgressContext`:
+- a user's turn, a subagent or a worker posts to that conversation;
+- a schedule's turn and its gate post to `scheduled`, or to `scheduled-system` for a system task;
+- with no context (a direct call outside any run), nothing is sent.
+
+What the UI receives:
+- **The start.** `WispStarted` goes out on `user.event.{agent}` once the wisp has run for a second.
+  It carries the wisp id (also its `ReplySource.Wisp` run id), the batch, the description, the
+  saved wisp, what started it and the `spawn_wisps` call. The wisp's step list follows as a plan
+  (`PlanSnapshot`, keyed by the wisp id).
+- **Each step.** Each step is a tool-call card on a progress reply (`ReplySource.Wisp`, agent
+  name = wisp id).
+  - The card's argument line names the tool, says `waiting for {agent}`, or says `LLM step`.
+  - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s.
+  - `Set` steps have no card.
+  - Each step also moves its plan item to `in_progress` and then `completed`.
+- **The end.** `WispFinished` says whether it succeeded, how long it took, and where it failed
+  (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped
+  and each `for_each` step's tallies.
+- **Quick wisps.** A wisp that finishes within a second sends only `WispFinished`, so quick
+  lookups don't flash a card in and out.
+
+While the wisp runs, its own LLM steps report their tool calls as the wisp's, not the caller's.
+For the same reason, a `plan_set` inside one no longer replaces the caller's plan.
+
+Running wisps the UI has been told about are listed in `ActiveStatusResponse.Work` with
+`Kind = "wisp"`, so a reloaded page recovers them.
+
+Nothing sent carries a step's parameters, inputs or outputs. The UI never sees the values a step
+used or returned. The activity panel's Wisps tab, which draws this, is stage 4 of #933.
+
 ### Per-wisp logging
 
 Each wisp in a batch produces its own `WispExecutionRecord` with the shared `BatchId`

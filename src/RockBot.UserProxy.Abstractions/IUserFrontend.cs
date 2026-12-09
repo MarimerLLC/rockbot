@@ -106,6 +106,14 @@ public interface IUserFrontend
     Task OnSubagentFinishedAsync(SubagentFinished finished, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
 
+    /// <summary>A wisp has been running for about a second (#933).</summary>
+    Task OnWispStartedAsync(WispStarted started, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    /// <summary>A wisp finished (#933). A short wisp sends only this.</summary>
+    Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     /// <summary>The agent broadcast a snapshot of its running background work (for example, after it restarted).</summary>
     Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;

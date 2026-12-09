@@ -55,6 +55,8 @@ public static class ChatReducer
         ToolCallReported x => OnToolCallReported(state, x),
         SubagentRunStarted x => Accept(OnSubagentRunStarted(state, x)),
         SubagentRunFinished x => Accept(OnSubagentRunFinished(state, x)),
+        WispRunStarted x => Accept(OnWispRunStarted(state, x)),
+        WispRunFinished x => Accept(OnWispRunFinished(state, x)),
         PlanSnapshotReceived x => OnPlanSnapshot(state, x),
         PlanDeltaReceived x => OnPlanDelta(state, x),
         PlanDismissed x => Accept(state with { Plans = state.Plans.Remove(x.Key) }),
@@ -482,14 +484,17 @@ public static class ChatReducer
             ? work.Select(w => (w.RunId, w.Kind, w.Description, w.StartedAt)).ToList()
             : status.Subagents.Select(s => (s.RunId, Kind: ReplySourceKind.Subagent, s.Description, s.StartedAt)).ToList();
 
-        var activeAgentNames = running
-            .Select(w => SubagentAgentName(w.Kind, w.RunId))
+        // Subagents and workers, and wisps (#933), each under their own log.
+        var activeKeys = running
+            .Select(w => RunLog(w.Kind, w.RunId))
+            .Select(r => ActivityLogKey(r.Category, r.AgentName))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var subagentPrefix = $"{MessageCategory.SubagentActivity}:";
+        var wispPrefix = $"{MessageCategory.WispActivity}:";
         var logs = state.OpenActivityLogs.RemoveRange(state.OpenActivityLogs.Keys
-            .Where(k => k.StartsWith(subagentPrefix, StringComparison.Ordinal) &&
-                        !activeAgentNames.Contains(k[subagentPrefix.Length..]))
+            .Where(k => (k.StartsWith(subagentPrefix, StringComparison.Ordinal) || k.StartsWith(wispPrefix, StringComparison.Ordinal))
+                        && !activeKeys.Contains(k))
             .ToList());
 
         // The status doesn't list inbound A2A calls or background tasks. When it says nothing at
@@ -508,8 +513,8 @@ public static class ChatReducer
         var messages = state.Messages;
         foreach (var sub in running)
         {
-            var agentName = SubagentAgentName(sub.Kind, sub.RunId);
-            var key = ActivityLogKey(MessageCategory.SubagentActivity, agentName);
+            var (category, agentName) = RunLog(sub.Kind, sub.RunId);
+            var key = ActivityLogKey(category, agentName);
             if (logs.ContainsKey(key))
                 continue;
 
@@ -521,7 +526,7 @@ public static class ChatReducer
                 IsFromUser = false,
                 Timestamp = sub.StartedAt.UtcDateTime,
                 AgentName = agentName,
-                Category = MessageCategory.SubagentActivity,
+                Category = category,
                 IsActivityLog = true,
                 IsExpanded = false,
                 ActivityLogEntries = [new ActivityLogEntry(content, sub.StartedAt.UtcDateTime)],
@@ -575,9 +580,13 @@ public static class ChatReducer
 
     /// <summary>The <c>subagent-</c> / <c>worker-</c> name of the run <paramref name="source"/> names, or null.</summary>
     private static string? RunAgentName(ReplySource? source) =>
-        source is { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } runId }
-            ? SubagentAgentName(source.Kind, runId)
-            : null;
+        source switch
+        {
+            { Kind: ReplySourceKind.Subagent or ReplySourceKind.Worker, RunId: { Length: > 0 } runId } => SubagentAgentName(source.Kind, runId),
+            // #933: a wisp's log is named by its id, which already reads "wisp-…".
+            { Kind: ReplySourceKind.Wisp, RunId: { Length: > 0 } wispId } => wispId,
+            _ => null,
+        };
 
     // ── Structured agent events (#795) ──────────────────────────────────────
 
@@ -676,7 +685,65 @@ public static class ChatReducer
     }
 
     private static bool IsFinishedRun(ChatViewState state, MessageCategory category, string? agentName) =>
-        category == MessageCategory.SubagentActivity && agentName is not null && state.FinishedRuns.Contains(agentName);
+        category is MessageCategory.SubagentActivity or MessageCategory.WispActivity
+        && agentName is not null && state.FinishedRuns.Contains(agentName);
+
+    /// <summary>
+    /// The log a running piece of work is kept under: a subagent's or worker's
+    /// (<see cref="SubagentAgentName"/>), or a wisp's (#933), named by its id, which already reads <c>wisp-…</c>.
+    /// </summary>
+    private static (MessageCategory Category, string AgentName) RunLog(string? kind, string runId) =>
+        string.Equals(kind, ReplySourceKind.Wisp, StringComparison.OrdinalIgnoreCase)
+            ? (MessageCategory.WispActivity, runId)
+            : (MessageCategory.SubagentActivity, SubagentAgentName(kind, runId));
+
+    private static ChatViewState OnWispRunStarted(ChatViewState state, WispRunStarted e)
+    {
+        var s = e.Started;
+        if (state.FinishedRuns.Contains(s.WispId))
+            return state;
+
+        state = state with { Wisps = state.Wisps.SetItem(s.WispId, WispRunView.From(s)) };
+        if (state.OpenActivityLogs.ContainsKey(ActivityLogKey(MessageCategory.WispActivity, s.WispId)))
+            return state;
+
+        return AppendActivity(state, MessageCategory.WispActivity, s.WispId,
+            $"Wisp started: {s.Description}", close: false, e.MessageId, e.Timestamp);
+    }
+
+    /// <summary>
+    /// A wisp finished (#933): its log closes with how it ended. A short wisp sends only this, so
+    /// its log is made here, already closed, and it shows among the recently finished.
+    /// </summary>
+    private static ChatViewState OnWispRunFinished(ChatViewState state, WispRunFinished e)
+    {
+        var f = e.Finished;
+        if (state.Wisps.TryGetValue(f.WispId, out var known) && known.Finished is not null)
+            return state;
+
+        var finishedRuns = (state.FinishedRuns.Count >= MaxFinishedRuns ? state.FinishedRuns.Clear() : state.FinishedRuns)
+            .Add(f.WispId);
+        state = state with
+        {
+            Plans = state.Plans.Remove(f.WispId),
+            FinishedRuns = finishedRuns,
+            Wisps = TrimWisps(state.Wisps).SetItem(f.WispId, WispRunView.From(f)),
+        };
+
+        var content = f.Succeeded
+            ? $"Finished in {WispRunView.Duration(f.DurationMs)}"
+            : $"Failed{(f.FailedStepId is { } step ? $" at {step}" : "")}{(f.FailureCategory is { } category ? $" ({category})" : "")}"
+              + (string.IsNullOrWhiteSpace(f.Error) ? "" : $": {f.Error}");
+        return AppendActivity(state, MessageCategory.WispActivity, f.WispId,
+            content, close: true, e.MessageId, e.Timestamp);
+    }
+
+    /// <summary>Forgets the oldest finished wisps once <see cref="MaxFinishedRuns"/> are kept.</summary>
+    private static ImmutableDictionary<string, WispRunView> TrimWisps(ImmutableDictionary<string, WispRunView> wisps) =>
+        wisps.Count < MaxFinishedRuns
+            ? wisps
+            : wisps.RemoveRange(wisps.Values.Where(w => w.Finished is not null)
+                .OrderBy(w => w.StartedAt).Take(wisps.Count - MaxFinishedRuns + 1).Select(w => w.WispId).ToList());
 
     private static ChatViewState OnSubagentRunStarted(ChatViewState state, SubagentRunStarted e)
     {

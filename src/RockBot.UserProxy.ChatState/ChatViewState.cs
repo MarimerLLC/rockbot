@@ -22,6 +22,9 @@ public enum MessageCategory
 
     /// <summary>An MCP server's link for the user to finish a step in their browser (#872), rendered as an Open card.</summary>
     McpUrlPrompt,
+
+    /// <summary>A wisp's run (#933): its steps as tool-call cards, opened and closed by its lifecycle events.</summary>
+    WispActivity,
 }
 
 public enum FeedbackState { None, ThumbsUp, ThumbsDown }
@@ -69,9 +72,12 @@ public static class PlanItemStatus
     public const string InProgress = "in_progress";
     public const string Completed = "completed";
 
-    /// <summary>The <see cref="ChatViewState.Plans"/> key for a source: <c>primary</c>, or the subagent's run id.</summary>
+    /// <summary>
+    /// The <see cref="ChatViewState.Plans"/> key for a source: <c>primary</c>, or the subagent's,
+    /// worker's or wisp's (#933) run id.
+    /// </summary>
     public static string KeyFor(ReplySource source) =>
-        source.Kind is ReplySourceKind.Subagent or ReplySourceKind.Worker && !string.IsNullOrEmpty(source.RunId)
+        source.Kind is ReplySourceKind.Subagent or ReplySourceKind.Worker or ReplySourceKind.Wisp && !string.IsNullOrEmpty(source.RunId)
             ? source.RunId!
             : ReplySourceKind.Primary;
 }
@@ -132,6 +138,13 @@ public sealed record ChatViewState
     public ImmutableHashSet<string> FinishedRuns { get; init; } = ImmutableHashSet.Create<string>(StringComparer.Ordinal);
 
     /// <summary>
+    /// What is known of each wisp this view has seen run (#933), by wisp id: its batch, what started
+    /// it and, once it ended, how. Its steps are in its activity log; its step list in <see cref="Plans"/>.
+    /// </summary>
+    public ImmutableDictionary<string, WispRunView> Wisps { get; init; } =
+        ImmutableDictionary.Create<string, WispRunView>(StringComparer.Ordinal);
+
+    /// <summary>
     /// Form answers sent and still waiting for the agent's follow-up reply, by question id, with
     /// when they were sent. Kept apart from <see cref="CurrentTurn"/>: a form can be answered
     /// while the turn that showed it is still running, and that turn's final reply must not end
@@ -159,7 +172,7 @@ public sealed record ChatViewState
         Messages
             .Where(m => m.IsActivityLog
                         && m.Category is MessageCategory.SubagentActivity or MessageCategory.A2AActivity
-                            or MessageCategory.ScheduledSystem or MessageCategory.ScheduledUser
+                            or MessageCategory.ScheduledSystem or MessageCategory.ScheduledUser or MessageCategory.WispActivity
                         && IsActivityLogOpen(m.MessageId))
             .Select(m => new ActiveStatusIndicator(m.Category, m.AgentName, m.Content) { MessageId = m.MessageId })
             .ToList();

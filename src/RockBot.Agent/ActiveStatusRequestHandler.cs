@@ -9,14 +9,15 @@ namespace RockBot.Agent;
 
 /// <summary>
 /// Handles <see cref="ActiveStatusRequest"/> by returning a snapshot of currently
-/// running subagents, workers and processing state. Lightweight and deterministic — no LLM invocation.
+/// running subagents, workers, wisps and processing state. Lightweight and deterministic — no LLM invocation.
 /// </summary>
 internal sealed class ActiveStatusRequestHandler(
     ISubagentManager subagentManager,
     ISessionTracker sessionTracker,
     IMessagePublisher publisher,
     ILogger<ActiveStatusRequestHandler> logger,
-    IWorkerManager? workerManager = null) : IMessageHandler<ActiveStatusRequest>
+    IWorkerManager? workerManager = null,
+    RockBot.Wisp.WispActivityReporter? wispActivity = null) : IMessageHandler<ActiveStatusRequest>
 {
     /// <summary>The session older proxies' requests ask about (the Blazor client's fixed one).</summary>
     internal const string LegacySessionId = "blazor-session";
@@ -34,7 +35,8 @@ internal sealed class ActiveStatusRequestHandler(
         }
 
         var sessionId = string.IsNullOrWhiteSpace(message.SessionId) ? LegacySessionId : message.SessionId;
-        var response = BuildSnapshot(subagentManager, workerManager, sessionTracker.HasActiveUserLoop(sessionId));
+        var response = BuildSnapshot(subagentManager, workerManager, sessionTracker.HasActiveUserLoop(sessionId),
+            wispActivity?.ListActive());
 
         var envelope = response.ToEnvelope<ActiveStatusResponse>(
             source: context.Agent.Name,
@@ -46,9 +48,10 @@ internal sealed class ActiveStatusRequestHandler(
             response.Subagents.Count, response.Work?.Count ?? 0, response.IsProcessing);
     }
 
-    /// <summary>The running subagents and workers, as an <see cref="ActiveStatusResponse"/>.</summary>
+    /// <summary>The running subagents, workers and wisps (#933), as an <see cref="ActiveStatusResponse"/>.</summary>
     internal static ActiveStatusResponse BuildSnapshot(
-        ISubagentManager? subagentManager, IWorkerManager? workerManager, bool isProcessing)
+        ISubagentManager? subagentManager, IWorkerManager? workerManager, bool isProcessing,
+        IReadOnlyList<ActiveWorkItem>? wisps = null)
     {
         var subagents = subagentManager?.ListActive() ?? [];
         var workers = workerManager?.ListActive() ?? [];
@@ -84,6 +87,7 @@ internal sealed class ActiveStatusRequestHandler(
                     StartedAt = w.StartedAt,
                     ParentToolCallId = w.ParentToolCallId,
                 }),
+                .. wisps ?? [],
             ],
         };
     }

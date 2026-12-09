@@ -493,6 +493,7 @@ internal sealed class WispExecutor(
             if (verdict == false)
             {
                 logger.LogInformation("Wisp {WispId} step {StepId} skipped: its 'when' was false", wispId, step.Id);
+                WispRunContext.Current?.StepSkipped(index);
                 return new WispStepResult
                 {
                     StepId = step.Id,
@@ -519,6 +520,8 @@ internal sealed class WispExecutor(
 
         var stepSw = Stopwatch.StartNew();
         WispStepResult stepResult;
+        // #933: the UI's card for this wisp shows the step running.
+        WispRunContext.Current?.StepStarted(index, step);
 
         try
         {
@@ -613,6 +616,7 @@ internal sealed class WispExecutor(
             }
         }
 
+        WispRunContext.Current?.StepFinished(index, step, stepResult, stepSw.Elapsed);
         return stepResult;
     }
 
@@ -1255,6 +1259,8 @@ internal sealed class WispExecutor(
             finally
             {
                 slots.Release();
+                // #933: the UI's card shows "item 12 of 40 · 1 failed" (coalesced by the run).
+                WispRunContext.Current?.ItemDone(step.Id, items.Count, failed: outcomes[i] is { Succeeded: false });
             }
         }
 

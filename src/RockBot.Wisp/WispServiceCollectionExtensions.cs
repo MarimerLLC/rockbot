@@ -29,6 +29,8 @@ public static class WispServiceCollectionExtensions
 
         builder.Services.AddSingleton<WispDispatchCircuitBreaker>();
         builder.Services.AddSingleton<WispExecutor>();
+        // #933: running wisps as the UI sees them, and the active ones for status snapshots.
+        builder.Services.AddSingleton<WispActivityReporter>();
         builder.Services.AddSingleton<IWispExecutionLog, FileWispExecutionLog>();
 
         // The log shares its directory with whatever else uses the shared volume, so the marker

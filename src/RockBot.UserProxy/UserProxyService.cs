@@ -1045,6 +1045,10 @@ public sealed class UserProxyService(
                 _ = SafeFrontendCallAsync(() => frontend.OnSubagentStartedAsync(started, ct), nameof(SubagentStarted));
             else if (type == typeof(SubagentFinished).FullName && envelope.GetPayload<SubagentFinished>() is { } finished)
                 _ = SafeFrontendCallAsync(() => frontend.OnSubagentFinishedAsync(finished, ct), nameof(SubagentFinished));
+            else if (type == typeof(WispStarted).FullName && envelope.GetPayload<WispStarted>() is { } wispStarted)
+                _ = SafeFrontendCallAsync(() => frontend.OnWispStartedAsync(wispStarted, ct), nameof(WispStarted));
+            else if (type == typeof(WispFinished).FullName && envelope.GetPayload<WispFinished>() is { } wispFinished)
+                _ = SafeFrontendCallAsync(() => frontend.OnWispFinishedAsync(wispFinished, ct), nameof(WispFinished));
             else if (type == typeof(ActiveStatusResponse).FullName && envelope.GetPayload<ActiveStatusResponse>() is { } snapshot)
                 _ = SafeFrontendCallAsync(() => frontend.OnActiveWorkSnapshotAsync(snapshot, ct), nameof(ActiveStatusResponse));
             else if (PlanEventTypes.IsSnapshot(type) && envelope.GetPayload<PlanSnapshot>() is { } list)

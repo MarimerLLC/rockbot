@@ -69,7 +69,16 @@ internal sealed class ScheduleHandler(
         GateRun? gateRun = null;
         if (taskRecord?.Gate is { } gate)
         {
-            gateRun = await RunGateAsync(taskRecord, gate, sessionId, fetchRegistry, ct);
+            // #933: the gate wisp reports where the schedule's turn would: scheduled, or
+            // scheduled-system for a system task.
+            using (ToolProgressNotifier.SetContext(new ToolProgressContext
+            {
+                Source = UserProxy.ReplySource.Scheduled,
+                SessionId = message.IsSystem ? WellKnownSessions.ScheduledSystem : WellKnownSessions.Scheduled,
+                AgentName = agent.Name,
+                ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}",
+            }))
+                gateRun = await RunGateAsync(taskRecord, gate, sessionId, fetchRegistry, ct);
             runCosts?.NoteGate(message.ScheduleName, gateRun.Result);
             if (!gateRun.RunLlm)
             {

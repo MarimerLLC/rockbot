@@ -132,6 +132,18 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
         return Task.CompletedTask;
     }
 
+    public Task OnWispStartedAsync(WispStarted started, CancellationToken cancellationToken = default)
+    {
+        chatState.Apply(new WispRunStarted(started));
+        return Task.CompletedTask;
+    }
+
+    public Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default)
+    {
+        chatState.Apply(new WispRunFinished(finished));
+        return Task.CompletedTask;
+    }
+
     public Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default)
     {
         chatState.Apply(new ActiveStatusReconciled(snapshot));
