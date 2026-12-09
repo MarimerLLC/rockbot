@@ -45,7 +45,7 @@ public class TierEscalationTests
     [DataRow("save_memory")]
     [DataRow("save_to_working_memory")]
     [DataRow("plan_update")]
-    [DataRow("task_update")] // #921 alias, while it lasts
+    [DataRow("task_update")] // retired plan tool name (#931): a stray call must not escalate
     [DataRow("spawn_subagent")]
     [DataRow("set_timezone")]
     public void ReadOnlyOrExempt_ToolNames(string name)

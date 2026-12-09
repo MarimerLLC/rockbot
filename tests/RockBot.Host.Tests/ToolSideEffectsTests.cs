@@ -23,7 +23,7 @@ public class ToolSideEffectsTests
     [TestMethod]
     [DataRow("plan_set", null, true)]
     [DataRow("plan_update", null, true)]
-    [DataRow("task_create", null, true)] // #921 alias, while it lasts
+    [DataRow("task_create", null, true)] // retired plan tool names (#931): never a write
     [DataRow("task_update", null, true)]
     [DataRow("save_to_working_memory", null, true)]
     [DataRow("delete_memory", null, true)]

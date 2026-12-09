@@ -40,10 +40,9 @@ public sealed record PlanItem
 /// <summary>
 /// The bus message types plan events travel under (<c>MessageEnvelope.MessageType</c>). Until
 /// #921 the records were <c>TaskListSnapshot</c> / <c>TaskListDelta</c>, and envelopes carry the
-/// type's full name, so an agent and a proxy that deploy separately must agree on it. For one
-/// release the agent keeps publishing under the legacy names and the proxy accepts both; the
-/// follow-up switches the agent to the new names once every proxy accepts them, then drops the
-/// legacy names here.
+/// type's full name, so an agent and a proxy that deploy separately must agree on it. The agent
+/// publishes under the new names since #931; the proxy still accepts the legacy names too, for an
+/// agent from before that, until a later release drops them here.
 /// </summary>
 public static class PlanEventTypes
 {

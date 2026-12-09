@@ -354,7 +354,8 @@ public sealed class UserProxyServiceTurnEventsTests
         Assert.AreEqual("t2", _frontend.PlanSnapshots.Single().Source.RunId);
     }
 
-    // #921: an agent of the release that renamed the records still publishes under the old names.
+    // #921: the agent of the release that renamed the records published under the old names; the
+    // agent publishes under the new ones since #931, and the proxy takes both until a later release.
     [TestMethod]
     public async Task EventTopic_PlanEvents_UnderTheLegacyAndTheNewTypeNames_ReachTheFrontend()
     {

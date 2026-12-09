@@ -1595,7 +1595,7 @@ public sealed partial class AgentLoopRunner(
                     diagText.LastAssistantText = preFunctionText;
             }
 
-            // #921/#922: a call to a renamed tool's old name (task_create, schedule_task, …) runs the new tool.
+            // #922: a call to a renamed tool's old name (schedule_task, …) runs the new tool.
             ToolNameAliases.RewriteCalls(response.Messages, chatOptions, logger);
             var functionCalls = response.Messages
                 .SelectMany(m => m.Contents.OfType<FunctionCallContent>())

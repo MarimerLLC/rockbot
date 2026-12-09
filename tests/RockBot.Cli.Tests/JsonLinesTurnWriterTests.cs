@@ -190,12 +190,10 @@ public sealed class JsonLinesTurnWriterTests
         Assert.AreEqual("/plans/primary/1", Str(Op(lines[1]), "path"));
         Assert.AreEqual("completed", Op(lines[1]).GetProperty("value").GetProperty("status").GetString());
 
-        // #921: for one release the state carries the plans under "taskLists" too, and every patch
-        // makes the same change there.
-        Assert.AreEqual(2, lines[0].GetProperty("snapshot").GetProperty("taskLists").GetProperty("primary").GetArrayLength());
-        Assert.AreEqual(2, lines[1].GetProperty("delta").GetArrayLength());
-        Assert.AreEqual("replace", Str(lines[1].GetProperty("delta")[1], "op"));
-        Assert.AreEqual("/taskLists/primary/1", Str(lines[1].GetProperty("delta")[1], "path"));
+        // #931: the plans are under "plans" only (#921 sent them under "taskLists" too for one
+        // release), and each patch is one op.
+        Assert.IsFalse(lines[0].GetProperty("snapshot").TryGetProperty("taskLists", out _));
+        Assert.AreEqual(1, lines[1].GetProperty("delta").GetArrayLength());
 
         Assert.AreEqual("add", Str(Op(lines[2]), "op"));
         Assert.AreEqual("/plans/primary/-", Str(Op(lines[2]), "path"));
