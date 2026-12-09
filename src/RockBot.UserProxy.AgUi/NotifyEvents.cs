@@ -51,6 +51,20 @@ internal static class NotifyEvents
             yield return state;
     }
 
+    /// <summary>
+    /// A wisp finished (#947): <c>CUSTOM rockbot.wisp.finished</c> saying how it ended, then its
+    /// plan dropped from the thread's state, or that state would grow for as long as the proxy
+    /// runs. A wisp that ran for under a second sends only this, so a client reads a finish that
+    /// had no start.
+    /// </summary>
+    public static IEnumerable<BaseEvent> WispFinished(TurnEventMapper mapper, WispFinished finished)
+    {
+        yield return mapper.WispFinished(finished);
+
+        if (mapper.ForgetPlan(finished.WispId) is { } state)
+            yield return state;
+    }
+
     // Run events for a turn this proxy stopped waiting for. In a run's own stream the run id is
     // implied; here it has to be said.
 

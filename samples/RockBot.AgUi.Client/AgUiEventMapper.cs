@@ -586,6 +586,19 @@ public sealed class AgUiEventMapper
                     events.Add(Stamp(new McpUrlPromptStatusChanged(linkStatus), custom));
                 break;
 
+            // #933: a wisp's own account of its run, which the chat state keeps as one entry of
+            // its activity panel. A wisp that ran for under a second sends only the finish, so the
+            // run is made from the finish alone.
+            case RockBotEvents.WispStarted:
+                if (Read(custom.Value, WireJson.Default.WispStarted) is { } wispStarted)
+                    events.Add(Stamp(new WispRunStarted(wispStarted), custom));
+                break;
+
+            case RockBotEvents.WispFinished:
+                if (Read(custom.Value, WireJson.Default.WispFinished) is { } wispFinished)
+                    events.Add(Stamp(new WispRunFinished(wispFinished), custom));
+                break;
+
             case RockBotEvents.ReplyPending:
                 ReplyPending = true;
                 break;

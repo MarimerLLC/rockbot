@@ -504,6 +504,68 @@ public sealed class AgUiEventMapperTests
         Assert.AreEqual(("r1", "error"), (finished.TurnId, finished.Outcome));
     }
 
+    // ── Wisps ────────────────────────────────────────────────────────────────
+
+    private const string WispStartedValue = """
+        {"wispId":"wisp-9eaa","batchId":"batch-7","threadId":"agui-session","description":"Summarize the unread mail",
+         "savedFrom":"mail/summary.json","startedByKind":"schedule","startedByName":"morning-mail",
+         "parentToolCallId":"c9","stepCount":3,"startedAt":"2026-11-14T09:00:00+00:00"}
+        """;
+
+    private const string WispFinishedValue = """
+        {"wispId":"wisp-9eaa","batchId":"batch-7","threadId":"agui-session","description":"Summarize the unread mail",
+         "startedByKind":"schedule","startedByName":"morning-mail","parentToolCallId":"c9","stepCount":3,
+         "succeeded":false,"stepsCompleted":1,"durationMs":3200,"failedStepId":"fetch","failureCategory":"Timeout",
+         "failedToolName":"web_browse","error":"timed out after 30 s","guardSkippedSteps":["send"],
+         "forEach":[{"stepId":"fetch","total":40,"succeeded":38,"failed":1,"skipped":1}],
+         "startedAt":"2026-11-14T09:00:00+00:00","finishedAt":"2026-11-14T09:00:03+00:00"}
+        """;
+
+    /// <summary>A quick wisp: it ran for under a second, so only its finish arrives.</summary>
+    private const string QuickWispFinishedValue = """
+        {"wispId":"wisp-quick","batchId":"batch-7","threadId":"agui-session","description":"Quick lookup",
+         "stepCount":1,"succeeded":true,"stepsCompleted":1,"durationMs":400,
+         "startedAt":"2026-11-14T09:05:00+00:00","finishedAt":"2026-11-14T09:05:00.400+00:00"}
+        """;
+
+    [TestMethod]
+    public void Notify_AWispsLifeAndAQuickWisp_MapToWispRuns()
+    {
+        var mapper = AgUiEventMapper.ForNotify(Thread);
+
+        var started = (WispRunStarted)mapper.Map(Custom(RockBotEvents.WispStarted, WispStartedValue)).Single();
+        Assert.AreEqual(("wisp-9eaa", "batch-7", "mail/summary.json", "morning-mail"),
+            (started.Started.WispId, started.Started.BatchId, started.Started.SavedFrom, started.Started.StartedByName));
+
+        var finished = (WispRunFinished)mapper.Map(Custom(RockBotEvents.WispFinished, WispFinishedValue)).Single();
+        Assert.IsFalse(finished.Finished.Succeeded);
+        Assert.AreEqual((3200, "fetch", "Timeout"), (finished.Finished.DurationMs, finished.Finished.FailedStepId, finished.Finished.FailureCategory));
+        Assert.AreEqual(40, finished.Finished.ForEach!.Single().Total);
+
+        // The start and the finish fold into one entry of the activity panel's wisps.
+        var state = ChatReducer.Replay([started, finished]);
+        var wisp = state.Wisps["wisp-9eaa"];
+        Assert.AreEqual(("wisp-9eaa", "batch-7"), (wisp.WispId, wisp.BatchId));
+        Assert.IsNotNull(wisp.Finished);
+        Assert.AreEqual("Failed at fetch (Timeout): timed out after 30 s", WispRunView.Summary(wisp.Finished!));
+    }
+
+    [TestMethod]
+    public void Notify_AQuickWispsFinish_MakesTheRunOnItsOwn()
+    {
+        var mapper = AgUiEventMapper.ForNotify(Thread);
+
+        var finished = (WispRunFinished)mapper.Map(Custom(RockBotEvents.WispFinished, QuickWispFinishedValue)).Single();
+
+        Assert.IsTrue(finished.Finished.Succeeded);
+        var state = ChatReducer.Replay([finished]);
+        var wisp = state.Wisps["wisp-quick"];
+        Assert.AreEqual("Quick lookup", wisp.Description);
+        Assert.AreEqual("Finished in 400 ms", WispRunView.Summary(wisp.Finished!));
+        Assert.AreEqual(0, state.Messages.Count(e => e.Category == MessageCategory.WispActivity),
+            "a wisp too quick to flash a card does not add one");
+    }
+
     // ── MCP questions ────────────────────────────────────────────────────────
 
     [TestMethod]

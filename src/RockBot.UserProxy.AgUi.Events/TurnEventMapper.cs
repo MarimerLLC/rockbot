@@ -53,6 +53,12 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
         public const string Error = "rockbot.error";
         public const string ActiveWork = "rockbot.active_work";
 
+        /// <summary>A wisp started or finished (#947, on the wisps of #933): which batch it is in,
+        /// who started it and how it ended. Only on the notify stream, where its steps and its plan
+        /// also arrive.</summary>
+        public const string WispStarted = "rockbot.wisp.started";
+        public const string WispFinished = "rockbot.wisp.finished";
+
         /// <summary>The thread's conversation context was cleared: drop what is shown of it.</summary>
         public const string ContextCleared = "rockbot.context_cleared";
         public const string Connected = "rockbot.connected";
@@ -343,6 +349,21 @@ public sealed class TurnEventMapper(string threadId, string runId, TimeProvider?
                 Message = finished.Error ?? $"The {finished.Kind} ended: {finished.Outcome}.",
                 RawEvent = ToElement(finished),
             }, finished.FinishedAt);
+
+    /// <summary>
+    /// A wisp started (#947): <c>CUSTOM rockbot.wisp.started</c> carrying the record as it came
+    /// off the bus, so a client can say which batch the wisp is in and who started it.
+    /// </summary>
+    public BaseEvent WispStarted(WispStarted started) =>
+        Custom(CustomNames.WispStarted, started, started.StartedAt);
+
+    /// <summary>
+    /// A wisp finished (#947): <c>CUSTOM rockbot.wisp.finished</c>, carrying everything
+    /// <see cref="WispStarted"/> does plus how it ended. A wisp that ran for under a second sends
+    /// only this, so a client has to read a finish on its own.
+    /// </summary>
+    public BaseEvent WispFinished(WispFinished finished) =>
+        Custom(CustomNames.WispFinished, finished, finished.FinishedAt);
 
     /// <summary>
     /// A final reply that isn't this turn's (a subagent result, a schedule): the text

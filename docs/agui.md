@@ -133,7 +133,9 @@ code; the [CLI page](cli#json-lines---output-jsonl) lists every event and its fi
 - Progress is `ACTIVITY_SNAPSHOT` (text) and `TOOL_CALL_*` (tool calls); the agent's plan is
   `STATE_SNAPSHOT` / `STATE_DELTA`, under the state key `plans`. A running wisp's step list is a
   plan of its own, keyed by the wisp id (`wisp-…`), and is dropped when the wisp ends (#933). Its
-  steps arrive as `TOOL_CALL_*` with no `subagentRunId`; AG-UI has no wisp lifecycle events yet.
+  steps arrive as `TOOL_CALL_*` with no `subagentRunId`, and the run itself as
+  `CUSTOM rockbot.wisp.started` / `CUSTOM rockbot.wisp.finished` on the
+  [notify stream](#what-arrives) (#947).
 - A `TOOL_CALL_RESULT`'s `metadata.rockbot` holds `status`, `failed`, `durationMs` and
   `agentName`. For a batch tool such as `spawn_wisps` it also has `detail`, the tool's own account
   (`6 of 7 wisps failed`; the call can finish without error when some of its work failed), and
@@ -228,6 +230,7 @@ client falls too far behind (see [Reconnecting](#reconnecting)). Like a run, an 
 | A subagent or worker started or finished | `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR` |
 | A subagent's plan changed | `STATE_SNAPSHOT`: `{"plans": {"<run id>": [...]}}` with every plan of the thread's running background work. Always a whole snapshot, never `STATE_DELTA`. A finished subagent's list is removed. |
 | The plan of a turn that handed its work to a subagent changed | The same `STATE_SNAPSHOT`, under `primary`. The turn ends with its plan still open; the run that relays the subagent's results takes it over and checks it off, then leaves it done or empties it (`[]`) when it answers. A newer user turn on the thread ends this: its own plan replaces the old one. |
+| A wisp started or finished (#947) | `CUSTOM rockbot.wisp.started`: `wispId`, `batchId`, `threadId`, `description`, `savedFrom`, `startedByKind` and `startedByName`, `parentToolCallId`, `stepCount`, `startedAt`. `CUSTOM rockbot.wisp.finished` is the same fields plus how it ended: `succeeded`, `stepsCompleted`, `durationMs`, and on a failure `failedStepId`, `failureCategory`, `failedToolName`, `error`; on both `guardSkippedSteps` and `forEach`, one row per `forEach` step (`stepId`, `total`, `succeeded`, `failed`, `skipped`). Null fields are left out. Then `STATE_SNAPSHOT` with the wisp's plan list removed. A wisp that ran for under a second sends only the finish, with no start before it. |
 | The agent is still working on a run that ended with `rockbot.reply_pending` | `CUSTOM rockbot.agent_run_started`, `rockbot.heartbeat` and `rockbot.run_finished` (`outcome`, `error`), each with the run's `runId` |
 | An MCP server needs a sign-in, or one finished | `CUSTOM rockbot.mcp_signin_status`: `serverName`, `state`, `signInId`, `message`. See [MCP sign-in](#mcp-sign-in). |
 | A tool call is waiting for the user's approval, or a waiting one changed state | `CUSTOM rockbot.pending_action`: `actionId`, `state`, `toolName`, `target`, `summary`, `arguments`, `reason`, `ruleId`, `origin`, `sessionId`, `createdAt`, `expiresAt`, `decidedBy`, `message`, `resultPreview`, `editableArguments`, `editFields`, `editError`, `editSummary`, `answersSession`. On the conversation's threads, or every thread when `sessionId` is null. See [Approvals](#approvals). |

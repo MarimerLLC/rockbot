@@ -19,6 +19,8 @@ public static class RockBotEvents
     public const string McpQuestionStatus = "rockbot.mcp_question_status";
     public const string McpUrl = "rockbot.mcp_url";
     public const string McpUrlStatus = "rockbot.mcp_url_status";
+    public const string WispStarted = "rockbot.wisp.started";
+    public const string WispFinished = "rockbot.wisp.finished";
     public const string RunFinished = "rockbot.run_finished";
     public const string McpSignInStatus = "rockbot.mcp_signin_status";
     public const string PendingAction = "rockbot.pending_action";
