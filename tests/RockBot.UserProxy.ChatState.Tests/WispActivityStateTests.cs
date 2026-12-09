@@ -78,7 +78,7 @@ public sealed class WispActivityStateTests
     }
 
     [TestMethod]
-    public void AQuickWispsEnd_MakesAClosedLog_AmongTheRecentlyFinished()
+    public void AQuickWispsEnd_IsAmongTheRecentlyFinished_WithoutATranscriptMessage()
     {
         var state = ChatReducer.Replay([Finished(1, succeeded: false)]);
 
@@ -87,6 +87,8 @@ public sealed class WispActivityStateTests
         var item = digest.Wisps.Finished.Single();
         Assert.AreEqual("Failed at fetch (Timeout): the server took too long", item.Status);
         Assert.AreEqual("check mail", item.DisplayName);
+        Assert.AreEqual(WispId, item.Wisp?.WispId);
+        Assert.AreEqual(0, state.Messages.Count, "quick lookups and gate runs don't pile up in the transcript");
     }
 
     [TestMethod]

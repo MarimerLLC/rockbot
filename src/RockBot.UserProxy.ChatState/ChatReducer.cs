@@ -712,8 +712,10 @@ public static class ChatReducer
     }
 
     /// <summary>
-    /// A wisp finished (#933): its log closes with how it ended. A short wisp sends only this, so
-    /// its log is made here, already closed, and it shows among the recently finished.
+    /// A wisp finished (#933): an open log closes with how it ended. A quick wisp sends only this:
+    /// it is kept in <see cref="ChatViewState.Wisps"/> (the activity digest lists it among the
+    /// recently finished) but adds nothing to the transcript, so frequent quick lookups and gate
+    /// runs don't pile up there.
     /// </summary>
     private static ChatViewState OnWispRunFinished(ChatViewState state, WispRunFinished e)
     {
@@ -730,12 +732,10 @@ public static class ChatReducer
             Wisps = TrimWisps(state.Wisps).SetItem(f.WispId, WispRunView.From(f)),
         };
 
-        var content = f.Succeeded
-            ? $"Finished in {WispRunView.Duration(f.DurationMs)}"
-            : $"Failed{(f.FailedStepId is { } step ? $" at {step}" : "")}{(f.FailureCategory is { } category ? $" ({category})" : "")}"
-              + (string.IsNullOrWhiteSpace(f.Error) ? "" : $": {f.Error}");
-        return AppendActivity(state, MessageCategory.WispActivity, f.WispId,
-            content, close: true, e.MessageId, e.Timestamp);
+        return state.OpenActivityLogs.ContainsKey(ActivityLogKey(MessageCategory.WispActivity, f.WispId))
+            ? AppendActivity(state, MessageCategory.WispActivity, f.WispId,
+                WispRunView.Summary(f), close: true, e.MessageId, e.Timestamp)
+            : state;
     }
 
     /// <summary>Forgets the oldest finished wisps once <see cref="MaxFinishedRuns"/> are kept.</summary>

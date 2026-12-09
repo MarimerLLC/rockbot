@@ -134,15 +134,22 @@ public sealed class BlazorUserFrontend(ChatStateService chatState, McpSignInStat
 
     public Task OnWispStartedAsync(WispStarted started, CancellationToken cancellationToken = default)
     {
-        chatState.Apply(new WispRunStarted(started));
+        if (IsThisViewsWisp(started.ThreadId))
+            chatState.Apply(new WispRunStarted(started));
         return Task.CompletedTask;
     }
 
     public Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default)
     {
-        chatState.Apply(new WispRunFinished(finished));
+        if (IsThisViewsWisp(finished.ThreadId))
+            chatState.Apply(new WispRunFinished(finished));
         return Task.CompletedTask;
     }
+
+    // #933: a wisp belongs to this view when it ran for this conversation, or for a schedule or
+    // background job (scheduled, scheduled-system), whose work every client shows.
+    internal static bool IsThisViewsWisp(string threadId) =>
+        string.Equals(threadId, ViewingSessionId, StringComparison.Ordinal) || WellKnownSessions.IsBroadcast(threadId);
 
     public Task OnActiveWorkSnapshotAsync(ActiveStatusResponse snapshot, CancellationToken cancellationToken = default)
     {

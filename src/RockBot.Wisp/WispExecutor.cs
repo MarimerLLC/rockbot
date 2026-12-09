@@ -194,6 +194,7 @@ internal sealed class WispExecutor(
                         var skippedMember = SkippedByOnFailure(definition.Steps[m], m);
                         stepResults.Add(skippedMember);
                         resultsByStepId[skippedMember.StepId] = skippedMember;
+                        WispRunContext.Current?.StepSkipped(m);
                     }
                     i = group.End - 1;
                     continue;
@@ -233,6 +234,7 @@ internal sealed class WispExecutor(
                     var skippedResult = SkippedByOnFailure(step, i);
                     stepResults.Add(skippedResult);
                     resultsByStepId[step.Id] = skippedResult;
+                    WispRunContext.Current?.StepSkipped(i);
                     continue;
                 }
                 skipToStepId = null; // Reached the target step, resume normal execution

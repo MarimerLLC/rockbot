@@ -281,6 +281,28 @@ public sealed record ActivityDigest(
             }
         }
 
+        // #933: a quick wisp has no log, only its record of how it ended.
+        if (kind == ActivityKind.Wisp)
+        {
+            var logged = items.Select(i => i.AgentName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var wisp in state.Wisps.Values)
+            {
+                if (wisp.Finished is not { } finished || logged.Contains(wisp.WispId))
+                    continue;
+                items.Add(new ActivityItem
+                {
+                    Id = wisp.WispId,
+                    Kind = ActivityKind.Wisp,
+                    AgentName = wisp.WispId,
+                    DisplayName = wisp.SavedFrom ?? wisp.Description,
+                    StartedAt = wisp.StartedAt.UtcDateTime,
+                    FinishedAt = finished.FinishedAt.UtcDateTime,
+                    Status = WispRunView.Summary(finished),
+                    Wisp = wisp,
+                });
+            }
+        }
+
         return new ActivityGroup(
             items.Where(i => i.IsRunning).OrderBy(i => i.StartedAt).ToList(),
             Latest(items.Where(i => !i.IsRunning), maxFinished));

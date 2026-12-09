@@ -302,9 +302,11 @@ internal sealed class SpawnWispsExecutor(
                     WispId = wispId,
                     IsSuccess = false,
                     StepResults = [],
-                    Duration = DateTimeOffset.UtcNow - run.StartedAt,
+                    Duration = run.Elapsed,
                     Definition = definition,
-                }, ex is OperationCanceledException ? "cancelled" : ex.Message);
+                }, ex is OperationCanceledException ? "cancelled" : ex.Message,
+                    // A cancelled run (preemption, shutdown) mustn't wait on the bus.
+                    wait: ex is not OperationCanceledException);
                 throw;
             }
             if (run is not null)

@@ -55,6 +55,13 @@ public sealed record WispRunView
         Finished = f,
     };
 
+    /// <summary>How a wisp ended, in one line: "Finished in 3.2 s", "Failed at fetch (Timeout): …".</summary>
+    public static string Summary(WispFinished f) =>
+        f.Succeeded
+            ? $"Finished in {Duration(f.DurationMs)}"
+            : $"Failed{(f.FailedStepId is { } step ? $" at {step}" : "")}{(f.FailureCategory is { } category ? $" ({category})" : "")}"
+              + (string.IsNullOrWhiteSpace(f.Error) ? "" : $": {f.Error}");
+
     /// <summary>A run's length in words: "850 ms", "4.2 s", "2 min 5 s".</summary>
     public static string Duration(long ms) =>
         ms < 1000 ? $"{ms} ms"

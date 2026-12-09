@@ -164,6 +164,9 @@ internal sealed class WispRun
         if (!Valid(index))
             return;
         lock (_lock) _status[index] = PlanStatus.InProgress;
+        // An LLM step's own tool calls report as the wisp's at once, so the UI must know the wisp first.
+        if (step.Mode == StepMode.Llm)
+            Announce();
         Send(async () =>
         {
             await DeltaAsync(index);
@@ -183,7 +186,10 @@ internal sealed class WispRun
         if (!Valid(index))
             return;
         lock (_lock) _status[index] = PlanStatus.Completed;
-        var failed = !result.IsSuccess && !result.FailureHandled;
+        // The executor's loop marks a skip_to failure handled only after this hook runs, so the
+        // same rule is applied here.
+        var handled = !result.IsSuccess && (result.FailureHandled || HandledBySkipTo(step));
+        var failed = !result.IsSuccess && !handled;
         var tally = result.ItemOutcome is { } items ? ItemsText(items.Total, items.Succeeded + items.Failed + items.Skipped + items.Filtered, items.Failed) : null;
         Send(async () =>
         {
@@ -196,7 +202,7 @@ internal sealed class WispRun
                 ToolCallId = CardId(step),
                 ToolCallName = step.Id,
                 Phase = failed ? ToolCallPhase.Failed : ToolCallPhase.Finished,
-                Result = tally ?? (result.FailureHandled ? "failed, handled by on_failure" : "done"),
+                Result = tally ?? (handled ? "failed, handled by on_failure" : "done"),
                 DurationMs = (long)duration.TotalMilliseconds,
                 Error = error is null ? null : $"{result.Error?.Category}: {error}",
             }, failed ? $"{step.Id} failed: {error}" : $"{step.Id} finished{(tally is null ? "" : $" · {tally}")}");
@@ -241,53 +247,58 @@ internal sealed class WispRun
 
     // ── Start and end ───────────────────────────────────────────────────────
 
-    private void Announce()
+    /// <summary>
+    /// Tells the UI the wisp started: on the timer, or at once when an LLM step starts (its tool
+    /// calls report as the wisp's straight away, so the wisp must be known first). Everything is
+    /// queued under the lock that decides it, so no step event or end can overtake the start.
+    /// </summary>
+    internal void Announce()
     {
-        List<Func<Task>> held;
         lock (_lock)
         {
             if (_finished || Announced)
                 return;
             Announced = true;
-            held = [.. _held];
+
+            EnqueueLocked(async () =>
+            {
+                await _reporter.Events.BroadcastAsync(new WispStarted
+                {
+                    WispId = WispId,
+                    BatchId = BatchId,
+                    ThreadId = ThreadId,
+                    Description = Description,
+                    SavedFrom = _savedFrom,
+                    StartedByKind = _startedBy?.Kind,
+                    StartedByName = _startedBy?.Name,
+                    ParentToolCallId = ParentToolCallId,
+                    StepCount = _definition.Steps.Count,
+                    StartedAt = StartedAt,
+                });
+                await _reporter.Events.BroadcastAsync(new PlanSnapshot
+                {
+                    ThreadId = ThreadId,
+                    Source = ReplySource.Wisp(WispId),
+                    Items = Plan(),
+                });
+            });
+            // What happened before the announcement, in order after it.
+            foreach (var send in _held)
+                EnqueueLocked(send);
             _held.Clear();
         }
-        Enqueue(async () =>
-        {
-            await _reporter.Events.BroadcastAsync(new WispStarted
-            {
-                WispId = WispId,
-                BatchId = BatchId,
-                ThreadId = ThreadId,
-                Description = Description,
-                SavedFrom = _savedFrom,
-                StartedByKind = _startedBy?.Kind,
-                StartedByName = _startedBy?.Name,
-                ParentToolCallId = ParentToolCallId,
-                StepCount = _definition.Steps.Count,
-                StartedAt = StartedAt,
-            });
-            await _reporter.Events.BroadcastAsync(new PlanSnapshot
-            {
-                ThreadId = ThreadId,
-                Source = ReplySource.Wisp(WispId),
-                Items = Plan(),
-            });
-        });
-        // What happened before the announcement: the plan snapshot above already carries the
-        // steps' statuses, so only the cards are replayed.
-        foreach (var send in held)
-            Enqueue(send);
     }
 
-    /// <summary>Reports the end. <paramref name="thrown"/> is the error when the executor threw instead of returning.</summary>
-    public async Task FinishAsync(WispExecutionResult result, string? thrown = null)
-    {
-        lock (_lock)
-            _finished = true;
-        _announceTimer?.Dispose();
-        _reporter.Forget(WispId);
+    /// <summary>How long the wisp has run, by the reporter's clock.</summary>
+    public TimeSpan Elapsed => _reporter.Clock.GetUtcNow() - StartedAt;
 
+    /// <summary>
+    /// Reports the end. <paramref name="thrown"/> is the error when the executor threw instead of
+    /// returning. With <paramref name="wait"/> false (a cancelled run) it doesn't wait for the
+    /// queued events to go out.
+    /// </summary>
+    public async Task FinishAsync(WispExecutionResult result, string? thrown = null, bool wait = true)
+    {
         var failedStep = result.StepResults.FirstOrDefault(s => !s.IsSuccess && !s.WasSkipped && !s.FailureHandled);
         var guardSkipped = result.StepResults.Where(s => s.WasSkipped && s.SkipReason == WispCondition.SkippedByWhen)
             .Select(s => s.StepId).ToList();
@@ -300,8 +311,7 @@ internal sealed class WispRun
             Skipped = s.ItemOutcome.Skipped,
             Filtered = s.ItemOutcome.Filtered,
         }).ToList();
-
-        Enqueue(() => _reporter.Events.BroadcastAsync(new WispFinished
+        var finished = new WispFinished
         {
             WispId = WispId,
             BatchId = BatchId,
@@ -323,13 +333,22 @@ internal sealed class WispRun
             ForEach = forEach.Count > 0 ? forEach : null,
             StartedAt = StartedAt,
             FinishedAt = _reporter.Clock.GetUtcNow(),
-        }));
+        };
 
         Task tail;
         lock (_lock)
+        {
+            _finished = true;
+            _held.Clear();
+            EnqueueLocked(() => _reporter.Events.BroadcastAsync(finished));
             tail = _tail;
+        }
+        _announceTimer?.Dispose();
+        _reporter.Forget(WispId);
+
         // Bounded: a stuck bus mustn't hold up the spawn_wisps call.
-        await Task.WhenAny(tail, Task.Delay(TimeSpan.FromSeconds(2)));
+        if (wait)
+            await Task.WhenAny(tail, Task.Delay(TimeSpan.FromSeconds(2)));
     }
 
     // ── Sending ─────────────────────────────────────────────────────────────
@@ -342,30 +361,29 @@ internal sealed class WispRun
             if (_finished)
                 return;
             if (!Announced)
-            {
                 _held.Add(send);
-                return;
-            }
+            else
+                EnqueueLocked(send);
         }
-        Enqueue(send);
     }
 
-    /// <summary>Runs <paramref name="send"/> after everything queued before it, so events arrive in order. Never throws.</summary>
-    private void Enqueue(Func<Task> send)
-    {
-        lock (_lock)
-            _tail = _tail.ContinueWith(async _ =>
+    /// <summary>
+    /// Runs <paramref name="send"/> after everything queued before it, so events arrive in order.
+    /// Never throws. The caller holds <c>_lock</c>, so the order matches the decisions made under it.
+    /// </summary>
+    private void EnqueueLocked(Func<Task> send) =>
+        _tail = _tail.ContinueWith(async _ =>
+        {
+            try
             {
-                try
-                {
-                    await send();
-                }
-                catch (Exception ex)
-                {
-                    _reporter.Logger.LogDebug(ex, "Could not report wisp {WispId} activity", WispId);
-                }
-            }, TaskScheduler.Default).Unwrap();
-    }
+                await send();
+            }
+            catch (Exception ex)
+            {
+                _reporter.Logger.LogDebug(ex, "Could not report wisp {WispId} activity", WispId);
+            }
+        }, TaskScheduler.Default).Unwrap();
+
 
     private Task DeltaAsync(int index)
     {
@@ -428,6 +446,16 @@ internal sealed class WispRun
         { Server: { Length: > 0 } server, Tool: { Length: > 0 } tool } when !tool.Contains("__", StringComparison.Ordinal) => $"{server}__{tool}",
         _ => step.Tool ?? step.Id,
     };
+
+    /// <summary>
+    /// A direct step whose failure <c>on_failure: skip_to</c> handles, by the rule
+    /// <see cref="WispExecutor"/>'s loop applies: the wisp goes on, and the step's card isn't a failure.
+    /// </summary>
+    internal static bool HandledBySkipTo(WispStep step) =>
+        step.Mode == StepMode.Direct
+        && step.OnFailure is { } onFailure
+        && string.Equals(onFailure.Action, "skip_to", StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrEmpty(onFailure.SkipTo);
 
     internal static string ItemsText(int total, int done, int failed) =>
         failed > 0 ? $"item {done} of {total} · {failed} failed" : $"item {done} of {total}";

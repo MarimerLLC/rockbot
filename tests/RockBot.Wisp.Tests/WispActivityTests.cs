@@ -208,6 +208,50 @@ public sealed class WispActivityTests
     }
 
     [TestMethod]
+    public async Task AStepWhoseFailureSkipToHandles_IsNotAFailedCard()
+    {
+        var guarded = Search with { OnFailure = new OnFailureAction { Action = "skip_to", SkipTo = "count" } };
+        var definition = new WispDefinition { Description = "check mail", Steps = [guarded, Fetch, Count] };
+        var failed = new WispStepResult
+        {
+            StepId = "search", StepIndex = 0, IsSuccess = false, Duration = TimeSpan.FromSeconds(1),
+            Error = new WispStepError { Category = FailureCategory.External, Message = "offline" },
+        };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepFinished(0, guarded, failed, TimeSpan.FromSeconds(1));
+            run.StepSkipped(1);
+            await run.FinishAsync(Result(definition, true, failed with { FailureHandled = true }));
+        }
+
+        var card = _publisher.Replies.Single().ToolCall!;
+        Assert.AreEqual(ToolCallPhase.Finished, card.Phase, "on_failure handled it; the wisp went on");
+        Assert.AreEqual("failed, handled by on_failure", card.Result);
+        Assert.IsTrue(_events.Events.OfType<PlanDelta>().Any(d => d.Item.Id == "fetch" && d.Item.Status == "completed"),
+            "the step skip_to passed over isn't left pending");
+    }
+
+    [TestMethod]
+    public async Task AnLlmStep_AnnouncesTheWispAtOnce()
+    {
+        // Its own tool calls report as the wisp's straight away, so the UI must know the wisp first.
+        var think = new WispStep { Id = "think", Mode = StepMode.Llm, Prompt = "summarize" };
+        var definition = new WispDefinition { Description = "summarize mail", Steps = [think] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            run.StepStarted(0, think);
+            Assert.IsTrue(run.Announced, "no waiting for the timer");
+            await run.FinishAsync(Result(definition, true));
+        }
+
+        Assert.IsInstanceOfType<WispStarted>(_events.Events[0]);
+        Assert.AreEqual("LLM step", _publisher.Replies.First().ToolCall!.ArgsSummary);
+    }
+
+    [TestMethod]
     public void Scope_ReportsTheWispsOwnToolCallsAsTheWisps_AndRestoresTheCaller()
     {
         var caller = UserTurn();
