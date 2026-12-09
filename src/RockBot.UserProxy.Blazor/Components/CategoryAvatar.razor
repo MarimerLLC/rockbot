@@ -8,7 +8,7 @@
     case "agent":
         <span class="agent-avatar" aria-hidden="true">RB</span>
         break;
-    case "subagent" or "a2a" or "scheduled" or "saved":
+    case "subagent" or "a2a" or "scheduled" or "saved" or "wisp":
         <span class="cat-avatar @Kind" aria-hidden="true"><RbIcon Name="@Glyph(Kind)" Size="14" /></span>
         break;
     default:
@@ -17,7 +17,7 @@
 }
 
 @code {
-    /// <summary><c>agent</c>, <c>subagent</c>, <c>a2a</c>, <c>scheduled</c>, <c>saved</c>, or null for an empty slot.</summary>
+    /// <summary><c>agent</c>, <c>subagent</c>, <c>a2a</c>, <c>scheduled</c>, <c>saved</c>, <c>wisp</c>, or null for an empty slot.</summary>
     [Parameter] public string? Kind { get; set; }
 
     /// <summary>
@@ -29,6 +29,7 @@
         "a2a" => "exchange",
         "scheduled" => "hourglass",
         "saved" => "bookmark",
+        "wisp" => "wind",
         _ => throw new ArgumentException($"Unknown actor kind '{kind}'.", nameof(kind)),
     };
 }

@@ -60,7 +60,9 @@ again, the close button or Escape closes it, and focus returns to the slot.
   pushes the messages down, is capped at `min(40vh, 28rem)` (50vh below 576px) and scrolls
   inside itself.
 - **Tabs** (`tablist`, arrow keys move between them): RockBot, Subagents, Inbound A2A,
-  Background tasks; below 576px the short labels RockBot, Subagents, A2A, Tasks.
+  Background tasks, Wisps; below 576px the short labels RockBot, Subagents, A2A, Tasks, Wisps;
+  below 420px each tab is its kind's glyph (the header slot's) with its running count, the
+  label kept in its `title` and for screen readers.
   - The selected tab is bold with a `--rb-primary` underline.
   - Each tab has a dot in its kind's ring colour, which pulses while that kind has running work.
   - A running count follows the label.
@@ -70,6 +72,19 @@ again, the close button or Escape closes it, and focus returns to the slot.
   - the status line, and plan progress ("Step 2 of 4 · …");
   - its activity log, expandable, using the same entries and tool-call cards as the transcript.
 - **Recently finished**: the last few results this session, each expandable to its log and result.
+- **Wisps** (#933, violet `--rb-cat-wisp-*`, Lucide `wind` glyph):
+  - Each wisp's card is named by its saved wisp or description.
+  - It shows what started it. When a subagent or worker started it, that line links to the
+    subagent's or worker's card.
+  - Its plan bar shows the step running.
+  - Expanded, the card has one tool-call card per step.
+  - Once finished, it shows the failing tool, the steps a `when` skipped, `for_each` tallies, and
+    the steps done and duration.
+  - Wisps from one `spawn_wisps` call sit under a batch header ("batch of 4 · 2 running ·
+    1 failed") with a violet rule.
+  - A subagent's or worker's card lists the wisps it started.
+  - Schedule gates' and the dream's wisps also show on Background tasks, as a short card with a
+    "Wisp" badge and an "Open in Wisps" link.
 - **Cards**: the category tint, a solid `--rb-border` hairline, `0.375rem` radius, hairline
   shadow. Dashed borders stay the transcript's signal; no glow.
 
@@ -107,7 +122,7 @@ which focus returns to the info button.
 - **Left**: the app mark (`wwwroot/images/rockbot-mark-*.png`, 30px, 7px radius; the real
   artwork, never redrawn) and "<agent name> Chat".
 - **Activity row** (`Components/ActivityIcon.razor`): one circular slot per actor, always in this
-  order — RockBot, subagents, inbound A2A, background tasks. An idle slot is a plain translucent
+  order — RockBot, subagents, inbound A2A, background tasks, wisps. An idle slot is a plain translucent
   circle with an 85% white glyph (3.3:1 on the blue header, 9.4:1 on the dark one: it is a button,
   so never fade it below 3:1); live ones get their ring colour on a night disc, a pulse and, for
   more than one instance, a count badge on the slot's corner, clear of the glyph. Tooltips list

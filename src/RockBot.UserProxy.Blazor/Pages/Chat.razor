@@ -41,7 +41,9 @@
             @{
                 var subagents = digest.Subagents.Running;
                 var a2aCalls = digest.A2A.Running;
-                var tasks = digest.Scheduled.Running;
+                // #933: Background tasks also counts the schedule gates' and the dream's wisps it lists.
+                IReadOnlyList<ActivityItem> tasks = [.. digest.Scheduled.Running, .. WispActivityView.Background(digest).Running];
+                var wisps = digest.Wisps.Running;
             }
             @* Fixed order, every slot always present: the row is the status map. Each slot opens the
                activity panel on its tab, idle or not (the panel also lists finished work). *@
@@ -62,6 +64,10 @@
                               Title="@ActivityTitle("No background tasks", tasks.Select(t => $"Background task: {t.Status}"))"
                               OnClick="() => ToggleActivityPanel(ActivityKind.Scheduled)"
                               Expanded="_openActivity == ActivityKind.Scheduled" Controls="@ActivityPanelId" />
+                <ActivityIcon Kind="wisp" Active="wisps.Count > 0" Count="wisps.Count"
+                              Title="@ActivityTitle("No wisps running", wisps.Select(w => $"Wisp: {w.DisplayName} · {w.Status}"))"
+                              OnClick="() => ToggleActivityPanel(ActivityKind.Wisp)"
+                              Expanded="_openActivity == ActivityKind.Wisp" Controls="@ActivityPanelId" />
             </div>
             @{
                 var waitingApprovals = state.OpenApprovals(DateTimeOffset.UtcNow).Count;
@@ -1177,8 +1183,7 @@
     private static string? CategoryKind(MessageCategory category) => category switch
     {
         MessageCategory.SubagentActivity => "subagent",
-        // #933: wisps get their own glyph with the activity panel's Wisps tab (stage 4).
-        MessageCategory.WispActivity => "subagent",
+        MessageCategory.WispActivity => "wisp",
         MessageCategory.A2AActivity => "a2a",
         MessageCategory.ScheduledSystem => "scheduled",
         _ => null

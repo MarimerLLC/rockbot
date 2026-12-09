@@ -140,5 +140,26 @@ public sealed class WispActivityStateTests
         CollectionAssert.AreEquivalent(new[] { WispId, "wisp-new000000" }, running,
             "the listed wisps run, one is seeded, and the one no longer listed is closed");
         Assert.AreEqual(0, ActivityDigest.From(state, At(4)).Subagents.Running.Count, "a wisp isn't shown as a subagent");
+        Assert.AreEqual("wisp-new000000", state.Wisps["wisp-new000000"].BatchId, "seeded with its own id when the agent gave no batch");
+    }
+
+    [TestMethod]
+    public void AfterAReload_ReconciledWisps_KeepTheirBatch()
+    {
+        // #933: the view didn't see these wisps start; the status snapshot still says which batch.
+        var state = ChatReducer.Apply(ChatViewState.Empty, new ActiveStatusReconciled(new ActiveStatusResponse
+        {
+            Subagents = [],
+            IsProcessing = false,
+            Work =
+            [
+                new ActiveWorkItem { RunId = "wisp-a", Kind = ReplySourceKind.Wisp, Description = "first", StartedAt = At(0), BatchId = "batch-9" },
+                new ActiveWorkItem { RunId = "wisp-b", Kind = ReplySourceKind.Wisp, Description = "second", StartedAt = At(0), BatchId = "batch-9" },
+            ],
+        }) { Timestamp = At(1) }).State;
+
+        var digest = ActivityDigest.From(state, At(2));
+        Assert.IsTrue(digest.Wisps.Running.All(i => i.Wisp?.BatchId == "batch-9"));
+        Assert.AreEqual(2, digest.WispBatches["batch-9"].Total);
     }
 }

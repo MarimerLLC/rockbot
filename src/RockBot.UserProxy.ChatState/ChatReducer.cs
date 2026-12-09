@@ -481,8 +481,8 @@ public static class ChatReducer
 
         // Newer agents list subagents and workers in Work; older ones only subagents.
         var running = status.Work is { } work
-            ? work.Select(w => (w.RunId, w.Kind, w.Description, w.StartedAt)).ToList()
-            : status.Subagents.Select(s => (s.RunId, Kind: ReplySourceKind.Subagent, s.Description, s.StartedAt)).ToList();
+            ? work.Select(w => (w.RunId, w.Kind, w.Description, w.StartedAt, w.BatchId)).ToList()
+            : status.Subagents.Select(s => (s.RunId, Kind: ReplySourceKind.Subagent, s.Description, s.StartedAt, BatchId: (string?)null)).ToList();
 
         // Subagents and workers, and wisps (#933), each under their own log.
         var activeKeys = running
@@ -511,9 +511,22 @@ public static class ChatReducer
         }
 
         var messages = state.Messages;
+        var wisps = state.Wisps;
         foreach (var sub in running)
         {
             var (category, agentName) = RunLog(sub.Kind, sub.RunId);
+
+            // #933: a wisp this view didn't see start (it reloaded) keeps its batch, so the
+            // activity panel still groups it with the rest of its spawn_wisps call.
+            if (category == MessageCategory.WispActivity && !wisps.ContainsKey(sub.RunId))
+                wisps = wisps.SetItem(sub.RunId, new WispRunView
+                {
+                    WispId = sub.RunId,
+                    BatchId = sub.BatchId ?? sub.RunId,
+                    Description = sub.Description,
+                    StartedAt = sub.StartedAt,
+                });
+
             var key = ActivityLogKey(category, agentName);
             if (logs.ContainsKey(key))
                 continue;
@@ -546,7 +559,7 @@ public static class ChatReducer
                 .ToList());
         }
 
-        return state with { CurrentTurn = turn, OpenActivityLogs = logs, Messages = messages, Plans = plans };
+        return state with { CurrentTurn = turn, OpenActivityLogs = logs, Messages = messages, Plans = plans, Wisps = wisps };
     }
 
     /// <summary>

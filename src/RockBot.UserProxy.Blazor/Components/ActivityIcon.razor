@@ -35,7 +35,7 @@ else
 }
 
 @code {
-    /// <summary><c>agent</c>, <c>subagent</c>, <c>a2a</c> or <c>scheduled</c>.</summary>
+    /// <summary><c>agent</c>, <c>subagent</c>, <c>a2a</c>, <c>scheduled</c> or <c>wisp</c>.</summary>
     [Parameter, EditorRequired] public string Kind { get; set; } = "agent";
 
     [Parameter] public bool Active { get; set; }
@@ -61,6 +61,7 @@ else
         "subagent" => "Subagents",
         "a2a" => "Inbound A2A",
         "scheduled" => "Background tasks",
+        "wisp" => "Wisps",
         _ => throw new ArgumentException($"Unknown activity kind '{kind}'.", nameof(Kind)),
     };
 }

@@ -1,10 +1,11 @@
 @* The activity panel (RockBot Design System "ActivityPanel", #828): the detail behind the header's
-   activity slots. One tab per kind (RockBot, subagents, inbound A2A, background tasks), each with
+   activity slots. One tab per kind (RockBot, subagents, inbound A2A, background tasks, wisps), each with
    what is running and what finished recently, from ActivityDigest. It docks in the page flow under
    the header and pushes the messages down; it never floats over the chat. It is the same in Simple
    and Detailed views: in Simple it is the only place the agent's working detail appears. *@
 @using RockBot.UserProxy.Blazor.Services
 @inject ChatStateService ChatState
+@inject IJSRuntime JS
 @implements IDisposable
 
 <section id="@Id" class="activity-panel" aria-label="Activity details" @onkeydown="OnKeyDown">
@@ -12,13 +13,14 @@
         <div role="tablist" aria-label="Activity">
             @foreach (var kind in Kinds)
             {
-                var running = Digest[kind].Running.Count;
-                <button type="button" role="tab" id="@TabId(kind)"
+                var running = RunningCount(Digest, kind);
+                <button type="button" role="tab" id="@TabId(kind)" title="@TabLabel(kind)"
                         class="activity-tab @Css(kind) @(running > 0 ? "live" : null)"
                         aria-selected="@(kind == Kind ? "true" : "false")" aria-controls="@BodyId"
                         tabindex="@(kind == Kind ? 0 : -1)"
                         @ref="_tabs[(int)kind]" @onclick="() => SelectAsync(kind)">
                     <span class="activity-tab-dot" aria-hidden="true"></span>
+                    <span class="activity-tab-icon" aria-hidden="true"><RbIcon Name="@CategoryAvatar.Glyph(Css(kind))" Size="13" /></span>
                     <span class="activity-tab-label">@TabLabel(kind)</span>
                     <span class="activity-tab-short" aria-hidden="true">@ShortLabel(kind)</span>
                     @if (running > 0)
@@ -48,30 +50,66 @@
                 </div>
             }
         }
-        <h3 class="activity-section-title">Running</h3>
-        @if (group.Running.Count == 0)
+        @if (Kind == ActivityKind.Wisp)
         {
-            <p class="activity-empty">@IdleText(Kind)</p>
+            @* #933: wisps from one spawn_wisps call are grouped under their batch. *@
+            var (runningBatches, finishedBatches) = WispActivityView.Batches(group, Digest.WispBatches);
+            <h3 class="activity-section-title">Running</h3>
+            @if (runningBatches.Count == 0)
+            {
+                <p class="activity-empty">@IdleText(Kind)</p>
+            }
+            @foreach (var batch in runningBatches)
+            {
+                @BatchCards(batch)
+            }
+            <h3 class="activity-section-title">Recently finished</h3>
+            @if (finishedBatches.Count == 0)
+            {
+                <p class="activity-empty">Nothing finished yet this session.</p>
+            }
+            @foreach (var batch in finishedBatches)
+            {
+                @BatchCards(batch)
+            }
         }
-        @foreach (var item in group.Running)
+        else
         {
-            @Card(item)
-        }
-        <h3 class="activity-section-title">Recently finished</h3>
-        @if (group.Finished.Count == 0)
-        {
-            <p class="activity-empty">Nothing finished yet this session.</p>
-        }
-        @foreach (var item in group.Finished)
-        {
-            @Card(item)
+            @* #933: on Background tasks, schedule gates' and the dream's wisps show too, linking to their card. *@
+            var background = Kind == ActivityKind.Scheduled ? WispActivityView.Background(Digest) : ActivityGroup.Empty;
+            <h3 class="activity-section-title">Running</h3>
+            @if (group.Running.Count == 0 && background.Running.Count == 0)
+            {
+                <p class="activity-empty">@IdleText(Kind)</p>
+            }
+            @foreach (var item in group.Running)
+            {
+                @Card(item)
+            }
+            @foreach (var item in background.Running)
+            {
+                @WispLinkCard(item)
+            }
+            <h3 class="activity-section-title">Recently finished</h3>
+            @if (group.Finished.Count == 0 && background.Finished.Count == 0)
+            {
+                <p class="activity-empty">Nothing finished yet this session.</p>
+            }
+            @foreach (var item in group.Finished)
+            {
+                @Card(item)
+            }
+            @foreach (var item in background.Finished)
+            {
+                @WispLinkCard(item)
+            }
         }
     </div>
 </section>
 
 @code {
     private static readonly ActivityKind[] Kinds =
-        [ActivityKind.Agent, ActivityKind.Subagent, ActivityKind.A2A, ActivityKind.Scheduled];
+        [ActivityKind.Agent, ActivityKind.Subagent, ActivityKind.A2A, ActivityKind.Scheduled, ActivityKind.Wisp];
 
     [Parameter] public string Id { get; set; } = "rb-activity-panel";
 
@@ -91,7 +129,8 @@
 
     [Parameter] public EventCallback<ApprovalDecision> OnDecide { get; set; }
 
-    private readonly ElementReference[] _tabs = new ElementReference[4];
+    // Indexed by (int)kind.
+    private readonly ElementReference[] _tabs = new ElementReference[Enum.GetValues<ActivityKind>().Length];
 
     // Cards the user opened or closed, against each card's default (only RockBot's running turn opens by itself).
     private readonly HashSet<string> _toggled = new(StringComparer.Ordinal);
@@ -99,6 +138,9 @@
     // The tab to move focus to after the next render: the open one when the panel opens, then
     // whichever the arrow keys select.
     private ActivityKind? _focusTab;
+
+    // A card a link opened (#933): focused after the next render, which brings it into view.
+    private string? _focusCard;
 
     // Ticks the running items' elapsed time while the panel is open.
     private Timer? _clock;
@@ -115,12 +157,27 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (_focusTab is { } tab)
+        if (_focusCard is { } card)
+        {
+            // Focusing the opened card's head brings it into view; the tab it is on is already selected.
+            _focusCard = null;
+            await JS.InvokeVoidAsync("chatHelpers.focusSelector", $"[id=\"{HeadId(card)}\"]");
+        }
+        else if (_focusTab is { } tab)
         {
             _focusTab = null;
             await _tabs[(int)tab].FocusAsync();
         }
     }
+
+    /// <summary>A tab's running count: Background tasks also counts the schedule gates' and the dream's wisps it lists (#933).</summary>
+    internal static int RunningCount(ActivityDigest digest, ActivityKind kind) =>
+        digest[kind].Running.Count
+        + (kind == ActivityKind.Scheduled ? WispActivityView.Background(digest).Running.Count : 0);
+
+    private string HeadId(ActivityItem item) => HeadId(item.Id);
+
+    private string HeadId(string itemId) => $"{Id}-head-{itemId}";
 
     private Task SelectAsync(ActivityKind kind) => OnKindChanged.InvokeAsync(kind);
 
@@ -156,7 +213,7 @@
         var open = hasDetail && IsOpen(item);
         var bodyId = $"{Id}-card-{item.Id}";
         <article class="activity-card @Css(item.Kind) @(item.IsRunning ? "running" : "finished")">
-            <button type="button" class="activity-card-head" disabled="@(!hasDetail)"
+            <button type="button" class="activity-card-head" id="@HeadId(item)" disabled="@(!hasDetail)"
                     aria-expanded="@(hasDetail ? (open ? "true" : "false") : null)"
                     aria-controls="@(hasDetail ? bodyId : null)" @onclick="() => Toggle(item)">
                 <RbIcon Name="chevron-right" Size="12" Class="@($"activity-card-chevron {(open ? "open" : "")}")" />
@@ -186,6 +243,49 @@
                     </span>
                 </div>
             }
+            @if (item.Kind == ActivityKind.Wisp && item.Wisp is { } wisp)
+            {
+                @* #933: what started the wisp (linking back to a subagent's or worker's card), and how it ended. *@
+                <div class="activity-card-meta">
+                    @if (WispActivityView.StartedBy(wisp) is { } startedBy)
+                    {
+                        @if (FindRun(WispActivityView.StartedByRunName(wisp)) is { } run)
+                        {
+                            <button type="button" class="activity-link" @onclick="() => OpenCardAsync(ActivityKind.Subagent, run.Id)">@startedBy</button>
+                        }
+                        else
+                        {
+                            <span>@startedBy</span>
+                        }
+                    }
+                    @if (wisp.SavedFrom is { } savedFrom && savedFrom != item.DisplayName)
+                    {
+                        <span> · saved wisp @savedFrom</span>
+                    }
+                    @if (WispActivityView.FinishedDetails(wisp.Finished) is { Count: > 0 } details)
+                    {
+                        <ul>
+                            @foreach (var line in details)
+                            {
+                                <li>@line</li>
+                            }
+                        </ul>
+                    }
+                </div>
+            }
+            @if (item.Kind == ActivityKind.Subagent && WispActivityView.StartedByRun(Digest, item.AgentName) is { Count: > 0 } started)
+            {
+                @* #933: the wisps this subagent or worker started, each linking to its card in Wisps. *@
+                <div class="activity-card-meta">
+                    Wisps it started:
+                    <ul>
+                        @foreach (var w in started)
+                        {
+                            <li><button type="button" class="activity-link" @onclick="() => OpenCardAsync(ActivityKind.Wisp, w.Id)">@w.DisplayName</button> · @w.Status</li>
+                        }
+                    </ul>
+                </div>
+            }
             @if (open)
             {
                 <div class="activity-card-body" id="@bodyId">
@@ -204,6 +304,66 @@
             }
         </article>
     };
+
+    /// <summary>A batch of wisps under its header, or a lone wisp's card.</summary>
+    private RenderFragment BatchCards(WispActivityView.Batch batch) => __builder =>
+    {
+        if (batch.Total == 1)
+        {
+            @Card(batch.Items[0])
+            return;
+        }
+        <div class="activity-batch" role="group" aria-label="@batch.Header">
+            <p class="activity-batch-head">@batch.Header</p>
+            @foreach (var member in batch.Items)
+            {
+                @Card(member)
+            }
+        </div>
+    };
+
+    /// <summary>
+    /// A schedule gate's or the dream's wisp on the Background tasks tab (#933): a short card with a
+    /// "Wisp" badge, linking to its full card in Wisps.
+    /// </summary>
+    private RenderFragment WispLinkCard(ActivityItem item) => __builder =>
+    {
+        <article class="activity-card scheduled @(item.IsRunning ? "running" : "finished")">
+            <div class="activity-card-head-static">
+                <span class="category-badge wisp-badge">Wisp</span>
+                <span class="activity-card-name">@item.DisplayName</span>
+                @if (item.IsRunning)
+                {
+                    <span class="activity-spinner" role="img" aria-label="Running"></span>
+                }
+                <span class="activity-card-time" title="@TimeTitle(item)">@TimeText(item)</span>
+            </div>
+            <p class="activity-card-meta">
+                @WispActivityView.StartedBy(item.Wisp) ·
+                <button type="button" class="activity-link" @onclick="() => OpenCardAsync(ActivityKind.Wisp, item.Id)">Open in Wisps</button>
+            </p>
+            @if (!string.IsNullOrEmpty(item.Status))
+            {
+                <p class="activity-card-status">@item.Status</p>
+            }
+        </article>
+    };
+
+    /// <summary>A subagent's or worker's item by its agent name (<c>subagent-{id}</c>, <c>worker-{id}</c>).</summary>
+    private ActivityItem? FindRun(string? agentName) =>
+        agentName is null
+            ? null
+            : Digest.Subagents.Running.Concat(Digest.Subagents.Finished)
+                .FirstOrDefault(i => string.Equals(i.AgentName, agentName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Opens <paramref name="itemId"/>'s card on the <paramref name="kind"/> tab, switching to it.</summary>
+    private async Task OpenCardAsync(ActivityKind kind, string itemId)
+    {
+        // A card's open state is its toggle against its default, and only RockBot's running turn opens by default.
+        _toggled.Add(itemId);
+        _focusCard = itemId;
+        await OnKindChanged.InvokeAsync(kind);
+    }
 
     /// <summary>Elapsed time while running; the local finish time once finished.</summary>
     private string TimeText(ActivityItem item) =>
@@ -232,6 +392,7 @@
         ActivityKind.Agent => "agent",
         ActivityKind.Subagent => "subagent",
         ActivityKind.A2A => "a2a",
+        ActivityKind.Wisp => "wisp",
         _ => "scheduled",
     };
 
@@ -240,6 +401,7 @@
         ActivityKind.Agent => "RockBot",
         ActivityKind.Subagent => "Subagents",
         ActivityKind.A2A => "Inbound A2A",
+        ActivityKind.Wisp => "Wisps",
         _ => "Background tasks",
     };
 
@@ -255,6 +417,7 @@
         ActivityKind.Agent => "RockBot is idle.",
         ActivityKind.Subagent => "No subagents running.",
         ActivityKind.A2A => "No inbound A2A calls.",
+        ActivityKind.Wisp => "No wisps running.",
         _ => "No background tasks running.",
     };
 
@@ -269,6 +432,7 @@
         ActivityKind.Agent => "RockBot",
         ActivityKind.Subagent => item.IsWorker ? "Worker" : "Subagent",
         ActivityKind.A2A => "Inbound A2A",
+        ActivityKind.Wisp => "Wisp",
         _ => "Background task",
     };
 

@@ -285,6 +285,7 @@ body.rb-snapshot .chat-snapshot {
 .activity-icon.subagent  { --ring: var(--rb-orange-300); --glow: rgba(255, 155, 77, 0.50); }
 .activity-icon.a2a       { --ring: var(--rb-eye-glow);   --glow: rgba(58, 184, 255, 0.55); }
 .activity-icon.scheduled { --ring: var(--rb-warning);    --glow: rgba(251, 191, 36, 0.55); }
+.activity-icon.wisp      { --ring: var(--rb-cat-wisp-glyph); --glow: rgba(167, 139, 250, 0.55); }
 
 .activity-icon.active {
     background: rgba(10, 18, 32, 0.55);
@@ -404,6 +405,7 @@ button.activity-icon:not(.active):focus-visible,
 .cat-avatar.a2a       { border: 2px solid var(--rb-blue);        color: var(--rb-eye-glow); }
 .cat-avatar.scheduled { border: 2px solid var(--rb-cat-scheduled-accent);               color: var(--rb-warning); }
 .cat-avatar.saved     { border: 2px solid var(--rb-saved-border); color: var(--rb-saved-glyph); }
+.cat-avatar.wisp      { border: 2px solid var(--rb-cat-wisp-accent); color: var(--rb-cat-wisp-glyph); }
 
 /* ── Bubbles ────────────────────────────────────────────────────────────── */
 
@@ -705,6 +707,11 @@ button.activity-icon:not(.active):focus-visible,
     color: var(--rb-cat-scheduled-badge-fg);
 }
 
+.category-wispactivity .category-badge {
+    background-color: var(--rb-cat-wisp-badge-bg);
+    color: var(--rb-cat-wisp-badge-fg);
+}
+
 .chevron-indicator {
     flex-shrink: 0;
     color: var(--rb-fg-subtle);
@@ -740,6 +747,10 @@ button.activity-icon:not(.active):focus-visible,
 
 .message-bubble.category-scheduledsystem {
     background-color: var(--rb-cat-scheduled-bg);
+}
+
+.message-bubble.category-wispactivity {
+    background-color: var(--rb-cat-wisp-bg);
 }
 
 .collapsible-header {
@@ -1066,6 +1077,7 @@ button.activity-icon:not(.active):focus-visible,
 .activity-tab.subagent,  .activity-card.subagent  { --kind: var(--rb-orange-300); }
 .activity-tab.a2a,       .activity-card.a2a       { --kind: var(--rb-cat-a2a-accent); }
 .activity-tab.scheduled, .activity-card.scheduled { --kind: var(--rb-cat-scheduled-accent); }
+.activity-tab.wisp,      .activity-card.wisp      { --kind: var(--rb-cat-wisp-accent); }
 
 .activity-tab {
     display: inline-flex;
@@ -1194,6 +1206,33 @@ button.activity-icon:not(.active):focus-visible,
 .activity-card.subagent .category-badge { background: var(--rb-cat-subagent-badge-bg); color: var(--rb-cat-subagent-badge-fg); }
 .activity-card.a2a .category-badge { background: var(--rb-cat-a2a-badge-bg); color: var(--rb-cat-a2a-badge-fg); }
 .activity-card.scheduled .category-badge { background: var(--rb-cat-scheduled-badge-bg); color: var(--rb-cat-scheduled-badge-fg); }
+.activity-card.wisp { background: var(--rb-cat-wisp-bg); }
+.activity-card.wisp .category-badge,
+.activity-card .category-badge.wisp-badge { background: var(--rb-cat-wisp-badge-bg); color: var(--rb-cat-wisp-badge-fg); }
+
+/* Wisps (#933): a batch's header, what started a wisp, how it ended, and links between cards. */
+.activity-batch { margin: 0.25rem 0 0.5rem; padding-left: 0.5rem; border-left: 2px solid var(--rb-cat-wisp-accent); }
+.activity-batch-head { margin: 0 0 0.3rem; font-size: 0.75rem; color: var(--rb-fg-muted-on-tint); }
+.activity-card-meta { margin: 0.1rem 0 0; font-size: 0.8rem; color: var(--rb-fg-muted-on-tint); }
+.activity-card-meta ul { margin: 0.1rem 0 0; padding-left: 1.1rem; }
+.activity-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+.activity-tab-icon { display: none; }
+
+/* A short card's head that isn't a toggle (a background wisp's link card): the head's layout, no button affordances. */
+.activity-card-head-static {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
 
 .activity-card-head {
     display: flex;
@@ -1322,6 +1361,11 @@ body.dark-mode .activity-card.scheduled { background: var(--rb-cat-scheduled-bg-
 body.dark-mode .activity-card.subagent .category-badge { background: var(--rb-cat-subagent-badge-bg-dark); color: var(--rb-cat-subagent-badge-fg-dark); }
 body.dark-mode .activity-card.a2a .category-badge { background: var(--rb-cat-a2a-badge-bg-dark); color: var(--rb-cat-a2a-badge-fg-dark); }
 body.dark-mode .activity-card.scheduled .category-badge { background: var(--rb-cat-scheduled-badge-bg-dark); color: var(--rb-cat-scheduled-badge-fg-dark); }
+body.dark-mode .activity-card.wisp { background: var(--rb-cat-wisp-bg-dark); }
+body.dark-mode .activity-card.wisp .category-badge,
+body.dark-mode .activity-card .category-badge.wisp-badge { background: var(--rb-cat-wisp-badge-bg-dark); color: var(--rb-cat-wisp-badge-fg-dark); }
+body.dark-mode .activity-card-meta,
+body.dark-mode .activity-batch-head { color: var(--rb-fg-dark-subtle); }
 body.dark-mode .activity-card-name { color: var(--rb-fg-dark-strong); }
 body.dark-mode .activity-card-status { color: var(--rb-fg-dark); }
 body.dark-mode .activity-card-chevron,
@@ -1837,6 +1881,15 @@ body.dark-mode .message-bubble.category-a2aactivity {
     background-color: var(--rb-cat-a2a-bg-dark);
 }
 
+body.dark-mode .message-bubble.category-wispactivity {
+    background-color: var(--rb-cat-wisp-bg-dark);
+}
+
+body.dark-mode .category-wispactivity .category-badge {
+    background-color: var(--rb-cat-wisp-badge-bg-dark);
+    color: var(--rb-cat-wisp-badge-fg-dark);
+}
+
 body.dark-mode .message-bubble.category-scheduledsystem {
     background-color: var(--rb-cat-scheduled-bg-dark);
 }
@@ -2164,6 +2217,14 @@ body.dark-mode .login-badge {
     .activity-row {
         gap: 8px;
     }
+}
+
+/* #933: five kinds don't fit a narrow phone's tab row even as short labels. There each tab is its
+   kind's glyph (the same as its header slot) with its running count; the label stays in the tab's
+   title and, visually hidden, for screen readers. */
+@media (max-width: 420px) {
+    .activity-tab-short { display: none; }
+    .activity-tab-icon { display: inline-flex; }
 }
 
 /* ── Agent info dialog (#834) ──────────────────────────────────────────
