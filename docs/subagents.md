@@ -137,7 +137,7 @@ outline or draft — or to write a deck or document — raises a `max_iterations
 
 ### `cancel_subagent`
 
-Cancels a running subagent by run id. The old argument name `task_id` is still accepted (#920).
+Cancels a running subagent by run id.
 
 ```
 cancel_subagent(run_id)

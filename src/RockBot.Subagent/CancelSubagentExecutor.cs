@@ -19,10 +19,7 @@ internal sealed class CancelSubagentExecutor(ISubagentManager manager) : IToolEx
             return Error(request, "Invalid arguments JSON");
         }
 
-        // "task_id" is the argument's name before #920. Learned skills, memories and model habit
-        // still send it, so it is accepted as an alias.
-        if ((!args.TryGetValue("run_id", out var idEl) || idEl.ValueKind != JsonValueKind.String)
-            && (!args.TryGetValue("task_id", out idEl) || idEl.ValueKind != JsonValueKind.String))
+        if (!args.TryGetValue("run_id", out var idEl) || idEl.ValueKind != JsonValueKind.String)
             return Error(request, "Missing required argument: run_id");
 
         var runId = idEl.GetString()!;
