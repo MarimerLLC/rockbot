@@ -290,10 +290,21 @@ internal sealed class SpawnWispsExecutor(
             // #933: the UI sees the wisp run, step by step, once it has run for a second.
             var run = activity?.Begin(definition, wispId, batchId, savedFrom, startedBy);
             WispExecutionResult result;
+            // #933: the wisp's own LLM requests are counted, and charged to the caller's workload;
+            // the bookkeeping after it (logging, promotion) is not the wisp's.
+            var cost = WispCostContext.Begin(sessionId);
             try
             {
-                using (run?.Scope())
-                    result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+                try
+                {
+                    using (run?.Scope())
+                        result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+                }
+                finally
+                {
+                    // Closed whether the wisp returned or threw: nothing after it is the wisp's.
+                    cost.Dispose();
+                }
             }
             catch (Exception ex) when (run is not null)
             {
@@ -313,7 +324,8 @@ internal sealed class SpawnWispsExecutor(
                 await run.FinishAsync(result);
 
             // Log execution (fire-and-forget, don't block the batch)
-            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom, startedBy);
+            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom, startedBy,
+                cost.Collector);
 
             return result;
         }
@@ -321,6 +333,14 @@ internal sealed class SpawnWispsExecutor(
         {
             semaphore.Release();
         }
+    }
+
+    /// <summary>The run's LLM steps that ran (#933), not counting those a guard or skip_to passed over.</summary>
+    internal static int LlmStepsRun(WispExecutionResult result)
+    {
+        var llm = result.Definition.Steps.Where(s => s.Mode == StepMode.Llm)
+            .Select(s => s.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return result.StepResults.Count(r => llm.Contains(r.StepId) && !r.WasSkipped);
     }
 
     /// <summary>
@@ -333,7 +353,7 @@ internal sealed class SpawnWispsExecutor(
     private async Task LogExecutionAsync(
         WispExecutionResult result, string defHash, string shapeHash, string defJson,
         string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null,
-        WispStartedBy? startedBy = null)
+        WispStartedBy? startedBy = null, WispCostContext.Collector? cost = null)
     {
         if (executionLog is null)
             return;
@@ -415,7 +435,13 @@ internal sealed class SpawnWispsExecutor(
                 IteratedSteps = SummarizeIteratedSteps(result),
                 SavedFrom = savedFrom,
                 GuardSkippedSteps = GuardSkippedSteps(result),
-                StartedBy = startedBy
+                StartedBy = startedBy,
+                // #933: what its LLM requests cost, when it made any.
+                LlmSteps = cost is { Requests: > 0 } ? LlmStepsRun(result) : null,
+                InputTokens = cost is { Requests: > 0 } ? cost.InputTokens : null,
+                OutputTokens = cost is { Requests: > 0 } ? cost.OutputTokens : null,
+                // A request on an unpriced model makes the cost unknown, not lower.
+                CostUsd = cost is { Requests: > 0, UnpricedRequests: 0 } ? cost.CostUsd : null,
             };
 
             await executionLog.AppendAsync(record, ct);

@@ -44,6 +44,94 @@ public sealed class LlmUsageLedgerTests
         new() { InputTokenCount = input, OutputTokenCount = output, CachedInputTokenCount = cached };
 
     [TestMethod]
+    public void AWispsRequests_AreChargedToItsCaller_AndCountedAsWispSteps()
+    {
+        // #933: a wisp's LLM step runs in its own session (wisp-…/step); its cost belongs to the
+        // schedule that started the wisp, and is also reported as wisp LLM steps.
+        using var ledger = NewLedger();
+        ledger.Record("session/blazor-session", "blazor-session", "claude-haiku-5-5", Usage(1_000_000, 0));
+
+        WispCostContext.Collector collector;
+        using (var scope = WispCostContext.Begin("patrol/morning-brief"))
+        {
+            collector = scope.Collector;
+            ledger.Record("wisp-0123456789a/summarize", "scheduled", "claude-haiku-5-5", Usage(1_000_000, 1_000_000));
+        }
+        ledger.Record("wisp-not-in-a-wisp/step", null, "claude-haiku-5-5", Usage(1_000_000, 0));
+
+        var report = ledger.GetReport(null);
+        var kinds = report.Kinds30Days.ToDictionary(k => k.Kind, k => k.Totals);
+        Assert.AreEqual(1, kinds["patrol"].Requests, "charged to the schedule that started the wisp");
+        Assert.AreEqual(2, kinds["session"].Requests);
+        Assert.AreEqual(1, report.WispSteps30Days.Requests, "only the request made inside the wisp");
+        Assert.AreEqual(0.60, report.WispSteps30Days.CostUsd, 1e-9);
+        Assert.AreEqual(3, report.Last30Days.Requests, "wisp steps are part of the totals, not added to them");
+        Assert.AreEqual((1, 1_000_000L, 1_000_000L), (collector.Requests, collector.InputTokens, collector.OutputTokens));
+        Assert.AreEqual(0.60, collector.CostUsd, 1e-9);
+    }
+
+    [TestMethod]
+    public async Task WorkAWispLeftRunning_IsntTheWisps_OnceTheWispEnds()
+    {
+        // Background work a wisp started (a save's extraction call, say) copies the async flow; a
+        // request it makes after the wisp ended is the caller's own, not a wisp step.
+        using var ledger = NewLedger();
+        var release = new TaskCompletionSource();
+        Task late;
+        WispCostContext.Collector collector;
+        using (var scope = WispCostContext.Begin("patrol/morning-brief"))
+        {
+            collector = scope.Collector;
+            late = Task.Run(async () =>
+            {
+                await release.Task;
+                ledger.Record("subagent-q1", null, "claude-haiku-5-5", Usage(1_000_000, 0));
+            });
+        }
+        release.SetResult();
+        await late;
+
+        var report = ledger.GetReport(null);
+        Assert.AreEqual(0, report.WispSteps30Days.Requests);
+        Assert.AreEqual(0, collector.Requests);
+        Assert.AreEqual(1, report.Kinds30Days.Single(k => k.Kind == "subagent").Totals.Requests);
+    }
+
+    [TestMethod]
+    public void ANestedWispsRequests_AddToTheWispThatRanIt_AndCountOnce()
+    {
+        using var ledger = NewLedger();
+        using var outer = WispCostContext.Begin("session/blazor-session");
+        using (WispCostContext.Begin("session/blazor-session"))
+            ledger.Record("wisp-inner/think", "blazor-session", "claude-haiku-5-5", Usage(1_000_000, 0));
+
+        Assert.AreEqual(1, outer.Collector.Requests, "the parent's cost includes the wisps it ran");
+        Assert.AreEqual(1, ledger.GetReport(null).WispSteps30Days.Requests);
+    }
+
+    [TestMethod]
+    public void AnUnpricedRequest_IsCountedAsUnpriced()
+    {
+        using var ledger = NewLedger();
+        using var scope = WispCostContext.Begin("session/blazor-session");
+
+        ledger.Record("wisp-x/think", "blazor-session", "house-model-unpriced", Usage(1_000, 100));
+
+        Assert.AreEqual(1, scope.Collector.Requests);
+        Assert.AreEqual(1, scope.Collector.UnpricedRequests);
+    }
+
+    [TestMethod]
+    public void AWispWithNoCallerSession_IsChargedToItsOwnSession()
+    {
+        using var ledger = NewLedger();
+        using (WispCostContext.Begin(callerSessionId: null))
+            ledger.Record("wisp-x/think", null, "claude-haiku-5-5", Usage(1_000_000, 0));
+
+        Assert.AreEqual("session", ledger.GetReport(null).Kinds30Days.Single().Kind, "not 'background'");
+    }
+
+    [TestMethod]
     public void Record_AddsUpTodayWithCostFromThePricingTable()
     {
         using var ledger = NewLedger();

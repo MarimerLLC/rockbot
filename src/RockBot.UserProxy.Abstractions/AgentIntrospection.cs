@@ -132,6 +132,13 @@ public sealed record UsageIntrospection
     public IReadOnlyList<KindUsageIntrospection> Kinds { get; init; } = [];
 
     /// <summary>
+    /// The last 30 days' requests made by wisps (#933): their LLM steps and MCP parameter
+    /// auto-corrects. A part of <see cref="Last30Days"/> and of their callers' <see cref="Kinds"/>
+    /// entries, not an addition to them. Null from agents that predate it.
+    /// </summary>
+    public UsageTotalsIntrospection? WispSteps { get; init; }
+
+    /// <summary>
     /// The asking thread's totals since the agent started counting: its own turns plus the
     /// subagents and workers it started. Null when the request named no thread, or the thread
     /// has used nothing.

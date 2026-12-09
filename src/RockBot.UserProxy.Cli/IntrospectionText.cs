@@ -164,6 +164,10 @@ internal static class IntrospectionText
             output.WriteLine();
             output.WriteLine("  By workload, last 30 days");
             WriteTotalsTable(output, "  ", [.. usage.Kinds.Select(k => (KindLabel(k.Kind), k.Totals))]);
+            // #933: a part of the rows above (their callers'), not an addition to them.
+            if (usage.WispSteps is { Requests: > 0 } wispSteps)
+                output.WriteLine($"  Of which wisp LLM steps: {Cost(wispSteps.CostUsd)}, {wispSteps.Requests:N0} requests, " +
+                                 $"{Tokens(wispSteps.InputTokens)} in, {Tokens(wispSteps.OutputTokens)} out (counted in the workload that started each wisp)");
         }
 
         if (usage.Schedules.Count > 0)
@@ -262,7 +266,8 @@ internal static class IntrospectionText
         output.WriteLine($"Wisps (last {wisps.WindowDays} days, days in {wisps.TimeZone})");
         output.WriteLine($"  Runs: {wisps.RunsToday:N0} today, {wisps.RunsLast7Days:N0} in 7 days, {wisps.RunsLast30Days:N0} in {wisps.WindowDays} days; " +
                          $"succeeded (7 days): {Rate(wisps.SuccessRate7Days)}; median run: {(wisps.MedianDurationMs is { } m ? Seconds(m) : "-")}; " +
-                         $"{wisps.SavedWispCount:N0} saved wisp(s)");
+                         $"{wisps.SavedWispCount:N0} saved wisp(s)" +
+                         (wisps.CostUsd is { } wispCost ? $"; LLM cost {Cost(wispCost)}" : ""));
         if (wisps.CircuitBreakerTrips > 0)
             output.WriteLine($"  ! The circuit breaker refused {wisps.CircuitBreakerTrips:N0} dispatch(es) since the agent started.");
 
@@ -281,7 +286,9 @@ internal static class IntrospectionText
             {
                 var label = w.Label.Length > 60 ? w.Label[..57] + "..." : w.Label;
                 output.WriteLine($"    {label}  [{(w.Saved ? "saved" : "ad hoc")}] {w.Runs:N0} run(s), {Rate((double)w.Succeeded / Math.Max(w.Runs, 1))} succeeded, " +
-                                 $"median {Seconds(w.MedianDurationMs)}, p95 {Seconds(w.P95DurationMs)}, last {Timestamp(w.LastRunAt)}" +
+                                 $"median {Seconds(w.MedianDurationMs)}, p95 {Seconds(w.P95DurationMs)}, " +
+                                 (w.CostUsd is { } rowCost ? $"LLM cost {Cost(rowCost)}, " : "") +
+                                 $"last {Timestamp(w.LastRunAt)}" +
                                  (w.LastFailureAt is { } failedAt
                                      ? $"; last failure {Timestamp(failedAt)}{(w.LastFailedStep is { } step ? $" at {step}" : "")}{(w.LastFailureCategory is { } cat ? $" ({cat})" : "")}"
                                      : "") +

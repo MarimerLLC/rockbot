@@ -32,6 +32,12 @@ public sealed record WispsIntrospection
     /// <summary>Wisps saved as skill resources.</summary>
     public int SavedWispCount { get; init; }
 
+    /// <summary>
+    /// The estimated cost of the window's wisp LLM requests (#933), from the runs that recorded it.
+    /// Null when no run did (runs from before the field, or wisps with no LLM step).
+    /// </summary>
+    public double? CostUsd { get; init; }
+
     /// <summary>One row per day of the window, oldest first, including days with no runs.</summary>
     public IReadOnlyList<WispDayIntrospection> Days { get; init; } = [];
 
@@ -94,6 +100,12 @@ public sealed record WispRunGroupIntrospection
     public long P95DurationMs { get; init; }
 
     public DateTimeOffset LastRunAt { get; init; }
+
+    /// <summary>
+    /// The estimated cost of these runs' LLM requests (#933), summed over the runs that recorded
+    /// it; null when none did.
+    /// </summary>
+    public double? CostUsd { get; init; }
 
     public DateTimeOffset? LastFailureAt { get; init; }
 

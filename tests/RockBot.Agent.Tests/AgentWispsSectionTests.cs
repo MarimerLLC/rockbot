@@ -312,6 +312,25 @@ public sealed class AgentWispsSectionTests
     }
 
     [TestMethod]
+    public void Cost_IsSummedFromTheRunsThatRecordedIt_AndUnknownWithoutAny()
+    {
+        // #933: runs from before the cost fields, or with no LLM step, are unknown, not free.
+        var at = Now.AddHours(-1);
+        var wisps = Build(
+        [
+            Run(at, shapeHash: "llm") with { CostUsd = 0.25 },
+            Run(at, shapeHash: "llm") with { CostUsd = 0.5 },
+            Run(at, shapeHash: "llm"),
+            Run(at, shapeHash: "direct"),
+        ]);
+
+        Assert.AreEqual(0.75, wisps.CostUsd!.Value, 1e-9);
+        Assert.AreEqual(0.75, wisps.Wisps.Single(w => w.Key == "shape:llm").CostUsd!.Value, 1e-9);
+        Assert.IsNull(wisps.Wisps.Single(w => w.Key == "shape:direct").CostUsd);
+        Assert.IsNull(Build([Run(at)]).CostUsd);
+    }
+
+    [TestMethod]
     public void CircuitBreakerTrips_AreReported()
     {
         Assert.AreEqual(3, Build([], trips: 3).CircuitBreakerTrips);

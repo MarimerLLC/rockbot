@@ -2794,8 +2794,9 @@ public sealed partial class AgentLoopRunner(
     {
         null => "unknown",
         var s when s.StartsWith("patrol/", StringComparison.Ordinal) => "patrol",
-        var s when s.StartsWith("subagent-", StringComparison.Ordinal) => "subagent",
-        var s when s.StartsWith("worker-", StringComparison.Ordinal) => "worker",
+        // A subagent's or worker's run, by its run name or (#933, a wisp it started) its working-memory session.
+        var s when s.StartsWith("subagent-", StringComparison.Ordinal) || s.StartsWith("subagent/", StringComparison.Ordinal) => "subagent",
+        var s when s.StartsWith("worker-", StringComparison.Ordinal) || s.StartsWith("worker/", StringComparison.Ordinal) => "worker",
         _ => "session"
     };
 

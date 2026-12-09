@@ -87,6 +87,7 @@ internal static class AgentWispsSection
             SuccessRate7Days = recent.Count == 0 ? null : (double)recent.Count(r => r.Succeeded) / recent.Count,
             MedianDurationMs = runs.Count == 0 ? null : Percentile(runs.Select(r => (long)r.Record.DurationMs), 0.5),
             SavedWispCount = saved.Count,
+            CostUsd = Cost(runs.Select(r => r.Record)),
             Days = days,
             Wisps = Groups(runs, recentFrom),
             FailureCategories = Counts(failed.Select(r => r.FailureCategory ?? "Unknown")),
@@ -133,6 +134,7 @@ internal static class AgentWispsSection
                     MedianDurationMs = Percentile(durations, 0.5),
                     P95DurationMs = Percentile(durations, 0.95),
                     LastRunAt = latest.Timestamp,
+                    CostUsd = Cost(all),
                     LastFailureAt = lastFailure?.Timestamp,
                     LastFailedStep = lastFailure?.FailedStepId,
                     LastFailureCategory = lastFailure?.FailureCategory,
@@ -205,6 +207,19 @@ internal static class AgentWispsSection
             .OrderByDescending(c => c.Count)
             .ThenBy(c => c.Name, StringComparer.Ordinal),
     ];
+
+    /// <summary>
+    /// The summed cost of the runs that recorded one (#933); null when none did, so runs from before
+    /// the field read as unknown, not free.
+    /// </summary>
+    internal static double? Cost(IEnumerable<WispExecutionRecord> records)
+    {
+        double? total = null;
+        foreach (var record in records)
+            if (record.CostUsd is { } cost)
+                total = (total ?? 0) + cost;
+        return total;
+    }
 
     /// <summary>The nearest-rank percentile <paramref name="p"/> (0–1) of <paramref name="values"/>; 0 when empty.</summary>
     internal static long Percentile(IEnumerable<long> values, double p)
