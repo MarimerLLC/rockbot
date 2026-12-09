@@ -132,6 +132,12 @@ code; the [CLI page](cli#json-lines---output-jsonl) lists every event and its fi
   stream tokens.
 - Progress is `ACTIVITY_SNAPSHOT` (text) and `TOOL_CALL_*` (tool calls); the agent's plan is
   `STATE_SNAPSHOT` / `STATE_DELTA`, under the state key `plans`.
+- A `TOOL_CALL_RESULT`'s `metadata.rockbot` holds `status`, `failed`, `durationMs` and
+  `agentName`. For a batch tool such as `spawn_wisps` it also has `detail`, the tool's own account
+  (`6 of 7 wisps failed`; the call can finish without error when some of its work failed), and
+  `nestedCalls`, the calls it made, one line each (`calendar-mcp__create_event FAILED (wisp wisp-9eaa…
+  step create)`: tool, outcome and where it ran, never arguments or results). At most 50 lines; the
+  last then says how many more there were (#933).
 - A reply's attachments are listed in `CUSTOM rockbot.attachments`. Each has a `url` to fetch its
   bytes from; see [Attachments](#attachments).
 - Subagent and worker events (`SUBAGENT_*`, their progress and their results) are not in a run's

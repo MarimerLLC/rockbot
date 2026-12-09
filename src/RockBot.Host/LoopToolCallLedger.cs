@@ -183,6 +183,28 @@ public sealed class ToolCallOutcome
         nested is { Count: > 0 }
             ? nested.Select(c => $"{c.Name} {(c.Succeeded ? "ok" : "FAILED")}{(c.Detail is null ? "" : $" ({c.Detail})")}").ToList()
             : null;
+
+    /// <summary>
+    /// The nested calls as they go out on a tool call's progress report (#933): the
+    /// <see cref="FormatNested"/> lines, at most <see cref="UserProxy.ToolCallInfo.MaxNestedCalls"/>,
+    /// the last saying how many more there were (counted from <see cref="NestedTotals"/> when the tool
+    /// attached only some). Null when there are none.
+    /// </summary>
+    public IReadOnlyList<string>? ProgressNestedCalls()
+    {
+        IReadOnlyList<ToolCallTally>? totals;
+        lock (_lock) totals = NestedTotals;
+        var lines = FormatNested(NestedSnapshot());
+        if (lines is null)
+            return null;
+
+        var total = totals is { Count: > 0 } ? Math.Max(totals.Sum(t => t.Ok + t.Failed), lines.Count) : lines.Count;
+        if (total == lines.Count && lines.Count <= UserProxy.ToolCallInfo.MaxNestedCalls)
+            return lines;
+
+        var shown = Math.Min(lines.Count, UserProxy.ToolCallInfo.MaxNestedCalls - 1);
+        return [.. lines.Take(shown), $"… and {total - shown} more call(s)"];
+    }
 }
 
 /// <summary>

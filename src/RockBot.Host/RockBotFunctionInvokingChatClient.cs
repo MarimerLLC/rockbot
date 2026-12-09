@@ -564,6 +564,8 @@ public class RockBotFunctionInvokingChatClient : FunctionInvokingChatClient
                 Result = summary,
                 DurationMs = sw.ElapsedMilliseconds,
                 Error = failed ? (outcome.Succeeded == false ? outcome.Detail : null) ?? summary : null,
+                Detail = outcome.Detail,
+                NestedCalls = outcome.ProgressNestedCalls(),
             }, cancellationToken);
         }
 

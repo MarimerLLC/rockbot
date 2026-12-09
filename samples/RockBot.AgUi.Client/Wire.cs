@@ -82,6 +82,12 @@ internal sealed record ToolResultDetail
     public bool Failed { get; init; }
     public long? DurationMs { get; init; }
     public string? AgentName { get; init; }
+
+    /// <summary>A batch tool's own account of its outcome (#933).</summary>
+    public string? Detail { get; init; }
+
+    /// <summary>The calls a batch tool made, one line each (#933).</summary>
+    public IReadOnlyList<string>? NestedCalls { get; init; }
 }
 
 internal sealed record ToolArgs

@@ -848,6 +848,10 @@ button.activity-icon:not(.active):focus-visible,
 .tool-call-finished .tool-call-status { color: var(--rb-success-fg); }
 .tool-call-field { margin: 0.15em 0 0 1.2em; white-space: pre-wrap; word-break: break-word; }
 .tool-call-label { font-weight: var(--rb-weight-semi); margin-right: 0.3em; }
+/* A batch tool's outcome and the calls it made (#933). */
+.tool-call-outcome { margin-left: 0.5em; color: var(--rb-fg-muted-on-tint); font-size: 0.85em; }
+.tool-call-nested { margin: 0.1em 0 0; padding-left: 1.2em; white-space: normal; font-family: var(--font-mono); font-size: 0.85em; }
+.tool-call-nested-failed { color: var(--rb-danger); }
 
 /* ── Saved reference ───────────────────────────────────────────────────── */
 
@@ -1872,7 +1876,8 @@ body.dark-mode .activity-log-entry {
 }
 
 body.dark-mode .tool-call-failed .tool-call-status,
-body.dark-mode .tool-call-error {
+body.dark-mode .tool-call-error,
+body.dark-mode .tool-call-nested-failed {
     color: var(--rb-danger-fg-dark);
 }
 
