@@ -105,7 +105,8 @@ public sealed record WispRunGroupIntrospection
 
     /// <summary>
     /// The last 7 days failed noticeably more often than the rest of the window (at least 3 runs and
-    /// 2 failures in the last 7 days, and a failure rate 20 points or more above the earlier one).
+    /// 2 failures in the last 7 days, at least 3 earlier runs, and a failure rate 20 points or more
+    /// above the earlier one).
     /// </summary>
     public bool FailureRateRising { get; init; }
 }

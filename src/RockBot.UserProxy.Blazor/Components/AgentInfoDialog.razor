@@ -844,6 +844,8 @@
         <p class="info-note">
             From the agent's wisp execution log. Days are in @wisps.TimeZone; counted since @AgentInfoFormat.When(wisps.Since, DisplayZone).
             Runs of a saved wisp by reference (including schedule gates) count under its name; other runs are grouped by their shape.
+            Gate runs from agents before this version weren't tagged with their saved wisp, so until they age out of the window
+            they show as an ad-hoc row of their own and aren't counted as runs by reference.
         </p>
     };
 

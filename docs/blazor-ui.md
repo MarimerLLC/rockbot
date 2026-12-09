@@ -180,7 +180,8 @@ without calling its LLM, so it works while the LLM is failing and costs no token
   hoc, and flagged when it has been failing more often in the last 7 days. Then failures by
   category and by tool, every saved wisp with its runs by reference and the schedules gated on it
   (with their skip counts), and a note when the dispatch circuit breaker has refused wisps since
-  the agent started.
+  the agent started. Gate runs logged by an agent older than #933 carry no saved-wisp tag, so
+  until they age out of the 30 days they show as an ad-hoc row and aren't counted by reference.
 - **Memory**: the latest memory audit's status, counts and findings, the last eval's soundness,
   and a prominent note when dream consolidation is paused.
 - **Routing**: the last week's routed requests per model tier, with share, average latency,

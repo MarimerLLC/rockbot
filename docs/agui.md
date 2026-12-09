@@ -1110,7 +1110,7 @@ its own state without calling its LLM, so this works while the LLM is failing an
   other runs `shape:{hash}`, each with `label`, `saved`, `runs`, `succeeded`, `medianDurationMs`,
   `p95DurationMs`, `lastRunAt`, the last failure (`lastFailureAt`, `lastFailedStep`,
   `lastFailureCategory`) and `failureRateRising` (at least 3 runs and 2 failures in the last 7
-  days, and a failure rate 20 points above the earlier one); `failureCategories` and `failedTools`
+  days, at least 3 earlier runs, and a failure rate 20 points above the earlier one); `failureCategories` and `failedTools`
   (the 10 most frequent) as `name`/`count`; `saved`, every wisp saved as a skill resource, with
   `id`, `description`, `runsByReference`, `lastRunAt`, `successRate` and `gates` (the schedules
   gated on it, with `gatedSkips`); and `circuitBreakerTrips`, the dispatches the circuit breaker

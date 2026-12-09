@@ -42,8 +42,8 @@ public sealed class WispStartedByTests
         var (spawn, log, _) = Create();
         var runner = new SavedWispRunner(spawn, NullLogger<SavedWispRunner>.Instance);
 
-        var run = await runner.RunAsync(SearchWisp, "patrol/morning-brief", CancellationToken.None,
-            savedFrom: "mail/unread.json", startedBy: new WispStartedBy(WispStartedBy.Gate, "morning-brief"));
+        var run = await runner.RunAsync(SearchWisp, "patrol/morning-brief",
+            savedFrom: "mail/unread.json", startedBy: new WispStartedBy(WispStartedBy.Gate, "morning-brief"), CancellationToken.None);
 
         Assert.IsTrue(run.Succeeded, run.Error);
         var record = await SingleRecordAsync(log);

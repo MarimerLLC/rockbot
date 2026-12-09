@@ -45,9 +45,11 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         _toolEffects = executor?.ToolEffects ?? ToolEffectClassifier.Heuristic;
     }
 
+    public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct) =>
+        RunAsync(definitionJson, sessionId, savedFrom: null, startedBy: null, ct);
+
     public async Task<SavedWispRun> RunAsync(
-        string definitionJson, string? sessionId, CancellationToken ct,
-        string? savedFrom = null, WispStartedBy? startedBy = null)
+        string definitionJson, string? sessionId, string? savedFrom, WispStartedBy? startedBy, CancellationToken ct)
     {
         var definition = SpawnWispsExecutor.ParseDefinition(definitionJson, out var error);
         if (definition is null)

@@ -110,7 +110,9 @@ internal static class AgentWispsSection
         IReadOnlyList<(WispExecutionRecord Record, DateOnly Day)> runs, DateOnly recentFrom) =>
     [
         .. runs
-            .GroupBy(r => GroupKey(r.Record), StringComparer.Ordinal)
+            // Case-insensitive, as skill and resource names are: a gate's target is the text it was
+            // set with, which can differ in case from the stored names a spawn_wisps reference logs.
+            .GroupBy(r => GroupKey(r.Record), StringComparer.OrdinalIgnoreCase)
             .Select(g =>
             {
                 // Runs are in time order, so the last is the latest.
@@ -143,16 +145,17 @@ internal static class AgentWispsSection
 
     /// <summary>
     /// The recent runs fail noticeably more often than the earlier ones: at least 3 recent runs with
-    /// 2 failures, and a failure rate 20 points or more above the earlier rate (0 with no earlier runs).
+    /// 2 failures, at least 3 earlier runs to compare with, and a failure rate 20 points or more above
+    /// the earlier rate. A wisp with no earlier history isn't "rising".
     /// </summary>
     internal static bool FailureRateRising(
         IReadOnlyList<WispExecutionRecord> recent, IReadOnlyList<WispExecutionRecord> earlier)
     {
         var recentFailures = recent.Count(r => !r.Succeeded);
-        if (recent.Count < 3 || recentFailures < 2)
+        if (recent.Count < 3 || recentFailures < 2 || earlier.Count < 3)
             return false;
         var recentRate = (double)recentFailures / recent.Count;
-        var earlierRate = earlier.Count == 0 ? 0 : (double)earlier.Count(r => !r.Succeeded) / earlier.Count;
+        var earlierRate = (double)earlier.Count(r => !r.Succeeded) / earlier.Count;
         return recentRate - earlierRate >= 0.2;
     }
 
@@ -163,9 +166,9 @@ internal static class AgentWispsSection
         IReadOnlyList<WispExecutionRecord> runs)
     {
         var bySavedFrom = runs.Where(r => !string.IsNullOrEmpty(r.SavedFrom))
-            .ToLookup(r => r.SavedFrom!, StringComparer.Ordinal);
+            .ToLookup(r => r.SavedFrom!, StringComparer.OrdinalIgnoreCase);
         var gates = schedules.Where(s => s.Gate is not null)
-            .ToLookup(s => s.Gate!.Target, StringComparer.Ordinal);
+            .ToLookup(s => s.Gate!.Target, StringComparer.OrdinalIgnoreCase);
 
         return
         [
@@ -216,9 +219,19 @@ internal static class AgentWispsSection
     private static DateOnly LocalDate(DateTimeOffset at, TimeZoneInfo zone) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, zone).DateTime);
 
-    private static DateTimeOffset StartOfDay(DateOnly day, TimeZoneInfo zone)
+    /// <summary>
+    /// The first instant of <paramref name="day"/> in <paramref name="zone"/>. Where the clocks change
+    /// at midnight, that midnight may not exist (the day starts at the first valid time) or may occur
+    /// twice (the earlier one counts).
+    /// </summary>
+    internal static DateTimeOffset StartOfDay(DateOnly day, TimeZoneInfo zone)
     {
         var local = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
-        return new DateTimeOffset(local, zone.GetUtcOffset(local));
+        while (zone.IsInvalidTime(local))
+            local = local.AddMinutes(15);
+        var offset = zone.IsAmbiguousTime(local)
+            ? zone.GetAmbiguousTimeOffsets(local).Max()
+            : zone.GetUtcOffset(local);
+        return new DateTimeOffset(local, offset);
     }
 }

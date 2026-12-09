@@ -271,8 +271,7 @@ public sealed class SetScheduleGateExecutorTests
 
     private sealed class FakeWisps(bool valid, bool readOnly, string? reason = null) : ISavedWispRunner
     {
-        public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct,
-            string? savedFrom = null, WispStartedBy? startedBy = null) =>
+        public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct) =>
             throw new NotSupportedException();
 
         public SavedWispCheck Inspect(string definitionJson) => new(valid, readOnly, reason);

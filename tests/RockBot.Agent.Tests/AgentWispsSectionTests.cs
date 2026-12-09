@@ -188,6 +188,59 @@ public sealed class AgentWispsSectionTests
     }
 
     [TestMethod]
+    public void AWispWithNoEarlierHistory_IsNotRising()
+    {
+        var recent = new[]
+        {
+            Run(Now.AddDays(-1), succeeded: false),
+            Run(Now.AddDays(-1).AddMinutes(1), succeeded: false),
+            Run(Now.AddDays(-1).AddMinutes(2)),
+        };
+
+        Assert.IsFalse(Build(recent).Wisps.Single().FailureRateRising, "nothing earlier to compare with");
+    }
+
+    [TestMethod]
+    public void AGateSetInOtherCase_StillMatchesItsSavedWisp()
+    {
+        var skills = new[]
+        {
+            new Skill("mail", "Mail", "", Now.AddDays(-40), Manifest:
+                [new SkillResource("unread.json", SkillResourceType.Wisp, "Unread mail")]),
+        };
+        var schedules = new[]
+        {
+            new Schedule("morning-brief", "0 7 * * *", "", Now.AddDays(-40), Gate: new ScheduleGate("Mail", "Unread.json")),
+        };
+
+        var wisps = Build(
+            [Run(Now.AddHours(-2), savedFrom: "Mail/Unread.json"), Run(Now.AddHours(-1), savedFrom: "mail/unread.json")],
+            skills, schedules);
+
+        Assert.AreEqual(1, wisps.Wisps.Count, "one row for the saved wisp, whatever the case");
+        var saved = wisps.Saved.Single();
+        Assert.AreEqual(2, saved.RunsByReference);
+        Assert.AreEqual("morning-brief", saved.Gates.Single().Schedule);
+    }
+
+    [TestMethod]
+    public void StartOfDay_WhenMidnightOccursTwice_IsTheEarlierOne()
+    {
+        // Daylight time (UTC-3) ends at 01:00 on Oct 1, so 00:00–01:00 that day happens twice.
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            new DateTime(2000, 1, 1), new DateTime(2099, 12, 31), TimeSpan.FromHours(1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 0, 0, 0), 3, 1),
+            TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 1, 0, 0), 10, 1));
+        var zone = TimeZoneInfo.CreateCustomTimeZone("Test-midnight", TimeSpan.FromHours(-4), "Test", "Test", "Test", [rule]);
+
+        Assert.AreEqual(new DateTimeOffset(2026, 10, 1, 3, 0, 0, TimeSpan.Zero),
+            AgentWispsSection.StartOfDay(new DateOnly(2026, 10, 1), zone).ToUniversalTime());
+        Assert.AreEqual(new DateTimeOffset(2026, 3, 1, 4, 0, 0, TimeSpan.Zero),
+            AgentWispsSection.StartOfDay(new DateOnly(2026, 3, 1), zone).ToUniversalTime(),
+            "midnight doesn't exist that day: the day starts when the clocks go forward");
+    }
+
+    [TestMethod]
     public void Failures_AreCountedByCategory_AndTheMostFrequentTools()
     {
         var at = Now.AddHours(-1);
