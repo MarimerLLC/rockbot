@@ -63,11 +63,15 @@
             {
                 @SkillsTab(_info!.Skills)
             }
+            else if (_tab == Tab.Wisps)
+            {
+                @WispsTab(_info!.Wisps)
+            }
             else if (_tab == Tab.Memory)
             {
                 @MemoryTab(_info!.Memory)
             }
-            else
+            else if (_tab == Tab.Routing)
             {
                 @RoutingTab(_info!.Routing)
             }
@@ -76,9 +80,10 @@
 </div>
 
 @code {
-    private enum Tab { Agent, Models, Pricing, Usage, Mcp, Skills, Memory, Routing }
+    // Tabs is in enum order: _tabRefs is indexed by (int)tab.
+    private enum Tab { Agent, Models, Pricing, Usage, Mcp, Skills, Wisps, Memory, Routing }
 
-    private static readonly Tab[] Tabs = [Tab.Agent, Tab.Models, Tab.Pricing, Tab.Usage, Tab.Mcp, Tab.Skills, Tab.Memory, Tab.Routing];
+    private static readonly Tab[] Tabs = [Tab.Agent, Tab.Models, Tab.Pricing, Tab.Usage, Tab.Mcp, Tab.Skills, Tab.Wisps, Tab.Memory, Tab.Routing];
 
     [Parameter] public string? AgentName { get; set; }
 
@@ -97,6 +102,10 @@
     private readonly ElementReference[] _tabRefs = new ElementReference[Tabs.Length];
     private ElementReference _dialog;
     private Tab _tab = Tab.Agent;
+
+    /// <summary>The Wisps tab lists this many of the busiest wisps until asked for all of them.</summary>
+    private const int WispRowsShown = 15;
+    private bool _showAllWisps;
     private Tab? _focusTab;
     private bool _focusDialog = true;
     private bool _loading;
@@ -170,8 +179,10 @@
         Tab.Usage => "Usage",
         Tab.Mcp => "MCP",
         Tab.Skills => "Skills",
+        Tab.Wisps => "Wisps",
         Tab.Memory => "Memory",
-        _ => "Routing",
+        Tab.Routing => "Routing",
+        _ => tab.ToString(),
     };
 
     private RenderFragment AgentTab => __builder =>
@@ -636,6 +647,224 @@
                     }
                 </tbody>
             </table>
+        </div>
+    };
+
+    private RenderFragment WispsTab(WispsIntrospection? wisps) => __builder =>
+    {
+        if (wisps is null)
+        {
+            <p class="info-unavailable">The agent didn't report wisps. An agent older than this UI doesn't; upgrading it adds this.</p>
+            return;
+        }
+
+        <div class="usage-cards">
+            @CountCard("Runs today", wisps.RunsToday)
+            @CountCard("Last 7 days", wisps.RunsLast7Days)
+            @CountCard($"Last {wisps.WindowDays} days", wisps.RunsLast30Days)
+            @ValueCard("Succeeded, 7 days", AgentInfoFormat.Rate(wisps.SuccessRate7Days))
+            @ValueCard("Median run", wisps.MedianDurationMs is { } median ? AgentInfoFormat.Seconds(median) : "—")
+            @CountCard("Saved wisps", wisps.SavedWispCount)
+        </div>
+
+        if (wisps.CircuitBreakerTrips > 0)
+        {
+            <p class="info-unavailable usage-unpriced info-alert">
+                The circuit breaker refused @wisps.CircuitBreakerTrips.ToString("N0") wisp dispatch(es) since the agent started:
+                the same wisp was sent too many times in a short window. Refused runs aren't in the history below.
+            </p>
+        }
+
+        if (wisps.RunsLast30Days == 0)
+        {
+            <p class="info-note">No wisp has run in the last @wisps.WindowDays days.</p>
+        }
+        else
+        {
+            var max = Math.Max(wisps.Days.Count == 0 ? 0 : wisps.Days.Max(d => d.Runs), 1);
+            var today = wisps.Days.Count == 0 ? null : wisps.Days[^1].Date;
+            <h3 class="activity-section-title">By day</h3>
+            <div class="info-table-wrap">
+                <table class="info-table usage-days">
+                    <thead>
+                        <tr>
+                            <th scope="col">Day</th>
+                            <th scope="col" class="num">Runs</th>
+                            <th scope="col" class="num">Failed</th>
+                            <th scope="col" class="num narrow-hide">Succeeded</th>
+                            <th scope="col" class="usage-bar-col"><span class="visually-hidden">Share of the busiest day</span></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @* Only days that had runs, newest first, as Usage shows its days. *@
+                        @foreach (var day in wisps.Days.Where(d => d.Runs > 0).Reverse())
+                        {
+                            <tr>
+                                <th scope="row">@AgentInfoFormat.Day(day.Date)@(day.Date == today ? " (today)" : "")</th>
+                                <td class="num">@day.Runs.ToString("N0")</td>
+                                <td class="num">@(day.Failures > 0 ? day.Failures.ToString("N0") : "–")</td>
+                                <td class="num narrow-hide">@(day.Runs > 0 ? AgentInfoFormat.Percent((double)(day.Runs - day.Failures) / day.Runs) : "–")</td>
+                                <td class="usage-bar-col" aria-hidden="true">
+                                    <span class="usage-bar"><span style="width: @((int)Math.Round(100.0 * day.Runs / max))%"></span></span>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+
+            <h3 class="activity-section-title">By wisp, last @wisps.WindowDays days</h3>
+            <div class="info-table-wrap">
+                <table class="info-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Wisp</th>
+                            <th scope="col" class="num">Runs</th>
+                            <th scope="col" class="num">Succeeded</th>
+                            <th scope="col" class="num narrow-hide">Median</th>
+                            <th scope="col" class="num narrow-hide">p95</th>
+                            <th scope="col" class="narrow-hide">Last run</th>
+                            <th scope="col" class="narrow-hide">Last failure</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var w in _showAllWisps ? wisps.Wisps : wisps.Wisps.Take(WispRowsShown))
+                        {
+                            <tr>
+                                <th scope="row" class="wrap">
+                                    @if (w.Saved)
+                                    {
+                                        <code>@w.Label</code>
+                                    }
+                                    else
+                                    {
+                                        @w.Label
+                                    }
+                                    <span class="info-tag">@(w.Saved ? "saved" : "ad hoc")</span>
+                                </th>
+                                <td class="num">@w.Runs.ToString("N0")</td>
+                                <td class="num">
+                                    @AgentInfoFormat.Percent((double)w.Succeeded / Math.Max(w.Runs, 1))
+                                    @if (w.FailureRateRising)
+                                    {
+                                        <span class="info-alert" title="Failing more often in the last 7 days than before"> ▲ failing more</span>
+                                    }
+                                </td>
+                                <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.MedianDurationMs)</td>
+                                <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.P95DurationMs)</td>
+                                <td class="narrow-hide nowrap">@AgentInfoFormat.Ago(DateTimeOffset.UtcNow - w.LastRunAt)</td>
+                                <td class="narrow-hide info-muted wisp-failure">@AgentInfoFormat.WispFailure(w.LastFailedStep, w.LastFailureCategory, w.LastFailureAt, DateTimeOffset.UtcNow)</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            if (wisps.Wisps.Count > WispRowsShown)
+            {
+                <button type="button" class="info-more" @onclick="() => _showAllWisps = !_showAllWisps">
+                    @(_showAllWisps ? "Show the busiest only" : $"Show all {wisps.Wisps.Count} wisps")
+                </button>
+            }
+        }
+
+        if (wisps.FailureCategories.Count > 0)
+        {
+            <h3 class="activity-section-title">Failures, last @wisps.WindowDays days</h3>
+            <div class="info-table-wrap">
+                <table class="info-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Category</th>
+                            <th scope="col" class="num">Runs</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in wisps.FailureCategories)
+                        {
+                            <tr>
+                                <th scope="row">@c.Name</th>
+                                <td class="num">@c.Count.ToString("N0")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            if (wisps.FailedTools.Count > 0)
+            {
+                <div class="info-table-wrap">
+                    <table class="info-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Failing tool</th>
+                                <th scope="col" class="num">Runs</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var t in wisps.FailedTools)
+                            {
+                                <tr>
+                                    <th scope="row"><code>@t.Name</code></th>
+                                    <td class="num">@t.Count.ToString("N0")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+        }
+
+        if (wisps.Saved.Count > 0)
+        {
+            <h3 class="activity-section-title">Saved wisps</h3>
+            <div class="info-table-wrap">
+                <table class="info-table">
+                    <thead>
+                        <tr>
+                            <th scope="col">Wisp</th>
+                            <th scope="col" class="num">Runs</th>
+                            <th scope="col" class="num">Succeeded</th>
+                            <th scope="col" class="narrow-hide">Last run</th>
+                            <th scope="col">Gate for</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var s in wisps.Saved)
+                        {
+                            <tr>
+                                <th scope="row" class="wrap" title="@s.Description"><code>@s.Id</code></th>
+                                <td class="num">@s.RunsByReference.ToString("N0")</td>
+                                <td class="num">@AgentInfoFormat.Rate(s.SuccessRate)</td>
+                                <td class="narrow-hide nowrap">@(s.LastRunAt is { } last ? AgentInfoFormat.Ago(DateTimeOffset.UtcNow - last) : "never")</td>
+                                <td class="wrap">
+                                    @if (s.Gates.Count == 0)
+                                    {
+                                        <span class="info-muted">–</span>
+                                    }
+                                    @foreach (var g in s.Gates)
+                                    {
+                                        <div><code>@g.Schedule</code> <span class="info-muted">(@g.GatedSkips.ToString("N0") recent run(s) skipped)</span></div>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <p class="info-note">
+            From the agent's wisp execution log. Days are in @wisps.TimeZone; counted since @AgentInfoFormat.When(wisps.Since, DisplayZone).
+            Runs of a saved wisp by reference (including schedule gates) count under its name; other runs are grouped by their shape.
+            Gate runs from agents before this version weren't tagged with their saved wisp, so until they age out of the window
+            they show as an ad-hoc row of their own and aren't counted as runs by reference.
+        </p>
+    };
+
+    private static RenderFragment ValueCard(string label, string value) => __builder =>
+    {
+        <div class="usage-card">
+            <div class="usage-card-label">@label</div>
+            <div class="usage-card-cost">@value</div>
         </div>
     };
 

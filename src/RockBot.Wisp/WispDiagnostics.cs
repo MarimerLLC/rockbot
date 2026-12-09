@@ -21,4 +21,20 @@ public static class WispDiagnostics
             "rockbot.wisp.circuit_breaker.trips",
             unit: "{trip}",
             description: "Number of wisp dispatches refused by the dispatch circuit breaker");
+
+    private static long _circuitBreakerTrips;
+
+    /// <summary>
+    /// Wisp dispatches the circuit breaker refused since this process started (#933). The
+    /// <see cref="CircuitBreakerTrips"/> counter can't be read back, so the agent's introspection
+    /// reads this one.
+    /// </summary>
+    public static long CircuitBreakerTripsSinceStart => Interlocked.Read(ref _circuitBreakerTrips);
+
+    /// <summary>Counts one refused dispatch, in both <see cref="CircuitBreakerTrips"/> and <see cref="CircuitBreakerTripsSinceStart"/>.</summary>
+    internal static void RecordCircuitBreakerTrip()
+    {
+        Interlocked.Increment(ref _circuitBreakerTrips);
+        CircuitBreakerTrips.Add(1);
+    }
 }

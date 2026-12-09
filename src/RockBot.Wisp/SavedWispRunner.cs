@@ -6,8 +6,8 @@ namespace RockBot.Wisp;
 
 /// <summary>
 /// Runs a saved wisp for a schedule's gate (#848). It goes through the same executor
-/// path as <c>spawn_wisps</c>, so the run is logged, counts toward promotion, and is refused by
-/// the dispatch circuit breaker the same way.
+/// path as <c>spawn_wisps</c>, so the run is logged (with the saved wisp it came from and what
+/// started it, #933) and is refused by the dispatch circuit breaker the same way.
 /// </summary>
 internal sealed class SavedWispRunner : ISavedWispRunner
 {
@@ -45,7 +45,11 @@ internal sealed class SavedWispRunner : ISavedWispRunner
         _toolEffects = executor?.ToolEffects ?? ToolEffectClassifier.Heuristic;
     }
 
-    public async Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct)
+    public Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct) =>
+        RunAsync(definitionJson, sessionId, savedFrom: null, startedBy: null, ct);
+
+    public async Task<SavedWispRun> RunAsync(
+        string definitionJson, string? sessionId, string? savedFrom, WispStartedBy? startedBy, CancellationToken ct)
     {
         var definition = SpawnWispsExecutor.ParseDefinition(definitionJson, out var error);
         if (definition is null)
@@ -53,7 +57,7 @@ internal sealed class SavedWispRunner : ISavedWispRunner
 
         try
         {
-            var result = await _executor.ExecuteSavedAsync(definition, sessionId, ct);
+            var result = await _executor.ExecuteSavedAsync(definition, sessionId, ct, savedFrom, startedBy);
             // #899: a Set step's value is derived from the others' output. A count of 0 or a
             // "false" is text, and would read as something found.
             var derived = definition.Steps.Where(s => s.Mode == StepMode.Set).Select(s => s.Id)

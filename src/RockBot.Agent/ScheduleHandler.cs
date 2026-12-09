@@ -350,7 +350,8 @@ internal sealed class ScheduleHandler(
 
         SavedWispRun run;
         using (RunFetchRegistryContext.Set(fetchRegistry))
-            run = await savedWispRunner.RunAsync(body, sessionId, ct);
+            run = await savedWispRunner.RunAsync(body, sessionId,
+                savedFrom: gate.Target, startedBy: new WispStartedBy(WispStartedBy.Gate, task.Name), ct);
         if (!run.Succeeded)
             return FailOpen($"the gate wisp {gate.Target} failed: {run.Error}");
 

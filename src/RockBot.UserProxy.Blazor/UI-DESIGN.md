@@ -82,7 +82,7 @@ which focus returns to the info button.
 
 - **Modal**, like the saved-responses dialog: everything behind it is inert. Up to 720px wide and
   80vh tall; below 576px it is a full-width sheet from the bottom (90vh).
-- **Tabs** (`tablist`, arrow keys): Agent, Models, Pricing, Usage, MCP, Skills, Memory, Routing,
+- **Tabs** (`tablist`, arrow keys): Agent, Models, Pricing, Usage, MCP, Skills, Wisps, Memory, Routing,
   in the activity panel's tab style; the row scrolls sideways when it doesn't fit.
 - **States** (MCP servers, the memory audit) are a pill: a dot plus the state in words, never
   colour alone. Green (`--rb-success-fg`) for connected or healthy, red (`--rb-danger`, the words in

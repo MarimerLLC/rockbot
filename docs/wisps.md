@@ -885,6 +885,19 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
 - Failure classification and error message
 - Session ID for correlation
 - `RetryOf` link when the wisp is detected as a successful retry of a prior failure
+- `SavedFrom` (`skill/resource`) when the wisp was run by reference, including a schedule's gate
+  run (#933)
+- `StartedBy` (#933): `kind` and `name` of what started the run. `user` (a conversation's turn,
+  `session/…`), `schedule` (a schedule's turn, with its name), `gate` (a schedule's gate, with the
+  schedule's name), `subagent` and `worker` (with the run id), or `agent` (other agent work, with
+  the session id). `dream` is reserved: the dream inspects wisps but doesn't run them. Absent on
+  records written before the field existed.
+
+The agent info dialog's **Wisps** tab, `rockbot info --wisps` and the AG-UI introspection
+endpoint's `wisps` section report the last 30 days of this log, without an LLM call (#933). The
+dispatch circuit breaker writes no record for a refused dispatch, so the section reports refusals
+from a process-local counter (`WispDiagnostics.CircuitBreakerTripsSinceStart`) kept beside the
+`rockbot.wisp.circuit_breaker.trips` meter counter.
 
 ### Correction pair capture
 
@@ -934,7 +947,9 @@ answer is no. A **gate** is a saved wisp (a skill's `Wisp` resource) that runs f
 1. On each fire, `ScheduleHandler` loads `skill/resource`, fills `{{last_run_at}}` (ISO 8601,
    UTC) and `{{last_run_date}}` (`yyyy/MM/dd`) from the task's previous fire (30 days back when it
    has never fired), and runs it through `ISavedWispRunner`. The run is logged like any other wisp
-   run, so it counts toward promotion.
+   run, with `SavedFrom` set to the gate's `skill/resource` and `StartedBy` to the gate (#933). Like
+   any run by reference, the promotion passes leave it alone (the wisp is already saved); it still
+   counts toward validating a provisional resource of its shape.
 2. `ScheduleGateRunner.Evaluate` decides from every step's output. The wisp found nothing only when every step did, so a mail search that found messages still passes when a later calendar step comes back empty:
    - **Empty** means blank output; JSON `null`, `[]` or `{}`; an object whose result arrays
      (`results`, `items`, `messages`, `value`, …) are all empty or whose count (`count`, `total`,

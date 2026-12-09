@@ -212,11 +212,80 @@ public sealed class IntrospectionTextTests
         Assert.AreEqual(expected, IntrospectionText.Cost(usd));
 
     [TestMethod]
+    public void Wisps_ShowRunsByDayAndByWisp_FailuresAndSavedWisps()
+    {
+        var at = new DateTimeOffset(2026, 12, 7, 14, 0, 0, TimeSpan.Zero);
+        var response = Response() with
+        {
+            Wisps = new WispsIntrospection
+            {
+                TimeZone = "America/Chicago",
+                WindowDays = 30,
+                RunsToday = 3,
+                RunsLast7Days = 12,
+                RunsLast30Days = 40,
+                SuccessRate7Days = 0.75,
+                MedianDurationMs = 1500,
+                SavedWispCount = 2,
+                CircuitBreakerTrips = 1,
+                Days =
+                [
+                    new WispDayIntrospection { Date = "2026-12-06", Runs = 0 },
+                    new WispDayIntrospection { Date = "2026-12-07", Runs = 3, Failures = 1 },
+                ],
+                Wisps =
+                [
+                    new WispRunGroupIntrospection
+                    {
+                        Key = "saved:mail/unread.json", Label = "mail/unread.json", Saved = true, SavedFrom = "mail/unread.json",
+                        Runs = 10, Succeeded = 7, MedianDurationMs = 800, P95DurationMs = 4200, LastRunAt = at,
+                        LastFailureAt = at, LastFailedStep = "search", LastFailureCategory = "Timeout", FailureRateRising = true,
+                    },
+                ],
+                FailureCategories = [new WispCountIntrospection { Name = "Timeout", Count = 3 }],
+                FailedTools = [new WispCountIntrospection { Name = "mail__search", Count = 3 }],
+                Saved =
+                [
+                    new SavedWispIntrospection
+                    {
+                        Id = "mail/unread.json", RunsByReference = 10, SuccessRate = 0.7, LastRunAt = at,
+                        Gates = [new WispGateUseIntrospection { Schedule = "morning-brief", GatedSkips = 4 }],
+                    },
+                ],
+            },
+        };
+
+        var text = Render(response, IntrospectionSections.Wisps);
+
+        StringAssert.Contains(text, "Wisps (last 30 days, days in America/Chicago)\n");
+        StringAssert.Contains(text, "  Runs: 3 today, 12 in 7 days, 40 in 30 days; succeeded (7 days): 75%; median run: 1.5s; 2 saved wisp(s)\n");
+        StringAssert.Contains(text, "  ! The circuit breaker refused 1 dispatch(es) since the agent started.\n");
+        StringAssert.Contains(text, "    2026-12-07      3 run(s), 1 failed\n");
+        Assert.IsFalse(text.Contains("2026-12-06", StringComparison.Ordinal), "days with no runs are left out of the text");
+        StringAssert.Contains(text, "    mail/unread.json  [saved] 10 run(s), 70% succeeded, median 800ms, p95 4.2s, last 2026-12-07 14:00:00Z; " +
+                                    "last failure 2026-12-07 14:00:00Z at search (Timeout)  ! failing more often lately\n");
+        StringAssert.Contains(text, "  Failures: Timeout 3\n");
+        StringAssert.Contains(text, "  Failing tools: mail__search 3\n");
+        StringAssert.Contains(text, "    mail/unread.json  10 run(s) by reference, 70% succeeded, last 2026-12-07 14:00:00Z\n");
+        StringAssert.Contains(text, "      gate for schedule morning-brief; 4 recent run(s) skipped\n");
+    }
+
+    [TestMethod]
+    public void Wisps_WithNoRuns_SaySo()
+    {
+        var text = Render(Response() with { Wisps = new WispsIntrospection { WindowDays = 30 } }, IntrospectionSections.Wisps);
+
+        StringAssert.Contains(text, "succeeded (7 days): -; median run: -;");
+        StringAssert.Contains(text, "  No wisp has run in the last 30 days.\n");
+    }
+
+    [TestMethod]
     public void ASectionTheAgentLeftOut_IsSaidSo()
     {
         var text = Render(Response() with { Models = null, Pricing = null });
 
         StringAssert.Contains(text, "Models: (the agent did not report its models)");
         StringAssert.Contains(text, "Pricing: (the agent did not report its pricing table)");
+        StringAssert.Contains(text, "Wisps: (the agent did not report them)");
     }
 }

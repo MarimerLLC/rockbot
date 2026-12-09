@@ -2477,6 +2477,7 @@ body.dark-mode .info-table thead th { background: var(--rb-bg-dark-muted); color
 
 .info-panel .activity-section-title + .info-table-wrap { margin-top: 0.4rem; }
 .info-table-wrap + .activity-section-title { margin-top: 0.9rem; }
+.info-table-wrap + .info-table-wrap { margin-top: 0.5rem; }
 
 .usage-bar-col { width: 22%; min-width: 4rem; }
 
@@ -2576,6 +2577,25 @@ body.dark-mode .usage-bar > span { background: var(--rb-link-dark); }
 /* Long text (skill summaries) wraps and takes the spare width; the short columns stay tight. */
 .info-table td.wrap { white-space: normal; width: 60%; min-width: 14rem; }
 
+/* Wisps tab (#933): long row labels (descriptions, skill/resource ids) wrap so the number columns
+   stay in view; the label's tag stays on one line. */
+.info-table tbody th.wrap { white-space: normal; min-width: 12rem; }
+.info-table tbody th.wrap code { overflow-wrap: anywhere; }
+.info-table .info-tag { white-space: nowrap; }
+.info-table td.wisp-failure { white-space: normal; min-width: 7.5rem; }
+
+.info-more {
+    margin-top: 0.4rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-size: 0.85rem;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
 .share-col { width: 30%; min-width: 7rem; }
 
 .usage-share {
@@ -2595,4 +2615,5 @@ body.dark-mode .info-state.bad .info-state-dot { background: var(--rb-danger-fg-
 
 @media (max-width: 576px) {
     .info-table td.wrap { min-width: 0; }
+    .info-table tbody th.wrap { min-width: 0; }
 }

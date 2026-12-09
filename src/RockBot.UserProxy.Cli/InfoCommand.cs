@@ -34,6 +34,10 @@ internal sealed class InfoCommand : AsyncCommand<InfoCommand.Settings>
         [Description("Also show the agent's skills")]
         public bool Skills { get; init; }
 
+        [CommandOption("--wisps")]
+        [Description("Also show wisp run history: runs by day and by wisp, failures, saved wisps and their gates")]
+        public bool Wisps { get; init; }
+
         [CommandOption("--memory")]
         [Description("Also show memory health from the latest memory audit")]
         public bool Memory { get; init; }
@@ -58,6 +62,7 @@ internal sealed class InfoCommand : AsyncCommand<InfoCommand.Settings>
                .. (Usage ? [IntrospectionSections.Usage] : Array.Empty<string>()),
                .. (Mcp ? [IntrospectionSections.Mcp] : Array.Empty<string>()),
                .. (Skills ? [IntrospectionSections.Skills] : Array.Empty<string>()),
+               .. (Wisps ? [IntrospectionSections.Wisps] : Array.Empty<string>()),
                .. (Memory ? [IntrospectionSections.Memory] : Array.Empty<string>()),
                .. (Routing ? [IntrospectionSections.Routing] : Array.Empty<string>())];
     }

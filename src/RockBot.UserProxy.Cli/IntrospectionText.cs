@@ -36,6 +36,9 @@ internal static class IntrospectionText
                 case IntrospectionSections.Skills:
                     WriteSkills(output, response.Skills);
                     break;
+                case IntrospectionSections.Wisps:
+                    WriteWisps(output, response.Wisps);
+                    break;
                 case IntrospectionSections.Memory:
                     WriteMemory(output, response.Memory);
                     break;
@@ -247,6 +250,69 @@ internal static class IntrospectionText
             output.WriteLine($"  {s.Name}  [{s.Source}, {used}]{(summary.Length > 0 ? "  " + summary : "")}");
         }
     }
+
+    private static void WriteWisps(TextWriter output, WispsIntrospection? wisps)
+    {
+        if (wisps is null)
+        {
+            output.WriteLine("Wisps: (the agent did not report them)");
+            return;
+        }
+
+        output.WriteLine($"Wisps (last {wisps.WindowDays} days, days in {wisps.TimeZone})");
+        output.WriteLine($"  Runs: {wisps.RunsToday:N0} today, {wisps.RunsLast7Days:N0} in 7 days, {wisps.RunsLast30Days:N0} in {wisps.WindowDays} days; " +
+                         $"succeeded (7 days): {Rate(wisps.SuccessRate7Days)}; median run: {(wisps.MedianDurationMs is { } m ? Seconds(m) : "-")}; " +
+                         $"{wisps.SavedWispCount:N0} saved wisp(s)");
+        if (wisps.CircuitBreakerTrips > 0)
+            output.WriteLine($"  ! The circuit breaker refused {wisps.CircuitBreakerTrips:N0} dispatch(es) since the agent started.");
+
+        if (wisps.RunsLast30Days == 0)
+        {
+            output.WriteLine($"  No wisp has run in the last {wisps.WindowDays} days.");
+        }
+        else
+        {
+            output.WriteLine("  By day:");
+            foreach (var day in wisps.Days.Where(d => d.Runs > 0).Reverse())
+                output.WriteLine($"    {day.Date}  {day.Runs,5:N0} run(s){(day.Failures > 0 ? $", {day.Failures:N0} failed" : "")}");
+
+            output.WriteLine("  By wisp:");
+            foreach (var w in wisps.Wisps)
+            {
+                var label = w.Label.Length > 60 ? w.Label[..57] + "..." : w.Label;
+                output.WriteLine($"    {label}  [{(w.Saved ? "saved" : "ad hoc")}] {w.Runs:N0} run(s), {Rate((double)w.Succeeded / Math.Max(w.Runs, 1))} succeeded, " +
+                                 $"median {Seconds(w.MedianDurationMs)}, p95 {Seconds(w.P95DurationMs)}, last {Timestamp(w.LastRunAt)}" +
+                                 (w.LastFailureAt is { } failedAt
+                                     ? $"; last failure {Timestamp(failedAt)}{(w.LastFailedStep is { } step ? $" at {step}" : "")}{(w.LastFailureCategory is { } cat ? $" ({cat})" : "")}"
+                                     : "") +
+                                 (w.FailureRateRising ? "  ! failing more often lately" : ""));
+            }
+        }
+
+        if (wisps.FailureCategories.Count > 0)
+            output.WriteLine("  Failures: " + string.Join(", ", wisps.FailureCategories.Select(c => $"{c.Name} {c.Count:N0}")));
+        if (wisps.FailedTools.Count > 0)
+            output.WriteLine("  Failing tools: " + string.Join(", ", wisps.FailedTools.Select(t => $"{t.Name} {t.Count:N0}")));
+
+        if (wisps.Saved.Count > 0)
+        {
+            output.WriteLine("  Saved wisps:");
+            foreach (var s in wisps.Saved)
+            {
+                output.WriteLine($"    {s.Id}  {s.RunsByReference:N0} run(s) by reference" +
+                                 (s.SuccessRate is { } rate ? $", {Rate(rate)} succeeded" : "") +
+                                 (s.LastRunAt is { } last ? $", last {Timestamp(last)}" : ""));
+                foreach (var g in s.Gates)
+                    output.WriteLine($"      gate for schedule {g.Schedule}; {g.GatedSkips:N0} recent run(s) skipped");
+            }
+        }
+    }
+
+    private static string Rate(double? share) =>
+        share is { } s ? Math.Round(s * 100).ToString("0", CultureInfo.InvariantCulture) + "%" : "-";
+
+    private static string Seconds(long ms) =>
+        ms < 1000 ? $"{ms}ms" : (ms / 1000d).ToString("0.0", CultureInfo.InvariantCulture) + "s";
 
     private static void WriteMemory(TextWriter output, MemoryIntrospection? memory)
     {

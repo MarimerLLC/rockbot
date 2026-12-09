@@ -57,7 +57,7 @@ browser apps. A small Blazor WebAssembly app in the repository shows a client us
 | `GET /mcp-oauth/callback` | Where an authorization server sends the browser back. Not called by a client. |
 | `GET /approvals`, `POST /approvals/{id}/approve`, `POST /approvals/{id}/reject` | Tool calls waiting for the user's approval. See [Approvals](#approvals). |
 | `GET /agent` | The agent's name, version and current work. See [Agent info](#agent-info-get-agent). |
-| `GET /agent/introspection` | What the agent is configured with and what it has used: its models, its pricing table, its token usage and cost. See [Introspection](#introspection-get-agentintrospection). |
+| `GET /agent/introspection` | What the agent is configured with and what it has used: its models, its pricing table, its token usage and cost, its health, and its wisp run history. See [Introspection](#introspection-get-agentintrospection). |
 | `POST /tickets` | A short-lived URL for an attachment or the notify stream, for a browser request that can't send a token. See [Access tickets](#access-tickets-post-tickets). |
 | `GET /healthz` | `200` while the proxy is subscribed on the message bus, `503` otherwise. |
 
@@ -1069,7 +1069,7 @@ What the agent is configured with and what it has used, for an info screen. The 
 its own state without calling its LLM, so this works while the LLM is failing and costs no tokens.
 
 - **`sections`** (optional) is a comma-separated list: `models`, `pricing`, `usage`, `mcp`,
-  `skills`, `memory`, `routing`. Without it, every section. A section the agent doesn't know, or can't report, is left out of the answer.
+  `skills`, `wisps`, `memory`, `routing`. Without it, every section. A section the agent doesn't know, or can't report, is left out of the answer.
 - **`threadId`** (optional) adds that thread's own totals to `usage` (`usage.thread`). It must be
   an allowed thread (`403` otherwise). Left out, it is the only thread when there is one, else none.
 - **`models`**: each tier's models in the order the agent tries them (more than one is a fallback
@@ -1088,8 +1088,8 @@ its own state without calling its LLM, so this works while the LLM is failing an
   is counted, and a thread's totals include the subagents and workers it started. Days are in the
   agent's home time zone; `since` is when the agent started counting (it keeps the totals in
   `usage-ledger.json` on its volume, 90 days). `unpricedRequests` counts requests whose model no
-  pricing row matches, which are costed at $0. `scheduledTasks` lists each schedule's latest
-  run (#846): `taskName`, `runs`, `lastRunAt`, `lastCostUsd`, `medianCostUsd` (its recent runs),
+  pricing row matches, which are costed at $0. `schedules` lists each schedule's latest
+  run (#846; the agent also sends it as `scheduledTasks`, its name before #922, for one release): `taskName`, `runs`, `lastRunAt`, `lastCostUsd`, `medianCostUsd` (its recent runs),
   `lastRunFlagged` (cost far above that median), `lastRunTier` (the highest tier the run used), and
   its `maxTier` ceiling with `maxTierReason` when it has one. From #848 it also carries the dream's
   latest efficiency change, when there is one: `lastOptimizedAt`, `medianBeforeOptimizationUsd`,
@@ -1102,6 +1102,19 @@ its own state without calling its LLM, so this works while the LLM is failing an
   from a server's headers, environment or auth config is included.
 - **`skills`**: counts (`count`, `learned`, `starter`, `fromMcp`) and every skill's `name`,
   `summary`, `source` and when it was created, updated and last used.
+- **`wisps`** (#933): the last 30 days of the agent's wisp execution log. `runsToday`,
+  `runsLast7Days`, `runsLast30Days`, `successRate7Days` (0–1; absent with no runs),
+  `medianDurationMs` and `savedWispCount`; `days` (every day of the window, oldest first, with
+  `runs` and `failures`, in the agent's home time zone `timeZone`); `wisps`, one row per wisp, most
+  runs first: a saved wisp run by reference (schedule gates included) is keyed `saved:{skill/resource}`,
+  other runs `shape:{hash}`, each with `label`, `saved`, `runs`, `succeeded`, `medianDurationMs`,
+  `p95DurationMs`, `lastRunAt`, the last failure (`lastFailureAt`, `lastFailedStep`,
+  `lastFailureCategory`) and `failureRateRising` (at least 3 runs and 2 failures in the last 7
+  days, at least 3 earlier runs, and a failure rate 20 points above the earlier one); `failureCategories` and `failedTools`
+  (the 10 most frequent) as `name`/`count`; `saved`, every wisp saved as a skill resource, with
+  `id`, `description`, `runsByReference`, `lastRunAt`, `successRate` and `gates` (the schedules
+  gated on it, with `gatedSkips`); and `circuitBreakerTrips`, the dispatches the circuit breaker
+  refused since the agent started. Step parameters, inputs and outputs are never included.
 - **`memory`**: from the latest memory audit (the agent's scheduled check of its long-term memory;
   this never starts one): `status` (`healthy`, `warning`, `alert`), `live`/`archived` counts,
   movement since the audit before, near-duplicate pairs, entries due for purge, `findings`

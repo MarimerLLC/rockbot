@@ -174,11 +174,45 @@ internal sealed class SpawnWispsExecutor(
     /// <c>spawn_wisps</c> call: shorthand canonicalized, circuit breaker checked, run logged.
     /// </summary>
     internal async Task<WispExecutionResult> ExecuteSavedAsync(
-        WispDefinition definition, string? sessionId, CancellationToken ct)
+        WispDefinition definition, string? sessionId, CancellationToken ct,
+        string? savedFrom = null, WispStartedBy? startedBy = null)
     {
         var batchId = $"batch-{Guid.NewGuid():N}"[..18];
         using var semaphore = new SemaphoreSlim(1);
-        return await ExecuteOneAsync(definition, batchId, sessionId, semaphore, ct);
+        return await ExecuteOneAsync(definition, batchId, sessionId, semaphore, ct, savedFrom, startedBy);
+    }
+
+    /// <summary>
+    /// What started a run in <paramref name="sessionId"/> (#933), from the session's namespace:
+    /// <c>session/…</c> is the user's turn, <c>patrol/{name}</c> a schedule, <c>subagent/{id}</c>
+    /// and <c>worker/{id}</c> those runs, anything else other agent work.
+    /// </summary>
+    internal static WispStartedBy StartedByFor(string? sessionId)
+    {
+        if (string.IsNullOrEmpty(sessionId))
+            return new WispStartedBy(WispStartedBy.Agent);
+
+        if (WellKnownSessions.ScheduleName(sessionId) is { } schedule)
+            return new WispStartedBy(WispStartedBy.Schedule, schedule);
+
+        var raw = RockBot.UserProxy.SessionIdForms.Raw(sessionId);
+        if (TryRunId(raw, "subagent/", out var subagent))
+            return new WispStartedBy(WispStartedBy.Subagent, subagent);
+        if (TryRunId(raw, "worker/", out var worker))
+            return new WispStartedBy(WispStartedBy.Worker, worker);
+        // A conversation's turns (the user's message, and the results and answers that continue it)
+        // run in its working-memory form, session/{id}.
+        if (sessionId.StartsWith(RockBot.UserProxy.SessionIdForms.NamespacedPrefix, StringComparison.Ordinal))
+            return new WispStartedBy(WispStartedBy.User);
+        return new WispStartedBy(WispStartedBy.Agent, raw);
+
+        static bool TryRunId(string raw, string prefix, out string id)
+        {
+            id = raw.Length > prefix.Length && raw.StartsWith(prefix, StringComparison.Ordinal)
+                ? raw[prefix.Length..]
+                : "";
+            return id.Length > 0;
+        }
     }
 
     /// <summary>Parses one wisp definition from <paramref name="json"/> (an object, or a one-element array).</summary>
@@ -211,7 +245,8 @@ internal sealed class SpawnWispsExecutor(
         string? sessionId,
         SemaphoreSlim semaphore,
         CancellationToken ct,
-        string? savedFrom = null)
+        string? savedFrom = null,
+        WispStartedBy? startedBy = null)
     {
         await semaphore.WaitAsync(ct);
         try
@@ -244,7 +279,7 @@ internal sealed class SpawnWispsExecutor(
                         "{Count} dispatches within {WindowMinutes:F0}m (limit {Limit}). Refusing to run; session={Session}.",
                         defHash, definition.Description, decision.Count, decision.Window.TotalMinutes,
                         options.DispatchCircuitBreakerMaxPerWindow, sessionId ?? "(none)");
-                    WispDiagnostics.CircuitBreakerTrips.Add(1);
+                    WispDiagnostics.RecordCircuitBreakerTrip();
                     return BuildCircuitBreakerResult(wispId, definition);
                 }
             }
@@ -252,7 +287,8 @@ internal sealed class SpawnWispsExecutor(
             var result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
 
             // Log execution (fire-and-forget, don't block the batch)
-            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom);
+            _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom,
+                startedBy ?? StartedByFor(sessionId));
 
             return result;
         }
@@ -271,7 +307,8 @@ internal sealed class SpawnWispsExecutor(
 
     private async Task LogExecutionAsync(
         WispExecutionResult result, string defHash, string shapeHash, string defJson,
-        string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null)
+        string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null,
+        WispStartedBy? startedBy = null)
     {
         if (executionLog is null)
             return;
@@ -352,7 +389,8 @@ internal sealed class SpawnWispsExecutor(
                 BodyOmittedTooLarge = bodyOmittedTooLarge,
                 IteratedSteps = SummarizeIteratedSteps(result),
                 SavedFrom = savedFrom,
-                GuardSkippedSteps = GuardSkippedSteps(result)
+                GuardSkippedSteps = GuardSkippedSteps(result),
+                StartedBy = startedBy
             };
 
             await executionLog.AppendAsync(record, ct);

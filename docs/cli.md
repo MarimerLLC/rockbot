@@ -39,6 +39,7 @@ LLM is failing and cost no tokens.
 | `--usage` | Tokens and estimated cost today, over the last 7 and 30 days, per model and per workload, and for the session given with `--session` (default `cli-session`) |
 | `--mcp` | The MCP servers the agent is configured with: connected or not (and why not), host, tool count, OAuth |
 | `--skills` | The agent's skills (learned, starter, from MCP servers), most recently used first |
+| `--wisps` | Wisp run history over the last 30 days: runs today and over 7 and 30 days, success rate, runs by day and by wisp (with median and p95 duration and the last failure), failures by category and tool, saved wisps with the schedules gated on them, and circuit-breaker refusals since the agent started |
 | `--memory` | Memory health from the latest memory audit, and whether consolidation is paused |
 | `--routing` | How requests were routed across the model tiers over the last 7 days, and how many a fallback answered |
 | `--all` | Every section |

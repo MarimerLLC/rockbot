@@ -27,7 +27,8 @@ internal sealed class AgentIntrospectionRequestHandler(
     IOptions<MemoryAuditOptions>? auditOptions = null,
     IOptions<AgentProfileOptions>? profileOptions = null,
     ScheduleRunCosts? runCosts = null,
-    IScheduleStore? scheduleStore = null) : IMessageHandler<AgentIntrospectionRequest>
+    IScheduleStore? scheduleStore = null,
+    IWispExecutionLog? wispLog = null) : IMessageHandler<AgentIntrospectionRequest>
 {
     private static readonly DateTimeOffset ProcessStartedAt = GetProcessStart();
 
@@ -48,7 +49,7 @@ internal sealed class AgentIntrospectionRequestHandler(
             llmConfig,
             costEstimator,
             usageLedger);
-        response = await AddHealthAsync(response, message);
+        response = await AddHealthAsync(response, message, context.CancellationToken);
 
         var envelope = response.ToEnvelope<AgentIntrospectionResponse>(
             source: context.Agent.Name,
@@ -56,16 +57,18 @@ internal sealed class AgentIntrospectionRequestHandler(
 
         await publisher.PublishAsync(replyTo, envelope, context.CancellationToken);
 
-        logger.LogDebug("Published agent introspection: models={Models} pricing={Pricing} usage={Usage} mcp={Mcp} skills={Skills} memory={Memory} routing={Routing}",
+        logger.LogDebug("Published agent introspection: models={Models} pricing={Pricing} usage={Usage} mcp={Mcp} skills={Skills} wisps={Wisps} memory={Memory} routing={Routing}",
             response.Models is not null, response.Pricing is not null, response.Usage is not null,
-            response.Mcp is not null, response.Skills is not null, response.Memory is not null, response.Routing is not null);
+            response.Mcp is not null, response.Skills is not null, response.Wisps is not null,
+            response.Memory is not null, response.Routing is not null);
     }
 
     /// <summary>
     /// Adds the agent-health sections (stage 4) that were asked for and whose source this agent
     /// has. Each is built on its own: one that fails is left out and logged, the rest still go.
     /// </summary>
-    private async Task<AgentIntrospectionResponse> AddHealthAsync(AgentIntrospectionResponse response, AgentIntrospectionRequest request)
+    private async Task<AgentIntrospectionResponse> AddHealthAsync(
+        AgentIntrospectionResponse response, AgentIntrospectionRequest request, CancellationToken ct)
     {
         var wanted = Wanted(request);
 
@@ -81,6 +84,14 @@ internal sealed class AgentIntrospectionRequestHandler(
             response = response with { Mcp = await TryAsync("mcp", () => Task.FromResult(AgentHealthSections.Mcp(mcpBridge))) };
         if (wanted.Contains(IntrospectionSections.Skills) && skillStore is not null)
             response = response with { Skills = await TryAsync("skills", () => AgentHealthSections.SkillsAsync(skillStore)) };
+        if (wanted.Contains(IntrospectionSections.Wisps) && wispLog is not null)
+            response = response with
+            {
+                Wisps = await TryAsync("wisps", () => AgentWispsSection.BuildAsync(
+                    wispLog, skillStore, scheduleStore, runCosts,
+                    usageLedger?.Zone ?? TimeZoneInfo.Utc, DateTimeOffset.UtcNow,
+                    RockBot.Wisp.WispDiagnostics.CircuitBreakerTripsSinceStart, ct)),
+            };
         if (wanted.Contains(IntrospectionSections.Memory) && auditOptions is not null && profileOptions is not null)
             response = response with
             {

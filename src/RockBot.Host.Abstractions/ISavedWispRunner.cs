@@ -8,10 +8,31 @@ public interface ISavedWispRunner
 {
     /// <summary>
     /// Runs the wisp in <paramref name="definitionJson"/> on behalf of <paramref name="sessionId"/>.
-    /// The run is logged like any other wisp run, so it counts toward promotion. Never throws for a
-    /// bad definition or a failed step; the result says what happened.
+    /// The run is logged like any other wisp run. Never throws for a bad definition or a failed
+    /// step; the result says what happened.
     /// </summary>
     Task<SavedWispRun> RunAsync(string definitionJson, string? sessionId, CancellationToken ct);
+
+    /// <summary>
+    /// <see cref="RunAsync(string, string?, CancellationToken)"/>, logging the saved wisp the run came
+    /// from and what started it (#933). Given <paramref name="savedFrom"/>, the run is logged as a run
+    /// by reference, which promotion passes leave alone. An implementation that predates this overload
+    /// runs the wisp without them.
+    /// </summary>
+    /// <param name="definitionJson">The wisp definition.</param>
+    /// <param name="sessionId">The session the run belongs to.</param>
+    /// <param name="savedFrom">
+    /// The saved wisp's <c>skill/resource</c>, logged as the run's
+    /// <see cref="WispExecutionRecord.SavedFrom"/> so the run counts as a use of that resource.
+    /// </param>
+    /// <param name="startedBy">
+    /// What started the run, logged as <see cref="WispExecutionRecord.StartedBy"/>. When null it is
+    /// worked out from <paramref name="sessionId"/>.
+    /// </param>
+    /// <param name="ct">Cancels the run.</param>
+    Task<SavedWispRun> RunAsync(
+        string definitionJson, string? sessionId, string? savedFrom, WispStartedBy? startedBy, CancellationToken ct) =>
+        RunAsync(definitionJson, sessionId, ct);
 
     /// <summary>
     /// Whether <paramref name="definitionJson"/> is a valid wisp whose every step is known to only
