@@ -926,6 +926,15 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
   schedule's name), `subagent` and `worker` (with the run id), or `agent` (other agent work, with
   the session id). `dream` is reserved: the dream inspects wisps but doesn't run them. Absent on
   records written before the field existed.
+- `LlmSteps`, `InputTokens`, `OutputTokens` and `CostUsd` (#933): what the run's LLM requests used.
+  These cover its LLM steps and the MCP parameter auto-correct, priced from the agent's pricing
+  table. They are written only when the run made LLM requests. A record without them has an unknown
+  cost, not a zero one.
+
+  While a wisp runs, `WispCostContext` collects its requests. The usage ledger also:
+  - charges them to the workload that started the wisp (a conversation, schedule, subagent or
+    worker), not to the LLM step's own session;
+  - counts them among the wisp LLM steps, which the Usage tab shows as a part of those totals.
 
 The agent info dialog's **Wisps** tab, `rockbot info --wisps` and the AG-UI introspection
 endpoint's `wisps` section report the last 30 days of this log, without an LLM call (#933). The

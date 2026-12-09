@@ -208,6 +208,7 @@ internal sealed class AgentIntrospectionRequestHandler(
         Days = [.. report.Days.Select(d => new DayUsageIntrospection { Date = d.Date, Totals = Totals(d.Totals) })],
         Models = [.. report.Models30Days.Select(m => new ModelUsageIntrospection { ModelId = m.ModelId, Totals = Totals(m.Totals) })],
         Kinds = [.. report.Kinds30Days.Select(k => new KindUsageIntrospection { Kind = k.Kind, Totals = Totals(k.Totals) })],
+        WispSteps = Totals(report.WispSteps30Days),
         Thread = report.Thread is { } t && report.ThreadId is { } id
             ? new ThreadUsageIntrospection { ThreadId = id, FirstAt = t.FirstAt, LastAt = t.LastAt, Totals = Totals(t.Totals) }
             : null,

@@ -68,6 +68,13 @@ public sealed class LlmUsageDay
     /// <c>worker</c>, or <c>background</c> (requests outside any run: dreams, memory audits).
     /// </summary>
     public Dictionary<string, LlmUsageTotals> ByKind { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The requests wisps made (#933): their LLM steps and MCP parameter auto-corrects. A part of
+    /// <see cref="Totals"/> and of their caller's <see cref="ByKind"/> entry, not an addition to them.
+    /// Empty on days recorded before this field existed.
+    /// </summary>
+    public LlmUsageTotals WispSteps { get; set; } = new();
 }
 
 /// <summary>One thread's usage: its own turns plus the subagents and workers it started.</summary>
@@ -107,7 +114,14 @@ public sealed record LlmUsageReport(
     IReadOnlyList<(string ModelId, LlmUsageTotals Totals)> Models30Days,
     IReadOnlyList<(string Kind, LlmUsageTotals Totals)> Kinds30Days,
     string? ThreadId,
-    LlmUsageThread? Thread);
+    LlmUsageThread? Thread)
+{
+    /// <summary>
+    /// The last 30 days' wisp LLM steps (#933): a part of <see cref="Last30Days"/> and of their
+    /// callers' <see cref="Kinds30Days"/> entries, not an addition to them.
+    /// </summary>
+    public LlmUsageTotals WispSteps30Days { get; init; } = new();
+}
 
 /// <summary>
 /// Running totals of the LLM requests the agent sends (#834): tokens and estimated cost per day,
@@ -236,10 +250,16 @@ public sealed class LlmUsageLedger : IDisposable
 
         var now = _now();
         var day = DayKey(now);
+        // #933: a request a wisp made (an LLM step, the MCP parameter auto-correct) is charged to
+        // the run that started the wisp, not to the LLM step's own session, and counted among the
+        // wisp LLM steps as well.
+        var wisp = WispCostContext.Current;
+        var chargedSession = wisp is null ? runSessionId : wisp.CallerSessionId;
+
         // A request outside any run (the dream pass, memory audits) is the agent's own background work.
-        var kind = runSessionId is null ? "background" : AgentLoopRunner.ClassifySessionKind(runSessionId);
+        var kind = chargedSession is null ? "background" : AgentLoopRunner.ClassifySessionKind(chargedSession);
         var thread = string.IsNullOrEmpty(threadId)
-            ? (runSessionId is null ? null : SessionIds.Raw(runSessionId))
+            ? (chargedSession is null ? null : SessionIds.Raw(chargedSession))
             : threadId;
 
         lock (_lock)
@@ -250,6 +270,8 @@ public sealed class LlmUsageLedger : IDisposable
             d.Totals.Add(request);
             Bucket(d.ByModel, string.IsNullOrEmpty(modelId) ? "(unknown)" : modelId).Add(request);
             Bucket(d.ByKind, kind).Add(request);
+            if (wisp is not null)
+                d.WispSteps.Add(request);
 
             if (thread is not null)
             {
@@ -259,11 +281,13 @@ public sealed class LlmUsageLedger : IDisposable
                 t.Totals.Add(request);
             }
 
-            if ((ScheduleOf(runSessionId) ?? ScheduleOf(threadId)) is { } task)
+            if ((ScheduleOf(chargedSession) ?? ScheduleOf(threadId)) is { } task)
                 _scheduleCost[task] = _scheduleCost.GetValueOrDefault(task) + cost;
 
             _dirty = true;
         }
+
+        wisp?.Add(input, output, cost);
     }
 
     /// <summary>
@@ -292,6 +316,7 @@ public sealed class LlmUsageLedger : IDisposable
         {
             var last7 = new LlmUsageTotals();
             var last30 = new LlmUsageTotals();
+            var wispSteps = new LlmUsageTotals();
             var models = new Dictionary<string, LlmUsageTotals>(StringComparer.OrdinalIgnoreCase);
             var kinds = new Dictionary<string, LlmUsageTotals>(StringComparer.Ordinal);
             var days = new List<(string, LlmUsageTotals)>();
@@ -306,6 +331,8 @@ public sealed class LlmUsageLedger : IDisposable
 
                 days.Add((key, day.Totals.Clone()));
                 last30.Add(day.Totals);
+                if (day.WispSteps is { } steps)
+                    wispSteps.Add(steps);
                 if (age < 7)
                     last7.Add(day.Totals);
                 foreach (var (model, totals) in day.ByModel)
@@ -329,7 +356,10 @@ public sealed class LlmUsageLedger : IDisposable
                 [.. models.OrderByDescending(m => m.Value.CostUsd).ThenByDescending(m => m.Value.Requests).Select(m => (m.Key, m.Value))],
                 [.. kinds.OrderByDescending(k => k.Value.CostUsd).ThenByDescending(k => k.Value.Requests).Select(k => (k.Key, k.Value))],
                 threadId,
-                thread);
+                thread)
+            {
+                WispSteps30Days = wispSteps,
+            };
         }
     }
 

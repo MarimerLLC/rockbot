@@ -108,6 +108,14 @@ public sealed class IntrospectionTextTests
         StringAssert.Contains(text, "    claude-haiku-5-5");
         StringAssert.Contains(text, "    Schedules");
         StringAssert.Contains(text, "3 request(s) in the last 30 days matched no pricing row");
+        Assert.IsFalse(text.Contains("wisp LLM steps", StringComparison.Ordinal), "no line without wisp steps");
+
+        // #933: the wisp LLM steps, a part of the workload rows above.
+        var withWisps = Render(response with
+        {
+            Usage = response.Usage! with { WispSteps = new UsageTotalsIntrospection { Requests = 12, InputTokens = 48_000, OutputTokens = 3_000, CostUsd = 0.25 } },
+        }, IntrospectionSections.Usage);
+        StringAssert.Contains(withWisps, "  Of which wisp LLM steps: $0.25, 12 requests, 48.0K in, 3,000 out (counted in the workload that started each wisp)\n");
     }
 
     [TestMethod]

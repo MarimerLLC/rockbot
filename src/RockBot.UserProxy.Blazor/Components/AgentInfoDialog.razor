@@ -425,6 +425,15 @@
         {
             <h3 class="activity-section-title">By workload, last 30 days</h3>
             @TotalsTable("Workload", usage.Kinds.Select(k => (AgentInfoFormat.KindLabel(k.Kind), false, k.Totals)))
+            @if (usage.WispSteps is { Requests: > 0 } wispSteps)
+            {
+                @* #933: a part of the rows above (their callers'), not an addition to them. *@
+                <p class="info-note">
+                    Of which wisp LLM steps: @AgentInfoFormat.Cost(wispSteps.CostUsd) ·
+                    @wispSteps.Requests.ToString("N0") requests · @AgentInfoFormat.Tokens(wispSteps.InputTokens) in ·
+                    @AgentInfoFormat.Tokens(wispSteps.OutputTokens) out. They are counted in the workload that started each wisp.
+                </p>
+            }
         }
 
         if (usage.Schedules.Count > 0)
@@ -664,6 +673,7 @@
             @CountCard($"Last {wisps.WindowDays} days", wisps.RunsLast30Days)
             @ValueCard("Succeeded, 7 days", AgentInfoFormat.Rate(wisps.SuccessRate7Days))
             @ValueCard("Median run", wisps.MedianDurationMs is { } median ? AgentInfoFormat.Seconds(median) : "—")
+            @ValueCard($"LLM cost, {wisps.WindowDays} days", wisps.CostUsd is { } wispCost ? AgentInfoFormat.Cost(wispCost) : "—")
             @CountCard("Saved wisps", wisps.SavedWispCount)
         </div>
 
@@ -723,6 +733,7 @@
                             <th scope="col" class="num">Succeeded</th>
                             <th scope="col" class="num narrow-hide">Median</th>
                             <th scope="col" class="num narrow-hide">p95</th>
+                            <th scope="col" class="num narrow-hide" title="Estimated cost of the runs' LLM steps">LLM cost</th>
                             <th scope="col" class="narrow-hide">Last run</th>
                             <th scope="col" class="narrow-hide">Last failure</th>
                         </tr>
@@ -752,6 +763,7 @@
                                 </td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.MedianDurationMs)</td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.P95DurationMs)</td>
+                                <td class="num narrow-hide">@(w.CostUsd is { } rowCost ? AgentInfoFormat.Cost(rowCost) : "–")</td>
                                 <td class="narrow-hide nowrap">@AgentInfoFormat.Ago(DateTimeOffset.UtcNow - w.LastRunAt)</td>
                                 <td class="narrow-hide info-muted wisp-failure">@AgentInfoFormat.WispFailure(w.LastFailedStep, w.LastFailureCategory, w.LastFailureAt, DateTimeOffset.UtcNow)</td>
                             </tr>

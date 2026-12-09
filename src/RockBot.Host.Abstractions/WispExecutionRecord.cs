@@ -122,6 +122,27 @@ public sealed record WispExecutionRecord
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WispStartedBy? StartedBy { get; init; }
+
+    /// <summary>
+    /// The run's LLM steps that ran (#933). With <see cref="InputTokens"/>, <see cref="OutputTokens"/>
+    /// and <see cref="CostUsd"/>, set only when the run made LLM requests (its LLM steps, or the MCP
+    /// parameter auto-correct); null, and left out of the JSONL line, otherwise and on records from
+    /// before these fields existed, whose cost is unknown rather than zero.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? LlmSteps { get; init; }
+
+    /// <summary>Input tokens of the run's LLM requests (#933). See <see cref="LlmSteps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? InputTokens { get; init; }
+
+    /// <summary>Output tokens of the run's LLM requests (#933). See <see cref="LlmSteps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OutputTokens { get; init; }
+
+    /// <summary>The estimated cost of the run's LLM requests, from the agent's pricing table (#933). See <see cref="LlmSteps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? CostUsd { get; init; }
 }
 
 /// <summary>What started a wisp run (#933).</summary>

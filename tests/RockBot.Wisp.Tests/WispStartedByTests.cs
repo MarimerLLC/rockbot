@@ -83,6 +83,45 @@ public sealed class WispStartedByTests
     }
 
     [TestMethod]
+    public async Task ARunsLlmRequests_AreRecordedWithIt_AndARunWithoutAnyRecordsNoCost()
+    {
+        // #933: the tool here stands in for an LLM request made during the wisp (an LLM step or an
+        // MCP parameter auto-correct), which the usage ledger adds to the wisp's collector.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                WispCostContext.Current?.Add(1200, 300, 0.0042);
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "results" });
+            }));
+        var memory = new FakeWorkingMemory();
+        var log = new FakeWispExecutionLog();
+        var options = new WispOptions();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), log, feedbackStore: null, memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+        var (plain, plainLog, _) = Create();
+
+        await spawn.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "tc-1", ToolName = "spawn_wisps", Arguments = $$"""{"definitions":[{{SearchWisp}}]}""", SessionId = "session/s",
+        }, CancellationToken.None);
+        await plain.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "tc-2", ToolName = "spawn_wisps", Arguments = $$"""{"definitions":[{{SearchWisp}}]}""", SessionId = "session/s",
+        }, CancellationToken.None);
+
+        var record = await SingleRecordAsync(log);
+        Assert.AreEqual(0, record.LlmSteps, "no LLM step ran; the request was the stand-in");
+        Assert.AreEqual(1200, record.InputTokens);
+        Assert.AreEqual(300, record.OutputTokens);
+        Assert.AreEqual(0.0042, record.CostUsd!.Value, 1e-12);
+        Assert.IsNull(WispCostContext.Current, "the collector is the wisp's only");
+        var free = await SingleRecordAsync(plainLog);
+        Assert.IsNull(free.CostUsd, "a run that made no LLM request records no cost, not $0");
+        Assert.IsNull(free.LlmSteps);
+    }
+
+    [TestMethod]
     public void StartedBy_RoundTrips_AndIsAbsentOnOlderRecords()
     {
         var options = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };

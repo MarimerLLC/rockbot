@@ -31,6 +31,14 @@ public class AgentLoopRunnerSessionClassifierTests
     }
 
     [TestMethod]
+    public void Classify_WorkingMemoryForms_OfSubagentsAndWorkers()
+    {
+        // #933: a wisp a subagent or worker started is charged to it by this session form.
+        Assert.AreEqual("subagent", AgentLoopRunner.ClassifySessionKind("subagent/fa2900996765"));
+        Assert.AreEqual("worker", AgentLoopRunner.ClassifySessionKind("worker/bab999deb274"));
+    }
+
+    [TestMethod]
     public void Classify_PlainSessionId_ReturnsSession()
     {
         Assert.AreEqual("session", AgentLoopRunner.ClassifySessionKind("session/9bcce906b50f"));

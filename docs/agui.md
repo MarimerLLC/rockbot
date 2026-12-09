@@ -1093,7 +1093,9 @@ its own state without calling its LLM, so this works while the LLM is failing an
   of the last 30 that had usage (`days`, newest first); the last 30 days by model and by workload
   (`kinds`: `session` for conversations, `patrol` for schedules, `subagent`, `worker`, and
   `background` for the agent's own work outside any run, such as dreams and memory audits); and the
-  thread's totals. Every request the agent sends a provider
+  thread's totals. `wispSteps` (#933) is the last 30 days' requests wisps made (their LLM steps and
+  MCP parameter auto-corrects): a part of the totals and of the `kinds` entry of whatever started
+  each wisp, not an addition to them. Every request the agent sends a provider
   is counted, and a thread's totals include the subagents and workers it started. Days are in the
   agent's home time zone; `since` is when the agent started counting (it keeps the totals in
   `usage-ledger.json` on its volume, 90 days). `unpricedRequests` counts requests whose model no
@@ -1123,7 +1125,9 @@ its own state without calling its LLM, so this works while the LLM is failing an
   (the 10 most frequent) as `name`/`count`; `saved`, every wisp saved as a skill resource, with
   `id`, `description`, `runsByReference`, `lastRunAt`, `successRate` and `gates` (the schedules
   gated on it, with `gatedSkips`); and `circuitBreakerTrips`, the dispatches the circuit breaker
-  refused since the agent started. Step parameters, inputs and outputs are never included.
+  refused since the agent started. `costUsd`, on the section and on each `wisps` row, is the
+  estimated cost of the runs' LLM requests, from the runs that recorded it; absent when none did
+  (runs from before it, or with no LLM step). Step parameters, inputs and outputs are never included.
 - **`memory`**: from the latest memory audit (the agent's scheduled check of its long-term memory;
   this never starts one): `status` (`healthy`, `warning`, `alert`), `live`/`archived` counts,
   movement since the audit before, near-duplicate pairs, entries due for purge, `findings`

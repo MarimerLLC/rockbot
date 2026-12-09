@@ -183,13 +183,15 @@ without calling its LLM, so it works while the LLM is failing and costs no token
 - **Usage**: estimated cost and tokens for today, the last 7 and 30 days and this chat (with the
   subagents and workers it started), then by day, by model and by workload (conversations,
   schedules, subagents, workers, the agent's background work). Requests on a model no pricing row matches are
-  called out, since they are counted at $0. The Agent tab also shows today's cost.
+  called out, since they are counted at $0. Under By workload, a line gives what wisps' LLM steps
+  cost (#933). That figure is included in the rows above, charged to whatever started each wisp.
+  The Agent tab also shows today's cost.
 - **MCP**: each configured MCP server, with its state in words (connected, needs sign-in, failed
   to connect and why), host, OAuth, version and tool count.
 - **Skills**: how many skills the agent has (learned, starter, from MCP servers), then each, most
   recently used first, with its summary.
 - **Wisps**: the last 30 days of wisp runs, from the agent's wisp execution log (#933). Cards for
-  runs today, in 7 and 30 days, the 7-day success rate, the median run and the number of saved
+  runs today, in 7 and 30 days, the 7-day success rate, the median run, the LLM cost and the number of saved
   wisps; then runs and failures for each day that had runs; then by wisp (the 15 busiest, with a
   button to show all): a saved wisp run by reference (schedule
   gates included) is one row, other runs are grouped by their shape. Each row shows runs, success
