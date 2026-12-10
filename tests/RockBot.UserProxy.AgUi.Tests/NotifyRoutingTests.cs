@@ -447,6 +447,60 @@ public sealed class NotifyRoutingTests
     }
 
     [TestMethod]
+    public async Task AWispsLife_GoesToTheThreadItNames_AndItsListIsThenDropped()
+    {
+        var started = DateTimeOffset.Parse("2026-11-14T09:00:00Z");
+        await _frontend.OnPlanSnapshotAsync(new PlanSnapshot
+        {
+            ThreadId = Phone, Source = ReplySource.Wisp("wisp-1"),
+            Items = [new PlanItem { Id = "fetch", Description = "fetch", Status = "in_progress" }],
+        });
+
+        await _frontend.OnWispStartedAsync(new WispStarted
+        {
+            WispId = "wisp-1", BatchId = "batch-7", ThreadId = Phone, Description = "Summarize the mail",
+            StartedByKind = "schedule", StartedByName = "morning-mail", StepCount = 1, StartedAt = started,
+        });
+        await _frontend.OnWispFinishedAsync(new WispFinished
+        {
+            WispId = "wisp-1", BatchId = "batch-7", ThreadId = Phone, Description = "Summarize the mail",
+            StartedByKind = "schedule", StartedByName = "morning-mail", StepCount = 1, Succeeded = true,
+            StepsCompleted = 1, DurationMs = 3200, StartedAt = started,
+            FinishedAt = started.AddSeconds(3),
+        });
+
+        // A wisp that ran for under a second never sends a start: its finish says it all. It ran on
+        // another thread, so only that thread hears of it; a thread this proxy doesn't serve drops.
+        await _frontend.OnWispFinishedAsync(new WispFinished
+        {
+            WispId = "wisp-2", BatchId = "batch-7", ThreadId = Laptop, Description = "Quick lookup",
+            StepCount = 1, Succeeded = true, StepsCompleted = 1, DurationMs = 400,
+            StartedAt = started, FinishedAt = started.AddMilliseconds(400),
+        });
+        await _frontend.OnWispFinishedAsync(new WispFinished
+        {
+            WispId = "wisp-3", BatchId = "batch-7", ThreadId = "blazor-session", Description = "Someone else's",
+            StepCount = 1, Succeeded = true, StepsCompleted = 1, DurationMs = 400,
+            StartedAt = started, FinishedAt = started.AddMilliseconds(400),
+        });
+
+        var phone = Drain(_phone);
+        CollectionAssert.AreEqual(
+            new[] { "STATE_SNAPSHOT", "CUSTOM", "CUSTOM", "STATE_SNAPSHOT" }, Types(phone));
+        Assert.AreEqual(TurnEventMapper.CustomNames.WispStarted, Sse.Str(phone[1], "name"));
+        Assert.AreEqual("batch-7", phone[1].GetProperty("value").GetProperty("batchId").GetString());
+        Assert.AreEqual("morning-mail", phone[1].GetProperty("value").GetProperty("startedByName").GetString());
+        Assert.AreEqual(TurnEventMapper.CustomNames.WispFinished, Sse.Str(phone[2], "name"));
+        Assert.AreEqual(3200, phone[2].GetProperty("value").GetProperty("durationMs").GetInt32());
+        Assert.IsTrue(phone[2].GetProperty("value").GetProperty("succeeded").GetBoolean());
+        Assert.IsFalse(phone[3].GetProperty("snapshot").GetProperty("plans").TryGetProperty("wisp-1", out _));
+
+        var laptop = Drain(_laptop).Single();
+        Assert.AreEqual(TurnEventMapper.CustomNames.WispFinished, Sse.Str(laptop, "name"));
+        Assert.AreEqual("wisp-2", laptop.GetProperty("value").GetProperty("wispId").GetString());
+    }
+
+    [TestMethod]
     public async Task AnActiveWorkSnapshot_GivesEachThreadItsOwnWork()
     {
         await _frontend.OnActiveWorkSnapshotAsync(new ActiveStatusResponse

@@ -77,13 +77,19 @@ internal sealed class AgUiUserFrontend(NotifyHub hub, McpQuestionRegistry questi
         ToThread(nameof(OnSubagentFinishedAsync), finished.ThreadId, m => NotifyEvents.SubagentFinished(m, finished));
 
     /// <summary>
-    /// A finished wisp's plan (its step list) goes with it (#933), or the thread's state would grow
-    /// for as long as the proxy runs. AG-UI has no wisp lifecycle events yet; its steps arrive as
-    /// tool calls and its plan as state.
+    /// A wisp started (#947): <c>CUSTOM rockbot.wisp.started</c>, so a client can show which batch
+    /// it is in and who started it. Its steps arrive as tool calls and its plan as state.
+    /// </summary>
+    public Task OnWispStartedAsync(WispStarted started, CancellationToken cancellationToken = default) =>
+        ToThread(nameof(OnWispStartedAsync), started.ThreadId, m => [m.WispStarted(started)]);
+
+    /// <summary>
+    /// A wisp finished (#947): how it ended as <c>CUSTOM rockbot.wisp.finished</c>, then its plan
+    /// (its step list) dropped from the thread's state, or the state would grow for as long as the
+    /// proxy runs. A wisp that ran for under a second sends only this, with no start before it.
     /// </summary>
     public Task OnWispFinishedAsync(WispFinished finished, CancellationToken cancellationToken = default) =>
-        ToThread(nameof(OnWispFinishedAsync), finished.ThreadId,
-            m => m.ForgetPlan(finished.WispId) is { } state ? [state] : []);
+        ToThread(nameof(OnWispFinishedAsync), finished.ThreadId, m => NotifyEvents.WispFinished(m, finished));
 
     public Task OnPlanSnapshotAsync(PlanSnapshot snapshot, CancellationToken cancellationToken = default) =>
         ToThread(nameof(OnPlanSnapshotAsync), snapshot.ThreadId, m => [m.PlanSnapshot(snapshot)]);

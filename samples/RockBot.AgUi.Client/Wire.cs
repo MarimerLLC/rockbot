@@ -214,6 +214,8 @@ internal sealed record ProblemBody
 [JsonSerializable(typeof(McpQuestionStatus))]
 [JsonSerializable(typeof(UrlValue))]
 [JsonSerializable(typeof(McpUrlPromptStatus))]
+[JsonSerializable(typeof(WispStarted))]
+[JsonSerializable(typeof(WispFinished))]
 [JsonSerializable(typeof(SubagentStarted))]
 [JsonSerializable(typeof(SubagentFinished))]
 [JsonSerializable(typeof(PlanItem))]
