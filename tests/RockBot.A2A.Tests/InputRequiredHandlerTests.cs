@@ -124,6 +124,55 @@ public sealed class InputRequiredHandlerTests
             first.Cast<object>().ToArray());
     }
 
+    [TestMethod]
+    public async Task AnAlreadyCancelledRound_ReportsNothing()
+    {
+        // #948: the round fails at the gate's door, before its first report — the step is never
+        // told of a wait that never started, and nothing closes either.
+        var memory = new RecordingConversationMemory();
+        var handler = CreateHandler(memory, new StubLlmClient(Answer));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var reports = new List<(string TaskId, int Round, A2AInputRequiredState State)>();
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => handler.HandleAsync(Context("task-1", 1, Report(reports)), cts.Token));
+
+        Assert.AreEqual(0, reports.Count, "no Waiting, no Ended — the round never entered");
+    }
+
+    [TestMethod]
+    public async Task AReporterThatThrows_DoesNotFailTheRound()
+    {
+        // #948: the reporter is the dispatcher's progress hook; a broken one must not take the
+        // round's answer down with it.
+        var memory = new RecordingConversationMemory();
+        var handler = CreateHandler(memory, new StubLlmClient(Answer));
+
+        var response = await handler.HandleAsync(
+            Context("task-1", 1, (_, _, _, _, _) => throw new InvalidOperationException("the reporter is down")),
+            CancellationToken.None);
+
+        Assert.AreEqual(Answer, response.ResponseText, "the round still answers");
+    }
+
+    [TestMethod]
+    public async Task AThrowingEndedReporter_DoesNotMaskTheRoundsCancellation()
+    {
+        // #948: the closing Ended report runs in the finally; a reporter that throws there must
+        // not replace the exception that ended the round.
+        var memory = new RecordingConversationMemory();
+        var handler = CreateHandler(memory, new ThrowingLlmClient(new OperationCanceledException()));
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => handler.HandleAsync(
+            Context("task-1", 1, (_, _, _, state, _) =>
+            {
+                if (state == A2AInputRequiredState.Ended)
+                    throw new InvalidOperationException("the reporter is down");
+            }),
+            CancellationToken.None));
+    }
+
     // ── Harness ─────────────────────────────────────────────────────────────
 
     /// <summary>

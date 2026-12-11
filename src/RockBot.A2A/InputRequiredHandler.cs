@@ -97,14 +97,12 @@ internal sealed class InputRequiredHandler(
             var waitStarted = Stopwatch.GetTimestamp();
             using var round = await _rounds.EnterAsync(rawSessionId, ct, onQueued: () =>
             {
-                context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round,
-                    A2AInputRequiredState.QueuedBehindRound, context.QuestionText);
+                Report(context, A2AInputRequiredState.QueuedBehindRound, context.QuestionText);
                 reported = true;
             });
 
             // #948: the round has the gate now — it is answering, not waiting its turn.
-            context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round,
-                A2AInputRequiredState.Waiting, context.QuestionText);
+            Report(context, A2AInputRequiredState.Waiting, context.QuestionText);
             reported = true;
 
             var waited = Stopwatch.GetElapsedTime(waitStarted);
@@ -171,7 +169,7 @@ internal sealed class InputRequiredHandler(
 
             // #948: the round is answered; the dispatching wisp's step is back to waiting for the
             // agent to carry on.
-            context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round, A2AInputRequiredState.Answered, null);
+            Report(context, A2AInputRequiredState.Answered, null);
             reported = true;
             closed = true;
 
@@ -193,8 +191,22 @@ internal sealed class InputRequiredHandler(
             // report goes out only when something was reported; a round that failed before
             // its first report leaves nothing behind.
             if (reported && !closed)
-                context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round,
-                    A2AInputRequiredState.Ended, null);
+                Report(context, A2AInputRequiredState.Ended, null);
+        }
+    }
+
+    // #948: a progress report that throws must not fail the round — nor replace the exception
+    // that ended it in the finally — so every report is logged at Debug and never rethrown.
+    private void Report(InputRequiredContext context, A2AInputRequiredState state, string? question)
+    {
+        try
+        {
+            context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round, state, question);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not report InputRequired round {Round} of task {TaskId}",
+                context.Round, context.TaskId);
         }
     }
 }

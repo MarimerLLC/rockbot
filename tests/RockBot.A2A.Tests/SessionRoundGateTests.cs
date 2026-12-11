@@ -125,4 +125,21 @@ public class SessionRoundGateTests
         held.Dispose();
         Assert.AreEqual(0, gate.ActiveSessions, "the cancelled waiter left no entry behind");
     }
+
+    [TestMethod]
+    public async Task AlreadyCancelledToken_DoesNotEnterAFreeGate()
+    {
+        // #948: a round whose token is already cancelled fails at the door — it must not slip
+        // through the fast path into a free gate and report a round it never runs.
+        var gate = new SessionRoundGate();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var queued = 0;
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => gate.EnterAsync("s1", cts.Token, () => queued++));
+
+        Assert.AreEqual(0, queued, "the round never queued");
+        Assert.AreEqual(0, gate.ActiveSessions, "the entry was dropped again");
+    }
 }

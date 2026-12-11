@@ -30,6 +30,8 @@ internal sealed class SessionRoundGate
 
         try
         {
+            // #948: fail an already-cancelled round at the door, before the fast path lets it in.
+            ct.ThrowIfCancellationRequested();
             if (!entry.Semaphore.Wait(0))
             {
                 onQueued?.Invoke();

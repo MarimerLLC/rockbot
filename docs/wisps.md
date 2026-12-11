@@ -941,8 +941,10 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
   table. They are written only when the run made LLM requests. A record without them has an unknown
   cost, not a zero one.
 - `InputRounds` (#948): how many InputRequired rounds the run's agents asked for — counted on
-  every run, whether or not the UI listens, and recorded for failed runs too. Only written when
-  at least one; absent on records written before the field existed.
+  every run, whether or not the UI listens. Written on the record of every run that returns a
+  result, failed ones included, when at least one; a run that throws or is cancelled writes no
+  record, and its count is only on `WispFinished`. Absent on records written before the field
+  existed.
 
   While a wisp runs, `WispCostContext` collects its requests. The usage ledger also:
   - charges them to the workload that started the wisp (a conversation, schedule, subagent or
