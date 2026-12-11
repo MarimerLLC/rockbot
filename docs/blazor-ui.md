@@ -133,6 +133,8 @@ The activity panel's **Wisps** tab (#933), opened from the header's wisp slot, s
 and recently finished wisps:
 - Each card shows what started the wisp, which links to its subagent's or worker's card, and the
   step running in its plan bar.
+- A wisp run as a retry of another (#949) says `retry of <id>`, linking to the run it retries
+  while that card is still listed, and reading as plain text once the panel has trimmed it away.
 - Expanded, the card shows each step as a tool-call card.
 - Wisps from one `spawn_wisps` call are grouped under their batch.
 - A subagent's or worker's card lists the wisps it started.

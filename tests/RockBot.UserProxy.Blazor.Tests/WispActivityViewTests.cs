@@ -9,18 +9,18 @@ public sealed class WispActivityViewTests
 {
     private static readonly DateTime T0 = new(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
 
-    private static WispRunStarted Started(string id, string batch, string? kind = "user", string? name = null, double at = 0) =>
+    private static WispRunStarted Started(string id, string batch, string? kind = "user", string? name = null, double at = 0, string? retryOf = null) =>
         new(new WispStarted
         {
             WispId = id, BatchId = batch, ThreadId = "blazor-session", Description = $"wisp {id}",
-            StartedByKind = kind, StartedByName = name, StepCount = 2, StartedAt = T0.AddSeconds(at),
+            StartedByKind = kind, StartedByName = name, RetryOf = retryOf, StepCount = 2, StartedAt = T0.AddSeconds(at),
         }) { Timestamp = T0.AddSeconds(at), MessageId = $"log-{id}" };
 
-    private static WispRunFinished Finished(string id, string batch, bool ok = true, string? kind = "user", string? name = null, double at = 5) =>
+    private static WispRunFinished Finished(string id, string batch, bool ok = true, string? kind = "user", string? name = null, double at = 5, string? retryOf = null) =>
         new(new WispFinished
         {
             WispId = id, BatchId = batch, ThreadId = "blazor-session", Description = $"wisp {id}",
-            StartedByKind = kind, StartedByName = name, StepCount = 2,
+            StartedByKind = kind, StartedByName = name, RetryOf = retryOf, StepCount = 2,
             Succeeded = ok, StepsCompleted = ok ? 2 : 1, DurationMs = 4200,
             FailedStepId = ok ? null : "fetch", FailureCategory = ok ? null : "Timeout", FailedToolName = ok ? null : "web_browse",
             GuardSkippedSteps = ["notify"],
@@ -76,6 +76,24 @@ public sealed class WispActivityViewTests
         var view = new WispRunView { WispId = "w", BatchId = "b", Description = "d", StartedByKind = kind, StartedByName = name };
 
         Assert.AreEqual(expected, WispActivityView.StartedBy(view));
+    }
+
+    [TestMethod]
+    public void ARetryLinksRun_ReachesTheCardsItem()
+    {
+        // #949: the link rides the events into the digest, so the card can offer it — linked while
+        // the run it retries is still listed, plain text once the panel has trimmed it away.
+        var digest = Digest(
+            Started("wisp-a", "batch-1"), Finished("wisp-a", "batch-1", ok: false, at: 5),
+            Started("wisp-b", "batch-2", retryOf: "wisp-a"), Finished("wisp-b", "batch-2", retryOf: "wisp-a", at: 10));
+
+        var retry = digest.Wisps.Finished.Single(i => i.Wisp?.WispId == "wisp-b");
+        Assert.AreEqual("wisp-a", retry.Wisp?.RetryOf);
+
+        // Both runs are still listed, so the panel links the retry back to the run it retries.
+        // A logged wisp is listed under its log's id; the wisp id is what ties them.
+        Assert.IsNotNull(digest.Wisps.Finished.Concat(digest.Wisps.Running)
+            .FirstOrDefault(i => string.Equals(i.Wisp?.WispId ?? i.AgentName, retry.Wisp!.RetryOf, StringComparison.Ordinal)));
     }
 
     [TestMethod]

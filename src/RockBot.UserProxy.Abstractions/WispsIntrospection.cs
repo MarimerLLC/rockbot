@@ -95,6 +95,13 @@ public sealed record WispRunGroupIntrospection
 
     public int Succeeded { get; init; }
 
+    /// <summary>
+    /// Runs that succeeded as a retry of an earlier run (#949): recorded with a retry link — the
+    /// caller's own <c>retry_of</c>, or one inferred from a recent failure of the same definition —
+    /// and succeeded. A wisp that recovers on retry shows it here rather than as failures alone.
+    /// </summary>
+    public int RecoveredOnRetry { get; init; }
+
     public long MedianDurationMs { get; init; }
 
     public long P95DurationMs { get; init; }

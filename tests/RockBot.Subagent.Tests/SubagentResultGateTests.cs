@@ -123,15 +123,17 @@ public class SubagentResultGateTests
         var managerNoSiblings = new FakeSubagentManager([]);
         var batch2 = await gate.AccumulateAsync(result2, managerNoSiblings, CancellationToken.None);
 
-        // The second handler should win the fire
-        Assert.IsNotNull(batch2);
-        Assert.AreEqual(2, batch2.Count);
-        Assert.IsTrue(batch2.Any(r => r.RunId == "task-1"));
-        Assert.IsTrue(batch2.Any(r => r.RunId == "task-2"));
-
-        // The first handler should get null (someone else fired)
+        // Exactly one of the two handlers performs the synthesis, with both results in it, and
+        // the other is told another caller is synthesizing. Which one wins the fire is a race —
+        // the first handler, woken by the second result landing in the batch, may fire it itself
+        // — so the contract is asserted, not the winner.
         var batch1 = await task1;
-        Assert.IsNull(batch1);
+
+        var winners = new[] { batch1, batch2 }.Where(b => b is not null).ToList();
+        Assert.AreEqual(1, winners.Count, "Exactly one handler should be the synthesis winner.");
+        Assert.AreEqual(2, winners[0]!.Count);
+        Assert.IsTrue(winners[0]!.Any(r => r.RunId == "task-1"));
+        Assert.IsTrue(winners[0]!.Any(r => r.RunId == "task-2"));
     }
 
     // ── Sibling far apart in time: gate waits past 10 s and still consolidates ─
@@ -154,11 +156,13 @@ public class SubagentResultGateTests
         var managerNoSiblings = new FakeSubagentManager([]);
         var batch2 = await gate.AccumulateAsync(result2, managerNoSiblings, CancellationToken.None);
 
-        Assert.IsNotNull(batch2);
-        Assert.AreEqual(2, batch2.Count, "Both siblings should fire in the same batch");
-
         var batch1 = await task1;
-        Assert.IsNull(batch1, "First sibling's invocation should yield (other fired)");
+
+        // Exactly one fires, with both siblings in it; which invocation wins the fire is a race
+        // (the waiting first handler wakes on the second result and may fire it itself).
+        var winners = new[] { batch1, batch2 }.Where(b => b is not null).ToList();
+        Assert.AreEqual(1, winners.Count, "Exactly one handler should be the synthesis winner.");
+        Assert.AreEqual(2, winners[0]!.Count, "Both siblings should fire in the same batch");
     }
 
     // ── Ceiling reached with stragglers → cancels and surfaces failures ────

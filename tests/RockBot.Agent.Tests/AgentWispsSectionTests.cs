@@ -31,7 +31,8 @@ public sealed class AgentWispsSectionTests
         string? savedFrom = null,
         string? failedStep = null,
         string? category = null,
-        string? tool = null) => new()
+        string? tool = null,
+        string? retryOf = null) => new()
     {
         WispId = $"wisp-{Interlocked.Increment(ref _ids)}",
         Description = description,
@@ -46,6 +47,7 @@ public sealed class AgentWispsSectionTests
         DurationMs = durationMs,
         Timestamp = at,
         SavedFrom = savedFrom,
+        RetryOf = retryOf,
     };
 
     private static WispsIntrospection Build(
@@ -156,6 +158,26 @@ public sealed class AgentWispsSectionTests
         ]);
 
         CollectionAssert.AreEqual(new[] { "shape:busy", "shape:rare" }, wisps.Wisps.Select(w => w.Key).ToArray());
+    }
+
+    [TestMethod]
+    public void Groups_CountTheRunsThatRecoveredOnRetry()
+    {
+        // #949: a run recorded as a retry of another run that succeeded is a recovery; a retry
+        // that failed again is not, and a plain run never is.
+        var at = Now.AddHours(-1);
+        var failed = Run(at, succeeded: false);
+        var wisps = Build(
+        [
+            failed,
+            Run(at.AddMinutes(5), retryOf: failed.WispId),
+            Run(at.AddMinutes(10)),
+            Run(at.AddMinutes(15), succeeded: false, retryOf: failed.WispId),
+        ]);
+
+        var wisp = wisps.Wisps.Single();
+        Assert.AreEqual(4, wisp.Runs);
+        Assert.AreEqual(1, wisp.RecoveredOnRetry);
     }
 
     [TestMethod]

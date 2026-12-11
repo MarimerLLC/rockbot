@@ -760,6 +760,16 @@ public sealed class WispToolSkillProvider : IToolSkillProvider
         - **Data** — Unexpected format, empty results, schema mismatch (fix assumptions)
         - **Judgment** — LLM step picked wrong result or missed data (refine the prompt)
 
+        ### Retrying a failed wisp
+
+        When you re-run work that already ran, give the earlier run's id as `retry_of` on its
+        definition: `"retry_of": "wisp-0123abc"`, the id its result reported. The run is then
+        shown as a retry of it — linked in the activity panel and the run history — instead of
+        standing as another unrelated run, and the history shows the recovery, not just the
+        failure. Without it, a successful run of the same definition shortly after a failure is
+        linked to that failure automatically; an id you give wins. Leave `retry_of` off for new
+        work.
+
         ### Failure modes you will see
 
         Three concrete patterns appear in batch output when a wisp step fails. Read the

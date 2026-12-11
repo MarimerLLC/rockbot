@@ -258,6 +258,24 @@
                             <span>@startedBy</span>
                         }
                     }
+                    @* #949: the run this one retries, linking to its card while the panel still lists it. *@
+                    @if (wisp.RetryOf is { Length: > 0 } retryOf)
+                    {
+                        if (WispActivityView.StartedBy(wisp) is not null)
+                        {
+                            <text> · </text>
+                        }
+                        <span>retry of
+                            @if (FindWisp(retryOf) is { } prior)
+                            {
+                                <button type="button" class="activity-link" @onclick="() => OpenCardAsync(ActivityKind.Wisp, prior.Id)">@retryOf</button>
+                            }
+                            else
+                            {
+                                @retryOf
+                            }
+                        </span>
+                    }
                     @if (wisp.SavedFrom is { } savedFrom && savedFrom != item.DisplayName)
                     {
                         <span> · saved wisp @savedFrom</span>
@@ -355,6 +373,17 @@
             ? null
             : Digest.Subagents.Running.Concat(Digest.Subagents.Finished)
                 .FirstOrDefault(i => string.Equals(i.AgentName, agentName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// A wisp's item by its wisp id, while the Wisps tab still lists it (#949). A wisp with an
+    /// activity log is listed under its log's id, so the id it is known by rides on the run view
+    /// (or the item's agent name, which is the wisp id either way).
+    /// </summary>
+    private ActivityItem? FindWisp(string? wispId) =>
+        wispId is null
+            ? null
+            : Digest.Wisps.Running.Concat(Digest.Wisps.Finished)
+                .FirstOrDefault(i => string.Equals(i.Wisp?.WispId ?? i.AgentName, wispId, StringComparison.Ordinal));
 
     /// <summary>Opens <paramref name="itemId"/>'s card on the <paramref name="kind"/> tab, switching to it.</summary>
     private async Task OpenCardAsync(ActivityKind kind, string itemId)

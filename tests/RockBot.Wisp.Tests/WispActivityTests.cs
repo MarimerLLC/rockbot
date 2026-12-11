@@ -114,6 +114,62 @@ public sealed class WispActivityTests
     }
 
     [TestMethod]
+    public async Task ARetryRun_CarriesItsLinkOnStartAndEnd()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null,
+                new WispStartedBy(WispStartedBy.User), "wisp-failed00000")!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Search);
+            run.StepFinished(0, Search, Ok(Search, 0), TimeSpan.FromMilliseconds(40));
+            await run.FinishAsync(Result(definition, true, Ok(Search, 0)));
+        }
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        // #949: the run it retries rides along on both events, so the UI can link them.
+        Assert.AreEqual("wisp-failed00000", ((WispStarted)_events.Events.OfType<WispStarted>().Single()).RetryOf);
+        Assert.AreEqual("wisp-failed00000", ((WispFinished)_events.Events.OfType<WispFinished>().Single()).RetryOf);
+    }
+
+    [TestMethod]
+    public async Task ARunThatRetriesNothing_CarriesNoLink()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null,
+                new WispStartedBy(WispStartedBy.User))!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            await run.FinishAsync(Result(definition, true));
+        }
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        Assert.IsNull(((WispStarted)_events.Events.OfType<WispStarted>().Single()).RetryOf);
+        Assert.IsNull(((WispFinished)_events.Events.OfType<WispFinished>().Single()).RetryOf);
+    }
+
+    [TestMethod]
+    public async Task ARetryLinkSettledAtTheEnd_RidesOnTheEndEvent()
+    {
+        var definition = Definition();
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null,
+                new WispStartedBy(WispStartedBy.User))!; // spawned without a link of its own
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            // The end knows better: the run succeeded as a retry of a recent failure (#949).
+            await run.FinishAsync(Result(definition, true), retryOf: "wisp-failed00000");
+        }
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        // The start could not have known the inferred link; the end carries the settled one.
+        Assert.IsNull(((WispStarted)_events.Events.OfType<WispStarted>().Single()).RetryOf);
+        Assert.AreEqual("wisp-failed00000", ((WispFinished)_events.Events.OfType<WispFinished>().Single()).RetryOf);
+    }
+
+    [TestMethod]
     public async Task ALongerWisp_IsAnnouncedWithItsPlan_ThenItsStepsAndItsEnd()
     {
         var definition = Definition();

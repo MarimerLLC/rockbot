@@ -731,6 +731,7 @@
                             <th scope="col">Wisp</th>
                             <th scope="col" class="num">Runs</th>
                             <th scope="col" class="num">Succeeded</th>
+                            <th scope="col" class="num narrow-hide" title="Runs that succeeded as a retry of an earlier failed run">Recovered</th>
                             <th scope="col" class="num narrow-hide">Median</th>
                             <th scope="col" class="num narrow-hide">p95</th>
                             <th scope="col" class="num narrow-hide" title="Estimated cost of the runs' LLM steps">LLM cost</th>
@@ -761,6 +762,7 @@
                                         <span class="info-alert" title="Failing more often in the last 7 days than before"> ▲ failing more</span>
                                     }
                                 </td>
+                                <td class="num narrow-hide">@(w.RecoveredOnRetry > 0 ? w.RecoveredOnRetry.ToString("N0") : "–")</td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.MedianDurationMs)</td>
                                 <td class="num narrow-hide">@AgentInfoFormat.Seconds(w.P95DurationMs)</td>
                                 <td class="num narrow-hide">@(w.CostUsd is { } rowCost ? AgentInfoFormat.Cost(rowCost) : "—")</td>

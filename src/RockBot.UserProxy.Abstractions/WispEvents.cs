@@ -27,6 +27,14 @@ public sealed record WispStarted
     /// <summary>The saved wisp's <c>skill/resource</c>, when it was run by reference.</summary>
     public string? SavedFrom { get; init; }
 
+    /// <summary>
+    /// The id of the run this one retries (#949), as <c>retry_of</c> on the <c>spawn_wisps</c>
+    /// definition — the run was named a retry when it was spawned. Null when the caller named
+    /// none; a success that named none can still end up linked to a recent failure of the same
+    /// definition, which rides on <see cref="WispFinished.RetryOf"/>.
+    /// </summary>
+    public string? RetryOf { get; init; }
+
     /// <summary>What started it: <c>user</c>, <c>schedule</c>, <c>gate</c>, <c>subagent</c>, <c>worker</c> or <c>agent</c>.</summary>
     public string? StartedByKind { get; init; }
 
@@ -55,6 +63,14 @@ public sealed record WispFinished
     public required string ThreadId { get; init; }
     public required string Description { get; init; }
     public string? SavedFrom { get; init; }
+
+    /// <summary>
+    /// The run this one retries (#949): the caller's <c>retry_of</c>, or — for a success that named
+    /// none — the id of the recent failure of the same definition, inferred from the log at the
+    /// end. Null when it retries nothing. See <see cref="WispStarted.RetryOf"/>.
+    /// </summary>
+    public string? RetryOf { get; init; }
+
     public string? StartedByKind { get; init; }
     public string? StartedByName { get; init; }
     public string? ParentToolCallId { get; init; }

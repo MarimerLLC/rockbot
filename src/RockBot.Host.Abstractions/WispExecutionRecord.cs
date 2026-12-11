@@ -65,7 +65,10 @@ public sealed record WispExecutionRecord
     public string? SessionId { get; init; }
 
     /// <summary>
-    /// WispId of a prior failed execution that this run corrects, if detected as a retry.
+    /// The wisp id of the run this one retries (#949): the <c>retry_of</c> the caller gave on the
+    /// <c>spawn_wisps</c> definition, or else — for a successful run that named none — a prior
+    /// failed execution with the same definition hash, inferred from the log. Null when the run
+    /// retries nothing; a failed run carries only a link its caller gave it.
     /// </summary>
     public string? RetryOf { get; init; }
 
