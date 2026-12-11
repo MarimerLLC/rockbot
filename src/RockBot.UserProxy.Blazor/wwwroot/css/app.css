@@ -1252,6 +1252,8 @@ button.activity-icon:not(.active):focus-visible,
 .activity-card-head:disabled { cursor: default; }
 .activity-card-head:disabled .activity-card-chevron { visibility: hidden; }
 .activity-card-head:focus-visible { outline: 2px solid var(--rb-primary); outline-offset: 3px; border-radius: 4px; }
+/* A card a link opened whose head can't take focus (#949): the card is outlined while it holds it. */
+.activity-card.activity-card-linked:focus { outline: 2px solid var(--rb-primary); outline-offset: 2px; }
 
 .activity-card-chevron {
     flex-shrink: 0;
@@ -1348,7 +1350,8 @@ body.dark-mode .activity-tab[aria-selected="true"] { color: var(--rb-fg-dark); }
 body.dark-mode .activity-tab[aria-selected="true"] { border-bottom-color: var(--rb-link-dark); }
 body.dark-mode .activity-tab:focus-visible,
 body.dark-mode .activity-panel-close:focus-visible,
-body.dark-mode .activity-card-head:focus-visible { outline-color: var(--rb-link-dark); }
+body.dark-mode .activity-card-head:focus-visible,
+body.dark-mode .activity-card.activity-card-linked:focus { outline-color: var(--rb-link-dark); }
 body.dark-mode .activity-tab-count { background: var(--rb-fg-dark-strong); color: var(--rb-night); }
 body.dark-mode .activity-panel-close { color: var(--rb-fg-dark-subtle); }
 body.dark-mode .activity-panel-close:hover { background: rgba(255, 255, 255, 0.08); color: var(--rb-fg-dark); }

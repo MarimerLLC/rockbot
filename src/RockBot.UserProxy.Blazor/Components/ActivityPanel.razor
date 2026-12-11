@@ -159,9 +159,10 @@
     {
         if (_focusCard is { } card)
         {
-            // Focusing the opened card's head brings it into view; the tab it is on is already selected.
+            // Focusing the opened card brings it into view; the tab it is on is already selected.
+            // Its head takes the focus, or the card itself when the head is a disabled toggle (#949).
             _focusCard = null;
-            await JS.InvokeVoidAsync("chatHelpers.focusSelector", $"[id=\"{HeadId(card)}\"]");
+            await JS.InvokeVoidAsync("chatHelpers.focusActivityCard", HeadId(card));
         }
         else if (_focusTab is { } tab)
         {
