@@ -524,6 +524,12 @@ internal sealed class WispExecutor(
         WispStepResult stepResult;
         // #933: the UI's card for this wisp shows the step running.
         WispRunContext.Current?.StepStarted(index, step);
+        // #948: while the step runs, an A2A agent's input rounds report on the step's card. The
+        // scope flows into the step's tool loop and its for_each items; the innermost step's
+        // handler receives.
+        using var a2aReport = WispRunContext.Current is { } reported
+            ? A2AInputRequiredReport.Begin(reported.A2AReportHandler(index, step))
+            : null;
 
         try
         {

@@ -85,6 +85,12 @@ public sealed record WispFinished
     /// <summary>How each <c>for_each</c> step's items fared.</summary>
     public IReadOnlyList<WispForEachTally>? ForEach { get; init; }
 
+    /// <summary>
+    /// InputRequired rounds the wisp's agent calls needed (#948): how much of the run went in
+    /// asking and answering. 0 when no agent asked for input.
+    /// </summary>
+    public int InputRounds { get; init; }
+
     public required DateTimeOffset StartedAt { get; init; }
     public required DateTimeOffset FinishedAt { get; init; }
 }

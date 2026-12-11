@@ -107,6 +107,7 @@ internal sealed class WispRun
     private Task _tail = Task.CompletedTask;
     private ITimer? _announceTimer;
     private bool _finished;
+    private int _inputRounds;
 
     public WispRun(WispActivityReporter reporter, ToolProgressContext caller, WispDefinition definition,
         string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy, string? parentToolCallId)
@@ -245,6 +246,45 @@ internal sealed class WispRun
         }, $"{step.Id}: {text}"));
     }
 
+    // ── A2A input rounds (#948) ─────────────────────────────────────────────
+
+    /// <summary>
+    /// The handler a step's A2A input rounds report through while the step runs. The round is
+    /// answered on the wisp's behalf (#914); until it is, the step's card and plan text read as
+    /// waiting on the agent's question rather than as progress.
+    /// </summary>
+    internal A2AInputRequiredReport.Handler A2AReportHandler(int index, WispStep step) =>
+        (_, _, state, question) => ReportA2AInput(index, step, state, question);
+
+    private void ReportA2AInput(int index, WispStep step, A2AInputRequiredState state, string? question)
+    {
+        if (!Valid(index) || step.Mode == StepMode.Set)
+            return;
+        // One entry report per round (#914): the rounds the wisp needed, for WispFinished.
+        if (state != A2AInputRequiredState.Answered)
+            lock (_lock) _inputRounds++;
+        var text = state switch
+        {
+            A2AInputRequiredState.Waiting => InputText("waiting for input", question),
+            A2AInputRequiredState.QueuedBehindRound => InputText("queued for input", question),
+            // The answer is sent: the step is back to waiting for the agent to carry on.
+            _ => Doing(step),
+        };
+        Send(async () =>
+        {
+            // A repeated start with the step's id updates its card in place, as the for_each
+            // item counts do (#933).
+            await CardAsync(new ToolCallInfo
+            {
+                ToolCallId = CardId(step),
+                ToolCallName = step.Id,
+                Phase = ToolCallPhase.Started,
+                ArgsSummary = text,
+            }, $"{step.Id}: {text}");
+            await PlanTextAsync(index, text);
+        });
+    }
+
     // ── Start and end ───────────────────────────────────────────────────────
 
     /// <summary>
@@ -331,6 +371,7 @@ internal sealed class WispRun
             Error = result.IsSuccess ? null : Truncate(thrown ?? failedStep?.Error?.Message),
             GuardSkippedSteps = guardSkipped.Count > 0 ? guardSkipped : null,
             ForEach = forEach.Count > 0 ? forEach : null,
+            InputRounds = _inputRounds,
             StartedAt = StartedAt,
             FinishedAt = _reporter.Clock.GetUtcNow(),
         };
@@ -400,6 +441,27 @@ internal sealed class WispRun
         });
     }
 
+    /// <summary>
+    /// The step's plan text with <paramref name="doing"/> in place of what the step does, so a
+    /// step waiting on an agent's input reads differently in the plan (#948). As
+    /// <see cref="DeltaAsync"/>: only once the wisp has been announced.
+    /// </summary>
+    private Task PlanTextAsync(int index, string doing)
+    {
+        if (!Announced)
+            return Task.CompletedTask;
+        var step = _definition.Steps[index];
+        PlanItem item;
+        lock (_lock)
+            item = new PlanItem { Id = step.Id, Description = $"{step.Id} · {doing}", Status = _status[index] };
+        return _reporter.Events.BroadcastAsync(new PlanDelta
+        {
+            ThreadId = ThreadId,
+            Source = ReplySource.Wisp(WispId),
+            Item = item,
+        });
+    }
+
     private Task CardAsync(ToolCallInfo card, string content)
     {
         var reply = new AgentReply
@@ -459,6 +521,10 @@ internal sealed class WispRun
 
     internal static string ItemsText(int total, int done, int failed) =>
         failed > 0 ? $"item {done} of {total} · {failed} failed" : $"item {done} of {total}";
+
+    /// <summary>A step waiting on an agent's input, with the agent's question cut to #933's limit.</summary>
+    private static string InputText(string what, string? question) =>
+        question is { Length: > 0 } q ? $"{what}: {Truncate(q)}" : what;
 
     internal static string? Truncate(string? text) =>
         text is null ? null

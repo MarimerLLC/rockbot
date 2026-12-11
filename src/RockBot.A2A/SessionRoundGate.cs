@@ -42,6 +42,16 @@ internal sealed class SessionRoundGate
         get { lock (_entries) return _entries.Count; }
     }
 
+    /// <summary>
+    /// True when a round already holds the session's gate, or is waiting for it (#948): a round
+    /// entering now would queue behind another. Best-effort — the gate may free up between the
+    /// check and the entry — so a caller uses it to phrase a progress report, not to decide.
+    /// </summary>
+    internal bool IsBusy(string sessionId)
+    {
+        lock (_entries) return _entries.ContainsKey(sessionId);
+    }
+
     private void Leave(string sessionId, Entry entry)
     {
         lock (_entries)

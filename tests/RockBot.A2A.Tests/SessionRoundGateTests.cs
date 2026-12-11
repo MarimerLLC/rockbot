@@ -85,4 +85,25 @@ public class SessionRoundGateTests
         await Task.Delay(50);
         Assert.IsFalse(third.IsCompleted, "a second Dispose must not let another round in");
     }
+
+    [TestMethod]
+    public async Task IsBusy_SaysWhetherARoundHoldsOrWaitsForTheSession()
+    {
+        // #948: an entering round phrases its progress report with this — queued behind another
+        // round if the session's gate is taken, else answering its question.
+        var gate = new SessionRoundGate();
+        Assert.IsFalse(gate.IsBusy("s1"), "nothing is running");
+
+        var held = await gate.EnterAsync("s1", CancellationToken.None);
+        Assert.IsTrue(gate.IsBusy("s1"), "a running round holds it");
+        Assert.IsFalse(gate.IsBusy("s2"), "other sessions are free");
+
+        var waiting = gate.EnterAsync("s1", CancellationToken.None);
+        await Task.Delay(50);
+        Assert.IsTrue(gate.IsBusy("s1"), "a waiting round keeps it busy");
+
+        held.Dispose();
+        using var next = await waiting.WaitAsync(Wait);
+        Assert.IsTrue(gate.IsBusy("s1"), "the round that took over holds it");
+    }
 }

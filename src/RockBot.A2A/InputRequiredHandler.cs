@@ -83,6 +83,12 @@ internal sealed class InputRequiredHandler(
         // bubbles to the UI — the user only needs the final result. For non-autonomous
         // follow-ups, the question is surfaced through the conversation context.
 
+        // #948: the dispatching wisp's step shows what this round is doing — answering the
+        // agent's question, or queued behind another round on the session (#914).
+        context.Report?.Invoke(context.TargetAgent, context.Round,
+            _rounds.IsBusy(rawSessionId) ? A2AInputRequiredState.QueuedBehindRound : A2AInputRequiredState.Waiting,
+            context.QuestionText);
+
         // One round per session at a time (#914): concurrent agent calls from one wisp would
         // otherwise interleave their question/answer turns in the session's conversation.
         var waitStarted = Stopwatch.GetTimestamp();
@@ -149,6 +155,10 @@ internal sealed class InputRequiredHandler(
             "InputRequired response generated for task {TaskId} ({Len:N0} chars, autonomous={Autonomous})",
             context.TaskId, responseText.Length, isAutonomous);
 
+        // #948: the round is answered; the dispatching wisp's step is back to waiting for the
+        // agent to carry on.
+        context.Report?.Invoke(context.TargetAgent, context.Round, A2AInputRequiredState.Answered, null);
+
         A2ADiagnostics.InputRequiredRounds.Add(1,
             new KeyValuePair<string, object?>("rockbot.a2a.target_agent", context.TargetAgent),
             new KeyValuePair<string, object?>("rockbot.a2a.autonomous", isAutonomous));
@@ -173,6 +183,12 @@ internal sealed record InputRequiredContext
     public required string QuestionText { get; init; }
     public required string PrimarySessionId { get; init; }
     public required int Round { get; init; }
+
+    /// <summary>
+    /// Reports this round's progress to the dispatcher (#948), captured on the flow that
+    /// dispatched the task. Null when nobody listens — a non-wisp dispatch.
+    /// </summary>
+    public RockBot.Host.A2AInputRequiredReport.Handler? Report { get; init; }
 }
 
 /// <summary>Result of InputRequired handling.</summary>

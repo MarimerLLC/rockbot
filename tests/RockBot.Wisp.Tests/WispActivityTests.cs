@@ -312,6 +312,163 @@ public sealed class WispActivityTests
         Assert.AreEqual(0, _reporter.ListActive().Count, "it's forgotten once it ends");
     }
 
+    // ── A2A input rounds (#948) ─────────────────────────────────────────────
+
+    private static readonly WispStep Ask = new()
+    {
+        Id = "ask",
+        Mode = StepMode.Direct,
+        Gateway = GatewayType.A2A,
+        Agent = "researcher",
+    };
+
+    [TestMethod]
+    public async Task AnAgentAskingForInput_UpdatesTheStepCardAndPlanUntilItIsAnswered()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.Answered, null);
+            run.StepFinished(0, Ask, Ok(Ask, 0), TimeSpan.FromMilliseconds(40));
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        CollectionAssert.AreEqual(
+            new[] { "ask:started", "ask:started", "ask:started", "ask:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray());
+        Assert.IsTrue(cards.Take(3).All(c => c.ToolCallId == "wisp-0123456789a:ask"), "one card, updated in place");
+        Assert.AreEqual("waiting for researcher", cards[0].ArgsSummary);
+        Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
+        Assert.AreEqual("waiting for researcher", cards[2].ArgsSummary, "answered: back to waiting for the agent");
+        Assert.AreEqual("ask: waiting for input: Which quarter?", _publisher.Replies[1].Content);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "ask · waiting for researcher",
+                "ask · waiting for input: Which quarter?",
+                "ask · waiting for researcher",
+                "ask · waiting for researcher",
+            },
+            _events.Events.OfType<PlanDelta>().Where(d => d.Item.Id == "ask").Select(d => d.Item.Description).ToArray(),
+            "the plan's step text reads as waiting too, and reverts");
+    }
+
+    [TestMethod]
+    public async Task ARoundQueuedBehindAnother_ShowsTheQuestionItWaitsOn()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.QueuedBehindRound, "Which quarter?");
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var card = _publisher.Replies.Last().ToolCall!;
+        Assert.AreEqual("queued for input: Which quarter?", card.ArgsSummary);
+    }
+
+    [TestMethod]
+    public async Task AnAgentsQuestion_IsCutShort()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.Waiting, new string('q', 500));
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var summary = _publisher.Replies.Last().ToolCall!.ArgsSummary!;
+        Assert.AreEqual("waiting for input: " + new string('q', WispFinished.MaxErrorChars - 1) + "…", summary,
+            "the question is cut as #933 cuts everything else");
+    }
+
+    [TestMethod]
+    public async Task TheRoundsAnAgentNeeded_AreCountedOnTheEnd()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            // One round answered, one round entered and queued: two rounds the wisp needed.
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, Ask)("researcher", 1, A2AInputRequiredState.Answered, null);
+            run.A2AReportHandler(0, Ask)("researcher", 2, A2AInputRequiredState.QueuedBehindRound, "Which quarter?");
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        Assert.AreEqual(2, _events.Events.OfType<WispFinished>().Single().InputRounds);
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_AnAgentAskingForInputDuringAStep_UpdatesThatStepsCard()
+    {
+        // The executor's wiring end to end: the step's tool call — standing in for the agent's
+        // question — reports through the handler the running step set.
+        var registry = new FakeToolRegistry();
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                A2AInputRequiredReport.CurrentHandler?.Invoke("researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                _clock.Advance(TimeSpan.FromSeconds(2)); // announce, flushing the held cards in order
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance);
+        var spawn = new SpawnWispsExecutor(wispExecutor, executionLog: null, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        CollectionAssert.AreEqual(new[] { "ask:started", "ask:started", "ask:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray());
+        Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
+        Assert.AreEqual(1, _events.Events.OfType<WispFinished>().Single().InputRounds);
+    }
+
+    [TestMethod]
+    public void TheInputReportHandler_Nests_TheInnermostReceives()
+    {
+        Assert.IsNull(A2AInputRequiredReport.CurrentHandler);
+        var received = new List<(string Which, A2AInputRequiredState State)>();
+        A2AInputRequiredReport.Handler outer = (_, _, state, _) => received.Add(("outer", state));
+        A2AInputRequiredReport.Handler inner = (_, _, state, _) => received.Add(("inner", state));
+        using (A2AInputRequiredReport.Begin(outer))
+        {
+            Assert.AreSame(outer, A2AInputRequiredReport.CurrentHandler);
+            using (A2AInputRequiredReport.Begin(inner))
+                A2AInputRequiredReport.CurrentHandler!("researcher", 1, A2AInputRequiredState.Waiting, null);
+            A2AInputRequiredReport.CurrentHandler!("researcher", 1, A2AInputRequiredState.Answered, null);
+        }
+        Assert.IsNull(A2AInputRequiredReport.CurrentHandler, "the scope ends with the step");
+        CollectionAssert.AreEqual(
+            new[] { ("inner", A2AInputRequiredState.Waiting), ("outer", A2AInputRequiredState.Answered) }, received);
+    }
+
     // ── Fakes ───────────────────────────────────────────────────────────────
 
     private sealed class RecordingPublisher : IMessagePublisher
