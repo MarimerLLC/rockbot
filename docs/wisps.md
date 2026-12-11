@@ -90,7 +90,8 @@ agents ask for input (InputRequired), `InputRequiredHandler` runs one round per 
 time, so the synthetic question/answer turns don't interleave in the session's conversation;
 rounds for different sessions don't wait on each other. A round that waits still counts
 against its task's timeout (log: `InputRequired round for task <id> waited <n>s for another
-round on session <s>`).
+round on session <s>`). The step the round runs for shows the wait on its card and plan text
+while it runs (#948; see [Live activity in the UI](#live-activity-in-the-ui-933)).
 
 ---
 
@@ -875,12 +876,16 @@ What the UI receives:
 - **Each step.** Each step is a tool-call card on a progress reply (`ReplySource.Wisp`, agent
   name = wisp id).
   - The card's argument line names the tool, says `waiting for {agent}`, or says `LLM step`.
+  - An A2A step whose agent asked for input says `waiting for input: <question>`, or
+    `queued for input: <question>` when another round on the session runs first (#948). The
+    question is cut to 200 characters; the card and the plan item's text read this way until
+    the round is answered, then as progress again.
   - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s.
   - `Set` steps have no card.
   - Each step also moves its plan item to `in_progress` and then `completed`.
 - **The end.** `WispFinished` says whether it succeeded, how long it took, and where it failed
-  (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped
-  and each `for_each` step's tallies.
+  (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped,
+  each `for_each` step's tallies, and the input rounds the agents asked for (#948).
 - **Quick wisps.** A wisp that finishes within a second sends only `WispFinished`, so quick
   lookups don't flash a card in and out.
 
