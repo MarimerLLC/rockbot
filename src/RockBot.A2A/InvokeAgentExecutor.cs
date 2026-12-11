@@ -196,7 +196,10 @@ internal sealed class InvokeAgentExecutor(
             PrimarySessionId = primarySessionId,
             StartedAt = DateTimeOffset.UtcNow,
             Cts = cts,
-            Inline = inline
+            Inline = inline,
+            // #948: captured here, on the dispatching flow: an InputRequired round may be
+            // answered on another flow later (the queue transport answers from a subscriber's).
+            InputRequiredReporter = A2AInputRequiredReport.CurrentHandler
         };
 
         // Reject duplicate dispatch — if this session already has a pending A2A task whose
@@ -711,7 +714,8 @@ internal sealed class InvokeAgentExecutor(
                 Skill = pending.Skill,
                 QuestionText = questionText,
                 PrimarySessionId = pending.PrimarySessionId,
-                Round = pending.InputRequiredRound
+                Round = pending.InputRequiredRound,
+                Report = pending.InputRequiredReporter
             };
             var followUp = InputRequiredAnswerer is { } answer
                 ? await answer(inputRequiredContext, ct)

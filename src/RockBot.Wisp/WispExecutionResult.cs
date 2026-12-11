@@ -54,6 +54,13 @@ public sealed record WispExecutionResult
     public int CancelledAgentTasks { get; init; }
 
     /// <summary>
+    /// The InputRequired rounds the run's agents asked for and RockBot answered on their behalf
+    /// (#948): one round per question, however many queued behind each other on the session.
+    /// Zero when no agent asked for input.
+    /// </summary>
+    public int InputRounds { get; init; }
+
+    /// <summary>
     /// The ids of the definition's steps the run never reached, in order: it aborted before them.
     /// A skipped step was reached and has a result, so it is not one of these.
     /// </summary>

@@ -85,4 +85,61 @@ public class SessionRoundGateTests
         await Task.Delay(50);
         Assert.IsFalse(third.IsCompleted, "a second Dispose must not let another round in");
     }
+
+    [TestMethod]
+    public async Task OnQueued_FiresOnlyWhenTheRoundHasToWait()
+    {
+        // #948: an entering round is told whether it queued through the callback, at the moment
+        // the gate is decided — a pre-check could go stale before the round enters.
+        var gate = new SessionRoundGate();
+
+        var freeQueued = 0;
+        using var free = await gate.EnterAsync("s1", CancellationToken.None, () => freeQueued++);
+        Assert.AreEqual(0, freeQueued, "the gate was free when the round entered");
+
+        var held = await gate.EnterAsync("s2", CancellationToken.None);
+        var queued = 0;
+        var waiting = gate.EnterAsync("s2", CancellationToken.None, () => queued++);
+        Assert.AreEqual(1, queued, "the round behind a held gate is told once, before it waits");
+
+        held.Dispose();
+        using var next = await waiting.WaitAsync(Wait);
+        Assert.AreEqual(1, queued, "the callback does not fire again once the gate frees up");
+    }
+
+    [TestMethod]
+    public async Task CancelledQueuedWait_LeavesNoEntry_Behind()
+    {
+        // #948: a round cancelled while queued still reported QueuedBehindRound; the gate must
+        // not keep its entry alive for it.
+        var gate = new SessionRoundGate();
+        using var cts = new CancellationTokenSource();
+
+        var held = await gate.EnterAsync("s1", CancellationToken.None);
+        var queued = 0;
+        var waiting = gate.EnterAsync("s1", cts.Token, () => queued++);
+        Assert.AreEqual(1, queued, "it queued behind the held round");
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => waiting);
+
+        held.Dispose();
+        Assert.AreEqual(0, gate.ActiveSessions, "the cancelled waiter left no entry behind");
+    }
+
+    [TestMethod]
+    public async Task AlreadyCancelledToken_DoesNotEnterAFreeGate()
+    {
+        // #948: a round whose token is already cancelled fails at the door — it must not slip
+        // through the fast path into a free gate and report a round it never runs.
+        var gate = new SessionRoundGate();
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var queued = 0;
+        await Assert.ThrowsAsync<OperationCanceledException>(
+            () => gate.EnterAsync("s1", cts.Token, () => queued++));
+
+        Assert.AreEqual(0, queued, "the round never queued");
+        Assert.AreEqual(0, gate.ActiveSessions, "the entry was dropped again");
+    }
 }

@@ -211,6 +211,9 @@ public sealed class SubagentManager(
         // Let SpawnAsync register this run and announce it first.
         await startGate;
 
+        // #948: a subagent's agent rounds are its own, not the wisp step's that spawned it.
+        using var noInputReport = A2AInputRequiredReport.Begin(null);
+
         SubagentRunOutcome? outcome = null;
         string? startError = null;
         // SubagentRunner.RunAsync handles all its own exit paths (success, failure,

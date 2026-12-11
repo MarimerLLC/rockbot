@@ -83,83 +83,131 @@ internal sealed class InputRequiredHandler(
         // bubbles to the UI — the user only needs the final result. For non-autonomous
         // follow-ups, the question is surfaced through the conversation context.
 
-        // One round per session at a time (#914): concurrent agent calls from one wisp would
-        // otherwise interleave their question/answer turns in the session's conversation.
-        var waitStarted = Stopwatch.GetTimestamp();
-        using var round = await _rounds.EnterAsync(rawSessionId, ct);
-        var waited = Stopwatch.GetElapsedTime(waitStarted);
-        if (waited >= TimeSpan.FromSeconds(1))
-            logger.LogInformation(
-                "InputRequired round for task {TaskId} waited {Waited:N1}s for another round on session {SessionId}",
-                context.TaskId, waited.TotalSeconds, rawSessionId);
-
-        await conversationMemory.AddTurnAsync(
-            rawSessionId,
-            new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
-            {
-                AgentName = context.TargetAgent,
-                Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
-            },
-            ct);
-
-        var chatMessages = await agentContextBuilder.BuildAsync(
-            rawSessionId, syntheticUserTurn, ct);
-
-        var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
-        var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
-            mcpSkillSurface: mcpSkillSurface);
-        var batchId = Guid.NewGuid().ToString("N")[..12];
-        var registryTools = toolRegistry.BuildAgentToolFunctions(
-            sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
-
-        var chatOptions = new ChatOptions
-        {
-            Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
-                     ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
-        };
-
-        string responseText;
+        // #948: the dispatching wisp's step shows what this round is doing — answering the
+        // agent's question, queued behind another round on the session (#914), or ended
+        // without an answer. Nothing is reported before the gate is decided; once anything
+        // has been reported, exactly one closing report (Answered, or Ended when an
+        // exception escapes) goes out, so the step is never left showing a stale wait.
+        var reported = false;
+        var closed = false;
         try
         {
-            using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
+            // One round per session at a time (#914): concurrent agent calls from one wisp would
+            // otherwise interleave their question/answer turns in the session's conversation.
+            var waitStarted = Stopwatch.GetTimestamp();
+            using var round = await _rounds.EnterAsync(rawSessionId, ct, onQueued: () =>
             {
-                Source = UserProxy.ReplySource.A2A,
-                SessionId = rawSessionId,
-                AgentName = DisplayName,
-                ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
+                Report(context, A2AInputRequiredState.QueuedBehindRound, context.QuestionText);
+                reported = true;
             });
 
-            responseText = await agentLoopRunner.RunAsync(
-                chatMessages, chatOptions, rawSessionId,
-                enableFollowUp: false, cancellationToken: ct);
+            // #948: the round has the gate now — it is answering, not waiting its turn.
+            Report(context, A2AInputRequiredState.Waiting, context.QuestionText);
+            reported = true;
+
+            var waited = Stopwatch.GetElapsedTime(waitStarted);
+            if (waited >= TimeSpan.FromSeconds(1))
+                logger.LogInformation(
+                    "InputRequired round for task {TaskId} waited {Waited:N1}s for another round on session {SessionId}",
+                    context.TaskId, waited.TotalSeconds, rawSessionId);
 
             await conversationMemory.AddTurnAsync(
                 rawSessionId,
-                new ConversationTurn("assistant", responseText, DateTimeOffset.UtcNow)
-                { AgentName = agent.Name },
+                new ConversationTurn("user", syntheticUserTurn, DateTimeOffset.UtcNow)
+                {
+                    AgentName = context.TargetAgent,
+                    Source = new ConversationTurnSource(UserProxy.ReplySourceKind.A2A),
+                },
                 ct);
+
+            var chatMessages = await agentContextBuilder.BuildAsync(
+                rawSessionId, syntheticUserTurn, ct);
+
+            var sessionWorkingMemoryTools = new WorkingMemoryTools(workingMemory, sessionNamespace, logger);
+            var sessionSkillTools = new SkillTools(skillStore, llmClient, logger, rawSessionId,
+                mcpSkillSurface: mcpSkillSurface);
+            var batchId = Guid.NewGuid().ToString("N")[..12];
+            var registryTools = toolRegistry.BuildAgentToolFunctions(
+                sessionNamespace, batchId, ToolProfiles.A2ASynthesis, logger: logger);
+
+            var chatOptions = new ChatOptions
+            {
+                Tools = [..memoryTools.Tools, ..sessionWorkingMemoryTools.Tools, ..sessionSkillTools.Tools,
+                         ..rulesTools.Tools, ..toolGuideTools.Tools, ..registryTools]
+            };
+
+            string responseText;
+            try
+            {
+                using var progressCtx = ToolProgressNotifier.SetContext(new ToolProgressContext
+                {
+                    Source = UserProxy.ReplySource.A2A,
+                    SessionId = rawSessionId,
+                    AgentName = DisplayName,
+                    ReplyTo = $"{UserProxyTopics.UserResponse}.{agent.Name}"
+                });
+
+                responseText = await agentLoopRunner.RunAsync(
+                    chatMessages, chatOptions, rawSessionId,
+                    enableFollowUp: false, cancellationToken: ct);
+
+                await conversationMemory.AddTurnAsync(
+                    rawSessionId,
+                    new ConversationTurn("assistant", responseText, DateTimeOffset.UtcNow)
+                    { AgentName = agent.Name },
+                    ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogError(ex, "Failed to generate InputRequired response for task {TaskId}", context.TaskId);
+                responseText = "I was unable to generate a response to this question.";
+            }
+
+            logger.LogInformation(
+                "InputRequired response generated for task {TaskId} ({Len:N0} chars, autonomous={Autonomous})",
+                context.TaskId, responseText.Length, isAutonomous);
+
+            // #948: the round is answered; the dispatching wisp's step is back to waiting for the
+            // agent to carry on.
+            Report(context, A2AInputRequiredState.Answered, null);
+            reported = true;
+            closed = true;
+
+            A2ADiagnostics.InputRequiredRounds.Add(1,
+                new KeyValuePair<string, object?>("rockbot.a2a.target_agent", context.TargetAgent),
+                new KeyValuePair<string, object?>("rockbot.a2a.autonomous", isAutonomous));
+
+            activity?.SetStatus(ActivityStatusCode.Ok);
+
+            return new InputRequiredResponse
+            {
+                ResponseText = responseText,
+                WasAutonomous = isAutonomous
+            };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        finally
         {
-            logger.LogError(ex, "Failed to generate InputRequired response for task {TaskId}", context.TaskId);
-            responseText = "I was unable to generate a response to this question.";
+            // #948: the round stopped without an answer — cancelled or failed. The closing
+            // report goes out only when something was reported; a round that failed before
+            // its first report leaves nothing behind.
+            if (reported && !closed)
+                Report(context, A2AInputRequiredState.Ended, null);
         }
+    }
 
-        logger.LogInformation(
-            "InputRequired response generated for task {TaskId} ({Len:N0} chars, autonomous={Autonomous})",
-            context.TaskId, responseText.Length, isAutonomous);
-
-        A2ADiagnostics.InputRequiredRounds.Add(1,
-            new KeyValuePair<string, object?>("rockbot.a2a.target_agent", context.TargetAgent),
-            new KeyValuePair<string, object?>("rockbot.a2a.autonomous", isAutonomous));
-
-        activity?.SetStatus(ActivityStatusCode.Ok);
-
-        return new InputRequiredResponse
+    // #948: a progress report that throws must not fail the round — nor replace the exception
+    // that ended it in the finally — so every report is logged at Debug and never rethrown.
+    private void Report(InputRequiredContext context, A2AInputRequiredState state, string? question)
+    {
+        try
         {
-            ResponseText = responseText,
-            WasAutonomous = isAutonomous
-        };
+            context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round, state, question);
+        }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Could not report InputRequired round {Round} of task {TaskId}",
+                context.Round, context.TaskId);
+        }
     }
 }
 
@@ -173,6 +221,12 @@ internal sealed record InputRequiredContext
     public required string QuestionText { get; init; }
     public required string PrimarySessionId { get; init; }
     public required int Round { get; init; }
+
+    /// <summary>
+    /// Reports this round's progress to the dispatcher (#948), captured on the flow that
+    /// dispatched the task. Null when nobody listens — a non-wisp dispatch.
+    /// </summary>
+    public RockBot.Host.A2AInputRequiredReport.Handler? Report { get; init; }
 }
 
 /// <summary>Result of InputRequired handling.</summary>

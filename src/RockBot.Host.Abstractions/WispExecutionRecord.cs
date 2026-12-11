@@ -146,6 +146,14 @@ public sealed record WispExecutionRecord
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? CostUsd { get; init; }
+
+    /// <summary>
+    /// The InputRequired rounds the run's agents asked for (#948), one per question, as the run
+    /// reported them while it was live. Null, and left out of the JSONL line, when no agent asked
+    /// for input and on records from before this field existed.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? InputRounds { get; init; }
 }
 
 /// <summary>What started a wisp run (#933).</summary>

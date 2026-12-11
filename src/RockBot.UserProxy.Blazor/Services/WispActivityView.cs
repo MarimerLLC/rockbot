@@ -114,7 +114,11 @@ public static class WispActivityView
                 parts.Add($"{each.Filtered} filtered");
             lines.Add($"{each.StepId}: {string.Join(" · ", parts)}");
         }
-        lines.Add($"{finished.StepsCompleted} of {finished.StepCount} steps · {WispRunView.Duration(finished.DurationMs)}");
+        // #948: how much of the run went in asking and answering an agent's questions.
+        var summary = $"{finished.StepsCompleted} of {finished.StepCount} steps · {WispRunView.Duration(finished.DurationMs)}";
+        if (finished.InputRounds > 0)
+            summary += $" · {finished.InputRounds} input round{(finished.InputRounds == 1 ? "" : "s")}";
+        lines.Add(summary);
         return lines;
     }
 

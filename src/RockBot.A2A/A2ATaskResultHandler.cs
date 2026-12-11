@@ -159,7 +159,8 @@ internal sealed class A2ATaskResultHandler(
                 Skill = pending.Skill,
                 QuestionText = questionText,
                 PrimarySessionId = pending.PrimarySessionId,
-                Round = pending.InputRequiredRound
+                Round = pending.InputRequiredRound,
+                Report = pending.InputRequiredReporter
             }, ct);
 
         // Repetition detection

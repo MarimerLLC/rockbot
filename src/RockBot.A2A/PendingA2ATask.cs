@@ -46,6 +46,13 @@ internal sealed record PendingA2ATask
     /// <summary>Number of InputRequired round-trips completed so far.</summary>
     public int InputRequiredRound { get; set; }
 
+    /// <summary>
+    /// Reports the task's InputRequired rounds to whoever dispatched it (#948), captured on the
+    /// dispatching async flow: the queue transport answers from a subscriber's flow, where the
+    /// dispatcher's own context is gone. Null when nobody listens — a non-wisp dispatch.
+    /// </summary>
+    public RockBot.Host.A2AInputRequiredReport.Handler? InputRequiredReporter { get; init; }
+
     /// <summary>Text of the last InputRequired question (for repetition detection).</summary>
     public string? LastInputRequiredQuestion { get; set; }
 

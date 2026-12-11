@@ -312,6 +312,480 @@ public sealed class WispActivityTests
         Assert.AreEqual(0, _reporter.ListActive().Count, "it's forgotten once it ends");
     }
 
+    // ── A2A input rounds (#948) ─────────────────────────────────────────────
+
+    private static readonly WispStep Ask = new()
+    {
+        Id = "ask",
+        Mode = StepMode.Direct,
+        Gateway = GatewayType.A2A,
+        Agent = "researcher",
+    };
+
+    [TestMethod]
+    public async Task AnAgentAskingForInput_UpdatesTheStepCardAndPlanUntilItIsAnswered()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+            run.StepFinished(0, Ask, Ok(Ask, 0), TimeSpan.FromMilliseconds(40));
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        CollectionAssert.AreEqual(
+            new[] { "ask:started", "ask:started", "ask:started", "ask:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray());
+        Assert.IsTrue(cards.Take(3).All(c => c.ToolCallId == "wisp-0123456789a:ask"), "one card, updated in place");
+        Assert.AreEqual("waiting for researcher", cards[0].ArgsSummary);
+        Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
+        Assert.AreEqual("waiting for researcher", cards[2].ArgsSummary, "answered: back to waiting for the agent");
+        Assert.AreEqual("ask: waiting for input: Which quarter?", _publisher.Replies[1].Content);
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "ask · waiting for researcher",
+                "ask · waiting for input: Which quarter?",
+                "ask · waiting for researcher",
+                "ask · waiting for researcher",
+            },
+            _events.Events.OfType<PlanDelta>().Where(d => d.Item.Id == "ask").Select(d => d.Item.Description).ToArray(),
+            "the plan's step text reads as waiting too, and reverts");
+    }
+
+    [TestMethod]
+    public async Task ARoundQueuedBehindAnother_ShowsTheQuestionItWaitsOn()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.QueuedBehindRound, "Which quarter?");
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var card = _publisher.Replies.Last().ToolCall!;
+        Assert.AreEqual("queued for input: Which quarter?", card.ArgsSummary);
+    }
+
+    [TestMethod]
+    public async Task AnAgentsQuestion_IsCutShort()
+    {
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, new string('q', 500));
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var summary = _publisher.Replies.Last().ToolCall!.ArgsSummary!;
+        Assert.AreEqual("waiting for input: " + new string('q', WispFinished.MaxErrorChars - 1) + "…", summary,
+            "the question is cut as #933 cuts everything else");
+    }
+
+    [TestMethod]
+    public async Task AnAgentAskingForInput_AfterItsStepFinished_IsDropped()
+    {
+        // #948: a step can time out while its agent call is still pending; the queue transport
+        // then answers the task later. The late report must not reopen the finished step's card
+        // or plan item — the check and the send happen under one lock, in that order.
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.StepFinished(0, Ask, Ok(Ask, 0), TimeSpan.FromMilliseconds(40));
+            // After the step ended: the round answers, and another task asks.
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+            run.A2AReportHandler(0, Ask)("task-2", "researcher", 2, A2AInputRequiredState.Waiting, "Too late?");
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        CollectionAssert.AreEqual(new[] { "ask:started", "ask:started", "ask:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray(),
+            "the late reports send nothing: the step is finished");
+        Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
+        Assert.AreEqual("completed", _events.Events.OfType<PlanDelta>().Last(d => d.Item.Id == "ask").Item.Status,
+            "the plan item stays completed");
+    }
+
+    [TestMethod]
+    public async Task ConcurrentRoundsFromDifferentTasks_KeepTheirWaitsApart()
+    {
+        // #948: one step can have several tasks outstanding at once (parallel calls, for_each
+        // items); their rounds are told apart by the task id. The card shows one wait — the most
+        // recently reported Waiting round — with the count of the others, and reverts as they
+        // answer one by one.
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, Ask)("task-2", "researcher", 1, A2AInputRequiredState.QueuedBehindRound, "And which year?");
+            run.A2AReportHandler(0, Ask)("task-3", "researcher", 1, A2AInputRequiredState.Waiting, "Which month?");
+            run.A2AReportHandler(0, Ask)("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+            run.A2AReportHandler(0, Ask)("task-3", "researcher", 1, A2AInputRequiredState.Answered, null);
+            run.A2AReportHandler(0, Ask)("task-2", "researcher", 1, A2AInputRequiredState.Answered, null);
+            run.StepFinished(0, Ask, Ok(Ask, 0), TimeSpan.FromMilliseconds(40));
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)));
+        }
+
+        var summaries = _publisher.Replies.Select(r => r.ToolCall!).Skip(1).Take(6).Select(c => c.ArgsSummary).ToList();
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "waiting for input: Which quarter?",
+                "waiting for input: Which quarter? (+1 more)",
+                "waiting for input: Which month? (+2 more)",
+                "waiting for input: Which month? (+1 more)",
+                "queued for input: And which year?",
+                "waiting for researcher",
+            },
+            summaries,
+            "one wait shown, the others counted; the last answer reverts the step");
+    }
+
+    [TestMethod]
+    public async Task AnItemDone_KeepsTheStepsWaitOnItsCard()
+    {
+        // #948: a for_each item finishing must not hide another item's wait: the card keeps
+        // reading as waiting while any round of the step is outstanding.
+        var askEach = Ask with { Id = "ask_each", ForEach = "{{steps.search.result}}" };
+        var definition = new WispDefinition { Description = "ask", Steps = [askEach] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, askEach);
+            run.A2AReportHandler(0, askEach)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            _clock.Advance(WispActivityReporter.ItemProgressInterval);
+            run.ItemDone("ask_each", 40, failed: false);
+            await run.FinishAsync(Result(definition, true, Ok(askEach, 0)));
+        }
+
+        var item = _publisher.Replies.Last();
+        Assert.AreEqual("ask_each", item.ToolCall!.ToolCallName);
+        Assert.AreEqual("waiting for input: Which quarter?", item.ToolCall.ArgsSummary);
+        Assert.AreEqual("ask_each: item 1 of 40", item.Content);
+    }
+
+    [TestMethod]
+    public async Task AnInputReport_KeepsAForEachStepsItemCount()
+    {
+        // #948: a for_each step's card keeps the item count ItemDone sent while its agents ask
+        // for input; the wait is the card's summary only, and reverts to what the step does
+        // when the round answers.
+        var askEach = Ask with { Id = "ask_each", ForEach = "{{steps.search.result}}" };
+        var definition = new WispDefinition { Description = "ask", Steps = [askEach] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, askEach);
+            _clock.Advance(WispActivityReporter.ItemProgressInterval);
+            run.ItemDone("ask_each", 40, failed: false);
+            run.A2AReportHandler(0, askEach)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, askEach)("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+            await run.FinishAsync(Result(definition, true, Ok(askEach, 0)));
+        }
+
+        var updates = _publisher.Replies.Skip(1).ToList(); // past the start card
+        CollectionAssert.AreEqual(
+            new[] { "ask_each: item 1 of 40", "ask_each: item 1 of 40", "ask_each: item 1 of 40" },
+            updates.Select(r => r.Content).ToArray(),
+            "the item count survives the wait and the answer");
+        CollectionAssert.AreEqual(
+            new[] { "waiting for researcher", "waiting for input: Which quarter?", "waiting for researcher" },
+            updates.Select(r => r.ToolCall!.ArgsSummary).ToArray(),
+            "the wait is the summary, and reverts");
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_CountsTheRoundsWithoutAUiToReportTo()
+    {
+        // #948: the count lives on the execution, not on the run reporting it (#933): a headless
+        // wisp — no ToolProgressNotifier context, no activity reporter — still records its
+        // rounds. Two rounds: task-1's (queued then waiting, one round) and task-2's; the
+        // answers are not rounds of their own.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                var handler = A2AInputRequiredReport.CurrentHandler;
+                handler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.QueuedBehindRound, "Which quarter?");
+                handler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                handler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+                handler?.Invoke("task-2", "researcher", 1, A2AInputRequiredState.Waiting, "And which year?");
+                handler?.Invoke("task-2", "researcher", 1, A2AInputRequiredState.Answered, null);
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        var log = new FakeWispExecutionLog();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), log, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance); // no activity reporter: headless
+
+        Assert.IsNull(ToolProgressNotifier.Current, "headless: no UI context on this flow");
+        var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+        {
+            ToolCallId = "tc-1",
+            ToolName = "spawn_wisps",
+            Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+            SessionId = "session/blazor-session",
+        }, CancellationToken.None);
+        Assert.IsFalse(response.IsError, response.Content);
+
+        var record = await SingleRecordAsync(log);
+        Assert.AreEqual(2, record.InputRounds);
+    }
+
+    [TestMethod]
+    public async Task TheRoundsTheExecutionCounted_AreReportedOnTheEnd()
+    {
+        // #948: the count lives on the execution (WispInputRoundTally), not on the run reporting
+        // it (#933); the end just carries it. Two rounds here: one answered, one entered and
+        // queued — the answers are not rounds of their own.
+        var definition = new WispDefinition { Description = "ask", Steps = [Ask] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, Ask);
+            await run.FinishAsync(Result(definition, true, Ok(Ask, 0)) with { InputRounds = 2 });
+        }
+
+        Assert.AreEqual(2, _events.Events.OfType<WispFinished>().Single().InputRounds);
+    }
+
+    [TestMethod]
+    public void TheTally_CountsDistinctRounds_AndIgnoresAnswers()
+    {
+        // #948: a round counts on its first report that is not Answered — queued then waiting is
+        // still one round, and the answer is not a round of its own.
+        var tally = new WispInputRoundTally();
+        tally.Record("task-1", 1, A2AInputRequiredState.QueuedBehindRound);
+        tally.Record("task-1", 1, A2AInputRequiredState.Waiting);
+        tally.Record("task-1", 1, A2AInputRequiredState.Answered);
+        tally.Record("task-2", 1, A2AInputRequiredState.Waiting);
+        Assert.AreEqual(2, tally.Count);
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_AnAgentAskingForInputDuringAStep_UpdatesThatStepsCard()
+    {
+        // The executor's wiring end to end: the step's tool call — standing in for the agent's
+        // question — reports through the handler the running step set.
+        var registry = new FakeToolRegistry();
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                A2AInputRequiredReport.CurrentHandler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                _clock.Advance(TimeSpan.FromSeconds(2)); // announce, flushing the held cards in order
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options, NullLogger<WispExecutor>.Instance);
+        var spawn = new SpawnWispsExecutor(wispExecutor, executionLog: null, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var cards = _publisher.Replies.Select(r => r.ToolCall!).ToList();
+        CollectionAssert.AreEqual(new[] { "ask:started", "ask:started", "ask:finished" },
+            cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray());
+        Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
+        Assert.AreEqual(1, _events.Events.OfType<WispFinished>().Single().InputRounds);
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_ARunThatThrows_StillCarriesTheRoundsItCounted()
+    {
+        // #948: the tally belongs to the caller, so a run that threw instead of returning still
+        // reports the rounds its agents asked for before it threw. The step's tool reports one
+        // round and returns ok; the throw comes from working memory after the step — shortening
+        // a successful step's result TTL reads it, and that read is outside the step's own
+        // failure handling, so the run throws from there.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                A2AInputRequiredReport.CurrentHandler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var memory = new ThrowingListWorkingMemory();
+        var options = new WispOptions();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), executionLog: null, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None));
+        }
+
+        var finished = _events.Events.OfType<WispFinished>().Single();
+        Assert.IsFalse(finished.Succeeded);
+        Assert.AreEqual(1, finished.InputRounds, "the round counted before the throw is carried on the end");
+    }
+
+    [TestMethod]
+    public void TheInputReportHandler_Nests_TheInnermostReceives()
+    {
+        Assert.IsNull(A2AInputRequiredReport.CurrentHandler);
+        var received = new List<(string Which, A2AInputRequiredState State)>();
+        A2AInputRequiredReport.Handler outer = (_, _, _, state, _) => received.Add(("outer", state));
+        A2AInputRequiredReport.Handler inner = (_, _, _, state, _) => received.Add(("inner", state));
+        using (A2AInputRequiredReport.Begin(outer))
+        {
+            Assert.AreSame(outer, A2AInputRequiredReport.CurrentHandler);
+            using (A2AInputRequiredReport.Begin(inner))
+                A2AInputRequiredReport.CurrentHandler!("task-1", "researcher", 1, A2AInputRequiredState.Waiting, null);
+            A2AInputRequiredReport.CurrentHandler!("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+        }
+        Assert.IsNull(A2AInputRequiredReport.CurrentHandler, "the scope ends with the step");
+        CollectionAssert.AreEqual(
+            new[] { ("inner", A2AInputRequiredState.Waiting), ("outer", A2AInputRequiredState.Answered) }, received);
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_AnAgentAskingForInput_RecordsTheRoundsOnItsExecutionRecord()
+    {
+        // #948: the rounds stay on the execution record, not only on the WispFinished summary, so
+        // the run history and the dream pass can see a wisp that needed many of them. The stand-in
+        // asks two questions in sequence; the answered reports are not rounds of their own.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                var handler = A2AInputRequiredReport.CurrentHandler;
+                handler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                handler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+                handler?.Invoke("task-1", "researcher", 2, A2AInputRequiredState.Waiting, "And which year?");
+                handler?.Invoke("task-1", "researcher", 2, A2AInputRequiredState.Answered, null);
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        var log = new FakeWispExecutionLog();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), log, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var record = await SingleRecordAsync(log);
+        Assert.AreEqual(2, record.InputRounds);
+
+        // A wisp no agent asked for input records no rounds, not zero.
+        var plainRegistry = new FakeToolRegistry();
+        plainRegistry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor("results"));
+        var plainLog = new FakeWispExecutionLog();
+        var plain = new SpawnWispsExecutor(new WispExecutor(plainRegistry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), plainLog, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await plain.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-2",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var free = await SingleRecordAsync(plainLog);
+        Assert.IsNull(free.InputRounds);
+    }
+
+    [TestMethod]
+    public void InputRounds_RoundTrips_AndIsAbsentOnOlderRecords()
+    {
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+        var record = new WispExecutionRecord
+        {
+            WispId = "wisp-1",
+            Description = "d",
+            DefinitionHash = "h",
+            Succeeded = true,
+            StepCount = 1,
+            StepsCompleted = 1,
+            DurationMs = 5,
+            Timestamp = DateTimeOffset.UtcNow,
+        };
+
+        var withoutJson = JsonSerializer.Serialize(record, jsonOptions);
+        var withJson = JsonSerializer.Serialize(record with { InputRounds = 2 }, jsonOptions);
+        const string olderLine = """{"wispId":"w","description":"d","definitionHash":"h","succeeded":true,"stepCount":1,"stepsCompleted":1,"durationMs":5,"timestamp":"2026-11-01T00:00:00+00:00"}""";
+
+        Assert.IsFalse(withoutJson.Contains("inputRounds", StringComparison.Ordinal), "left out of the line when null");
+        StringAssert.Contains(withJson, "\"inputRounds\":2");
+        Assert.AreEqual(2, JsonSerializer.Deserialize<WispExecutionRecord>(withJson, jsonOptions)!.InputRounds);
+        Assert.IsNull(JsonSerializer.Deserialize<WispExecutionRecord>(olderLine, jsonOptions)!.InputRounds);
+    }
+
+    /// <summary>The run is logged fire-and-forget, so wait for it.</summary>
+    private static async Task<WispExecutionRecord> SingleRecordAsync(FakeWispExecutionLog log)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            lock (log.Records)
+            {
+                if (log.Records.Count > 0)
+                    return log.Records.Single();
+            }
+            await Task.Delay(20);
+        }
+        Assert.Fail("The run was never logged");
+        return null!;
+    }
+
     // ── Fakes ───────────────────────────────────────────────────────────────
 
     private sealed class RecordingPublisher : IMessagePublisher
@@ -347,5 +821,27 @@ public sealed class WispActivityTests
             lock (_events) _events.Add(evt);
             return Task.CompletedTask;
         }
+    }
+
+    /// <summary>
+    /// Working memory whose ListAsync fails: shortening a successful step's result TTL reads it,
+    /// and that read is outside the step's own failure handling — so a run throws from there.
+    /// </summary>
+    private sealed class ThrowingListWorkingMemory : IWorkingMemory
+    {
+        public Task SetAsync(string key, string value, TimeSpan? ttl = null,
+            string? category = null, IReadOnlyList<string>? tags = null) => Task.CompletedTask;
+
+        public Task<string?> GetAsync(string key) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<WorkingMemoryEntry>> ListAsync(string? prefix = null) =>
+            throw new InvalidOperationException("working memory is down");
+
+        public Task DeleteAsync(string key) => Task.CompletedTask;
+
+        public Task ClearAsync(string? prefix = null) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<WorkingMemoryEntry>> SearchAsync(MemorySearchCriteria criteria, string? prefix = null) =>
+            Task.FromResult<IReadOnlyList<WorkingMemoryEntry>>([]);
     }
 }

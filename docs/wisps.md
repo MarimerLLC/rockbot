@@ -90,7 +90,8 @@ agents ask for input (InputRequired), `InputRequiredHandler` runs one round per 
 time, so the synthetic question/answer turns don't interleave in the session's conversation;
 rounds for different sessions don't wait on each other. A round that waits still counts
 against its task's timeout (log: `InputRequired round for task <id> waited <n>s for another
-round on session <s>`).
+round on session <s>`). The step the round runs for shows the wait on its card and plan text
+while it runs (#948; see [Live activity in the UI](#live-activity-in-the-ui-933)).
 
 ---
 
@@ -875,12 +876,21 @@ What the UI receives:
 - **Each step.** Each step is a tool-call card on a progress reply (`ReplySource.Wisp`, agent
   name = wisp id).
   - The card's argument line names the tool, says `waiting for {agent}`, or says `LLM step`.
-  - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s.
+  - An A2A step whose agent asked for input says `waiting for input: <question>`, or
+    `queued for input: <question>` while another round on the session runs first, until the
+    round has the gate, then `waiting for input` (#948). With several rounds outstanding it
+    shows one wait and the count of the others, e.g. `waiting for input: <question> (+1 more)`.
+    The question is cut to 200 characters; the card and the plan item's text read this way until
+    the rounds are answered, then as progress again. A round that ends without an answer —
+    cancelled or failed — clears its wait too, so nothing is left waiting on it (#948).
+  - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s. While
+    its agents ask for input the card keeps that item count; the wait is its argument line only.
   - `Set` steps have no card.
   - Each step also moves its plan item to `in_progress` and then `completed`.
 - **The end.** `WispFinished` says whether it succeeded, how long it took, and where it failed
-  (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped
-  and each `for_each` step's tallies.
+  (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped,
+  each `for_each` step's tallies, and the input rounds the agents asked for (#948) — a run that
+  failed or was cancelled carries the rounds counted before it stopped, too.
 - **Quick wisps.** A wisp that finishes within a second sends only `WispFinished`, so quick
   lookups don't flash a card in and out.
 
@@ -930,6 +940,11 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
   These cover its LLM steps and the MCP parameter auto-correct, priced from the agent's pricing
   table. They are written only when the run made LLM requests. A record without them has an unknown
   cost, not a zero one.
+- `InputRounds` (#948): how many InputRequired rounds the run's agents asked for — counted on
+  every run, whether or not the UI listens. Written on the record of every run that returns a
+  result, failed ones included, when at least one; a run that throws or is cancelled writes no
+  record, and its count is only on `WispFinished`. Absent on records written before the field
+  existed.
 
   While a wisp runs, `WispCostContext` collects its requests. The usage ledger also:
   - charges them to the workload that started the wisp (a conversation, schedule, subagent or

@@ -12,8 +12,13 @@ internal sealed class SessionRoundGate
 {
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
-    /// <summary>Waits until no other round holds <paramref name="sessionId"/>; dispose the result to let the next one in.</summary>
-    public async Task<IDisposable> EnterAsync(string sessionId, CancellationToken ct)
+    /// <summary>
+    /// Waits until no other round holds <paramref name="sessionId"/>; dispose the result to let the
+    /// next one in. When the round has to wait — the immediate acquire failed —
+    /// <paramref name="onQueued"/> is invoked once, synchronously, just before the async wait
+    /// starts, so the caller can tell a queued round from one that entered at once.
+    /// </summary>
+    public async Task<IDisposable> EnterAsync(string sessionId, CancellationToken ct, Action? onQueued = null)
     {
         Entry entry;
         lock (_entries)
@@ -25,7 +30,13 @@ internal sealed class SessionRoundGate
 
         try
         {
-            await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            // #948: fail an already-cancelled round at the door, before the fast path lets it in.
+            ct.ThrowIfCancellationRequested();
+            if (!entry.Semaphore.Wait(0))
+            {
+                onQueued?.Invoke();
+                await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            }
         }
         catch
         {

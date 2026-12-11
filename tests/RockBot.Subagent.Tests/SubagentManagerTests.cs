@@ -221,6 +221,27 @@ public class SubagentManagerTests
     }
 
     [TestMethod]
+    public async Task SpawnAsync_SubagentRunsStartWithNoInputReportHandler()
+    {
+        // #948: a subagent spawned from a wisp step starts with no handler — its agent rounds
+        // are its own, not the wisp step's that spawned it. The spawning flow's handler must
+        // not leak into the subagent's own loop.
+        var events = new RecordingEventPublisher();
+        var llm = new HandlerObservingLlmClient();
+        var manager = CreateManager(events: events, llm: llm);
+
+        using (A2AInputRequiredReport.Begin((_, _, _, _, _) => { }))
+        {
+            var runId = await manager.SpawnAsync("summarize the thread", null, null, "session/s1", CancellationToken.None);
+            Assert.IsFalse(runId.StartsWith("Error:"), runId);
+        }
+        await events.WaitForAsync<UserProxy.SubagentFinished>();
+
+        Assert.IsTrue(llm.Calls > 0, "the subagent's loop never ran");
+        Assert.IsFalse(llm.SawHandler, "the subagent's rounds are its own, not the spawner's");
+    }
+
+    [TestMethod]
     public async Task SpawnAsync_WhenAtLimit_ReturnsErrorMessage()
     {
         // MaxConcurrentSubagents = 0 means any spawn is immediately rejected
@@ -829,6 +850,30 @@ public class SubagentManagerTests
             // Return a minimal valid response with no tool calls
             var msg = new ChatMessage(ChatRole.Assistant, "Task complete.");
             return Task.FromResult(new ChatResponse([msg]));
+        }
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ModelTier tier,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default) =>
+            GetResponseAsync(messages, options, cancellationToken);
+    }
+
+    /// <summary>LLM client that notes whether an input-report handler was visible to its call (#948).</summary>
+    private sealed class HandlerObservingLlmClient : ILlmClient
+    {
+        public int Calls { get; private set; }
+        public bool SawHandler { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            SawHandler |= A2AInputRequiredReport.CurrentHandler is not null;
+            return Task.FromResult(new ChatResponse([new ChatMessage(ChatRole.Assistant, "Task complete.")]));
         }
 
         public Task<ChatResponse> GetResponseAsync(
