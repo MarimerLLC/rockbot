@@ -877,9 +877,11 @@ What the UI receives:
   name = wisp id).
   - The card's argument line names the tool, says `waiting for {agent}`, or says `LLM step`.
   - An A2A step whose agent asked for input says `waiting for input: <question>`, or
-    `queued for input: <question>` when another round on the session runs first (#948). The
-    question is cut to 200 characters; the card and the plan item's text read this way until
-    the round is answered, then as progress again.
+    `queued for input: <question>` while another round on the session runs first, until the
+    round has the gate, then `waiting for input` (#948). With several rounds outstanding it
+    shows one wait and the count of the others, e.g. `waiting for input: <question> (+1 more)`.
+    The question is cut to 200 characters; the card and the plan item's text read this way until
+    the rounds are answered, then as progress again.
   - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s.
   - `Set` steps have no card.
   - Each step also moves its plan item to `in_progress` and then `completed`.

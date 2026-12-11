@@ -114,6 +114,10 @@ internal sealed class WispExecutor(
         using var inlineA2AResults = A2AInlineResultContext.Begin();
         var cancelledAgentTasks = 0;
 
+        // #948: the InputRequired rounds this run's agents ask for, counted per execution —
+        // whether or not the UI listens (#933).
+        var inputRounds = new WispInputRoundTally();
+
         var overallSw = Stopwatch.StartNew();
         var stepResults = new List<WispStepResult>();
         var resultsByStepId = new Dictionary<string, WispStepResult>(StringComparer.OrdinalIgnoreCase);
@@ -203,7 +207,8 @@ internal sealed class WispExecutor(
 
                 // Members read only steps before the group, so resultsByStepId is not written
                 // until every member has finished and needs no copy.
-                var memberResults = await RunGroupAsync(group, definition, wispId, parentSessionId, wispNamespace, resultsByStepId, ct);
+                var memberResults = await RunGroupAsync(group, definition, wispId, parentSessionId, wispNamespace,
+                    resultsByStepId, inputRounds, ct);
                 foreach (var memberResult in memberResults)
                 {
                     stepResults.Add(memberResult);
@@ -241,7 +246,7 @@ internal sealed class WispExecutor(
             }
 
             var stepResult = await RunStepAsync(step, i, definition, wispId, parentSessionId, wispNamespace,
-                resultsByStepId, llmSessionId: null, ct);
+                resultsByStepId, inputRounds, llmSessionId: null, ct);
 
             stepResults.Add(stepResult);
             resultsByStepId[step.Id] = stepResult;
@@ -308,8 +313,8 @@ internal sealed class WispExecutor(
             Duration = overallSw.Elapsed,
             Definition = authored,
             CancelledAgentTasks = cancelledAgentTasks,
-            // #948: the rounds its agents asked for, counted by the run reporting it (#933).
-            InputRounds = WispRunContext.Current?.InputRounds ?? 0
+            // #948: the distinct rounds this run's agents asked for, counted per execution.
+            InputRounds = inputRounds.Count
         };
     }
 
@@ -380,6 +385,7 @@ internal sealed class WispExecutor(
         string? parentSessionId,
         string wispNamespace,
         IReadOnlyDictionary<string, WispStepResult> prior,
+        WispInputRoundTally inputRounds,
         CancellationToken ct)
     {
         var concurrency = Math.Max(1, options.ParallelMaxConcurrency);
@@ -438,7 +444,7 @@ internal sealed class WispExecutor(
                         sessionWorkRegistry?.LinkSession(llmSessionId, parentSessionId);
                 }
                 results[m] = await RunStepAsync(step, index, definition, wispId, parentSessionId, wispNamespace,
-                    prior, llmSessionId, ct);
+                    prior, inputRounds, llmSessionId, ct);
             }
             catch (Exception ex)
             {
@@ -468,6 +474,8 @@ internal sealed class WispExecutor(
     /// is false comes back skipped. Never throws for a step's own failure.
     /// </summary>
     /// <param name="prior">Results of the steps this one may read. Only read, never written.</param>
+    /// <param name="inputRounds">Counts the InputRequired rounds this step's agent calls ask
+    /// for (#948), for the execution's result.</param>
     /// <param name="llmSessionId">Session id an LLM step's loop runs under; null for
     /// <paramref name="wispId"/>.</param>
     private async Task<WispStepResult> RunStepAsync(
@@ -478,6 +486,7 @@ internal sealed class WispExecutor(
         string? parentSessionId,
         string wispNamespace,
         IReadOnlyDictionary<string, WispStepResult> prior,
+        WispInputRoundTally inputRounds,
         string? llmSessionId,
         CancellationToken ct)
     {
@@ -526,12 +535,18 @@ internal sealed class WispExecutor(
         WispStepResult stepResult;
         // #933: the UI's card for this wisp shows the step running.
         WispRunContext.Current?.StepStarted(index, step);
-        // #948: while the step runs, an A2A agent's input rounds report on the step's card. The
+        // #948: while the step runs, an A2A agent's input rounds are counted — always, whether
+        // or not the UI listens — and shown on the step's card when there is a run to report to.
+        // The run is captured now: a round may be answered on another flow later (the queue
+        // transport answers from a subscriber's), where the wisp's own context is gone. The
         // scope flows into the step's tool loop and its for_each items; the innermost step's
         // handler receives.
-        using var a2aReport = WispRunContext.Current is { } reported
-            ? A2AInputRequiredReport.Begin(reported.A2AReportHandler(index, step))
-            : null;
+        var uiReport = WispRunContext.Current is { } reported ? reported.A2AReportHandler(index, step) : null;
+        using var a2aReport = A2AInputRequiredReport.Begin((taskId, agent, round, state, question) =>
+        {
+            inputRounds.Record(taskId, round, state);
+            uiReport?.Invoke(taskId, agent, round, state, question);
+        });
 
         try
         {

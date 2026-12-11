@@ -85,14 +85,22 @@ internal sealed class InputRequiredHandler(
 
         // #948: the dispatching wisp's step shows what this round is doing — answering the
         // agent's question, or queued behind another round on the session (#914).
-        context.Report?.Invoke(context.TargetAgent, context.Round,
-            _rounds.IsBusy(rawSessionId) ? A2AInputRequiredState.QueuedBehindRound : A2AInputRequiredState.Waiting,
+        var queued = _rounds.IsBusy(rawSessionId);
+        context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round,
+            queued ? A2AInputRequiredState.QueuedBehindRound : A2AInputRequiredState.Waiting,
             context.QuestionText);
 
         // One round per session at a time (#914): concurrent agent calls from one wisp would
         // otherwise interleave their question/answer turns in the session's conversation.
         var waitStarted = Stopwatch.GetTimestamp();
         using var round = await _rounds.EnterAsync(rawSessionId, ct);
+        if (queued)
+        {
+            // #948: the round that queued has the gate now — it is answering, not waiting its
+            // turn. A round that reported Waiting up front does not report it twice.
+            context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round,
+                A2AInputRequiredState.Waiting, context.QuestionText);
+        }
         var waited = Stopwatch.GetElapsedTime(waitStarted);
         if (waited >= TimeSpan.FromSeconds(1))
             logger.LogInformation(
@@ -157,7 +165,7 @@ internal sealed class InputRequiredHandler(
 
         // #948: the round is answered; the dispatching wisp's step is back to waiting for the
         // agent to carry on.
-        context.Report?.Invoke(context.TargetAgent, context.Round, A2AInputRequiredState.Answered, null);
+        context.Report?.Invoke(context.TaskId, context.TargetAgent, context.Round, A2AInputRequiredState.Answered, null);
 
         A2ADiagnostics.InputRequiredRounds.Add(1,
             new KeyValuePair<string, object?>("rockbot.a2a.target_agent", context.TargetAgent),

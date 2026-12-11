@@ -107,7 +107,10 @@ internal sealed class WispRun
     private Task _tail = Task.CompletedTask;
     private ITimer? _announceTimer;
     private bool _finished;
-    private int _inputRounds;
+    // #948: the rounds of each step still waiting on an answer, by step index and A2A task id,
+    // in the order they were first reported; an answered round leaves, the step's end clears.
+    private readonly Dictionary<int, List<WaitingRound>> _waitingRounds = [];
+    private int _roundSequence;
 
     public WispRun(WispActivityReporter reporter, ToolProgressContext caller, WispDefinition definition,
         string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy, string? parentToolCallId)
@@ -131,9 +134,6 @@ internal sealed class WispRun
     public string? ParentToolCallId { get; }
     public DateTimeOffset StartedAt { get; }
     public string Description => _definition.Description;
-
-    /// <summary>The InputRequired rounds reported so far (#948): one per question an agent asked for.</summary>
-    internal int InputRounds => _inputRounds;
 
     /// <summary>The UI has been told the wisp started.</summary>
     public bool Announced { get; private set; }
@@ -189,7 +189,12 @@ internal sealed class WispRun
     {
         if (!Valid(index))
             return;
-        lock (_lock) _status[index] = PlanStatus.Completed;
+        lock (_lock)
+        {
+            _status[index] = PlanStatus.Completed;
+            // #948: the step ended; no round of it is shown or waited on anymore.
+            _waitingRounds.Remove(index);
+        }
         // The executor's loop marks a skip_to failure handled only after this hook runs, so the
         // same rule is applied here.
         var handled = !result.IsSuccess && (result.FailureHandled || HandledBySkipTo(step));
@@ -217,7 +222,11 @@ internal sealed class WispRun
     {
         if (!Valid(index))
             return;
-        lock (_lock) _status[index] = PlanStatus.Completed;
+        lock (_lock)
+        {
+            _status[index] = PlanStatus.Completed;
+            _waitingRounds.Remove(index); // #948: as StepFinished.
+        }
         Send(() => DeltaAsync(index));
     }
 
@@ -226,6 +235,8 @@ internal sealed class WispRun
     {
         var now = _reporter.Clock.GetUtcNow();
         int done, failedCount;
+        WispStep step;
+        string summary;
         lock (_lock)
         {
             var (d, f, sentAt) = _items.GetValueOrDefault(stepId, (0, 0, StartedAt));
@@ -235,18 +246,31 @@ internal sealed class WispRun
             _items[stepId] = (done, failedCount, due ? now : sentAt);
             if (!due)
                 return;
+            var index = StepIndex(stepId);
+            if (index < 0)
+                return;
+            step = _definition.Steps[index];
+            // #948: an item finishing must not hide another item's wait: the card keeps reading
+            // as waiting while any round of this step is outstanding.
+            summary = StepWaitText(index, step);
         }
-        var step = _definition.Steps.FirstOrDefault(s => s.Id == stepId);
-        if (step is null)
-            return;
         var text = ItemsText(total, done, failedCount);
         Send(() => CardAsync(new ToolCallInfo
         {
             ToolCallId = CardId(step),
             ToolCallName = step.Id,
             Phase = ToolCallPhase.Started,
-            ArgsSummary = Doing(step),
+            ArgsSummary = summary,
         }, $"{step.Id}: {text}"));
+    }
+
+    /// <summary>The position of a step in the definition, or -1 when there is no such step.</summary>
+    private int StepIndex(string stepId)
+    {
+        for (var i = 0; i < _definition.Steps.Count; i++)
+            if (string.Equals(_definition.Steps[i].Id, stepId, StringComparison.Ordinal))
+                return i;
+        return -1;
     }
 
     // ── A2A input rounds (#948) ─────────────────────────────────────────────
@@ -257,36 +281,80 @@ internal sealed class WispRun
     /// waiting on the agent's question rather than as progress.
     /// </summary>
     internal A2AInputRequiredReport.Handler A2AReportHandler(int index, WispStep step) =>
-        (_, _, state, question) => ReportA2AInput(index, step, state, question);
+        (taskId, _, _, state, question) => ReportA2AInput(index, step, taskId, state, question);
 
-    private void ReportA2AInput(int index, WispStep step, A2AInputRequiredState state, string? question)
+    private void ReportA2AInput(int index, WispStep step, string taskId, A2AInputRequiredState state, string? question)
     {
-        if (!Valid(index) || step.Mode == StepMode.Set)
-            return;
-        // One entry report per round (#914): the rounds the wisp needed, for WispFinished.
-        if (state != A2AInputRequiredState.Answered)
-            lock (_lock) _inputRounds++;
-        var text = state switch
+        lock (_lock)
         {
-            A2AInputRequiredState.Waiting => InputText("waiting for input", question),
-            A2AInputRequiredState.QueuedBehindRound => InputText("queued for input", question),
-            // The answer is sent: the step is back to waiting for the agent to carry on.
-            _ => Doing(step),
-        };
-        Send(async () =>
-        {
-            // A repeated start with the step's id updates its card in place, as the for_each
-            // item counts do (#933).
-            await CardAsync(new ToolCallInfo
+            // #948: a report can arrive after the step that dispatched the task has finished —
+            // a step timeout, then the queue transport answers later. The step's status is set
+            // under this lock before its sends are queued, so deciding here and enqueuing under
+            // the same lock orders the two: a late report is dropped, not a reopened step.
+            if (!Valid(index) || step.Mode == StepMode.Set || _status[index] != PlanStatus.InProgress)
+                return;
+
+            if (state == A2AInputRequiredState.Answered)
             {
-                ToolCallId = CardId(step),
-                ToolCallName = step.Id,
-                Phase = ToolCallPhase.Started,
-                ArgsSummary = text,
-            }, $"{step.Id}: {text}");
-            await PlanTextAsync(index, text);
-        });
+                if (_waitingRounds.TryGetValue(index, out var answered))
+                {
+                    answered.RemoveAll(r => r.TaskId == taskId);
+                    if (answered.Count == 0)
+                        _waitingRounds.Remove(index);
+                }
+            }
+            else
+            {
+                var rounds = _waitingRounds.GetValueOrDefault(index);
+                if (rounds is null)
+                    _waitingRounds[index] = rounds = [];
+                var at = rounds.FindIndex(r => r.TaskId == taskId);
+                var round = new WaitingRound(taskId, state, question, ++_roundSequence);
+                if (at >= 0)
+                    rounds[at] = round;
+                else
+                    rounds.Add(round);
+            }
+
+            var text = StepWaitText(index, step);
+            Send(async () =>
+            {
+                // A repeated start with the step's id updates its card in place, as the for_each
+                // item counts do (#933).
+                await CardAsync(new ToolCallInfo
+                {
+                    ToolCallId = CardId(step),
+                    ToolCallName = step.Id,
+                    Phase = ToolCallPhase.Started,
+                    ArgsSummary = text,
+                }, $"{step.Id}: {text}");
+                await PlanTextAsync(index, text);
+            });
+        }
     }
+
+    /// <summary>
+    /// What a step's card and plan text read while its agents ask for input (#948): the wait of
+    /// one outstanding round — when several are, the most recently reported
+    /// <see cref="A2AInputRequiredState.Waiting"/> one — with the count of the others; what the
+    /// step does when none waits. The caller holds <c>_lock</c>.
+    /// </summary>
+    private string StepWaitText(int index, WispStep step)
+    {
+        if (!_waitingRounds.TryGetValue(index, out var rounds) || rounds.Count == 0)
+            return Doing(step);
+        var shown = rounds.Count == 1
+            ? rounds[0]
+            : rounds.Where(r => r.State == A2AInputRequiredState.Waiting)
+                      .OrderByDescending(r => r.ReportedAt).FirstOrDefault()
+              ?? rounds.OrderByDescending(r => r.ReportedAt).First();
+        var text = RoundText(shown);
+        return rounds.Count > 1 ? $"{text} (+{rounds.Count - 1} more)" : text;
+    }
+
+    /// <summary>One outstanding round's wait, its question cut to #933's limit.</summary>
+    private static string RoundText(WaitingRound round) =>
+        InputText(round.State == A2AInputRequiredState.Waiting ? "waiting for input" : "queued for input", round.Question);
 
     // ── Start and end ───────────────────────────────────────────────────────
 
@@ -374,7 +442,8 @@ internal sealed class WispRun
             Error = result.IsSuccess ? null : Truncate(thrown ?? failedStep?.Error?.Message),
             GuardSkippedSteps = guardSkipped.Count > 0 ? guardSkipped : null,
             ForEach = forEach.Count > 0 ? forEach : null,
-            InputRounds = _inputRounds,
+            // #948: counted per execution (WispInputRoundTally), headless or not.
+            InputRounds = result.InputRounds,
             StartedAt = StartedAt,
             FinishedAt = _reporter.Clock.GetUtcNow(),
         };
@@ -533,6 +602,13 @@ internal sealed class WispRun
         text is null ? null
         : text.Length <= WispFinished.MaxErrorChars ? text
         : text[..(WispFinished.MaxErrorChars - 1)] + "…";
+
+    /// <summary>
+    /// One of a step's InputRequired rounds still waiting on an answer (#948), told apart from
+    /// the step's other rounds by its A2A task id; <paramref name="ReportedAt"/> orders the
+    /// rounds by when they were last reported.
+    /// </summary>
+    private sealed record WaitingRound(string TaskId, A2AInputRequiredState State, string? Question, int ReportedAt);
 
     /// <summary>The plan item statuses the UI reads (<c>PlanItem.Status</c>).</summary>
     private static class PlanStatus

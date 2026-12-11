@@ -30,6 +30,10 @@ public static class A2AInputRequiredReport
     /// <summary>
     /// A round's progress, as the dispatcher sees it.
     /// </summary>
+    /// <param name="taskId">
+    /// The A2A task the round belongs to: one step can have several tasks outstanding at once
+    /// (parallel calls, for_each items), and their rounds are told apart by this.
+    /// </param>
     /// <param name="targetAgent">The agent that asked for input.</param>
     /// <param name="round">The round's number within the task.</param>
     /// <param name="state">What the round is doing.</param>
@@ -38,7 +42,7 @@ public static class A2AInputRequiredReport
     /// <see cref="A2AInputRequiredState.QueuedBehindRound"/>; null otherwise. It came from a
     /// remote agent: show it truncated, as #933 truncates everything else.
     /// </param>
-    public delegate void Handler(string targetAgent, int round, A2AInputRequiredState state, string? question);
+    public delegate void Handler(string taskId, string targetAgent, int round, A2AInputRequiredState state, string? question);
 
     private sealed class Scope(Handler? previous) : IDisposable
     {
