@@ -15,6 +15,9 @@ public sealed record WispRunView
     /// <summary>The saved wisp's <c>skill/resource</c>, when it was run by reference.</summary>
     public string? SavedFrom { get; init; }
 
+    /// <summary>The id of the run this one retries (#949), when it was linked to one.</summary>
+    public string? RetryOf { get; init; }
+
     /// <summary><c>user</c>, <c>schedule</c>, <c>gate</c>, <c>subagent</c>, <c>worker</c> or <c>agent</c>.</summary>
     public string? StartedByKind { get; init; }
 
@@ -34,6 +37,7 @@ public sealed record WispRunView
         BatchId = s.BatchId,
         Description = s.Description,
         SavedFrom = s.SavedFrom,
+        RetryOf = s.RetryOf,
         StartedByKind = s.StartedByKind,
         StartedByName = s.StartedByName,
         ParentToolCallId = s.ParentToolCallId,
@@ -47,6 +51,7 @@ public sealed record WispRunView
         BatchId = f.BatchId,
         Description = f.Description,
         SavedFrom = f.SavedFrom,
+        RetryOf = f.RetryOf,
         StartedByKind = f.StartedByKind,
         StartedByName = f.StartedByName,
         ParentToolCallId = f.ParentToolCallId,

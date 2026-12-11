@@ -51,6 +51,10 @@ internal sealed class WispToolRegistrar(
                     "type": "object",
                     "description": "Optional named values for this run, read in steps as {{inputs.<name>}} or {{inputs.<name>.<field>}}. Values are literal."
                   },
+                  "retry_of": {
+                    "type": "string",
+                    "description": "Optional: the id of the wisp run this one retries (\"wisp-0123abc\", as the earlier run's result reported it). The run is then shown as a retry of it — linked in the activity panel and run history — instead of standing as an unrelated run. Only for re-running work that already ran; leave it off for new work."
+                  },
                   "steps": {
                     "type": "array",
                     "description": "Ordered steps to execute. Steps run in order, one at a time, except that consecutive steps with the same 'parallel' name run at the same time. Required unless 'wisp' is given.",
@@ -135,6 +139,10 @@ internal sealed class WispToolRegistrar(
                 Prefer one wisp to a series of your own tool calls whenever you know the calls
                 up front, including one call per item of a list (for_each) and steps chosen by
                 a result (when).
+
+                Re-running work that already ran? Give the earlier run's id as `retry_of` on its
+                definition so the history shows the retry linked to the run it retries, rather
+                than as another unrelated run.
 
                 Template references between steps:
                 - `{{steps.<id>.result}}` — the entire raw output of step <id>

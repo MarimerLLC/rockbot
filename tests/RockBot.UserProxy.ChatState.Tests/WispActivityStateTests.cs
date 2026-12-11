@@ -11,21 +11,22 @@ public sealed class WispActivityStateTests
 {
     private const string WispId = "wisp-0123456789a";
 
-    private static WispRunStarted Started(double at, string wispId = WispId, string batch = "batch-1") =>
+    private static WispRunStarted Started(double at, string wispId = WispId, string batch = "batch-1", string? retryOf = null) =>
         new(new WispStarted
         {
             WispId = wispId, BatchId = batch, ThreadId = Session, Description = "check mail",
             SavedFrom = "mail/unread.json", StartedByKind = "subagent", StartedByName = "abc",
-            StepCount = 2, StartedAt = At(at),
+            RetryOf = retryOf, StepCount = 2, StartedAt = At(at),
         }) { Timestamp = At(at), MessageId = $"log-{wispId}" };
 
-    private static WispRunFinished Finished(double at, bool succeeded = true, string wispId = WispId) =>
+    private static WispRunFinished Finished(double at, bool succeeded = true, string wispId = WispId, string? retryOf = null) =>
         new(new WispFinished
         {
             WispId = wispId, BatchId = "batch-1", ThreadId = Session, Description = "check mail", StepCount = 2,
             Succeeded = succeeded, StepsCompleted = succeeded ? 2 : 1, DurationMs = 3200,
             FailedStepId = succeeded ? null : "fetch", FailureCategory = succeeded ? null : "Timeout",
             Error = succeeded ? null : "the server took too long",
+            RetryOf = retryOf,
             StartedAt = At(0), FinishedAt = At(at),
         }) { Timestamp = At(at), MessageId = $"done-{wispId}" };
 
@@ -53,6 +54,17 @@ public sealed class WispActivityStateTests
         Assert.AreEqual(WispId, ChatReducer.LogAgentName(ReplySource.Wisp(WispId), "anything"),
             "the log is named by the wisp id, which already reads wisp-…");
         Assert.AreEqual(WispId, PlanItemStatus.KeyFor(ReplySource.Wisp(WispId)));
+    }
+
+    [TestMethod]
+    public void ARetryRun_KeepsTheRunItRetriesInState()
+    {
+        // #949: the link survives start and end, so the panel can offer it once the run is over.
+        var running = ChatReducer.Replay([Started(0, retryOf: "wisp-failed00000")]);
+        Assert.AreEqual("wisp-failed00000", running.Wisps[WispId].RetryOf);
+
+        var done = ChatReducer.Replay([Started(0, retryOf: "wisp-failed00000"), Finished(2, retryOf: "wisp-failed00000")]);
+        Assert.AreEqual("wisp-failed00000", done.Wisps[WispId].RetryOf);
     }
 
     [TestMethod]

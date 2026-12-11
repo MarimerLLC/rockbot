@@ -131,6 +131,8 @@ internal static class AgentWispsSection
                     SavedFrom = string.IsNullOrEmpty(latest.SavedFrom) ? null : latest.SavedFrom,
                     Runs = all.Count,
                     Succeeded = all.Count(r => r.Succeeded),
+                    // #949: successful runs recorded as a retry of another run — recoveries.
+                    RecoveredOnRetry = all.Count(r => r.Succeeded && !string.IsNullOrEmpty(r.RetryOf)),
                     MedianDurationMs = Percentile(durations, 0.5),
                     P95DurationMs = Percentile(durations, 0.95),
                     LastRunAt = latest.Timestamp,

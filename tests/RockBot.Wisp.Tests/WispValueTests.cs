@@ -361,7 +361,7 @@ public class WispValueTests
 
         var definition = schema.RootElement.GetProperty("properties").GetProperty("definitions").GetProperty("items").GetProperty("properties");
         var step = definition.GetProperty("steps").GetProperty("items").GetProperty("properties");
-        foreach (var name in new[] { "wisp", "inputs", "description", "steps" })
+        foreach (var name in new[] { "wisp", "inputs", "description", "steps", "retry_of" })
             Assert.IsTrue(definition.TryGetProperty(name, out _), name);
         foreach (var name in new[] { "id", "mode", "when", "value", "for_each", "params" })
             Assert.IsTrue(step.TryGetProperty(name, out _), name);

@@ -331,6 +331,28 @@ window.chatHelpers = {
         if (el) el.focus();
     },
 
+    // Brings a linked activity card into view and focus (#933, #949). The card's head is focused
+    // when it is a working toggle. A card with nothing to expand (a wisp that finished within a
+    // second) has a disabled head, which can't take focus, so the card itself is focused instead:
+    // focusable only for that moment, so clicks inside cards never focus them.
+    focusActivityCard: function (headId) {
+        const head = document.getElementById(headId);
+        if (!head) return;
+        if (!head.disabled) {
+            head.focus();
+            return;
+        }
+        const card = head.closest('.activity-card');
+        if (!card) return;
+        card.setAttribute('tabindex', '-1');
+        card.classList.add('activity-card-linked');
+        card.addEventListener('blur', function () {
+            card.removeAttribute('tabindex');
+            card.classList.remove('activity-card-linked');
+        }, { once: true });
+        card.focus();
+    },
+
     getBrowserTimezone: function () {
         try {
             return Intl.DateTimeFormat().resolvedOptions().timeZone;

@@ -39,13 +39,14 @@ public sealed class WispActivityReporter(
     /// async flow set a <see cref="ToolProgressContext"/> (a test, or a caller outside any turn).
     /// </summary>
     internal WispRun? Begin(
-        WispDefinition definition, string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy)
+        WispDefinition definition, string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy,
+        string? retryOf = null)
     {
         if (ToolProgressNotifier.Current is not { } caller)
             return null;
 
         var run = new WispRun(this, caller, definition, wispId, batchId, savedFrom, startedBy,
-            CurrentToolCallContext.CallId);
+            CurrentToolCallContext.CallId, retryOf);
         _active[wispId] = run;
         run.Start();
         return run;
@@ -99,6 +100,7 @@ internal sealed class WispRun
     private readonly ToolProgressContext _caller;
     private readonly WispDefinition _definition;
     private readonly string? _savedFrom;
+    private readonly string? _retryOf;
     private readonly WispStartedBy? _startedBy;
     private readonly Lock _lock = new();
     private readonly string[] _status;
@@ -113,12 +115,14 @@ internal sealed class WispRun
     private int _roundSequence;
 
     public WispRun(WispActivityReporter reporter, ToolProgressContext caller, WispDefinition definition,
-        string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy, string? parentToolCallId)
+        string wispId, string batchId, string? savedFrom, WispStartedBy? startedBy, string? parentToolCallId,
+        string? retryOf = null)
     {
         _reporter = reporter;
         _caller = caller;
         _definition = definition;
         _savedFrom = savedFrom;
+        _retryOf = retryOf;
         _startedBy = startedBy;
         WispId = wispId;
         BatchId = batchId;
@@ -132,6 +136,10 @@ internal sealed class WispRun
     public string BatchId { get; }
     public string ThreadId { get; }
     public string? ParentToolCallId { get; }
+
+    /// <summary>The run this one retries (#949), when the call linked it to one.</summary>
+    public string? RetryOf => _retryOf;
+
     public DateTimeOffset StartedAt { get; }
     public string Description => _definition.Description;
 
@@ -388,6 +396,7 @@ internal sealed class WispRun
                     ThreadId = ThreadId,
                     Description = Description,
                     SavedFrom = _savedFrom,
+                    RetryOf = _retryOf,
                     StartedByKind = _startedBy?.Kind,
                     StartedByName = _startedBy?.Name,
                     ParentToolCallId = ParentToolCallId,
@@ -414,9 +423,10 @@ internal sealed class WispRun
     /// <summary>
     /// Reports the end. <paramref name="thrown"/> is the error when the executor threw instead of
     /// returning. With <paramref name="wait"/> false (a cancelled run) it doesn't wait for the
-    /// queued events to go out.
+    /// queued events to go out. <paramref name="retryOf"/> is the run's settled retry link (#949) —
+    /// the caller's own, or one inferred at the end; null falls back to the link the run started with.
     /// </summary>
-    public async Task FinishAsync(WispExecutionResult result, string? thrown = null, bool wait = true)
+    public async Task FinishAsync(WispExecutionResult result, string? thrown = null, bool wait = true, string? retryOf = null)
     {
         var failedStep = result.StepResults.FirstOrDefault(s => !s.IsSuccess && !s.WasSkipped && !s.FailureHandled);
         var guardSkipped = result.StepResults.Where(s => s.WasSkipped && s.SkipReason == WispCondition.SkippedByWhen)
@@ -437,6 +447,7 @@ internal sealed class WispRun
             ThreadId = ThreadId,
             Description = Description,
             SavedFrom = _savedFrom,
+            RetryOf = retryOf ?? _retryOf,
             StartedByKind = _startedBy?.Kind,
             StartedByName = _startedBy?.Name,
             ParentToolCallId = ParentToolCallId,

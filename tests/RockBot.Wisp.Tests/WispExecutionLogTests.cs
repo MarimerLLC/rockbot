@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 using RockBot.Host;
+using RockBot.Messaging;
 using RockBot.Tools;
+using RockBot.UserProxy;
 using RockBot.Wisp;
 
 namespace RockBot.Wisp.Tests;
@@ -307,6 +309,365 @@ public class WispExecutionLogTests
             // Feedback store should have a WispCorrection entry
             Assert.AreEqual(1, feedbackStore.Entries.Count);
             Assert.AreEqual(FeedbackSignalType.WispCorrection, feedbackStore.Entries[0].SignalType);
+        }
+        finally
+        {
+            CleanupTempDir(tempDir);
+        }
+    }
+
+    // ── Explicit retry links (#949) ──────────────────────────────────────────
+
+    [TestMethod]
+    public void ExtractRetryOf_Array_StripsThePropertyAndCollectsTheIds()
+    {
+        var args = JsonSerializer.Deserialize<JsonElement>("""
+            { "definitions": [
+              { "description": "a", "steps": [] },
+              { "description": "b", "retry_of": " wisp-0123abc ", "steps": [] },
+              { "wisp": "mail/unread.json", "retry_of": "wisp-de456789", "inputs": {} }
+            ] }
+            """);
+
+        var (definitions, retryOfs, error) = SpawnWispsExecutor.ExtractRetryOf(args.GetProperty("definitions"));
+
+        Assert.IsNull(error);
+        Assert.AreEqual(3, retryOfs.Length);
+        Assert.IsNull(retryOfs[0], "a definition that named no retry has none");
+        Assert.AreEqual("wisp-0123abc", retryOfs[1], "the id is trimmed");
+        Assert.AreEqual("wisp-de456789", retryOfs[2]);
+
+        // The property is gone from every item, so the definition parse and the saved-reference
+        // check never see it — a reference beside a retry_of is not refused for it.
+        using var doc = JsonDocument.Parse(definitions.GetRawText());
+        foreach (var item in doc.RootElement.EnumerateArray())
+            Assert.IsFalse(item.TryGetProperty("retry_of", out _));
+        Assert.AreEqual("mail/unread.json", doc.RootElement[2].GetProperty("wisp").GetString());
+    }
+
+    [TestMethod]
+    public void ExtractRetryOf_SingleObjectAndStringifiedItem_ReadThroughTheQuoting()
+    {
+        var single = JsonSerializer.Deserialize<JsonElement>("""
+            { "description": "a", "retry_of": "wisp-0123abc", "steps": [] }
+            """);
+        var (definitions, retryOfs, error) = SpawnWispsExecutor.ExtractRetryOf(single);
+        Assert.IsNull(error);
+        Assert.AreEqual(1, retryOfs.Length);
+        Assert.AreEqual("wisp-0123abc", retryOfs[0]);
+        using var doc = JsonDocument.Parse(definitions.GetRawText());
+        Assert.IsFalse(doc.RootElement.TryGetProperty("retry_of", out _));
+
+        // An item the model sent as a JSON string is unwrapped, read and stripped the same way.
+        var stringified = JsonSerializer.Deserialize<JsonElement>("""
+            { "definitions": [ "{ \"description\": \"a\", \"retry_of\": \"wisp-0123abc\", \"steps\": [] }" ] }
+            """);
+        var (defs, retryOfs2, error2) = SpawnWispsExecutor.ExtractRetryOf(stringified.GetProperty("definitions"));
+        Assert.IsNull(error2);
+        Assert.AreEqual(1, retryOfs2.Length);
+        Assert.AreEqual("wisp-0123abc", retryOfs2[0]);
+        using var doc2 = JsonDocument.Parse(defs.GetRawText());
+        Assert.AreEqual(JsonValueKind.Object, doc2.RootElement[0].ValueKind);
+        Assert.IsFalse(doc2.RootElement[0].TryGetProperty("retry_of", out _));
+    }
+
+    [TestMethod]
+    public void ExtractRetryOf_NonString_IsAnError()
+    {
+        var args = JsonSerializer.Deserialize<JsonElement>("""
+            { "definitions": [ { "description": "a", "retry_of": 42, "steps": [] } ] }
+            """);
+
+        var (_, _, error) = SpawnWispsExecutor.ExtractRetryOf(args.GetProperty("definitions"));
+
+        Assert.IsNotNull(error);
+        StringAssert.Contains(error!, "retry_of");
+    }
+
+    [TestMethod]
+    public void ExtractRetryOf_BlankId_IsNoLink()
+    {
+        var args = JsonSerializer.Deserialize<JsonElement>("""
+            { "definitions": [ { "description": "a", "retry_of": "   ", "steps": [] } ] }
+            """);
+
+        var (_, retryOfs, error) = SpawnWispsExecutor.ExtractRetryOf(args.GetProperty("definitions"));
+
+        Assert.IsNull(error);
+        Assert.AreEqual(1, retryOfs.Length);
+        Assert.IsNull(retryOfs[0], "a blank id reads as if the definition named none, inference included");
+    }
+
+    [TestMethod]
+    public void ExtractRetryOf_DuplicateProperties_LeavesTheItemForTheDefinitionParse()
+    {
+        // The node model accepts a duplicate property name and trips on the rewrite; the tool
+        // call must not throw because of it — the item passes through as it was, and the id
+        // read before the trip is kept.
+        var args = JsonSerializer.Deserialize<JsonElement>("""
+            { "definitions": [ { "description": "a", "description": "b", "retry_of": "wisp-0123abc", "steps": [] } ] }
+            """);
+
+        var (definitions, retryOfs, error) = SpawnWispsExecutor.ExtractRetryOf(args.GetProperty("definitions"));
+
+        Assert.IsNull(error);
+        Assert.AreEqual(1, retryOfs.Length);
+        Assert.AreEqual("wisp-0123abc", retryOfs[0]);
+        using var doc = JsonDocument.Parse(definitions.GetRawText());
+        Assert.IsTrue(doc.RootElement[0].TryGetProperty("retry_of", out _), "the item kept its property");
+    }
+
+    [TestMethod]
+    public async Task SpawnWispsExecutor_ExplicitRetryOf_WinsOverTheInferredOne()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var executionLog = CreateLog(tempDir);
+            var feedbackStore = new FakeFeedbackStore();
+            var registry = new FakeToolRegistry();
+            var memory = new FakeWorkingMemory();
+            var options = new WispOptions();
+            var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+                NullLogger<WispExecutor>.Instance);
+            var spawnExecutor = new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore,
+                memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+
+            // Fails first, then succeeds: inference alone would link the second run to the first.
+            var callCount = 0;
+            registry.Register(
+                new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+                new ConditionalToolExecutor(() =>
+                {
+                    callCount++;
+                    return callCount <= 1 ? ("Service unavailable", true) : ("results", false);
+                }));
+
+            var steps = """{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"test"}}""";
+            var req1 = new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "steps": [{{steps}}] } ] }
+                """
+            };
+            await spawnExecutor.ExecuteAsync(req1, CancellationToken.None);
+            await Task.Delay(100);
+
+            // The caller links the retry to a run it names itself; inference must not second-guess it.
+            var req2 = new ToolInvokeRequest
+            {
+                ToolCallId = "tc-2", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "retry_of": "wisp-0123abc", "steps": [{{steps}}] } ] }
+                """
+            };
+            var resp2 = await spawnExecutor.ExecuteAsync(req2, CancellationToken.None);
+            StringAssert.Contains(resp2.Content, "1 succeeded, 0 failed");
+            await Task.Delay(100);
+
+            var records = await executionLog.QueryRecentAsync(DateTimeOffset.UtcNow.AddMinutes(-1), 10);
+            Assert.AreEqual(2, records.Count);
+            var success = records.First(r => r.Succeeded);
+            Assert.AreEqual("wisp-0123abc", success.RetryOf, "the caller's link wins over the inferred one");
+
+            // The correction signal survives an explicit link, saying the caller gave it.
+            Assert.AreEqual(1, feedbackStore.Entries.Count);
+            StringAssert.Contains(feedbackStore.Entries[0].Summary, "linked retry of wisp-0123abc");
+        }
+        finally
+        {
+            CleanupTempDir(tempDir);
+        }
+    }
+
+    [TestMethod]
+    public async Task SpawnWispsExecutor_RetryOf_DoesNotChangeTheDefinitionHash()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var executionLog = CreateLog(tempDir);
+            var feedbackStore = new FakeFeedbackStore();
+            var registry = new FakeToolRegistry();
+            var memory = new FakeWorkingMemory();
+            var options = new WispOptions();
+            var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+                NullLogger<WispExecutor>.Instance);
+            var spawnExecutor = new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore,
+                memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+
+            registry.Register(
+                new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+                new ConditionalToolExecutor(() => ("results", false)));
+
+            var steps = """{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"test"}}""";
+            var linked = new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "retry_of": "wisp-0123abc", "steps": [{{steps}}] } ] }
+                """
+            };
+            var plain = new ToolInvokeRequest
+            {
+                ToolCallId = "tc-2", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "steps": [{{steps}}] } ] }
+                """
+            };
+            await spawnExecutor.ExecuteAsync(linked, CancellationToken.None);
+            await Task.Delay(100);
+            await spawnExecutor.ExecuteAsync(plain, CancellationToken.None);
+            await Task.Delay(100);
+
+            var records = await executionLog.QueryRecentAsync(DateTimeOffset.UtcNow.AddMinutes(-1), 10);
+            Assert.AreEqual(2, records.Count);
+
+            // The link is the run's, not the pipeline's: the same definition hashes the same with
+            // and without it, so dream grouping and retry inference are untouched.
+            Assert.AreEqual(records[0].DefinitionHash, records[1].DefinitionHash);
+            Assert.AreEqual(records[0].ShapeHash, records[1].ShapeHash);
+            Assert.AreEqual("wisp-0123abc", records[0].RetryOf, "the linked run keeps the id the caller gave");
+            Assert.IsNull(records[1].RetryOf, "the unlinked run infers nothing from a successful first run");
+        }
+        finally
+        {
+            CleanupTempDir(tempDir);
+        }
+    }
+
+    [TestMethod]
+    public async Task SpawnWispsExecutor_BlankRetryOf_StillInfersTheRunItRetries()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            var executionLog = CreateLog(tempDir);
+            var feedbackStore = new FakeFeedbackStore();
+            var registry = new FakeToolRegistry();
+            var memory = new FakeWorkingMemory();
+            var options = new WispOptions();
+            var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+                NullLogger<WispExecutor>.Instance);
+            var spawnExecutor = new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore,
+                memory, options, NullLogger<SpawnWispsExecutor>.Instance);
+
+            var callCount = 0;
+            registry.Register(
+                new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+                new ConditionalToolExecutor(() =>
+                {
+                    callCount++;
+                    return callCount <= 1 ? ("Service unavailable", true) : ("results", false);
+                }));
+
+            var steps = """{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"test"}}""";
+            await spawnExecutor.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "steps": [{{steps}}] } ] }
+                """
+            }, CancellationToken.None);
+            await Task.Delay(100);
+
+            // A blank retry_of is no link: the inference that would have connected the runs still
+            // happens, rather than an empty link suppressing it.
+            var resp = await spawnExecutor.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-2", ToolName = "spawn_wisps", SessionId = "sess-1",
+                Arguments = $$"""
+                { "definitions": [ { "description": "Search task", "retry_of": "   ", "steps": [{{steps}}] } ] }
+                """
+            }, CancellationToken.None);
+            StringAssert.Contains(resp.Content, "1 succeeded, 0 failed");
+            await Task.Delay(100);
+
+            var records = await executionLog.QueryRecentAsync(DateTimeOffset.UtcNow.AddMinutes(-1), 10);
+            var success = records.First(r => r.Succeeded);
+            Assert.IsNotNull(success.RetryOf, "the blank id fell through to the inferred link");
+            Assert.AreEqual(1, feedbackStore.Entries.Count);
+            StringAssert.Contains(feedbackStore.Entries[0].Summary, "prior failure:");
+        }
+        finally
+        {
+            CleanupTempDir(tempDir);
+        }
+    }
+
+    [TestMethod]
+    public async Task SpawnWispsExecutor_InferenceFailure_StillReportsTheRunsEnd()
+    {
+        var tempDir = CreateTempDir();
+        try
+        {
+            // A log whose failure lookup always throws: settling the retry link is best-effort,
+            // and a lookup failure must not keep a finished run from reporting its end.
+            var executionLog = new ThrowingFailureLookupLog(CreateLog(tempDir));
+            var registry = new FakeToolRegistry();
+            var memory = new FakeWorkingMemory();
+            var options = new WispOptions();
+            var wispExecutor = new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+                NullLogger<WispExecutor>.Instance);
+            var events = new CollectingEvents();
+            var reporter = new WispActivityReporter(new CollectingPublisher(), events,
+                new AgentIdentity("RockBot"), NullLogger<WispActivityReporter>.Instance);
+            var spawnExecutor = new SpawnWispsExecutor(wispExecutor, executionLog, feedbackStore: null,
+                memory, options, NullLogger<SpawnWispsExecutor>.Instance, activity: reporter);
+
+            var callCount = 0;
+            registry.Register(
+                new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+                new ConditionalToolExecutor(() =>
+                {
+                    callCount++;
+                    return callCount <= 1 ? ("Service unavailable", true) : ("results", false);
+                }));
+
+            var defJson = """
+            {
+              "definitions": [
+                {
+                  "description": "Search task",
+                  "steps": [{"id":"search","mode":"Direct","gateway":"Web","tool":"web_search","params":{"query":"test"}}]
+                }
+              ]
+            }
+            """;
+
+            using (ToolProgressNotifier.SetContext(new ToolProgressContext
+            {
+                SessionId = "sess-1",
+                AgentName = "RockBot",
+                ReplyTo = "user.response.proxy-1",
+                CorrelationId = "turn-1",
+                Source = ReplySource.Primary,
+                EventsEnabled = true,
+            }))
+            {
+                // The first run fails and is logged; the second succeeds, and its inference throws.
+                await spawnExecutor.ExecuteAsync(new ToolInvokeRequest
+                { ToolCallId = "tc-1", ToolName = "spawn_wisps", Arguments = defJson, SessionId = "sess-1" },
+                    CancellationToken.None);
+                await Task.Delay(100);
+
+                var resp = await spawnExecutor.ExecuteAsync(new ToolInvokeRequest
+                { ToolCallId = "tc-2", ToolName = "spawn_wisps", Arguments = defJson, SessionId = "sess-1" },
+                    CancellationToken.None);
+                StringAssert.Contains(resp.Content, "1 succeeded, 0 failed");
+                await Task.Delay(100);
+            }
+
+            // The finished run still reported its end — unlinked, not unfinished — and the record
+            // was still written.
+            var finished = events.Events.OfType<WispFinished>().Last();
+            Assert.IsNull(finished.RetryOf, "the failed lookup left the run unlinked, not unfinished");
+            Assert.AreEqual(0, reporter.ListActive().Count);
+
+            var records = await executionLog.QueryRecentAsync(DateTimeOffset.UtcNow.AddMinutes(-1), 10);
+            Assert.AreEqual(2, records.Count);
+            Assert.IsNull(records.First(r => r.Succeeded).RetryOf);
         }
         finally
         {
@@ -993,6 +1354,51 @@ internal sealed class FakeFeedbackStore : IFeedbackStore
 
     public Task<IReadOnlyList<FeedbackEntry>> QueryRecentAsync(DateTimeOffset since, int maxResults, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<FeedbackEntry>>(Entries.Where(e => e.Timestamp >= since).Take(maxResults).ToList());
+}
+
+/// <summary>
+/// A wisp log whose failure lookup always throws (#949 review): the inference that settles a
+/// retry link is best-effort, and a lookup failure must not reach the run's completion.
+/// </summary>
+internal sealed class ThrowingFailureLookupLog(FileWispExecutionLog inner) : IWispExecutionLog
+{
+    public Task AppendAsync(WispExecutionRecord record, CancellationToken ct = default) =>
+        inner.AppendAsync(record, ct);
+
+    public Task<IReadOnlyList<WispExecutionRecord>> QueryRecentAsync(
+        DateTimeOffset since, int maxResults, CancellationToken ct = default) =>
+        inner.QueryRecentAsync(since, maxResults, ct);
+
+    public Task<WispExecutionRecord?> FindRecentFailureAsync(
+        string definitionHash, string? sessionId, CancellationToken ct = default) =>
+        throw new InvalidOperationException("the log's failure lookup is down");
+}
+
+/// <summary>Records what a wisp run publishes, for asserting its end reached the UI.</summary>
+internal sealed class CollectingPublisher : IMessagePublisher
+{
+    public Task PublishAsync(string topic, MessageEnvelope envelope, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+/// <summary>Records the events a wisp run broadcasts.</summary>
+internal sealed class CollectingEvents : IAgentEventPublisher
+{
+    private readonly List<object> _events = [];
+
+    public IReadOnlyList<object> Events { get { lock (_events) return [.. _events]; } }
+
+    public Task PublishForRunAsync<T>(T evt, ToolProgressContext context, CancellationToken ct = default) where T : class => Record(evt);
+    public Task PublishForRunAsync<T>(T evt, CancellationToken ct = default) where T : class => Record(evt);
+    public Task BroadcastAsync<T>(T evt, CancellationToken ct = default) where T : class => Record(evt);
+
+    private Task Record(object evt)
+    {
+        lock (_events) _events.Add(evt);
+        return Task.CompletedTask;
+    }
 }
 
 internal sealed class ConditionalToolExecutor(Func<(string Content, bool IsError)> resultFactory) : IToolExecutor

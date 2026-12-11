@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using RockBot.Host;
@@ -59,12 +60,25 @@ internal sealed class SpawnWispsExecutor(
         var usedSkills = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var savedFrom = new List<string?>();
 
-        // #899: a definition that names a saved wisp ("wisp": "<skill>/<resource>") is replaced by
-        // that saved definition, with the given inputs laid over its own.
+        // #949: 'retry_of' — the run this one retries — belongs to the run, not the pipeline: it is
+        // taken out before a saved-wisp reference beside it is checked for unknown properties, and
+        // before the definition is hashed, so the link never changes what the wisp hashes to.
+        string?[] retryOfs = [];
         if (args.TryGetValue("definitions", out var rawDefinitions))
         {
+            var (stripped, extracted, retryError) = ExtractRetryOf(rawDefinitions);
+            if (retryError is not null)
+                return Error(request, retryError);
+            retryOfs = extracted;
+            args["definitions"] = stripped;
+        }
+
+        // #899: a definition that names a saved wisp ("wisp": "<skill>/<resource>") is replaced by
+        // that saved definition, with the given inputs laid over its own.
+        if (args.TryGetValue("definitions", out var definitionsRaw))
+        {
             var (resolved, referenceError) = await SavedWispReferences.ResolveAsync(
-                rawDefinitions, skillStore, usedSkills, savedFrom);
+                definitionsRaw, skillStore, usedSkills, savedFrom);
             if (referenceError is not null)
                 return Error(request, referenceError);
             args["definitions"] = resolved;
@@ -88,7 +102,8 @@ internal sealed class SpawnWispsExecutor(
         // Execute all wisps concurrently, gated by the configured concurrency limit
         using var semaphore = new SemaphoreSlim(options.MaxConcurrentWisps);
         var tasks = definitions.Select((def, i) => ExecuteOneAsync(def, batchId, request.SessionId, semaphore, ct,
-            savedFrom: savedFrom.Count == definitions.Count ? savedFrom[i] : null)).ToList();
+            savedFrom: savedFrom.Count == definitions.Count ? savedFrom[i] : null,
+            retryOf: retryOfs.Length == definitions.Count ? retryOfs[i] : null)).ToList();
         var results = await Task.WhenAll(tasks);
 
         stopwatch.Stop();
@@ -247,7 +262,8 @@ internal sealed class SpawnWispsExecutor(
         SemaphoreSlim semaphore,
         CancellationToken ct,
         string? savedFrom = null,
-        WispStartedBy? startedBy = null)
+        WispStartedBy? startedBy = null,
+        string? retryOf = null)
     {
         await semaphore.WaitAsync(ct);
         try
@@ -288,7 +304,8 @@ internal sealed class SpawnWispsExecutor(
             startedBy ??= StartedByFor(sessionId);
 
             // #933: the UI sees the wisp run, step by step, once it has run for a second.
-            var run = activity?.Begin(definition, wispId, batchId, savedFrom, startedBy);
+            // #949: the run it retries, when the call linked one.
+            var run = activity?.Begin(definition, wispId, batchId, savedFrom, startedBy, retryOf);
             WispExecutionResult result;
             // #948: owned by the caller, so a run that throws still reports the input rounds
             // its agents asked for — the count the finished result would have carried.
@@ -325,12 +342,41 @@ internal sealed class SpawnWispsExecutor(
                     wait: ex is not OperationCanceledException);
                 throw;
             }
+            // #949: the link to the run this one retries, settled before the end is reported so the
+            // end event and the record carry the same id: the caller's retry_of, or, for a success
+            // that named none, the recent failure of the same definition in the session. A failed
+            // run keeps only a link the caller gave it — a retry that failed again is still a retry
+            // of it — and infers nothing.
+            string? retryLink = retryOf;
+            WispExecutionRecord? priorFailure = null;
+            if (retryLink is null && result.IsSuccess && executionLog is not null)
+            {
+                try
+                {
+                    priorFailure = await executionLog.FindRecentFailureAsync(defHash, sessionId, ct);
+                    if (priorFailure is not null)
+                    {
+                        retryLink = priorFailure.WispId;
+                        logger.LogInformation(
+                            "Wisp {WispId} detected as successful retry of failed wisp {PriorWispId}",
+                            result.WispId, priorFailure.WispId);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // #949: the link is a courtesy, not a gate. A log read that fails — or a call
+                    // cancelled after the wisp finished — must not keep the finished run from
+                    // reporting its end and leaving the reporter's list.
+                    logger.LogWarning(ex, "Could not infer the run {WispId} retries", result.WispId);
+                }
+            }
+
             if (run is not null)
-                await run.FinishAsync(result);
+                await run.FinishAsync(result, retryOf: retryLink);
 
             // Log execution (fire-and-forget, don't block the batch)
             _ = LogExecutionAsync(result, defHash, shapeHash, defJson, batchId, sessionId, ct, savedFrom, startedBy,
-                cost.Collector);
+                cost.Collector, retryLink, priorFailure);
 
             return result;
         }
@@ -358,47 +404,41 @@ internal sealed class SpawnWispsExecutor(
     private async Task LogExecutionAsync(
         WispExecutionResult result, string defHash, string shapeHash, string defJson,
         string batchId, string? sessionId, CancellationToken ct, string? savedFrom = null,
-        WispStartedBy? startedBy = null, WispCostContext.Collector? cost = null)
+        WispStartedBy? startedBy = null, WispCostContext.Collector? cost = null,
+        string? retryOf = null, WispExecutionRecord? priorFailure = null)
     {
         if (executionLog is null)
             return;
 
         try
         {
-            // Check for prior failure with same definition hash (retry detection)
-            string? retryOf = null;
-            if (result.IsSuccess)
+            // #949: retryOf and priorFailure are what ExecuteOneAsync settled before the end was
+            // reported: the caller's retry_of, or the recent failure of the same definition it
+            // inferred for a success. A prior failure found means the link was inferred; one the
+            // caller gave leaves priorFailure null.
+            if (result.IsSuccess && retryOf is not null && feedbackStore is not null)
             {
-                var priorFailure = await executionLog.FindRecentFailureAsync(defHash, sessionId, ct);
-                if (priorFailure is not null)
+                var detail = JsonSerializer.Serialize(new
                 {
-                    retryOf = priorFailure.WispId;
-                    logger.LogInformation(
-                        "Wisp {WispId} detected as successful retry of failed wisp {PriorWispId}",
-                        result.WispId, priorFailure.WispId);
+                    priorWispId = retryOf,
+                    correctedWispId = result.WispId,
+                    linkedByCaller = priorFailure is null,
+                    priorFailureCategory = priorFailure?.FailureCategory,
+                    priorErrorMessage = priorFailure?.ErrorMessage,
+                    priorFailedStep = priorFailure?.FailedStepId,
+                    description = result.Definition.Description
+                }, JsonOptions);
 
-                    if (feedbackStore is not null)
-                    {
-                        var detail = JsonSerializer.Serialize(new
-                        {
-                            priorWispId = priorFailure.WispId,
-                            correctedWispId = result.WispId,
-                            priorFailureCategory = priorFailure.FailureCategory,
-                            priorErrorMessage = priorFailure.ErrorMessage,
-                            priorFailedStep = priorFailure.FailedStepId,
-                            description = result.Definition.Description
-                        }, JsonOptions);
-
-                        await feedbackStore.AppendAsync(new FeedbackEntry(
-                            Id: $"wisp-correction-{result.WispId}",
-                            SessionId: sessionId ?? "unknown",
-                            SignalType: FeedbackSignalType.WispCorrection,
-                            Summary: $"Wisp retry succeeded: '{result.Definition.Description}' " +
-                                     $"(prior failure: {priorFailure.FailureCategory} at step {priorFailure.FailedStepId})",
-                            Detail: detail,
-                            Timestamp: DateTimeOffset.UtcNow), ct);
-                    }
-                }
+                await feedbackStore.AppendAsync(new FeedbackEntry(
+                    Id: $"wisp-correction-{result.WispId}",
+                    SessionId: sessionId ?? "unknown",
+                    SignalType: FeedbackSignalType.WispCorrection,
+                    Summary: $"Wisp retry succeeded: '{result.Definition.Description}' " +
+                             (priorFailure is null
+                                 ? $"(linked retry of {retryOf})"
+                                 : $"(prior failure: {priorFailure.FailureCategory} at step {priorFailure.FailedStepId})"),
+                    Detail: detail,
+                    Timestamp: DateTimeOffset.UtcNow), ct);
             }
 
             // Retain the JSON step body only on successful runs, and only if it
@@ -650,6 +690,74 @@ internal sealed class SpawnWispsExecutor(
                 }
             ]
         };
+
+    /// <summary>The per-definition property #949 links a run to the run it retries.</summary>
+    private const string RetryOfProperty = "retry_of";
+
+    /// <summary>
+    /// #949: takes each definition's optional <c>retry_of</c> — the id of the wisp run it retries —
+    /// out of the <c>definitions</c> argument before anything else reads it. The property belongs to
+    /// the run, not the pipeline: stripped here so a saved-wisp reference beside it is not refused
+    /// for an unknown property, and so nothing downstream mistakes it for part of the definition.
+    /// </summary>
+    /// <returns>
+    /// The definitions to resolve and parse, one retry id per definition in order (null where the
+    /// definition named none), and the error that stops the call when a <c>retry_of</c> is not a
+    /// string. A <c>definitions</c> argument of another shape passes through untouched for
+    /// <see cref="ParseDefinitions"/> to report.
+    /// </returns>
+    internal static (JsonElement Definitions, string?[] RetryOfs, string? Error) ExtractRetryOf(JsonElement definitions)
+    {
+        definitions = ToolArgumentJson.UnwrapStringified(definitions);
+        if (definitions.ValueKind is not (JsonValueKind.Array or JsonValueKind.Object))
+            return (definitions, [], null);
+
+        var items = definitions.ValueKind == JsonValueKind.Array
+            ? definitions.EnumerateArray().ToList()
+            : [definitions];
+
+        var retryOfs = new string?[items.Count];
+        List<JsonElement>? stripped = null;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = ToolArgumentJson.UnwrapStringified(items[i]);
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(RetryOfProperty, out var value))
+                continue;
+
+            if (value.ValueKind != JsonValueKind.String)
+                return (definitions, [],
+                    $"'{RetryOfProperty}' must be the id of the wisp run being retried, as a string (e.g. \"wisp-0123abc\").");
+
+            // A blank id is no link: it reads as if the definition named none — inference
+            // included — rather than as an empty link that suppresses it.
+            if (value.GetString() is { } text && text.Trim() is { Length: > 0 } trimmed)
+                retryOfs[i] = trimmed;
+
+            // Rebuild the item without the property. An item the node model refuses, or cannot
+            // rewrite — a duplicate property name, which Parse accepts and the rewrite trips on —
+            // keeps its property and is left for the definition parse to handle.
+            try
+            {
+                if (JsonNode.Parse(item.GetRawText()) is JsonObject obj)
+                {
+                    obj.Remove(RetryOfProperty);
+                    stripped ??= [.. items];
+                    stripped[i] = JsonSerializer.SerializeToElement(obj);
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or ArgumentException)
+            {
+                // The item stays as it was; nothing downstream relies on the strip having happened.
+            }
+        }
+
+        if (stripped is null)
+            return (definitions, retryOfs, null);
+
+        return definitions.ValueKind == JsonValueKind.Array
+            ? (JsonSerializer.SerializeToElement(stripped), retryOfs, null)
+            : (JsonSerializer.SerializeToElement(stripped[0]), retryOfs, null);
+    }
 
     private static IReadOnlyList<WispDefinition>? ParseDefinitions(
         Dictionary<string, JsonElement> args, out string? error)

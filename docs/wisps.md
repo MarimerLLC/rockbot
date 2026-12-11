@@ -871,7 +871,8 @@ subagent progress uses. The routing comes from the caller's `ToolProgressContext
 What the UI receives:
 - **The start.** `WispStarted` goes out on `user.event.{agent}` once the wisp has run for a second.
   It carries the wisp id (also its `ReplySource.Wisp` run id), the batch, the description, the
-  saved wisp, what started it and the `spawn_wisps` call. The wisp's step list follows as a plan
+  saved wisp, what started it and the `spawn_wisps` call, plus the run it retries when the call
+  linked one with `retry_of` (#949). The wisp's step list follows as a plan
   (`PlanSnapshot`, keyed by the wisp id).
 - **Each step.** Each step is a tool-call card on a progress reply (`ReplySource.Wisp`, agent
   name = wisp id).
@@ -890,7 +891,10 @@ What the UI receives:
 - **The end.** `WispFinished` says whether it succeeded, how long it took, and where it failed
   (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped,
   each `for_each` step's tallies, and the input rounds the agents asked for (#948) — a run that
-  failed or was cancelled carries the rounds counted before it stopped, too.
+  failed or was cancelled carries the rounds counted before it stopped, too. The run it retries
+  rides along (#949): the id the call gave as `retry_of`, or — for a success that named none —
+  the recent failure of the same definition inferred at the end, so the event and the record
+  carry the same link.
 - **Quick wisps.** A wisp that finishes within a second sends only `WispFinished`, so quick
   lookups don't flash a card in and out.
 
@@ -906,7 +910,9 @@ used or returned. The activity panel's Wisps tab, which draws this, is stage 4 o
 ### Per-wisp logging
 
 Each wisp in a batch produces its own `WispExecutionRecord` with the shared `BatchId`
-field for correlation. Retry detection works per-wisp via definition hashes.
+field for correlation. Retry detection works per-wisp via definition hashes; since #949 a run
+can also name the run it retries with `retry_of` on its `spawn_wisps` definition, which wins
+over the inferred link.
 
 A wisp with `for_each` steps also records `IteratedSteps`: per step, the element count,
 how many succeeded, failed and were skipped, and the first 10 failed indices. The field is
@@ -928,7 +934,9 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
 - Success/failure status with step-level detail
 - Failure classification and error message
 - Session ID for correlation
-- `RetryOf` link when the wisp is detected as a successful retry of a prior failure
+- `RetryOf` link when the wisp retries another run (#949): the `retry_of` id given to
+  `spawn_wisps`, or — for a successful run that named none — the id of a recent failure of the
+  same definition, inferred from the log. A failed run keeps only a link its caller gave it
 - `SavedFrom` (`skill/resource`) when the wisp was run by reference, including a schedule's gate
   run (#933)
 - `StartedBy` (#933): `kind` and `name` of what started the run. `user` (a conversation's turn,
