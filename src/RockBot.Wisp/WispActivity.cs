@@ -102,7 +102,7 @@ internal sealed class WispRun
     private readonly WispStartedBy? _startedBy;
     private readonly Lock _lock = new();
     private readonly string[] _status;
-    private readonly Dictionary<string, (int Done, int Failed, DateTimeOffset SentAt)> _items = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (int Done, int Failed, int Total, DateTimeOffset SentAt)> _items = new(StringComparer.Ordinal);
     private readonly List<Func<Task>> _held = [];
     private Task _tail = Task.CompletedTask;
     private ITimer? _announceTimer;
@@ -239,11 +239,11 @@ internal sealed class WispRun
         string summary;
         lock (_lock)
         {
-            var (d, f, sentAt) = _items.GetValueOrDefault(stepId, (0, 0, StartedAt));
+            var (d, f, _, sentAt) = _items.GetValueOrDefault(stepId, (0, 0, 0, StartedAt));
             done = d + 1;
             failedCount = f + (failed ? 1 : 0);
             var due = now - sentAt >= WispActivityReporter.ItemProgressInterval && done < total;
-            _items[stepId] = (done, failedCount, due ? now : sentAt);
+            _items[stepId] = (done, failedCount, total, due ? now : sentAt);
             if (!due)
                 return;
             var index = StepIndex(stepId);
@@ -294,7 +294,9 @@ internal sealed class WispRun
             if (!Valid(index) || step.Mode == StepMode.Set || _status[index] != PlanStatus.InProgress)
                 return;
 
-            if (state == A2AInputRequiredState.Answered)
+            // #948: a round that ended without an answer — cancelled or failed — leaves the
+            // step's waits like an answered one does; nothing is waiting on it anymore.
+            if (state is A2AInputRequiredState.Answered or A2AInputRequiredState.Ended)
             {
                 if (_waitingRounds.TryGetValue(index, out var answered))
                 {
@@ -317,6 +319,12 @@ internal sealed class WispRun
             }
 
             var text = StepWaitText(index, step);
+            // #948: a for_each step's card keeps its item count while rounds are reported, as
+            // ItemDone sends it; the wait text is the card's summary only. Without a tally the
+            // card reads the wait, as it always has.
+            var content = _items.TryGetValue(step.Id, out var items)
+                ? $"{step.Id}: {ItemsText(items.Total, items.Done, items.Failed)}"
+                : $"{step.Id}: {text}";
             Send(async () =>
             {
                 // A repeated start with the step's id updates its card in place, as the for_each
@@ -327,7 +335,7 @@ internal sealed class WispRun
                     ToolCallName = step.Id,
                     Phase = ToolCallPhase.Started,
                     ArgsSummary = text,
-                }, $"{step.Id}: {text}");
+                }, content);
                 await PlanTextAsync(index, text);
             });
         }

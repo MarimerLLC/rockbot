@@ -12,8 +12,13 @@ internal sealed class SessionRoundGate
 {
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
-    /// <summary>Waits until no other round holds <paramref name="sessionId"/>; dispose the result to let the next one in.</summary>
-    public async Task<IDisposable> EnterAsync(string sessionId, CancellationToken ct)
+    /// <summary>
+    /// Waits until no other round holds <paramref name="sessionId"/>; dispose the result to let the
+    /// next one in. When the round has to wait — the immediate acquire failed —
+    /// <paramref name="onQueued"/> is invoked once, synchronously, just before the async wait
+    /// starts, so the caller can tell a queued round from one that entered at once.
+    /// </summary>
+    public async Task<IDisposable> EnterAsync(string sessionId, CancellationToken ct, Action? onQueued = null)
     {
         Entry entry;
         lock (_entries)
@@ -25,7 +30,11 @@ internal sealed class SessionRoundGate
 
         try
         {
-            await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            if (!entry.Semaphore.Wait(0))
+            {
+                onQueued?.Invoke();
+                await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -40,16 +49,6 @@ internal sealed class SessionRoundGate
     internal int ActiveSessions
     {
         get { lock (_entries) return _entries.Count; }
-    }
-
-    /// <summary>
-    /// True when a round already holds the session's gate, or is waiting for it (#948): a round
-    /// entering now would queue behind another. Best-effort — the gate may free up between the
-    /// check and the entry — so a caller uses it to phrase a progress report, not to decide.
-    /// </summary>
-    internal bool IsBusy(string sessionId)
-    {
-        lock (_entries) return _entries.ContainsKey(sessionId);
     }
 
     private void Leave(string sessionId, Entry entry)

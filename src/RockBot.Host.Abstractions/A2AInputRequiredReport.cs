@@ -61,4 +61,7 @@ public enum A2AInputRequiredState
 
     /// <summary>The answer was generated and sent back; the agent carries on.</summary>
     Answered,
+
+    /// <summary>The round stopped without an answer: cancelled or failed.</summary>
+    Ended,
 }

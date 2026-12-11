@@ -87,11 +87,16 @@ internal sealed class WispExecutor(
         ExecuteAsync(definition, wispId, parentSessionId: null, ct);
 
     /// <inheritdoc cref="ExecuteAsync(WispDefinition, string, CancellationToken)"/>
+    /// <param name="inputRounds">
+    /// The tally the run counts its InputRequired rounds into (#948). The caller may own it,
+    /// to read the count when this run throws instead of returning; null creates one here.
+    /// </param>
     public async Task<WispExecutionResult> ExecuteAsync(
         WispDefinition definition,
         string wispId,
         string? parentSessionId,
-        CancellationToken ct)
+        CancellationToken ct,
+        WispInputRoundTally? inputRounds = null)
     {
         logger.LogInformation("Wisp {WispId} starting: {Description} ({StepCount} steps)",
             wispId, definition.Description, definition.Steps.Count);
@@ -116,7 +121,7 @@ internal sealed class WispExecutor(
 
         // #948: the InputRequired rounds this run's agents ask for, counted per execution —
         // whether or not the UI listens (#933).
-        var inputRounds = new WispInputRoundTally();
+        inputRounds ??= new WispInputRoundTally();
 
         var overallSw = Stopwatch.StartNew();
         var stepResults = new List<WispStepResult>();

@@ -290,6 +290,9 @@ internal sealed class SpawnWispsExecutor(
             // #933: the UI sees the wisp run, step by step, once it has run for a second.
             var run = activity?.Begin(definition, wispId, batchId, savedFrom, startedBy);
             WispExecutionResult result;
+            // #948: owned by the caller, so a run that throws still reports the input rounds
+            // its agents asked for — the count the finished result would have carried.
+            var inputRounds = new WispInputRoundTally();
             // #933: the wisp's own LLM requests are counted, and charged to the caller's workload;
             // the bookkeeping after it (logging, promotion) is not the wisp's.
             var cost = WispCostContext.Begin(sessionId);
@@ -298,7 +301,7 @@ internal sealed class SpawnWispsExecutor(
                 try
                 {
                     using (run?.Scope())
-                        result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct);
+                        result = await wispExecutor.ExecuteAsync(definition, wispId, parentSessionId: sessionId, ct, inputRounds);
                 }
                 finally
                 {
@@ -315,6 +318,8 @@ internal sealed class SpawnWispsExecutor(
                     StepResults = [],
                     Duration = run.Elapsed,
                     Definition = definition,
+                    // #948: a failed or cancelled run keeps the rounds counted before it threw.
+                    InputRounds = inputRounds.Count,
                 }, ex is OperationCanceledException ? "cancelled" : ex.Message,
                     // A cancelled run (preemption, shutdown) mustn't wait on the bus.
                     wait: ex is not OperationCanceledException);

@@ -881,13 +881,16 @@ What the UI receives:
     round has the gate, then `waiting for input` (#948). With several rounds outstanding it
     shows one wait and the count of the others, e.g. `waiting for input: <question> (+1 more)`.
     The question is cut to 200 characters; the card and the plan item's text read this way until
-    the rounds are answered, then as progress again.
-  - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s.
+    the rounds are answered, then as progress again. A round that ends without an answer —
+    cancelled or failed — clears its wait too, so nothing is left waiting on it (#948).
+  - A `for_each` step's card shows `item 12 of 40 · 1 failed`, sent at most every 2 s. While
+    its agents ask for input the card keeps that item count; the wait is its argument line only.
   - `Set` steps have no card.
   - Each step also moves its plan item to `in_progress` and then `completed`.
 - **The end.** `WispFinished` says whether it succeeded, how long it took, and where it failed
   (step, category, tool, error cut to 200 characters). It also lists the steps a `when` skipped,
-  each `for_each` step's tallies, and the input rounds the agents asked for (#948).
+  each `for_each` step's tallies, and the input rounds the agents asked for (#948) — a run that
+  failed or was cancelled carries the rounds counted before it stopped, too.
 - **Quick wisps.** A wisp that finishes within a second sends only `WispFinished`, so quick
   lookups don't flash a card in and out.
 
@@ -937,7 +940,8 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
   These cover its LLM steps and the MCP parameter auto-correct, priced from the agent's pricing
   table. They are written only when the run made LLM requests. A record without them has an unknown
   cost, not a zero one.
-- `InputRounds` (#948): how many InputRequired rounds the run's agents asked for. Written only when
+- `InputRounds` (#948): how many InputRequired rounds the run's agents asked for — counted on
+  every run, whether or not the UI listens, and recorded for failed runs too. Only written when
   at least one; absent on records written before the field existed.
 
   While a wisp runs, `WispCostContext` collects its requests. The usage ledger also:

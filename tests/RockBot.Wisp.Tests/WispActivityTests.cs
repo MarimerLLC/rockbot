@@ -485,6 +485,37 @@ public sealed class WispActivityTests
     }
 
     [TestMethod]
+    public async Task AnInputReport_KeepsAForEachStepsItemCount()
+    {
+        // #948: a for_each step's card keeps the item count ItemDone sent while its agents ask
+        // for input; the wait is the card's summary only, and reverts to what the step does
+        // when the round answers.
+        var askEach = Ask with { Id = "ask_each", ForEach = "{{steps.search.result}}" };
+        var definition = new WispDefinition { Description = "ask", Steps = [askEach] };
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var run = _reporter.Begin(definition, "wisp-0123456789a", "batch-1", null, null)!;
+            _clock.Advance(WispActivityReporter.AnnounceAfter);
+            run.StepStarted(0, askEach);
+            _clock.Advance(WispActivityReporter.ItemProgressInterval);
+            run.ItemDone("ask_each", 40, failed: false);
+            run.A2AReportHandler(0, askEach)("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+            run.A2AReportHandler(0, askEach)("task-1", "researcher", 1, A2AInputRequiredState.Answered, null);
+            await run.FinishAsync(Result(definition, true, Ok(askEach, 0)));
+        }
+
+        var updates = _publisher.Replies.Skip(1).ToList(); // past the start card
+        CollectionAssert.AreEqual(
+            new[] { "ask_each: item 1 of 40", "ask_each: item 1 of 40", "ask_each: item 1 of 40" },
+            updates.Select(r => r.Content).ToArray(),
+            "the item count survives the wait and the answer");
+        CollectionAssert.AreEqual(
+            new[] { "waiting for researcher", "waiting for input: Which quarter?", "waiting for researcher" },
+            updates.Select(r => r.ToolCall!.ArgsSummary).ToArray(),
+            "the wait is the summary, and reverts");
+    }
+
+    [TestMethod]
     public async Task SpawnWisps_CountsTheRoundsWithoutAUiToReportTo()
     {
         // #948: the count lives on the execution, not on the run reporting it (#933): a headless
@@ -591,6 +622,43 @@ public sealed class WispActivityTests
             cards.Select(c => $"{c.ToolCallName}:{c.Phase}").ToArray());
         Assert.AreEqual("waiting for input: Which quarter?", cards[1].ArgsSummary);
         Assert.AreEqual(1, _events.Events.OfType<WispFinished>().Single().InputRounds);
+    }
+
+    [TestMethod]
+    public async Task SpawnWisps_ARunThatThrows_StillCarriesTheRoundsItCounted()
+    {
+        // #948: the tally belongs to the caller, so a run that threw instead of returning still
+        // reports the rounds its agents asked for before it threw. The step's tool reports one
+        // round and returns ok; the throw comes from working memory after the step — shortening
+        // a successful step's result TTL reads it, and that read is outside the step's own
+        // failure handling, so the run throws from there.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                A2AInputRequiredReport.CurrentHandler?.Invoke("task-1", "researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var memory = new ThrowingListWorkingMemory();
+        var options = new WispOptions();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), executionLog: null, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None));
+        }
+
+        var finished = _events.Events.OfType<WispFinished>().Single();
+        Assert.IsFalse(finished.Succeeded);
+        Assert.AreEqual(1, finished.InputRounds, "the round counted before the throw is carried on the end");
     }
 
     [TestMethod]
@@ -753,5 +821,27 @@ public sealed class WispActivityTests
             lock (_events) _events.Add(evt);
             return Task.CompletedTask;
         }
+    }
+
+    /// <summary>
+    /// Working memory whose ListAsync fails: shortening a successful step's result TTL reads it,
+    /// and that read is outside the step's own failure handling — so a run throws from there.
+    /// </summary>
+    private sealed class ThrowingListWorkingMemory : IWorkingMemory
+    {
+        public Task SetAsync(string key, string value, TimeSpan? ttl = null,
+            string? category = null, IReadOnlyList<string>? tags = null) => Task.CompletedTask;
+
+        public Task<string?> GetAsync(string key) => Task.FromResult<string?>(null);
+
+        public Task<IReadOnlyList<WorkingMemoryEntry>> ListAsync(string? prefix = null) =>
+            throw new InvalidOperationException("working memory is down");
+
+        public Task DeleteAsync(string key) => Task.CompletedTask;
+
+        public Task ClearAsync(string? prefix = null) => Task.CompletedTask;
+
+        public Task<IReadOnlyList<WorkingMemoryEntry>> SearchAsync(MemorySearchCriteria criteria, string? prefix = null) =>
+            Task.FromResult<IReadOnlyList<WorkingMemoryEntry>>([]);
     }
 }

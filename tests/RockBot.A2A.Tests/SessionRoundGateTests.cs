@@ -87,23 +87,42 @@ public class SessionRoundGateTests
     }
 
     [TestMethod]
-    public async Task IsBusy_SaysWhetherARoundHoldsOrWaitsForTheSession()
+    public async Task OnQueued_FiresOnlyWhenTheRoundHasToWait()
     {
-        // #948: an entering round phrases its progress report with this — queued behind another
-        // round if the session's gate is taken, else answering its question.
+        // #948: an entering round is told whether it queued through the callback, at the moment
+        // the gate is decided — a pre-check could go stale before the round enters.
         var gate = new SessionRoundGate();
-        Assert.IsFalse(gate.IsBusy("s1"), "nothing is running");
 
-        var held = await gate.EnterAsync("s1", CancellationToken.None);
-        Assert.IsTrue(gate.IsBusy("s1"), "a running round holds it");
-        Assert.IsFalse(gate.IsBusy("s2"), "other sessions are free");
+        var freeQueued = 0;
+        using var free = await gate.EnterAsync("s1", CancellationToken.None, () => freeQueued++);
+        Assert.AreEqual(0, freeQueued, "the gate was free when the round entered");
 
-        var waiting = gate.EnterAsync("s1", CancellationToken.None);
-        await Task.Delay(50);
-        Assert.IsTrue(gate.IsBusy("s1"), "a waiting round keeps it busy");
+        var held = await gate.EnterAsync("s2", CancellationToken.None);
+        var queued = 0;
+        var waiting = gate.EnterAsync("s2", CancellationToken.None, () => queued++);
+        Assert.AreEqual(1, queued, "the round behind a held gate is told once, before it waits");
 
         held.Dispose();
         using var next = await waiting.WaitAsync(Wait);
-        Assert.IsTrue(gate.IsBusy("s1"), "the round that took over holds it");
+        Assert.AreEqual(1, queued, "the callback does not fire again once the gate frees up");
+    }
+
+    [TestMethod]
+    public async Task CancelledQueuedWait_LeavesNoEntry_Behind()
+    {
+        // #948: a round cancelled while queued still reported QueuedBehindRound; the gate must
+        // not keep its entry alive for it.
+        var gate = new SessionRoundGate();
+        using var cts = new CancellationTokenSource();
+
+        var held = await gate.EnterAsync("s1", CancellationToken.None);
+        var queued = 0;
+        var waiting = gate.EnterAsync("s1", cts.Token, () => queued++);
+        Assert.AreEqual(1, queued, "it queued behind the held round");
+        cts.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => waiting);
+
+        held.Dispose();
+        Assert.AreEqual(0, gate.ActiveSessions, "the cancelled waiter left no entry behind");
     }
 }
