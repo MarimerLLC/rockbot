@@ -935,6 +935,8 @@ written to `IWispExecutionLog` (JSONL-backed via `FileWispExecutionLog`). Record
   These cover its LLM steps and the MCP parameter auto-correct, priced from the agent's pricing
   table. They are written only when the run made LLM requests. A record without them has an unknown
   cost, not a zero one.
+- `InputRounds` (#948): how many InputRequired rounds the run's agents asked for. Written only when
+  at least one; absent on records written before the field existed.
 
   While a wisp runs, `WispCostContext` collects its requests. The usage ledger also:
   - charges them to the workload that started the wisp (a conversation, schedule, subagent or

@@ -132,6 +132,9 @@ internal sealed class WispRun
     public DateTimeOffset StartedAt { get; }
     public string Description => _definition.Description;
 
+    /// <summary>The InputRequired rounds reported so far (#948): one per question an agent asked for.</summary>
+    internal int InputRounds => _inputRounds;
+
     /// <summary>The UI has been told the wisp started.</summary>
     public bool Announced { get; private set; }
 

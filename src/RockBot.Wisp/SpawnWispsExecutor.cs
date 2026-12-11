@@ -442,6 +442,8 @@ internal sealed class SpawnWispsExecutor(
                 OutputTokens = cost is { Requests: > 0 } ? cost.OutputTokens : null,
                 // A request on an unpriced model makes the cost unknown, not lower.
                 CostUsd = cost is { Requests: > 0, UnpricedRequests: 0 } ? cost.CostUsd : null,
+                // #948: the input rounds its agents asked for, when any.
+                InputRounds = result.InputRounds > 0 ? result.InputRounds : null,
             };
 
             await executionLog.AppendAsync(record, ct);

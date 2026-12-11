@@ -469,6 +469,112 @@ public sealed class WispActivityTests
             new[] { ("inner", A2AInputRequiredState.Waiting), ("outer", A2AInputRequiredState.Answered) }, received);
     }
 
+    [TestMethod]
+    public async Task SpawnWisps_AnAgentAskingForInput_RecordsTheRoundsOnItsExecutionRecord()
+    {
+        // #948: the rounds stay on the execution record, not only on the WispFinished summary, so
+        // the run history and the dream pass can see a wisp that needed many of them. The stand-in
+        // asks two questions in sequence; the answered reports are not rounds of their own.
+        var registry = new FakeToolRegistry();
+        registry.Register(new ToolRegistration { Name = "web_search", Description = "Ask", Source = "web" },
+            new DelegateToolExecutor(_ =>
+            {
+                var handler = A2AInputRequiredReport.CurrentHandler;
+                handler?.Invoke("researcher", 1, A2AInputRequiredState.Waiting, "Which quarter?");
+                handler?.Invoke("researcher", 1, A2AInputRequiredState.Answered, null);
+                handler?.Invoke("researcher", 2, A2AInputRequiredState.Waiting, "And which year?");
+                handler?.Invoke("researcher", 2, A2AInputRequiredState.Answered, null);
+                return Task.FromResult(new ToolInvokeResponse { ToolCallId = "c", ToolName = "web_search", Content = "ok" });
+            }));
+        var memory = new FakeWorkingMemory();
+        var options = new WispOptions();
+        var log = new FakeWispExecutionLog();
+        var spawn = new SpawnWispsExecutor(new WispExecutor(registry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), log, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await spawn.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-1",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var record = await SingleRecordAsync(log);
+        Assert.AreEqual(2, record.InputRounds);
+
+        // A wisp no agent asked for input records no rounds, not zero.
+        var plainRegistry = new FakeToolRegistry();
+        plainRegistry.Register(new ToolRegistration { Name = "web_search", Description = "Search", Source = "web" },
+            new FakeToolExecutor("results"));
+        var plainLog = new FakeWispExecutionLog();
+        var plain = new SpawnWispsExecutor(new WispExecutor(plainRegistry, memory, agentLoopRunner: null!, options,
+            NullLogger<WispExecutor>.Instance), plainLog, feedbackStore: null, memory, options,
+            NullLogger<SpawnWispsExecutor>.Instance, activity: _reporter);
+
+        using (ToolProgressNotifier.SetContext(UserTurn()))
+        {
+            var response = await plain.ExecuteAsync(new ToolInvokeRequest
+            {
+                ToolCallId = "tc-2",
+                ToolName = "spawn_wisps",
+                Arguments = """{"definitions":[{"description":"ask","steps":[{"id":"ask","mode":"Direct","gateway":"Web","tool":"web_search","params":{"q":"q"}}]}]}""",
+                SessionId = "session/blazor-session",
+            }, CancellationToken.None);
+            Assert.IsFalse(response.IsError, response.Content);
+        }
+
+        var free = await SingleRecordAsync(plainLog);
+        Assert.IsNull(free.InputRounds);
+    }
+
+    [TestMethod]
+    public void InputRounds_RoundTrips_AndIsAbsentOnOlderRecords()
+    {
+        var jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true };
+        var record = new WispExecutionRecord
+        {
+            WispId = "wisp-1",
+            Description = "d",
+            DefinitionHash = "h",
+            Succeeded = true,
+            StepCount = 1,
+            StepsCompleted = 1,
+            DurationMs = 5,
+            Timestamp = DateTimeOffset.UtcNow,
+        };
+
+        var withoutJson = JsonSerializer.Serialize(record, jsonOptions);
+        var withJson = JsonSerializer.Serialize(record with { InputRounds = 2 }, jsonOptions);
+        const string olderLine = """{"wispId":"w","description":"d","definitionHash":"h","succeeded":true,"stepCount":1,"stepsCompleted":1,"durationMs":5,"timestamp":"2026-11-01T00:00:00+00:00"}""";
+
+        Assert.IsFalse(withoutJson.Contains("inputRounds", StringComparison.Ordinal), "left out of the line when null");
+        StringAssert.Contains(withJson, "\"inputRounds\":2");
+        Assert.AreEqual(2, JsonSerializer.Deserialize<WispExecutionRecord>(withJson, jsonOptions)!.InputRounds);
+        Assert.IsNull(JsonSerializer.Deserialize<WispExecutionRecord>(olderLine, jsonOptions)!.InputRounds);
+    }
+
+    /// <summary>The run is logged fire-and-forget, so wait for it.</summary>
+    private static async Task<WispExecutionRecord> SingleRecordAsync(FakeWispExecutionLog log)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            lock (log.Records)
+            {
+                if (log.Records.Count > 0)
+                    return log.Records.Single();
+            }
+            await Task.Delay(20);
+        }
+        Assert.Fail("The run was never logged");
+        return null!;
+    }
+
     // ── Fakes ───────────────────────────────────────────────────────────────
 
     private sealed class RecordingPublisher : IMessagePublisher

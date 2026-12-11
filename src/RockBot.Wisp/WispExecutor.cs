@@ -307,7 +307,9 @@ internal sealed class WispExecutor(
             StepResults = stepResults,
             Duration = overallSw.Elapsed,
             Definition = authored,
-            CancelledAgentTasks = cancelledAgentTasks
+            CancelledAgentTasks = cancelledAgentTasks,
+            // #948: the rounds its agents asked for, counted by the run reporting it (#933).
+            InputRounds = WispRunContext.Current?.InputRounds ?? 0
         };
     }
 
