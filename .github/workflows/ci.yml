@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.x'
+
+      - name: Build
+        if: hashFiles('MiniRockBot.slnx') != ''
+        run: dotnet build MiniRockBot.slnx
+
+      - name: Test
+        if: hashFiles('MiniRockBot.slnx') != ''
+        run: dotnet test MiniRockBot.slnx
+
+      - name: Size budget
+        run: bash scripts/loc.sh

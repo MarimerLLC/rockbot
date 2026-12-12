@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+Guidance for Claude Code when working in this repository.
+
+## What this is
+
+Mini-RockBot is an experiment: an agent at least as capable as RockBot
+(https://github.com/MarimerLLC/rockbot), with the same principles, built as a small kernel plus a
+credential-holding bridge plus a sandboxed shell. The design, decisions and parity checklist are in
+RockBot's `design/mini-rockbot.md`; read it before changing architecture. Plans for this repository
+are in `docs/`.
+
+## Build and test
+
+```bash
+dotnet build MiniRockBot.slnx
+dotnet test MiniRockBot.slnx
+bash scripts/loc.sh   # size budget report
+```
+
+Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
+
+## Principles that are code, not prompts
+
+- **Nothing trusts the model.** The model never holds a credential. Model-written code runs only in
+  the sandbox container, never in the kernel process.
+- **Things the model must not change live outside the workspace**: budgets, autonomy rules, the
+  bridge's server list, the kernel's own prompt.
+- **Scaffolding is added only on evidence.** Do not add nudges, argument repair, routing or
+  similar compensation for the model unless a parity checklist item failed without it. Note the
+  failing item in the commit.
+- **Size budget**: about 8,000 lines for the bridge (`src/*Bridge*`) and about 6,000 for
+  everything else. `scripts/loc.sh` reports it in CI.
+
+## Conventions
+
+- .NET 10, nullable and implicit usings on (set in `Directory.Build.props`).
+- MSTest for tests. Async-first; no blocking calls.
+- Configuration: the standard .NET stack (`appsettings.json`, environment variables,
+  `dotnet user-secrets`, Kubernetes Secrets). No custom config mechanisms.
+- Console apps use `Spectre.Console`.
+- **This repository is public.** Never commit secrets, API keys, tailnet host names or personal
+  data. Endpoints go in user-secrets or environment variables.
+- Code ported from RockBot names its source in a header comment:
+  `// Ported from MarimerLLC/rockbot <path> at <commit>.`
+
+## Workflow
+
+- Every change is a branch and a pull request; never commit to `main` directly.
+- Work in a git worktree under `S:/src/rdl/mini-rockbot-wt/`, never in the main checkout.
+- Squash-merge pull requests.
