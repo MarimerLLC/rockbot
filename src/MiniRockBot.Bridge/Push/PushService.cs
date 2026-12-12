@@ -69,6 +69,22 @@ internal sealed class PushService(IHttpClientFactory clients, IOptionsMonitor<Br
         }
     }
 
+    /// <summary>Tells the user a question waits for their answer; a link (URL mode) goes only here, never to the agent.</summary>
+    public async Task QuestionAsync(string id, string asker, string message, string? url, string? session, CancellationToken ct)
+    {
+        await Task.Yield();
+        try
+        {
+            var text = $"{asker} asks{(session is null ? "" : $" (session {session})")}:\n{Cut(message, MaxBytes - 1200)}" +
+                (url is null ? "" : $"\n{url}") + $"\nminirockbot answer {id}";
+            await TrySendAsync(ApprovalTopic, $"Question from {asker}", text, 4, ["question"], ct);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("The push for question {Id} failed: {Error}", id, ex.Message);
+        }
+    }
+
     /// <summary>The most ntfy takes as a message; it refuses or attaches a longer one.</summary>
     internal const int MaxBytes = 4096;
 

@@ -203,7 +203,7 @@ public sealed class AgentLoop
             if (calls.Count == 0)
                 return (response.Text, null);
 
-            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, emit, ct)));
+            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, kinds, emit, ct)));
             await _store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
             // Inputs that arrived while the model and tools worked join this run here.
             await DeliverAsync(sessionId, runId, emit, kinds, ct);
@@ -294,7 +294,7 @@ public sealed class AgentLoop
     }
 
     private async Task<AIContent> InvokeAsync(
-        string sessionId, string runId, FunctionCallContent call, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+        string sessionId, string runId, FunctionCallContent call, IReadOnlyList<string> kinds, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
         var argumentsJson = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
         await emit(new ToolCallStarted(sessionId, runId, call.CallId, call.Name, argumentsJson));
@@ -312,7 +312,10 @@ public sealed class AgentLoop
                 var session = (await _store.GetSessionAsync(sessionId, ct))!;
                 var arguments = new AIFunctionArguments(call.Arguments)
                 {
-                    Context = new Dictionary<object, object?> { [ToolSet.SessionKey] = session, [ToolSet.RunKey] = runId },
+                    Context = new Dictionary<object, object?>
+                    {
+                        [ToolSet.SessionKey] = session, [ToolSet.RunKey] = runId, [ToolSet.InputsKey] = kinds.ToArray(),
+                    },
                 };
                 var value = await function.InvokeAsync(arguments, ct);
                 result = value switch

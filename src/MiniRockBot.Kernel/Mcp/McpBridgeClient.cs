@@ -43,8 +43,23 @@ public sealed class McpBridgeException(string message) : Exception(message);
 /// <see cref="IMcpBridge"/>, <see cref="IPushChannel"/> and <see cref="IOperationOwners"/> over HTTP,
 /// presenting the Host's bridge token.
 /// </summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions
 {
+    private sealed record Asked(string Id);
+
+    public async Task<string> AskAsync(string question, string session, string? run, CancellationToken ct)
+    {
+        try
+        {
+            var asked = await PostAsync<Asked>("operations/ask", new { session, run, question }, ct);
+            return $"Asked the user as {asked.Id}. Their answer comes to this session as an event; there is nothing more to do for it now.";
+        }
+        catch (McpBridgeException ex)
+        {
+            return $"Not asked: {ex.Message}";
+        }
+    }
+
     private sealed record HandOverResult(int Moved);
 
     public async Task HandOverAsync(string from, string to, CancellationToken ct) =>
@@ -70,6 +85,20 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
     public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct) =>
         PostAsync<McpCallResult>("mcp/call", new { server, tool, arguments, session, run }, ct);
 
+    private static async Task<string> DetailAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return problem.RootElement.ValueKind == JsonValueKind.Object && problem.RootElement.TryGetProperty("detail", out var detail)
+                && detail.ValueKind == JsonValueKind.String ? $": {detail.GetString()}" : ".";
+        }
+        catch (JsonException)
+        {
+            return ".";
+        }
+    }
+
     private async Task<T> PostAsync<T>(string relative, object body, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, relative))
@@ -90,7 +119,10 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
         using (response)
         {
             if (!response.IsSuccessStatusCode)
-                throw new McpBridgeException($"The MCP bridge answered HTTP {(int)response.StatusCode}.");
+            {
+                // The bridge's refusals say why (a problem's detail); the model can act on that.
+                throw new McpBridgeException($"The MCP bridge answered HTTP {(int)response.StatusCode}{await DetailAsync(response, ct)}");
+            }
             return await response.Content.ReadFromJsonAsync<T>(ct)
                 ?? throw new McpBridgeException("The MCP bridge sent an empty answer.");
         }

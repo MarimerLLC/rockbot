@@ -73,6 +73,15 @@ public sealed class BridgeOptions
 
     /// <summary>Polls in a row that may fail before a task is reported lost.</summary>
     public int TaskPollFailureLimit { get; set; } = 20;
+
+    /// <summary>How long a question waits for the user before it lapses (the server is told "cancel").</summary>
+    public double QuestionHours { get; set; } = 24;
+
+    /// <summary>How often undelivered endings are sent again and unanswered questions checked.</summary>
+    public double OperationSweepSeconds { get; set; } = 30;
+
+    /// <summary>Most questions one call may ask; a server asking more is declined.</summary>
+    public int MaxQuestionsPerCall { get; set; } = 3;
 }
 
 /// <summary>
@@ -152,6 +161,15 @@ public sealed class McpServerSettings
     /// <summary>How long a task may run before the bridge cancels it and reports it timed out.</summary>
     public double TaskTimeoutMinutes { get; set; } = 60;
 
+    /// <summary>
+    /// <c>ask-user</c>: the server may ask the user questions during a call (MCP elicitation), which
+    /// the bridge hands to the user and only the user answers. Default: <c>off</c>, and the bridge
+    /// doesn't tell the server it can ask. Questions asking for a secret are declined unseen.
+    /// </summary>
+    public string? Elicitation { get; set; }
+
+    internal bool AsksUser => string.Equals(Elicitation?.Trim(), "ask-user", StringComparison.OrdinalIgnoreCase);
+
     /// <summary><c>oauth</c>: the user signs in, and the bridge keeps and refreshes the tokens. Default: none.</summary>
     public string? Auth { get; set; }
 
@@ -173,7 +191,7 @@ public sealed class McpServerSettings
     /// <summary>Everything in the settings; a change means the server is connected again.</summary>
     internal string Signature() => Hash(
         $"{Identity()}\u001d{string.Join('\u001e', AllowedTools.Order(StringComparer.Ordinal))}" +
-        $"\u001d{string.Join('\u001e', DeniedTools.Order(StringComparer.Ordinal))}\u001d{TimeoutSeconds}");
+        $"\u001d{string.Join('\u001e', DeniedTools.Order(StringComparer.Ordinal))}\u001d{TimeoutSeconds}\u001d{AsksUser}");
 
     /// <summary>Whether the tool may be offered and called under these settings.</summary>
     internal bool Offers(string tool) =>
@@ -185,6 +203,9 @@ public sealed class McpServerSettings
         string.IsNullOrWhiteSpace(Url) ? "it has no Url"
         : !Uri.TryCreate(Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ? "its Url is not an http or https URL"
         : !string.IsNullOrWhiteSpace(Auth) && !UsesOAuth ? $"its Auth is \"{Auth}\"; the only value is \"oauth\""
+        // Unknown modes fail closed (lesson 29) rather than quietly meaning off.
+        : !string.IsNullOrWhiteSpace(Elicitation) && !AsksUser && !string.Equals(Elicitation.Trim(), "off", StringComparison.OrdinalIgnoreCase)
+            ? $"its Elicitation is \"{Elicitation}\"; the values are \"ask-user\" and \"off\""
         // A static token beside OAuth would decide which credentials a request carries (lesson 13).
         : UsesOAuth && Headers.ContainsKey("Authorization") ? "it has both Auth \"oauth\" and an Authorization header"
         : UsesOAuth && OAuth.Problem() is { } oauth ? oauth

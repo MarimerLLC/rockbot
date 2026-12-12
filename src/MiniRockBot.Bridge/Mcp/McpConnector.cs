@@ -13,6 +13,7 @@ namespace MiniRockBot.Bridge.Mcp;
 internal sealed class McpConnector(
     McpServerConnections connections,
     McpOAuth oauth,
+    Operations.TaskOperations operations,
     IOptionsMonitor<BridgeOptions> options,
     ILoggerFactory loggerFactory,
     TimeProvider time) : BackgroundService
@@ -160,7 +161,7 @@ internal sealed class McpConnector(
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.CurrentValue.ConnectTimeoutSeconds)));
             try
             {
-                client = await McpClient.CreateAsync(CreateTransport(name, settings, signIn: null), ClientOptions(name), loggerFactory, timeout.Token);
+                client = await McpClient.CreateAsync(CreateTransport(name, settings, signIn: null), ClientOptions(name, settings), loggerFactory, timeout.Token);
 
                 // Discovered before publishing, so a failure leaves the current snapshot serving (lesson 5).
                 var listed = (await client.ListToolsAsync(cancellationToken: timeout.Token)).ToList();
@@ -312,11 +313,15 @@ internal sealed class McpConnector(
         _logger.LogInformation("Disconnected MCP server {Name}: {Reason}", name, reason);
     }
 
-    private McpClientOptions ClientOptions(string name) => new()
+    // A server may ask the user questions only with its own grant; without it the bridge doesn't
+    // say it can take them (lessons 29, 37).
+    private McpClientOptions ClientOptions(string name, McpServerSettings settings) => new()
     {
         ClientInfo = new Implementation { Name = "mini-rockbot", Version = typeof(McpConnector).Assembly.GetName().Version?.ToString() ?? "0" },
+        Capabilities = settings.AsksUser ? new ClientCapabilities { Elicitation = new ElicitationCapability { Form = new(), Url = new() } } : null,
         Handlers = new McpClientHandlers
         {
+            ElicitationHandler = settings.AsksUser ? (request, ct) => operations.HandleElicitationAsync(name, request, ct) : null,
             NotificationHandlers =
             [
                 new(NotificationMethods.ToolListChangedNotification, (_, _) =>

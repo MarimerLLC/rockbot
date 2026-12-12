@@ -109,8 +109,9 @@ decision settles only from the answer to that question, by its id):
   a task; the SDK cannot resume such a call across a restart, so after one it is reported `lost`
   with a notice (lesson 31).
 - **`ask_user` (kernel tool).** The model asks the user a question from a run nobody is watching
-  (a schedule, a background run, an event). It is stored by the kernel, shown in the notification
-  feed and pushed; the run ends. `minirockbot answer ID` sends the reply to the asking session as an
+  (a schedule, a background run, an event). It is a `question` operation in the bridge's ledger,
+  like a server's (one store, one `answer` path, one push), and the run ends. (Stage 3.2 moved it
+  from the kernel to the ledger.) `minirockbot answer ID` sends the reply to the asking session as an
   `answer` event. In a chat the model just asks in its reply; the tool says so.
 
 ### Tools and commands
@@ -180,8 +181,12 @@ both models, a code review, CI, squash-merge.
    client. The ported loop was written against 2.2.0; the server-side handler in 2.4.1 is what the
    tests run against, which is also the first check that the two agree.
 2. **Questions inside tasks.** In SDK 2.2.0 a task whose tool throws `InputRequiredException`
-   failed, so task servers had to ask through `ElicitAsync` (lesson 27). Check this on 2.4.1 in
-   stage 3.2 before relying on either path.
+   failed, so task servers had to ask through `ElicitAsync` (lesson 27). Checked on 2.4.1 in
+   stage 3.2: a task's `ElicitAsync` shows as `input_required` on `tasks/get` and is answered with
+   `tasks/update`, so it survives a restart of the bridge. A plain call on a stateless server asks
+   through MRTR (`InputRequiredException`), which the SDK client resolves through its elicitation
+   handler inside the call; `ElicitAsync` in a plain call fails there ("not supported in stateless
+   mode").
 3. **Restarts lose parked plain calls.** MRTR cannot be resumed across a restart (csharp-sdk#1985).
    Such a call is reported `lost` with a notice; only task calls survive.
 4. **Acting on events the model was not told about** (design risk 3). Item 9 measures it: the

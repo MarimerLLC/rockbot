@@ -184,6 +184,29 @@ token, so it is not a wall between sessions.) When a background run ends, the
 operations it started pass to the session that started the run. The test MCP server's
 `research` tool runs as a task, so `compose.testmcp.yaml` shows it.
 
+#### Questions: only you answer them
+
+A server may ask you something during a call (MCP elicitation), if its settings say
+`"Elicitation": "ask-user"`; without that the bridge doesn't tell the server it can ask. The
+question goes to your phone (when push is set up) and to the session, as a question operation;
+the agent is told what is asked but can't answer it. A task's question survives a restart of the
+bridge; a plain call that asks one waits in the background and is reported lost if the bridge
+restarts first. The call's timeout doesn't count the time the question waits; a question nobody
+answers in `QuestionHours` (default 24) lapses, and the server hears "cancel".
+
+```bash
+minirockbot answer op-1a2b3c4d                 # shows the question and asks for each field
+minirockbot answer op-1a2b3c4d --set region=emea
+minirockbot answer op-1a2b3c4d --decline       # or: minirockbot cancel op-1a2b3c4d
+```
+
+Answers are checked against what the server asked for, with nothing converted; a question that
+asks for something like a password or a key is declined without reaching you; a link a server
+asks you to open goes to you only, never to the agent. The agent asks its own questions with
+`ask_user` from runs nobody is watching (a schedule, a background run); you answer those the same
+way, with `--text`, and your reply comes back to the session that asked. The test server's
+`market_report` tool asks which region the report should cover.
+
 ### Push notifications
 
 The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it
@@ -226,7 +249,7 @@ the Host is not contained; use it for debugging.
 ## Status
 
 Phases 1 (the kernel) and 2 (the bridge) are done: see the [scorecard](docs/scorecard.md). Phase 3
-(operations: MCP tasks, questions, watches) is in progress; see [its plan](docs/phase-3-plan.md).
+(operations: MCP tasks and questions done; watches next) is in progress; see [its plan](docs/phase-3-plan.md).
 Nothing here is ready for use.
 
 ## License

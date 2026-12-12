@@ -48,6 +48,12 @@ public static class InputKinds
 
     /// <summary>From the bridge: how an operation (a call running in the background on its server) ended.</summary>
     public const string OperationResult = "operation-result";
+
+    /// <summary>From the bridge: an MCP server asks the user a question, which only the user answers.</summary>
+    public const string Question = "question";
+
+    /// <summary>From the bridge: the user's reply to the agent's own question (<c>ask_user</c>).</summary>
+    public const string Answer = "answer";
 }
 
 /// <summary>

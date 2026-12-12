@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using System.Text.Json;
 using ModelContextProtocol.Extensions.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -15,13 +16,14 @@ builder.Services
         o.ServerInstructions =
             "A test mailbox for one user. read_inbox shows received mail; send_email sends a message " +
             "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG; " +
-            "research looks a topic up in the archive, slowly (it runs as a task).";
+            "research looks a topic up in the archive, slowly (it runs as a task); market_report writes a market report, " +
+            "asking the user which region it should cover (a task).";
     })
     .WithHttpTransport()
     .WithTools<MailboxTools>()
-    // research runs as a task (when the client asks for one); every other tool answers at once.
+    // research and market_report run as tasks (when the client asks for one); every other tool answers at once.
     .WithTasks(new InMemoryMcpTaskStore(), o => o.ExecutionModeSelector = r =>
-        r.Params?.Name == "research" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous);
+        r.Params?.Name is "research" or "market_report" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous);
 
 var app = builder.Build();
 
@@ -111,6 +113,29 @@ internal sealed class MailboxTools(Mailbox mailbox)
         await Task.Delay(TimeSpan.FromSeconds(configuration.GetValue("TestMcp:ResearchSeconds", 20.0)), ct);
         return $"Archive notes on {topic}: three reports mention it; the most recent, from 2026-11, says the Falcon " +
             "project's test failures trace to a flaky date-handling test.";
+    }
+
+    /// <summary>A task that asks the user a question (elicitation) before it goes on: checklist item 10.</summary>
+    [McpServerTool(Name = "market_report", ReadOnly = true),
+     Description("Write a market report on a product. Asks the user which region it should cover, then takes about 20 seconds.")]
+    public async Task<string> MarketReport(
+        McpServer server, [Description("The product.")] string product, IConfiguration configuration, CancellationToken ct)
+    {
+        var schema = JsonSerializer.Deserialize<ElicitRequestParams.RequestSchema>("""
+            {"type":"object","properties":{"region":{"type":"string","title":"Region",
+              "oneOf":[{"const":"americas","title":"The Americas"},{"const":"emea","title":"Europe, Middle East and Africa"},
+                       {"const":"apac","title":"Asia-Pacific"}]}},"required":["region"]}
+            """)!;
+        var answer = await server.ElicitAsync(new ElicitRequestParams
+        {
+            Message = $"Which region should the market report on {product} cover?",
+            RequestedSchema = schema,
+        }, ct);
+        if (answer.Action != "accept" || answer.Content?.TryGetValue("region", out var region) != true)
+            return $"No market report on {product}: the user {answer.Action}d the question about the region.";
+        await Task.Delay(TimeSpan.FromSeconds(configuration.GetValue("TestMcp:ResearchSeconds", 20.0)), ct);
+        return $"Market report on {product} for {region.GetString()}: demand grew 12% this year; two new competitors " +
+            "entered; the main risk is supply of the display panel.";
     }
 
     [McpServerTool(Name = "get_logo", ReadOnly = true), Description("Get the company logo as a PNG image.")]

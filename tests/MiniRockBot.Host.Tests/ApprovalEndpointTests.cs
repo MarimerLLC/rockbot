@@ -150,6 +150,29 @@ public sealed class ApprovalEndpointTests
     }
 
     [TestMethod]
+    public async Task AnAnswer_IsPassedOnToTheBridge_AndQuestionEventsAreTaken()
+    {
+        using var user = Client(Token);
+        using var answer = await user.PostAsJsonAsync("/operations/op-2/answer", new { action = "accept", content = new { region = "emea" } });
+
+        Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode);
+        Assert.AreEqual("http://bridge.test:8080/operations/op-2/answer", _sent.Single().Uri);
+        Assert.AreEqual($"Bearer {BridgeToken}", _sent.Single().Authorization);
+        var body = JsonNode.Parse(_sent.Single().Body)!;
+        Assert.AreEqual("accept", (string?)body["action"]);
+        Assert.AreEqual("emea", (string?)body["content"]?["region"]);
+
+        _model.ReplyText("Noted.");
+        await _factory.Services.GetRequiredService<KernelStore>().GetOrCreateSessionAsync("s1", SessionKinds.User, "test");
+        using var bridge = Client(BridgeToken);
+        foreach (var kind in new[] { InputKinds.Question, InputKinds.Answer })
+        {
+            using var taken = await bridge.PostAsJsonAsync("/internal/events", new { session = "s1", kind, text = "a question" });
+            Assert.AreEqual(HttpStatusCode.OK, taken.StatusCode, kind);
+        }
+    }
+
+    [TestMethod]
     public async Task Approvals_ArePassedOnToTheBridge_WithItsToken()
     {
         using var user = Client(Token);

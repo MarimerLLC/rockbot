@@ -17,6 +17,8 @@ services:
       Bridge__Servers__mail__Headers__X-Api-Key: ${TESTMCP_API_KEY:-test-mailbox-key}
       # research runs as a task: the call returns an operation id, and the result comes later.
       Bridge__Servers__mail__Tasks: "true"
+      # market_report asks the user which region; only the user answers (minirockbot answer).
+      Bridge__Servers__mail__Elicitation: ask-user
     networks: [agent, egress, mcp-test]
 
 networks:

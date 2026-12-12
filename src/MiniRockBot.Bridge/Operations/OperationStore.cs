@@ -3,7 +3,17 @@ using Microsoft.Data.Sqlite;
 
 namespace MiniRockBot.Bridge.Operations;
 
-/// <summary>Operation states. A call is <c>running</c> until it ends in one of the others.</summary>
+/// <summary>Kinds of operation.</summary>
+internal static class OperationKinds
+{
+    /// <summary>An MCP tool call: a task, or a plain call parked while the user answers a question.</summary>
+    public const string Call = "call";
+
+    /// <summary>A question for the user: from a server (its call is the parent), or the agent's own (<c>ask_user</c>).</summary>
+    public const string Question = "question";
+}
+
+/// <summary>Operation states. An operation is <c>running</c> until it ends in one of the others.</summary>
 internal static class OperationStatus
 {
     public const string Running = "running";
@@ -15,17 +25,20 @@ internal static class OperationStatus
 }
 
 /// <summary>
-/// Remote work in flight: for now an MCP tool call that the server runs as a task. Owned by a
+/// Remote work in flight: an MCP tool call, or a question waiting for the user. Owned by a
 /// session (<paramref name="Session"/>), which hears the ending as an event; <paramref name="Delivered"/>
 /// says whether it has.
 /// </summary>
-/// <param name="Remote">The server's id for the work, such as its task id.</param>
+/// <param name="Remote">The server's id for the work: a call's task id (empty for a plain call), a question's input key.</param>
 /// <param name="ArgumentsJson">The arguments, with secret-looking ones hidden.</param>
-/// <param name="ResultJson">The ending: the call's result, or why there is none.</param>
+/// <param name="ResultJson">The ending: the call's result, or the user's reply to the agent's own question.</param>
+/// <param name="Parent">A server's question: the call that asked it.</param>
+/// <param name="PausedMs">While a call waits for the user, its deadline stops: the time it had left.</param>
 internal sealed record Operation(
     string Id, string Kind, string Status, string Server, string Tool, string Remote, string ArgumentsJson,
     string? Session, string? Run, string Caller, DateTimeOffset Created, DateTimeOffset Deadline, long? PollMs,
-    DateTimeOffset? Ended, string? Reason, string? ResultJson, bool CancelledByOwner, bool Delivered)
+    DateTimeOffset? Ended, string? Reason, string? ResultJson, bool CancelledByOwner, bool Delivered,
+    string? Parent = null, long? PausedMs = null)
 {
     public bool IsRunning => Status == OperationStatus.Running;
 }
@@ -34,7 +47,7 @@ internal sealed record Operation(
 internal sealed class OperationStore
 {
     private const string Columns =
-        "id, kind, status, server, tool, remote, arguments, session, run, caller, created, deadline, poll_ms, ended, reason, result, by_owner, delivered";
+        "id, kind, status, server, tool, remote, arguments, session, run, caller, created, deadline, poll_ms, ended, reason, result, by_owner, delivered, parent, paused_ms";
 
     private static readonly string[] Migrations =
     [
@@ -62,6 +75,11 @@ internal sealed class OperationStore
         CREATE INDEX operations_status ON operations (status, created);
         CREATE INDEX operations_session ON operations (session, created);
         """,
+        """
+        ALTER TABLE operations ADD COLUMN parent TEXT NULL;
+        ALTER TABLE operations ADD COLUMN paused_ms INTEGER NULL;
+        CREATE INDEX operations_parent ON operations (parent);
+        """,
     ];
 
     private readonly string _connectionString;
@@ -88,8 +106,8 @@ internal sealed class OperationStore
         await using var connection = await OpenAsync(ct);
         await ExecuteAsync(connection, $"""
             INSERT INTO operations ({Columns})
-            VALUES ($id, $kind, $status, $server, $tool, $remote, $arguments, $session, $run, $caller, $created, $deadline, $poll, NULL, NULL, NULL, 0, 0);
-            """, ct,
+            VALUES ($id, $kind, $status, $server, $tool, $remote, $arguments, $session, $run, $caller, $created, $deadline, $poll, NULL, NULL, NULL, 0, 0, $parent, $paused);
+            """, ct, ("$parent", op.Parent), ("$paused", op.PausedMs),
             ("$id", op.Id), ("$kind", op.Kind), ("$status", op.Status), ("$server", op.Server), ("$tool", op.Tool),
             ("$remote", op.Remote), ("$arguments", op.ArgumentsJson), ("$session", op.Session), ("$run", op.Run),
             ("$caller", op.Caller), ("$created", op.Created.ToString("O")), ("$deadline", op.Deadline.ToString("O")), ("$poll", op.PollMs));
@@ -110,9 +128,26 @@ internal sealed class OperationStore
     public Task<IReadOnlyList<Operation>> RunningAsync(CancellationToken ct) =>
         QueryAsync("WHERE status = 'running' ORDER BY created", ct);
 
-    /// <summary>Ended operations whose session hasn't been told yet.</summary>
+    /// <summary>What a session hasn't been told yet: ended operations, and questions waiting for the user.</summary>
     public Task<IReadOnlyList<Operation>> UndeliveredAsync(CancellationToken ct) =>
-        QueryAsync("WHERE status <> 'running' AND delivered = 0 ORDER BY ended", ct);
+        QueryAsync("WHERE (status <> 'running' OR kind = 'question') AND delivered = 0 ORDER BY created", ct);
+
+    /// <summary>A call's questions, open or not.</summary>
+    public Task<IReadOnlyList<Operation>> QuestionsOfAsync(string parent, CancellationToken ct) =>
+        QueryAsync("WHERE parent = $parent ORDER BY created", ct, ("$parent", parent));
+
+    /// <summary>Questions still waiting, past their deadline or all.</summary>
+    public Task<IReadOnlyList<Operation>> OpenQuestionsAsync(DateTimeOffset? dueBy, CancellationToken ct) =>
+        QueryAsync("WHERE kind = 'question' AND status = 'running' AND ($due IS NULL OR deadline <= $due) ORDER BY created", ct,
+            ("$due", dueBy?.ToString("O")));
+
+    /// <summary>Stops a call's deadline (<paramref name="pausedMs"/> left) or starts it again (null, with the new deadline).</summary>
+    public async Task SetDeadlineAsync(string id, DateTimeOffset deadline, long? pausedMs, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await ExecuteAsync(connection, "UPDATE operations SET deadline = $deadline, paused_ms = $paused WHERE id = $id;", ct,
+            ("$deadline", deadline.ToString("O")), ("$paused", pausedMs), ("$id", id));
+    }
 
     /// <summary>Records how a running operation ended; false when it had ended already.</summary>
     public async Task<bool> EndAsync(string id, string status, string? reason, string? resultJson, bool byOwner, DateTimeOffset now, CancellationToken ct)
@@ -163,7 +198,8 @@ internal sealed class OperationStore
                 reader.GetString(5), reader.GetString(6), Text(7), Text(8), reader.GetString(9),
                 DateTimeOffset.Parse(reader.GetString(10)), DateTimeOffset.Parse(reader.GetString(11)),
                 reader.IsDBNull(12) ? null : reader.GetInt64(12), Text(13) is { } ended ? DateTimeOffset.Parse(ended) : null,
-                Text(14), Text(15), reader.GetInt64(16) != 0, reader.GetInt64(17) != 0));
+                Text(14), Text(15), reader.GetInt64(16) != 0, reader.GetInt64(17) != 0,
+                Text(18), reader.IsDBNull(19) ? null : reader.GetInt64(19)));
         }
         return result;
     }

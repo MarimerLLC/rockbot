@@ -16,7 +16,7 @@ public static class ApprovalEndpoints
     public const string HttpClientName = "bridge-approvals";
 
     /// <summary>Kinds of event the bridge may send.</summary>
-    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult];
+    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult, InputKinds.Question, InputKinds.Answer];
 
     public sealed record BridgeEvent(string? Session, string? Kind, string? Text);
 
@@ -42,6 +42,11 @@ public static class ApprovalEndpoints
         app.MapPost("/operations/{id}/cancel", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"operations/{Uri.EscapeDataString(id)}/cancel", new { }, context.RequestAborted, HttpClientName));
 
+        // Only the user answers a question; this is the access-token side, which no agent tool calls.
+        app.MapPost("/operations/{id}/answer", (string id, AnswerBody body, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"operations/{Uri.EscapeDataString(id)}/answer",
+                new { action = body.Action, content = body.Content }, context.RequestAborted, HttpClientName));
+
         // From the bridge: an event for a session this Host has, labelled as what it is.
         app.MapPost(EventsPath, async (BridgeEvent e, KernelStore store, SessionRunner runner, CancellationToken ct) =>
         {
@@ -60,4 +65,6 @@ public static class ApprovalEndpoints
     }
 
     public sealed record RejectBody(string? Reason);
+
+    public sealed record AnswerBody(string? Action, Dictionary<string, System.Text.Json.JsonElement>? Content);
 }

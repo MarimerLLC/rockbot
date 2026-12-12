@@ -75,7 +75,7 @@ internal sealed class McpHarness : IAsyncDisposable
             // research runs as a task when the client asks for one; every other tool answers at once.
             // A new store per start: a restarted server has forgotten its tasks.
             .WithTasks(new InMemoryMcpTaskStore { DefaultPollIntervalMs = 20 }, o => o.ExecutionModeSelector = r =>
-                r.Params?.Name == "research" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous)
+                r.Params?.Name is "research" or "survey" or "confirm" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous)
             // A tool that comes and goes: listed after the attributed tools, called when they don't match.
             .WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
             {
@@ -171,6 +171,41 @@ internal sealed class HarnessTools(HarnessState state)
             Interlocked.Increment(ref state.ResearchesCancelled);
             throw;
         }
+    }
+
+    /// <summary>Asks the user which year, then answers; as a task or as a plain call.</summary>
+    [McpServerTool(Name = "survey", ReadOnly = true), ToolDescription("Survey a topic; asks which year.")]
+    public async Task<string> Survey(McpServer server, string topic, CancellationToken ct, string field = "year")
+    {
+        var schema = JsonSerializer.Deserialize<ElicitRequestParams.RequestSchema>(
+            $$$"""{"type":"object","properties":{"{{{field}}}":{"type":"integer","description":"Which {{{field}}}"}},"required":["{{{field}}}"]}""")!;
+        var answer = await server.ElicitAsync(new ElicitRequestParams { Message = $"Which {field} of {topic}?", RequestedSchema = schema }, ct);
+        return answer.Action == "accept" ? $"surveyed {topic} for {answer.Content?[field]}" : $"survey of {topic}: {answer.Action}";
+    }
+
+    /// <summary>Asks for a yes or no only: a form with no fields.</summary>
+    [McpServerTool(Name = "confirm", ReadOnly = true), ToolDescription("Ask the user to confirm.")]
+    public async Task<string> Confirm(McpServer server, CancellationToken ct)
+    {
+        var schema = JsonSerializer.Deserialize<ElicitRequestParams.RequestSchema>("""{"type":"object","properties":{}}""")!;
+        var answer = await server.ElicitAsync(new ElicitRequestParams { Message = "Go ahead?", RequestedSchema = schema }, ct);
+        return $"confirmation: {answer.Action}";
+    }
+
+    [McpServerTool(Name = "survey_now", ReadOnly = true), ToolDescription("Survey at once; asks which year (MRTR).")]
+    public string SurveyNow(RequestContext<CallToolRequestParams> context, string topic)
+    {
+        if (context.Params?.InputResponses?.TryGetValue("year", out var response) != true)
+        {
+            var schema = JsonSerializer.Deserialize<ElicitRequestParams.RequestSchema>(
+                """{"type":"object","properties":{"year":{"type":"integer"}},"required":["year"]}""")!;
+            throw new InputRequiredException(new Dictionary<string, InputRequest>
+            {
+                ["year"] = InputRequest.ForElicitation(new ElicitRequestParams { Message = $"Which year of {topic}?", RequestedSchema = schema }),
+            }, requestState: "asked");
+        }
+        var answer = response!.Deserialize(InputResponse.ElicitResultJsonTypeInfo)!;
+        return answer.Action == "accept" ? $"surveyed {topic} for {answer.Content?["year"]} ({context.Params.RequestState})" : $"survey of {topic} {answer.Action}d";
     }
 
     [McpServerTool(Name = "picky", ReadOnly = true), ToolDescription("Takes only mode ok.")]

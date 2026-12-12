@@ -181,6 +181,9 @@ internal sealed class McpGateway(
             // A slow tool on a server that runs tasks goes on in the background, when there is a session to tell.
             if (SettingsOf(server).Tasks && !string.IsNullOrWhiteSpace(request.Session))
                 return (await operations.StartAsync(server, toolName, arguments, request.Session, request.Run, caller, timeout.Token), null);
+            // A server that may ask the user: a question parks the call, which then finishes in the background.
+            if (SettingsOf(server).AsksUser && !string.IsNullOrWhiteSpace(request.Session))
+                return (await operations.CallAsync(server, toolName, arguments, request.Session, request.Run, caller, ct), null);
             var result = await server.Client.CallToolAsync(toolName, arguments, cancellationToken: timeout.Token);
             return (McpResults.Map(result), null);
         }
