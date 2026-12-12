@@ -52,18 +52,19 @@ its keep, and the items it passes show what RockBot could delete.
 
 ## RockBot today, by the numbers
 
-Measured on main at d0c84d2 (2026-12-11), C# only, excluding `bin`/`obj`:
+Measured on main at cd141aa (2026-12-11), C# only, excluding `bin`/`obj`, physical lines
+(blank lines included; the first version of this table counted non-blank lines):
 
 | | Lines |
 |---|---|
-| `src/` (53 projects) | ~148,000 |
-| `tests/` | ~130,500 |
-| `RockBot.Host` | ~45,900 |
-| `RockBot.Agent` (incl. the MCP bridge) | ~21,100 |
-| MCP bridge (`RockBot.Agent/McpBridge` + `RockBot.Tools.Mcp`) | ~22,200 |
-| `RockBot.Wisp` | ~9,200 |
-| `RockBot.A2A` | ~5,800 |
-| `RockBot.Subagent` | ~4,500 |
+| `src/` (51 projects) | ~169,000 |
+| `tests/` | ~156,000 |
+| `RockBot.Host` | ~52,300 |
+| `RockBot.Agent` (incl. most of the MCP bridge) | ~23,900 |
+| MCP bridge (`RockBot.Agent/McpBridge`, `RockBot.Tools.Mcp`, the two MCP handlers) | ~26,500 |
+| `RockBot.Wisp` | ~10,400 |
+| `RockBot.A2A` | ~6,600 |
+| `RockBot.Subagent` | ~5,100 |
 
 The agent's seeded directive files (`src/RockBot.Agent/agent/*.md`, including the dream-pass
 prompts) total about 166,000 characters. As of 2026-10 the first LLM call of a fresh session was
@@ -170,8 +171,9 @@ model's tool calls and for scripts in the sandbox alike. It:
   started it, which is the #855/#865 lesson);
 - turns callbacks into inbox events.
 
-Whether the bridge is lifted from RockBot or rewritten is open; see
-[Open questions](#open-questions).
+Phase 0 recommends rewriting it small against the SDK and porting selected parts nearly
+verbatim; see [Phase 0 findings](#phase-0-findings) and the
+[bridge audit](mini-rockbot-bridge-audit.md).
 
 ### Sandbox and workspace
 
@@ -223,8 +225,10 @@ record or a hand-back question is the same whichever one made the call.
 
 ### Approvals
 
-The bridge classifies each MCP call from the tool's annotations (`destructiveHint`,
-`openWorldHint`, `readOnlyHint`), with per-tool overrides in config, as #884 does today. A call that
+The bridge classifies each MCP call from the tool's annotations, with per-tool overrides in
+config. RockBot uses `readOnlyHint` and `destructiveHint` today (#884), with the spec defaults when
+a hint is missing, and does not trust annotations from model-registered servers or an
+aggregator's proxy tools. It does not use `openWorldHint`; whether mini does is open. A call that
 needs approval becomes an `approval` operation, the user gets a push (#881), and the call runs when
 the user approves. Autonomy rules (#871) are a file the user edits; the model may propose rules but
 never sets them (#880).
@@ -303,7 +307,8 @@ cost, wall time and how many times the user had to step in.
 
 ## Phases
 
-0. **Read before building.** Audit the MCP bridge (about 22,000 lines) and sort each part into
+0. **Read before building.** *(Done; see [Phase 0 findings](#phase-0-findings).)* Audit the MCP
+   bridge (about 26,500 lines) and sort each part into
    protocol plumbing (OAuth, watches, tasks, elicitation and hand-back, attachments) or
    compensation (recovery, arg guards). Decide the open questions below.
 1. **Kernel.** Inbox, sessions, serializer, model loop, sandbox with `shell` and files, an AG-UI
@@ -317,28 +322,85 @@ cost, wall time and how many times the user had to step in.
 6. **Decide.** Continue toward replacing RockBot, fold the lessons back into RockBot (delete the
    scaffolding the checklist showed is not needed), or stop.
 
-A size budget of about 10,000 lines of non-test code is proposed as a forcing function. If the
-build goes well past it, that is a finding too.
+A size budget is proposed as a forcing function. Phase 0 showed the original single budget of
+10,000 lines was too low, because the bridge alone is estimated at 6,500–8,000 lines of
+protocol plumbing and safety. Proposed instead: about 8,000 lines for the bridge and about 6,000
+for everything else (kernel, sandbox, tools, channel, A2A). Going well past either is a finding
+too.
+
+## Phase 0 findings
+
+The full audit is in [mini-rockbot-bridge-audit.md](mini-rockbot-bridge-audit.md). In short:
+
+- **The bridge can't be lifted as a library.** `McpBridgeService` is one partial class over six
+  files with shared fields, and `RockBot.Tools.Mcp` references `RockBot.Host`. A library would
+  bring the Host and the bus with it.
+- **About a third of it is worth porting, nearly verbatim:** connection leasing, the OAuth sign-in
+  flow and token store, the watch stream loop, task polling and resume, the elicitation policy,
+  result mapping and the argument guards, about 5,000 lines of mostly pure, tested code. The
+  rest is bus plumbing, subagent hand-over, LLM question responders and model-facing surface
+  shaping, which mini replaces or drops.
+- **Estimated mini bridge: 6,500–8,000 lines, against about 26,500.** That is mostly protocol
+  plumbing and safety, so the size budget is split (see [Phases](#phases)).
+- **Some compensation is for servers, not the model,** and stays: soft errors in a success body,
+  base64 inside JSON, duplicated structured content, files written to a pod-local path.
+- **43 hard-won lessons** are listed in the audit, from 100 bridge commits and the four slice
+  reviews. The bridge's end-to-end suites (`BridgeHarness`, `FakeOAuthServer`) encode most of
+  them and are ported with the code.
+- **The SDK's latest release (2.4.1) doesn't remove any hand-rolled protocol piece:** there is
+  still no client API for `subscriptions/listen`, no client recreate, no MRTR resume across a
+  restart. Mini builds on 2.4.1 for its fixes.
+- **Policy to tighten in mini:** a decision field in a handed-back question is accepted today if the
+  user said anything after it was asked. Mini settles decisions only from the user's answer to
+  that question (its operation id).
+- **Reuse beyond the bridge is thin.** `RockBot.A2A` depends on Host, Memory and Skills, so mini
+  uses the A2A SDK directly. RockBot's script runners start one pod per script; mini wants a
+  long-lived sandbox with a workspace, so that is new code. `RockBot.Llm.Anthropic` (about 370
+  lines, no RockBot dependencies) is published on NuGet and can be referenced as is.
+- **The sandbox's network isolation is practical on lhotkalake:** k3s enforces NetworkPolicy, and
+  Foragent already runs under one that limits its egress.
+- **Unrelated security bug found in live RockBot:** attachment path containment in
+  `AttachmentStorage`; see the audit. It needs its own issue and fix in RockBot.
 
 ## Open questions
 
-1. **Bridge: lift or rewrite?** Lifting keeps every hard-won fix but brings the compensation code
-   with it. Rewriting against the MCP C# SDK, porting protocol pieces one at a time, fits the
-   operations ledger better, since that changes how watches and tasks are stored anyway.
-   Recommendation: decide after phase 0.
-2. **New repository or a project in this one?** A new repository keeps the size budget honest;
-   this one makes it easy to reuse `RockBot.A2A`, `RockBot.Scripts.*` and test fixtures.
-3. **User channel.** AG-UI only (test with AG-UI clients and a small CLI), or the RabbitMQ message
-   contract so the existing Blazor and CLI work unchanged? Recommendation: AG-UI only for the
-   experiment.
-4. **Scripts and the gate.** When a script's call needs approval, does it stop at once (proposed)
-   or block for a short time?
-5. **Where it runs.** Its own namespace on lhotkalake, or a local container on one machine for the
-   first phases?
-6. **Which models for the run.** Proposed: run the whole checklist twice, once on a frontier model
-   and once on qwen4, and score them separately. If qwen4 passes everything, the agent can run
-   entirely on local hardware and cost stops being a design force. If it fails some items, the
-   difference between the two runs shows which scaffolding a local model still needs.
+Each question now carries a recommendation from phase 0. None is decided until it is moved to
+[Decisions](#decisions).
+
+1. **Bridge: lift or rewrite?** *Recommendation: rewrite small against SDK 2.4.1, porting the
+   parts the audit lists, with their tests.* Lifting is not practical (the bridge is coupled to
+   the Host and the bus), and the operations ledger changes how watches, tasks and questions are
+   stored anyway.
+2. **New repository or a project in this one?** *Recommendation: a new repository.* Phase 0
+   showed reuse means copying, not referencing: the bridge parts worth keeping can't be
+   referenced without the Host, `RockBot.A2A` depends on Host, Memory and Skills, and the script
+   runners don't fit a long-lived sandbox. The one clean dependency, `RockBot.Llm.Anthropic`, is
+   on NuGet. A new repository keeps the budget honest and keeps the experiment out of RockBot's
+   CI and releases. Ported files should name the RockBot commit they came from, so the lessons'
+   history stays findable.
+3. **User channel.** *Recommendation: AG-UI only, served by the kernel directly (no RabbitMQ).*
+   RockBot's AG-UI reference client and a small CLI are enough for the checklist; Blazor comes
+   later, if the experiment continues.
+4. **Scripts and the gate.** *Recommendation: stop at once and return the operation id.* It
+   matches the bridge's rule of never retrying a call after a question, keeps sandbox time
+   limits simple, and leaves the model to decide whether to wait for the decision.
+5. **Where it runs.** *Recommendation: a local container for phase 1, then its own namespace on
+   lhotkalake from phase 2.* Phase 1 needs nothing inbound. OAuth callbacks, watches, schedules
+   and inbound A2A need an always-on host, and the sandbox's egress limit needs a NetworkPolicy,
+   which lhotkalake enforces. The namespace shares no PVC or secret with `rockbot`, and mini
+   signs in to MCP servers with its own OAuth grants, so the experiment can't disturb RockBot's
+   tokens. Side-by-side runs start with read-only tools, as phase 5 says, because both agents act
+   on the same real accounts.
+6. **Which models for the run.** *Recommendation: run the whole checklist twice, once on a
+   frontier model on native Anthropic (prompt caching) and once on qwen4, and score them
+   separately.* If qwen4 passes everything, the agent can run entirely on local hardware and cost
+   stops being a design force. If it fails some items, the difference between the two runs shows
+   which scaffolding a local model still needs. One practical note: qwen4 is served from
+   RockyDesktop over the tailnet (two parallel slots), so an always-on agent depends on that
+   machine being up; the run should record any downtime.
+7. **Does `openWorldHint` feed the approval gate?** RockBot doesn't use it today. *Recommendation:
+   not at first.* Add it only if a checklist item shows the gate missing a call it should have
+   stopped.
 
 ## Decisions
 
