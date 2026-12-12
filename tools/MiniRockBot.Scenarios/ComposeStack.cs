@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -195,16 +196,18 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     /// Reads the notification channel from the start until it has carried <paramref name="count"/>
     /// notifications of <paramref name="kind"/> (any kind when null). Fewer come back if the stream ends.
     /// </summary>
-    public async Task<List<string>> WaitNotificationsAsync(int count, string? kind, CancellationToken ct)
+    /// <summary>Notifications from the start of the stream, with when the Host published each.</summary>
+    public async Task<List<(string Text, DateTimeOffset At)>> WaitNotificationsAsync(int count, string? kind, CancellationToken ct)
     {
-        var texts = new List<string>();
+        var texts = new List<(string, DateTimeOffset)>();
         using var response = await Http.GetAsync("/agui/notify?after=0", HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
         await foreach (var e in EventsAsync(response, ct))
         {
             if (kind is not null && (string?)e["value"]?["kind"] != kind)
                 continue;
-            texts.Add((string?)e["value"]?["text"] ?? "");
+            texts.Add(((string?)e["value"]?["text"] ?? "",
+                DateTimeOffset.TryParse((string?)e["value"]?["at"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.UtcNow));
             if (texts.Count >= count)
                 break;
         }

@@ -10,7 +10,8 @@ namespace MiniRockBot.Bridge;
 
 /// <summary>
 /// Sends events to a session through the Host's <c>/internal/events</c>: an approved call's
-/// outcome, an operation's ending. The Host takes them only for sessions it has.
+/// outcome, an operation's ending. The Host routes one for a session it no longer has to its
+/// <c>operations</c> session; a 404 (an older Host, or no such session at all) ends the attempt.
 /// </summary>
 internal sealed class HostEvents(IOptionsMonitor<BridgeOptions> options, IHttpClientFactory clients, ILogger<HostEvents> logger)
 {
@@ -39,7 +40,7 @@ internal sealed class HostEvents(IOptionsMonitor<BridgeOptions> options, IHttpCl
             using var response = await clients.CreateClient(HttpClientName).SendAsync(request, ct);
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
-                // The Host takes events only for sessions it has; a script may name any.
+                // No session to take it (an older Host refuses unknown sessions); a script may name any.
                 logger.LogWarning("{What}: the Host has no session {Session}; the outcome stays with the bridge", what, session);
                 return true;
             }

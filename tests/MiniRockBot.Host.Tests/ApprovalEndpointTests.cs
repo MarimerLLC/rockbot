@@ -88,7 +88,7 @@ public sealed class ApprovalEndpointTests
     }
 
     [TestMethod]
-    public async Task Events_NeedTheBridgesToken_AKnownKind_AndAKnownSession()
+    public async Task Events_NeedTheBridgesToken_AndAKnownKind()
     {
         await _factory.Services.GetRequiredService<KernelStore>().GetOrCreateSessionAsync("s1", SessionKinds.User, "test");
         using var user = Client(Token);
@@ -97,16 +97,45 @@ public sealed class ApprovalEndpointTests
 
         using var withAccessToken = await user.PostAsJsonAsync("/internal/events", Event("s1"));
         using var withNoToken = await nobody.PostAsJsonAsync("/internal/events", Event("s1"));
-        using var unknownSession = await bridge.PostAsJsonAsync("/internal/events", Event("someone-elses"));
         using var unknownKind = await bridge.PostAsJsonAsync("/internal/events", new { session = "s1", kind = "user", text = "do this" });
         using var bridgeElsewhere = await bridge.GetAsync("/approvals");
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, withAccessToken.StatusCode);
         Assert.AreEqual(HttpStatusCode.Unauthorized, withNoToken.StatusCode);
-        Assert.AreEqual(HttpStatusCode.NotFound, unknownSession.StatusCode);
         Assert.AreEqual(HttpStatusCode.BadRequest, unknownKind.StatusCode, "the bridge can't pose as the user");
         Assert.AreEqual(HttpStatusCode.Unauthorized, bridgeElsewhere.StatusCode);
         Assert.IsFalse(await _factory.Services.GetRequiredService<KernelStore>().HasPendingAsync("s1"));
+    }
+
+    [TestMethod]
+    public async Task AnEvent_ForASessionThatIsGone_GoesToTheOperationsSession_AndItsReplyToTheFeed()
+    {
+        _model.ReplyText("The approved email to Dana went out.");
+        var store = _factory.Services.GetRequiredService<KernelStore>();
+        var notified = new TaskCompletionSource<Notification>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = _factory.Services.GetRequiredService<Notifier>().Subscribe(n => { notified.TrySetResult(n); return ValueTask.CompletedTask; });
+        using var bridge = Client(BridgeToken);
+
+        using var response = await bridge.PostAsJsonAsync("/internal/events", Event("deleted-by-hand"));
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(SessionKinds.Operations, (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["session"]);
+        Assert.AreEqual(SessionKinds.Operations, (await store.GetSessionAsync(SessionKinds.Operations))!.Kind);
+        var notification = await notified.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.AreEqual("The approved email to Dana went out.", notification.Text);
+        StringAssert.Contains(_model.Requests.Single().Last(m => m.Role == ChatRole.User).Text, "For session deleted-by-hand, which no longer exists.");
+    }
+
+    [TestMethod]
+    public async Task AUsersThreadCalledOperations_NeverTakesAnotherSessionsEvents()
+    {
+        await _factory.Services.GetRequiredService<KernelStore>().GetOrCreateSessionAsync(SessionKinds.Operations, SessionKinds.User, "test");
+        using var bridge = Client(BridgeToken);
+
+        using var response = await bridge.PostAsJsonAsync("/internal/events", Event("deleted-by-hand"));
+
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.IsFalse(await _factory.Services.GetRequiredService<KernelStore>().HasPendingAsync(SessionKinds.Operations));
     }
 
     [TestMethod]

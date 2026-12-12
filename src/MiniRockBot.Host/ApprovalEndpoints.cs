@@ -48,18 +48,26 @@ public static class ApprovalEndpoints
                 new { action = body.Action, content = body.Content }, context.RequestAborted, HttpClientName));
 
         // From the bridge: an event for a session this Host has, labelled as what it is.
-        app.MapPost(EventsPath, async (BridgeEvent e, KernelStore store, SessionRunner runner, CancellationToken ct) =>
+        app.MapPost(EventsPath, async (BridgeEvent e, KernelStore store, SessionRunner runner, KernelOptions options, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(e.Session) || e.Kind is null || !EventKinds.Contains(e.Kind) || string.IsNullOrWhiteSpace(e.Text))
                 return Results.Problem("An event needs a session, a known kind and text.", statusCode: StatusCodes.Status400BadRequest);
+            var text = e.Text;
             var session = await store.GetSessionAsync(e.Session, ct);
             if (session is null)
-                return Results.Problem($"There is no session {e.Session}.", statusCode: StatusCodes.Status404NotFound);
+            {
+                // Not if a user's own thread is called "operations": the event mustn't land in a conversation.
+                if (await store.GetSessionAsync(SessionKinds.Operations, ct) is { Kind: not SessionKinds.Operations })
+                    return Results.Problem($"There is no session {e.Session}.", statusCode: StatusCodes.Status404NotFound);
+                // Its session is gone: the operations session takes it, and its reply reaches the user's feed.
+                session = await store.GetOrCreateSessionAsync(SessionKinds.Operations, SessionKinds.Operations, options.DefaultModel, ct: ct);
+                text = $"(For session {e.Session}, which no longer exists.)\n{text}";
+            }
             // A background run that has finished takes no more input: its events go to the session that started it.
             while (session is { Kind: SessionKinds.Run, ParentId: { } parent, OpenRun: null } && !await store.HasPendingAsync(session.Id, ct)
                    && await store.GetSessionAsync(parent, ct) is { } started)
                 session = started;
-            var id = await runner.SubmitAsync(session.Id, e.Kind, e.Text, ct);
+            var id = await runner.SubmitAsync(session.Id, e.Kind, text, ct);
             return Results.Ok(new { inboxId = id, session = session.Id });
         });
     }

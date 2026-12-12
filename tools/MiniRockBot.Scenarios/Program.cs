@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -113,6 +114,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             try
             {
                 await host.StartAsync(CancellationToken.None);
+                s_started = DateTimeOffset.UtcNow;
                 foreach (var step in scenario.Steps)
                 {
                     var result = await RunStepAsync(host, step);
@@ -174,6 +176,21 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             steps.All(s => s.Passed) && checks.All(c => c.Passed), Math.Round(wall), usage, steps, checks);
     }
 
+    private static DateTimeOffset s_started = DateTimeOffset.UtcNow;
+
+    /// <summary><c>ZONE:+N</c>: N minutes after the scenario started, rounded down to the minute (UTC).</summary>
+    private static DateTimeOffset Target(string spec)
+    {
+        var minutes = int.Parse(spec[(spec.LastIndexOf(":+", StringComparison.Ordinal) + 2)..], CultureInfo.InvariantCulture);
+        var at = s_started.AddMinutes(minutes);
+        return new DateTimeOffset(at.Year, at.Month, at.Day, at.Hour, at.Minute, 0, TimeSpan.Zero);
+    }
+
+    /// <summary>Replaces <c>{local:ZONE:+N}</c> with that minute's wall-clock time in ZONE.</summary>
+    private static string? Expand(string? text) => text is null ? null : Regex.Replace(text, @"\{local:([^:}]+):\+(\d+)\}", m =>
+        TimeZoneInfo.ConvertTime(Target($"{m.Groups[1].Value}:+{m.Groups[2].Value}"), TimeZoneInfo.FindSystemTimeZoneById(m.Groups[1].Value))
+            .ToString("HH:mm", CultureInfo.InvariantCulture));
+
     private static async Task<StepResult> RunStepAsync(ComposeStack host, Step step)
     {
         var name = step switch
@@ -198,10 +215,18 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             }
             if (step.WaitNotifications is { } count)
             {
-                var texts = await host.WaitNotificationsAsync(count, step.NotificationKind, timeout.Token);
-                return new StepResult(name, texts.Count >= count, Reply: string.Join("\n---\n", texts),
-                    Error: texts.Count >= count ? null : $"the stream ended after {texts.Count}",
-                    Seconds: clock.Elapsed.TotalSeconds);
+                var notifications = await host.WaitNotificationsAsync(count, step.NotificationKind, timeout.Token);
+                var texts = notifications.Select(n => n.Text).ToList();
+                var problems = new List<string>();
+                if (texts.Count < count)
+                    problems.Add($"the stream ended after {texts.Count}");
+                // When the Host published each, with a few seconds of slack for clocks that differ a little.
+                if (step.NotBefore is not null && notifications.FirstOrDefault(n => n.At < Target(step.NotBefore) - TimeSpan.FromSeconds(5)) is { Text: not null } early)
+                    problems.Add($"one arrived at {early.At.ToUniversalTime():HH:mm:ss}Z, before {Target(step.NotBefore):HH:mm}Z");
+                if (step.Expect is not null && !Regex.IsMatch(string.Join("\n", texts), step.Expect))
+                    problems.Add($"notifications do not match /{step.Expect}/");
+                return new StepResult(name, problems.Count == 0, Reply: string.Join("\n---\n", texts),
+                    Error: problems.Count == 0 ? null : string.Join("; ", problems), Seconds: clock.Elapsed.TotalSeconds);
             }
 
             if (step.Call is not null || step.Get is not null)
@@ -257,7 +282,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                 }
             }
 
-            var turn = await host.SayAsync(step.Thread, step.Say ?? throw new InvalidDataException("A step needs say, restart, waitNotifications, call, approve, pushed or get."), timeout.Token);
+            var turn = await host.SayAsync(step.Thread, Expand(step.Say) ?? throw new InvalidDataException("A step needs say, restart, waitNotifications, call, approve, pushed or get."), timeout.Token);
             var failures = new List<string>();
             if (turn.Error is not null)
                 failures.Add($"error: {turn.Error}");

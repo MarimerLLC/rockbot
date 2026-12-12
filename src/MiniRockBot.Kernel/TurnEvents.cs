@@ -84,4 +84,10 @@ public static class SessionKinds
 
     /// <summary>One per schedule; its replies go to the notification channel.</summary>
     public const string Schedule = "schedule";
+
+    /// <summary>
+    /// The one session for events whose own session is gone (deleted by hand, or never known): like a
+    /// schedule's, its replies go to the notification channel, so nothing the bridge sends is dropped.
+    /// </summary>
+    public const string Operations = "operations";
 }

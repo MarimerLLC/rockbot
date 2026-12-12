@@ -70,7 +70,11 @@ public sealed class Step
     /// <summary>A GET on the Host, such as <c>/approvals/proposals</c>; <see cref="Expect"/> and <see cref="Reject"/> apply to the body.</summary>
     public string? Get { get; set; }
 
-    /// <summary>A user message, sent to <see cref="Thread"/>; the step waits for the run to finish.</summary>
+    /// <summary>
+    /// A user message, sent to <see cref="Thread"/>; the step waits for the run to finish.
+    /// <c>{local:ZONE:+N}</c> becomes the wall-clock time (<c>HH:mm</c>) in time zone ZONE, N minutes
+    /// after the scenario started, rounded down to the minute.
+    /// </summary>
     public string? Say { get; set; }
 
     public string Thread { get; set; } = "main";
@@ -92,6 +96,13 @@ public sealed class Step
 
     /// <summary>Count only notifications from sessions of this kind, such as <c>schedule</c>. Default: any.</summary>
     public string? NotificationKind { get; set; }
+
+    /// <summary>
+    /// <c>ZONE:+N</c>, as in <c>{local:…}</c>: the notifications must not arrive before that minute
+    /// (a schedule set in the wrong time zone fires at the wrong time). <see cref="Expect"/> applies
+    /// to their text.
+    /// </summary>
+    public string? NotBefore { get; set; }
 
     public int TimeoutSeconds { get; set; } = 900;
 }

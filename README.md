@@ -181,7 +181,9 @@ Scripts see and stop their own session's operations with `rb ops list` and `rb o
 `rb mcp call` exits 5 when a call went to the background. ("Own session" is the session the
 script names, as for every `rb` call: it keeps scripts to their own work, but the sandbox has one
 token, so it is not a wall between sessions.) When a background run ends, the
-operations it started pass to the session that started the run. The test MCP server's
+operations it started pass to the session that started the run. An ending (or any other event
+from the bridge) for a session the Host no longer has goes to the `operations` session, whose
+replies reach your notification feed, so nothing is dropped. The test MCP server's
 `research` tool runs as a task, so `compose.testmcp.yaml` shows it.
 
 #### Questions: only you answer them
