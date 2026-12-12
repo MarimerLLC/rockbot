@@ -100,7 +100,8 @@ internal sealed partial class TaskOperations
 
     /// <summary>A parked call's open questions, answered by completing these.</summary>
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ElicitResult>> _waiting = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, byte> _answering = new(StringComparer.Ordinal);
+    // Questions being answered now, with how each will end (shown before it is recorded).
+    private readonly ConcurrentDictionary<string, string> _answering = new(StringComparer.Ordinal);
 
     /// <summary>At least a second, so a mistyped setting can't lapse questions at once.</summary>
     private double QuestionHours => Math.Max(1.0 / 3600, options.CurrentValue.QuestionHours);
@@ -464,18 +465,18 @@ internal sealed partial class TaskOperations
             result.Content = new Dictionary<string, JsonElement>(checkedAnswer.Content);
         }
 
-        if (!_answering.TryAdd(id, 0))
+        var (status, reason) = action switch
+        {
+            "accept" => (OperationStatus.Completed, "answered"),
+            "decline" => (OperationStatus.Cancelled, "the user declined"),
+            _ => (OperationStatus.Cancelled, "the user cancelled"),
+        };
+        if (!_answering.TryAdd(id, reason))
             return Results.Problem($"{id} is being answered already.", statusCode: StatusCodes.Status409Conflict);
         try
         {
             if (await RespondAsync(question, result, ct) is { } problem)
                 return problem;
-            var (status, reason) = action switch
-            {
-                "accept" => (OperationStatus.Completed, "answered"),
-                "decline" => (OperationStatus.Cancelled, "the user declined"),
-                _ => (OperationStatus.Cancelled, "the user cancelled"),
-            };
             await EndQuestionAsync(question, status, reason,
                 question.Server == Agent && action == "accept" ? ReplyText(result) : null);
             logger.LogInformation("Question {Id} {Reason}", id, reason);
@@ -543,6 +544,13 @@ internal sealed partial class TaskOperations
             _ = Task.Run(() => DeliverQuietlyAsync());
     }
 
+    /// <summary>
+    /// A call's questions for its ending event: one being answered right now shows how it ends, since
+    /// the server can finish before the answer is recorded.
+    /// </summary>
+    private async Task<IReadOnlyList<Operation>> QuestionsForEventAsync(string call, CancellationToken ct) =>
+        [.. (await store.QuestionsOfAsync(call, ct)).Select(q => q.IsRunning && _answering.TryGetValue(q.Id, out var reason) ? q with { Reason = reason } : q)];
+
     /// <summary>A call ended: its questions have nothing left to wait for.</summary>
     private async Task EndQuestionsOfAsync(string call)
     {
@@ -554,16 +562,16 @@ internal sealed partial class TaskOperations
     /// <summary>Questions nobody answered in time lapse: the server hears "cancel", the agent "no answer".</summary>
     private async Task LapseQuestionsAsync(CancellationToken ct)
     {
+        var lapsed = $"the user didn't answer within {QuestionHours.ToString(CultureInfo.InvariantCulture)} hours";
         foreach (var question in await store.OpenQuestionsAsync(time.GetUtcNow(), ct))
         {
-            if (!_answering.TryAdd(question.Id, 0))
+            if (!_answering.TryAdd(question.Id, lapsed))
                 continue;
             try
             {
                 if (await RespondAsync(question, new ElicitResult { Action = "cancel" }, ct) is not null)
                     continue;
-                await EndQuestionAsync(question, OperationStatus.TimedOut,
-                    $"the user didn't answer within {QuestionHours.ToString(CultureInfo.InvariantCulture)} hours");
+                await EndQuestionAsync(question, OperationStatus.TimedOut, lapsed);
             }
             finally
             {

@@ -282,8 +282,11 @@ public sealed class McpOAuthTests
     {
         UseOAuth(clientId: null);
         StartBridge();
+        // Until the first connect attempt, the server is only "unavailable".
+        await Until(async () => (await SearchViewAsync()).Error?.Contains("minirockbot signin notes") == true, "search says how to sign in");
         Assert.AreEqual("sign-in-required", (await CallAsync()).Error);
         RestartBridge();
+        await Until(async () => (await SearchViewAsync()).Error?.Contains("minirockbot signin notes") == true, "search says how to sign in");
         Assert.AreEqual("sign-in-required", (await CallAsync()).Error);
         Assert.AreEqual(0, _auth.Registrations);
 

@@ -509,7 +509,7 @@ internal sealed partial class TaskOperations(
                 }
                 // A session that stopped its own operation knows; nothing to tell it.
                 if (op.CancelledByOwner
-                    || await events.SendAsync(op.Session, EventKind, EventText(op, await store.QuestionsOfAsync(op.Id, ct)), $"Operation {op.Id}", ct))
+                    || await events.SendAsync(op.Session, EventKind, EventText(op, await QuestionsForEventAsync(op.Id, ct)), $"Operation {op.Id}", ct))
                     await store.MarkDeliveredAsync(op.Id, ct);
             }
         }

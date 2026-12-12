@@ -201,7 +201,8 @@ public sealed class QuestionTests
     [TestMethod]
     public async Task APlainCallsQuestion_ParksTheCall_WhichFinishesInTheBackground_PastItsTimeout()
     {
-        _config.Set("Bridge:Servers:notes:TimeoutSeconds", "1");
+        // Long enough for the question to be recorded on a busy machine (it stops the timeout).
+        _config.Set("Bridge:Servers:notes:TimeoutSeconds", "3");
         await StartBridgeAsync();
 
         var parked = await CallAsync("survey_now", new { topic = "owls" });
@@ -211,7 +212,7 @@ public sealed class QuestionTests
         var id = await QuestionAsync("Which year of owls?");
 
         // Longer than the call's timeout: the wait for the user doesn't count.
-        await Task.Delay(TimeSpan.FromSeconds(1.5), TestContext.CancellationToken);
+        await Task.Delay(TimeSpan.FromSeconds(3.5), TestContext.CancellationToken);
         using (var answer = await AnswerAsync(id, new { action = "accept", content = new { year = 1999 } }))
             Assert.AreEqual(HttpStatusCode.OK, answer.StatusCode, await answer.Content.ReadAsStringAsync());
 
