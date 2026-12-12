@@ -118,7 +118,7 @@ decision settles only from the answer to that question, by its id):
 
 | Where | What |
 |---|---|
-| Kernel tool `watch` | `create` (server, resource, purpose, instructions), `list`, `stop` |
+| Kernel tool `watch` | `set` (server, resource, purpose, instructions; setting it again changes the instructions and renews it), `list`, `stop` |
 | Kernel tool `ask_user` | Ask the user a question from a run nobody is watching |
 | `mcp_call`, `rb mcp call` | Unchanged; a task-capable tool's call may come back as "started, operation op-…" |
 | `rb ops list`, `rb ops cancel ID` | Operations of the calling session (and its runs) |
@@ -179,7 +179,12 @@ both models, a code review, CI, squash-merge.
 
 1. **`subscriptions/listen` is hand-rolled.** SDK 2.4.1 has the types and the server side, not the
    client. The ported loop was written against 2.2.0; the server-side handler in 2.4.1 is what the
-   tests run against, which is also the first check that the two agree.
+   tests run against, which is also the first check that the two agree. Checked in stage 3.3: a
+   stateless 2.4.1 server needs its own `SubscriptionsListenHandler` (the default completes at once
+   and grants nothing), and it answers an unknown method with HTTP 404 and the JSON-RPC error as
+   the body, not a JSON-RPC error, so the client treats both as "not offered". The OAuth recycle
+   was not ported: a stream is reopened at least every `ListenMaxMinutes` (20), well inside an
+   access token's life, and one the server ends early is reopened with a fresh token.
 2. **Questions inside tasks.** In SDK 2.2.0 a task whose tool throws `InputRequiredException`
    failed, so task servers had to ask through `ElicitAsync` (lesson 27). Checked on 2.4.1 in
    stage 3.2: a task's `ElicitAsync` shows as `input_required` on `tasks/get` and is answered with

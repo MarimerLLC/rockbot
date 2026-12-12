@@ -80,6 +80,30 @@ public sealed class BridgeOptions
     /// <summary>How often undelivered endings are sent again and unanswered questions checked.</summary>
     public double OperationSweepSeconds { get; set; } = 30;
 
+    /// <summary>How long a watch runs before it must be set again, and the most it can be renewed to.</summary>
+    public double WatchDays { get; set; } = 14;
+
+    public double WatchMaxDays { get; set; } = 90;
+
+    /// <summary>Most watches one session may have.</summary>
+    public int MaxWatchesPerSession { get; set; } = 10;
+
+    /// <summary>A burst of change notifications within this time is read once.</summary>
+    public int WatchDebounceMs { get; set; } = 2000;
+
+    /// <summary>A change a session's own call made within this time before it is not delivered to it as news.</summary>
+    public double WatchEchoGraceSeconds { get; set; } = 10;
+
+    /// <summary>How long a server has to acknowledge a listen stream, and the longest the bridge keeps one open.</summary>
+    public double ListenAckSeconds { get; set; } = 10;
+
+    public double ListenMaxMinutes { get; set; } = 20;
+
+    /// <summary>Wait before opening a failed listen stream again, doubling up to the maximum.</summary>
+    public int ListenRetryMinMs { get; set; } = 500;
+
+    public int ListenRetryMaxMs { get; set; } = 60_000;
+
     /// <summary>Most questions one call may ask; a server asking more is declined.</summary>
     public int MaxQuestionsPerCall { get; set; } = 3;
 }

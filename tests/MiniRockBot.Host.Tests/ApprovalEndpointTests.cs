@@ -150,7 +150,7 @@ public sealed class ApprovalEndpointTests
     }
 
     [TestMethod]
-    public async Task AnAnswer_IsPassedOnToTheBridge_AndQuestionEventsAreTaken()
+    public async Task AnAnswer_IsPassedOnToTheBridge_AndQuestionAndWatchEventsAreTaken()
     {
         using var user = Client(Token);
         using var answer = await user.PostAsJsonAsync("/operations/op-2/answer", new { action = "accept", content = new { region = "emea" } });
@@ -165,7 +165,7 @@ public sealed class ApprovalEndpointTests
         _model.ReplyText("Noted.");
         await _factory.Services.GetRequiredService<KernelStore>().GetOrCreateSessionAsync("s1", SessionKinds.User, "test");
         using var bridge = Client(BridgeToken);
-        foreach (var kind in new[] { InputKinds.Question, InputKinds.Answer })
+        foreach (var kind in new[] { InputKinds.Question, InputKinds.Answer, InputKinds.WatchChange })
         {
             using var taken = await bridge.PostAsJsonAsync("/internal/events", new { session = "s1", kind, text = "a question" });
             Assert.AreEqual(HttpStatusCode.OK, taken.StatusCode, kind);

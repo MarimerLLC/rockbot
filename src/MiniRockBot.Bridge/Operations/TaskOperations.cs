@@ -201,6 +201,8 @@ internal sealed partial class TaskOperations(
                 : Results.Problem($"{id} is a question for the user; only the user answers or declines it. You can cancel its call, {op.Parent}.",
                     statusCode: StatusCodes.Status403Forbidden);
         }
+        if (op.Kind == OperationKinds.Watch)
+            return await StopWatchAsync(id, session, ct);
         if (!_running.TryGetValue(id, out var running))
         {
             return op.IsRunning
@@ -220,6 +222,7 @@ internal sealed partial class TaskOperations(
         var moved = await store.HandOverAsync(from, to, ct);
         foreach (var running in _running.Values.Where(r => r.Session == from))
             running.Session = to;
+        await HandOverWatchesAsync(from, to);
         if (moved > 0)
             logger.LogInformation("{Count} operation(s) of session {From} passed to {To}", moved, from, to);
         // An ending that went nowhere before (the run's session had ended) goes to the new owner now.
@@ -235,6 +238,11 @@ internal sealed partial class TaskOperations(
             var running = await store.RunningAsync(stoppingToken);
             foreach (var op in running)
             {
+                if (op.Kind == OperationKinds.Watch)
+                {
+                    ResumeWatch(op);
+                    continue;
+                }
                 if (op.Kind == OperationKinds.Question)
                 {
                     // A server's question whose call ended while the bridge stopped has nothing to wait for.
@@ -267,6 +275,7 @@ internal sealed partial class TaskOperations(
                 try
                 {
                     await LapseQuestionsAsync(stoppingToken);
+                    await ExpireWatchesAsync();
                     await DeliverAsync(stoppingToken);
                 }
                 catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
@@ -508,6 +517,12 @@ internal sealed partial class TaskOperations(
     /// <summary>The event the session gets: labelled, with the tool's output marked as data.</summary>
     internal static string EventText(Operation op, IReadOnlyList<Operation>? questions = null)
     {
+        if (op.Kind == OperationKinds.Watch)
+        {
+            // Nothing to deliver but that it stopped: its changes went as they came.
+            return $"Watch {op.Id} on MCP server {op.Server}'s resource {op.Tool} (set {op.Created.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC) " +
+                $"ended: {op.Reason}. Changes to it are no longer reported; set it again if it is still needed.";
+        }
         var what = $"Operation {op.Id} ({op.Server}/{op.Tool}, started {op.Created.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC)";
         // What the user decided on the way, so the result isn't read as the server's own choice.
         if (questions is { Count: > 0 })
@@ -605,6 +620,8 @@ public static class OperationEndpoints
             operations.AnswerAsync(id, answer, ct)).RequireHostToken();
         app.MapPost("/operations/ask", (AskRequest request, TaskOperations operations, CancellationToken ct) =>
             operations.AskAsync(request, ct)).RequireHostToken();
+        app.MapPost("/operations/watch", (WatchRequest request, TaskOperations operations, CancellationToken ct) =>
+            operations.WatchAsync(request, ct)).RequireHostToken();
         app.MapPost("/operations/handover", async (HandOverRequest request, TaskOperations operations, CancellationToken ct) =>
             string.IsNullOrWhiteSpace(request.From) || string.IsNullOrWhiteSpace(request.To)
                 ? Results.Problem("A handover needs from and to.", statusCode: StatusCodes.Status400BadRequest)

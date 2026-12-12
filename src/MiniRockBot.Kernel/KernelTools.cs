@@ -29,7 +29,10 @@ public static partial class KernelTools
                     var alias = CheckModel(models, model ?? caller.Model);
                     var id = $"run-{Guid.NewGuid().ToString("N")[..8]}";
                     await store.GetOrCreateSessionAsync(id, SessionKinds.Run, alias, caller.Id, ct);
-                    await runner().SubmitAsync(id, InputKinds.Task, prompt, ct);
+                    // A run the user started passes that on, so its watches quote the user (phase 3 plan, Instructions).
+                    var inputs = ToolSet.InputsOf(arguments);
+                    var kind = inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
+                    await runner().SubmitAsync(id, kind, prompt, ct);
                     return $"Started background run {id} on model '{alias}'. Its outcome will arrive in this session as an event.";
                 },
                 "spawn",

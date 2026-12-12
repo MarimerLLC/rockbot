@@ -47,7 +47,7 @@ public sealed class AgentLoop
     /// <summary>The message an inbox input becomes.</summary>
     public static ChatMessage Render(InboxItem item) => new(ChatRole.User, item.Kind switch
     {
-        InputKinds.User or InputKinds.Task => item.Payload,
+        InputKinds.User or InputKinds.Task or InputKinds.UserTask => item.Payload,
         InputKinds.Schedule => $"[Scheduled job fired. Its instructions, saved when it was created:]\n{item.Payload}",
         _ => $"[Event: {item.Kind}]\n{item.Payload}",
     });

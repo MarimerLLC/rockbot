@@ -43,8 +43,25 @@ public sealed class McpBridgeException(string message) : Exception(message);
 /// <see cref="IMcpBridge"/>, <see cref="IPushChannel"/> and <see cref="IOperationOwners"/> over HTTP,
 /// presenting the Host's bridge token.
 /// </summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches
 {
+    private sealed record WatchAnswer(string Message);
+
+    public async Task<string> WatchAsync(
+        string action, string? server, string? uri, string? purpose, string? instructions, string? id, bool byUser, string session, string? run,
+        CancellationToken ct)
+    {
+        try
+        {
+            return (await PostAsync<WatchAnswer>("operations/watch",
+                new { session, run, action, server, uri, purpose, instructions, id, by = byUser ? "user" : "agent" }, ct)).Message;
+        }
+        catch (McpBridgeException ex)
+        {
+            return $"Not done: {ex.Message}";
+        }
+    }
+
     private sealed record Asked(string Id);
 
     public async Task<string> AskAsync(string question, string session, string? run, CancellationToken ct)

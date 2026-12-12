@@ -26,7 +26,7 @@ internal sealed class OperationsCommand : AsyncCommand<OperationsCommand.Setting
             var operations = await http.GetFromJsonAsync<JsonArray>(settings.All ? "/operations?all=true&limit=30" : "/operations") ?? [];
             if (operations.Count == 0)
             {
-                AnsiConsole.MarkupLine(settings.All ? "No operations yet." : "Nothing is running in the background.");
+                AnsiConsole.MarkupLine(settings.All ? "No operations yet." : "Nothing is running in the background, and nothing is watched.");
                 return 0;
             }
             foreach (var op in operations.OfType<JsonObject>())
@@ -36,8 +36,12 @@ internal sealed class OperationsCommand : AsyncCommand<OperationsCommand.Setting
                 var detail = status == "running"
                     ? $"started {when}, deadline {Deadline(DateTimeOffset.Parse((string)op["deadline"]!).ToLocalTime())}"
                     : $"started {when}{((string?)op["reason"] is { } reason ? $"; {reason}" : "")}";
-                var what = (string?)op["kind"] != "question" ? $"{op["server"]}/{op["tool"]}"
-                    : (string?)op["server"] is { Length: > 0 } server ? $"question from {server}/{op["tool"]}" : "question from the agent";
+                var what = (string?)op["kind"] switch
+                {
+                    "question" => (string?)op["server"] is { Length: > 0 } server ? $"question from {server}/{op["tool"]}" : "question from the agent",
+                    "watch" => $"watch on {op["server"]} {op["tool"]}",
+                    _ => $"{op["server"]}/{op["tool"]}",
+                };
                 AnsiConsole.MarkupLine($"[bold]{Markup.Escape((string?)op["id"] ?? "")}[/] {Markup.Escape(status)} " +
                     $"{Markup.Escape(what)} [grey]({Markup.Escape($"{detail}; session {op["session"]}")})[/]");
             }

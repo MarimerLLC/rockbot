@@ -136,6 +136,9 @@ internal sealed class McpGateway(
             }
         }
 
+        // A change this session makes itself isn't news to its watches.
+        if (effect != ApprovalGate.ReadOnly)
+            operations.NoteCall(request.Session, name, toolName);
         var first = await AttemptAsync(server, toolName, arguments, request, caller, ct);
         if (first.Response is { } answered)
             return answered;

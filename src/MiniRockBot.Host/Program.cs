@@ -42,7 +42,7 @@ builder.Services.AddSingleton(sp => new ToolSet(
     .. KernelTools.Create(
         sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
         sp.GetRequiredService<KernelOptions>()),
-    .. McpBridge(sp) is { } bridge ? [.. McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()), NotifyTool.Create(bridge), AskUserTool.Create(bridge)] : (AIFunction[])[],
+    .. McpBridge(sp) is { } bridge ? [.. McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()), NotifyTool.Create(bridge), AskUserTool.Create(bridge), WatchTool.Create(bridge)] : (AIFunction[])[],
 ]));
 builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<Compactor>();

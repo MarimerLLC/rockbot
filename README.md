@@ -207,6 +207,23 @@ asks you to open goes to you only, never to the agent. The agent asks its own qu
 way, with `--text`, and your reply comes back to the session that asked. The test server's
 `market_report` tool asks which region the report should cover.
 
+#### Watches: told when something changes
+
+The agent's `watch` tool asks to be told when an MCP resource changes, on a server that offers
+resource subscriptions (`subscriptions/listen`, protocol 2026-07-28). The bridge keeps one stream
+open to each such server and reads a resource again when the server says it changed; if its
+content differs from what the session last got, the session gets an event with the new content
+and the instructions the watch was set with. The event says whose those are: set at your request
+(in a conversation with you, or a background run started from one) or the agent's own note. A
+change the session made itself, by a call that changes something, isn't news to it.
+
+A watch survives a restart of the bridge, and every time a stream opens again the bridge reads
+each watched resource, so a change missed meanwhile still arrives. A watch lasts `WatchDays`
+(default 14) and setting it again renews it, up to `WatchMaxDays` (90) from when it was first
+set; a session may have `MaxWatchesPerSession` (10). `minirockbot ops` lists watches and
+`minirockbot cancel ID` stops one (the session is told). The test MCP server serves documents
+at `fixture://watch/{name}`; `POST /fixture/watch/{name}` on it changes one as someone else would.
+
 ### Push notifications
 
 The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it
@@ -249,7 +266,7 @@ the Host is not contained; use it for debugging.
 ## Status
 
 Phases 1 (the kernel) and 2 (the bridge) are done: see the [scorecard](docs/scorecard.md). Phase 3
-(operations: MCP tasks and questions done; watches next) is in progress; see [its plan](docs/phase-3-plan.md).
+(operations: MCP tasks, questions and watches done; item 6 next) is in progress; see [its plan](docs/phase-3-plan.md).
 Nothing here is ready for use.
 
 ## License

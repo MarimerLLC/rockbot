@@ -37,6 +37,9 @@ public static class InputKinds
     /// <summary>The task of a background run, from <c>spawn</c>.</summary>
     public const string Task = "task";
 
+    /// <summary>The task of a background run spawned from a run the user started: it carries the user's request on.</summary>
+    public const string UserTask = "user-task";
+
     /// <summary>A schedule's prompt, when it fires.</summary>
     public const string Schedule = "schedule";
 
@@ -54,6 +57,9 @@ public static class InputKinds
 
     /// <summary>From the bridge: the user's reply to the agent's own question (<c>ask_user</c>).</summary>
     public const string Answer = "answer";
+
+    /// <summary>From the bridge: a watched MCP resource changed (<c>watch</c>).</summary>
+    public const string WatchChange = "watch-change";
 }
 
 /// <summary>

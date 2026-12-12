@@ -11,6 +11,9 @@ internal static class OperationKinds
 
     /// <summary>A question for the user: from a server (its call is the parent), or the agent's own (<c>ask_user</c>).</summary>
     public const string Question = "question";
+
+    /// <summary>A watched resource: its changes go to the session, with the instructions it was set with.</summary>
+    public const string Watch = "watch";
 }
 
 /// <summary>Operation states. An operation is <c>running</c> until it ends in one of the others.</summary>
@@ -140,6 +143,21 @@ internal sealed class OperationStore
     public Task<IReadOnlyList<Operation>> OpenQuestionsAsync(DateTimeOffset? dueBy, CancellationToken ct) =>
         QueryAsync("WHERE kind = 'question' AND status = 'running' AND ($due IS NULL OR deadline <= $due) ORDER BY created", ct,
             ("$due", dueBy?.ToString("O")));
+
+    /// <summary>Records a watch's last delivered content hash.</summary>
+    public async Task SetRemoteAsync(string id, string remote, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await ExecuteAsync(connection, "UPDATE operations SET remote = $remote WHERE id = $id;", ct, ("$remote", remote), ("$id", id));
+    }
+
+    /// <summary>A watch set again: its new instructions and end.</summary>
+    public async Task RenewAsync(string id, string argumentsJson, DateTimeOffset deadline, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await ExecuteAsync(connection, "UPDATE operations SET arguments = $arguments, deadline = $deadline WHERE id = $id AND status = 'running';", ct,
+            ("$arguments", argumentsJson), ("$deadline", deadline.ToString("O")), ("$id", id));
+    }
 
     /// <summary>Stops a call's deadline (<paramref name="pausedMs"/> left) or starts it again (null, with the new deadline).</summary>
     public async Task SetDeadlineAsync(string id, DateTimeOffset deadline, long? pausedMs, CancellationToken ct)

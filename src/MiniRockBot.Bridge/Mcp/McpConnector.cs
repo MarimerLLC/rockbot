@@ -330,6 +330,9 @@ internal sealed class McpConnector(
                     Wake();
                     return ValueTask.CompletedTask;
                 }),
+                // A watch's listen stream: its acknowledgement and its updates (TaskOperations.Watches.cs).
+                new(NotificationMethods.SubscriptionsAcknowledgedNotification, (n, _) => operations.OnListenNotificationAsync(name, n)),
+                new(NotificationMethods.ResourceUpdatedNotification, (n, _) => operations.OnListenNotificationAsync(name, n)),
             ],
         },
     };

@@ -10,6 +10,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Extensions.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using MiniRockBot.TestMcp;
 
 using ToolDescription = System.ComponentModel.DescriptionAttribute;
 
@@ -47,6 +48,12 @@ internal sealed class McpHarness : IAsyncDisposable
 
     public int Port { get; private set; }
 
+    /// <summary>When set, the server serves <see cref="Watches"/> and lets clients listen to them (SEP-2575).</summary>
+    public bool Watchable { get; init; }
+
+    /// <summary>The watchable resources; kept across restarts, as a real server's documents would be.</summary>
+    public WatchableResources Watches { get; } = new();
+
     public string Url => $"http://127.0.0.1:{Port}/mcp";
 
     /// <summary>How many of the next tool calls fail with HTTP 500 before reaching the tool, as a broken connection would.</summary>
@@ -69,9 +76,13 @@ internal sealed class McpHarness : IAsyncDisposable
             {
                 o.ServerInfo = new Implementation { Name = "harness", Title = "Harness", Version = "9.9" };
                 o.ServerInstructions = "Harness instructions: notes are short.";
+                if (Watchable)
+                    Watches.Configure(o);
             })
             .WithHttpTransport()
             .WithTools<HarnessTools>()
+            .WithTools(Watchable ? Watches.Tools() : [])
+            .WithResources(Watchable ? Watches.Resources() : [])
             // research runs as a task when the client asks for one; every other tool answers at once.
             // A new store per start: a restarted server has forgotten its tasks.
             .WithTasks(new InMemoryMcpTaskStore { DefaultPollIntervalMs = 20 }, o => o.ExecutionModeSelector = r =>
