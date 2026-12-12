@@ -48,6 +48,9 @@ internal sealed class McpHarness : IAsyncDisposable
     /// <summary>When set, tools/list never answers, as a server stuck after initialize would.</summary>
     public bool StallToolList { get; init; }
 
+    /// <summary>Runs on the app before the MCP endpoint is mapped, as <see cref="FakeOAuthServer.Mount"/> does.</summary>
+    public Action<WebApplication>? Configure { get; init; }
+
     public async Task StartAsync(int port = 0)
     {
         // On the command line, so the bridge's appsettings.json (copied beside the tests) can't move the port.
@@ -73,6 +76,7 @@ internal sealed class McpHarness : IAsyncDisposable
                 ? new CallToolResult { Content = [new TextContentBlock { Text = "pong" }] }
                 : new CallToolResult { Content = [new TextContentBlock { Text = "no such tool" }], IsError = true }));
         _app = builder.Build();
+        Configure?.Invoke(_app);
         _app.Use(async (context, next) =>
         {
             if (ApiKey is not null && context.Request.Headers["X-Api-Key"] != ApiKey)

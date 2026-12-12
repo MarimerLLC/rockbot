@@ -12,6 +12,7 @@ namespace MiniRockBot.Bridge.Mcp;
 /// </summary>
 internal sealed class McpConnector(
     McpServerConnections connections,
+    McpOAuth oauth,
     IOptionsMonitor<BridgeOptions> options,
     ILoggerFactory loggerFactory,
     TimeProvider time) : BackgroundService
@@ -84,6 +85,7 @@ internal sealed class McpConnector(
                 if (_lastError.GetValueOrDefault(name) != error)
                     _logger.LogError("MCP server {Name} is not connected: {Problem}", name, problem);
                 _lastError[name] = error;
+                oauth.Forget(name);
                 if (connections.TryGetConfig(name, out _))
                     work.Add(RemoveAsync(name, error, ct, keepError: true));
                 continue;
@@ -92,7 +94,9 @@ internal sealed class McpConnector(
             var known = connections.TryGetConfig(name, out var current);
             if (!known || current!.Signature() != settings.Signature())
                 work.Add(ConnectAsync(name, settings, ct));
-            else if (!connections.TryGet(name, out _))
+            // While it waits for the user, only rarely: a refused refresh token stays refused, but a
+            // refresh that failed because the authorization server was down deserves another try.
+            else if (!connections.TryGet(name, out _) && (!oauth.IsRequired(name) || oauth.TakeRetry(name)))
                 work.Add(ConnectAsync(name, settings, ct, onlyIfDisconnected: true));
             else if (_stale.TryRemove(name, out _) || time.GetUtcNow() - _lastCheck.GetValueOrDefault(name) >= refreshAfter)
                 work.Add(RefreshAsync(name, ct));
@@ -133,7 +137,22 @@ internal sealed class McpConnector(
         // Recorded before connecting, so the sweep retries a server that never connected (lesson 2).
         connections.SetConfig(name, settings);
 
-        for (var attempt = 1; attempt <= ConnectAttempts; attempt++)
+        if (!settings.UsesOAuth)
+        {
+            oauth.Forget(name);
+        }
+        else if (!await oauth.Tokens.HasTokensAsync(settings, ct))
+        {
+            // Lesson 12: without tokens there is nothing to try. Nothing serves in the meantime,
+            // not a connection made under other credentials either (lesson 13).
+            oauth.MarkRequired(name);
+            if (previous is not null)
+                connections.Remove(name, forgetConfig: false);
+            return;
+        }
+
+        var signInRequired = false;
+        for (var attempt = 1; attempt <= ConnectAttempts && !signInRequired; attempt++)
         {
             McpClient? client = null;
             // Bounded, so a server that never answers can't hold the lock and stall every pass.
@@ -141,7 +160,7 @@ internal sealed class McpConnector(
             timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.CurrentValue.ConnectTimeoutSeconds)));
             try
             {
-                client = await McpClient.CreateAsync(CreateTransport(name, settings), ClientOptions(name), loggerFactory, timeout.Token);
+                client = await McpClient.CreateAsync(CreateTransport(name, settings, signIn: null), ClientOptions(name), loggerFactory, timeout.Token);
 
                 // Discovered before publishing, so a failure leaves the current snapshot serving (lesson 5).
                 var listed = (await client.ListToolsAsync(cancellationToken: timeout.Token)).ToList();
@@ -162,6 +181,7 @@ internal sealed class McpConnector(
                 client = null;
                 _lastCheck[name] = time.GetUtcNow();
                 _lastError.TryRemove(name, out _);
+                oauth.Clear(name);
                 _logger.LogInformation("Connected to MCP server {Name} ({Title} {Version}): {Offered} of {Listed} tools offered",
                     name, server.Title ?? "unnamed", server.Version ?? "", server.Tools.Count, listed.Count);
                 return;
@@ -169,6 +189,12 @@ internal sealed class McpConnector(
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 throw;
+            }
+            catch (Exception ex) when (McpOAuth.IsSignInRequired(ex))
+            {
+                // The tokens were refused and could not be refreshed: no retry helps until the user signs in.
+                signInRequired = true;
+                _logger.LogWarning("MCP server {Name} refused the stored sign-in", name);
             }
             catch (Exception ex)
             {
@@ -192,7 +218,8 @@ internal sealed class McpConnector(
 
         // Every attempt failed. A connection that was being replaced has failed already: drop it, so
         // the sweep retries the server and search reports the error instead of a dead "connected".
-        if (replacing is not null)
+        // So does one whose credentials are refused.
+        if (replacing is not null || (signInRequired && previous is not null))
         {
             connections.Remove(name, forgetConfig: false);
             _logger.LogWarning("MCP server {Name}: the failed connection was dropped; the sweep will retry it", name);
@@ -256,8 +283,26 @@ internal sealed class McpConnector(
             await ConnectAsync(name, settings!, ct, replacing: failed);
     }
 
+    /// <summary>
+    /// Takes the server's connection out of service (only <paramref name="client"/>'s, when given)
+    /// and keeps its configuration: its credentials were revoked, or the user signed out.
+    /// </summary>
+    public async Task DropAsync(string name, McpClient? client, string reason)
+    {
+        using (await connections.LockAsync(name, CancellationToken.None))
+        {
+            // Someone may have reconnected it meanwhile (a sign-in that just completed).
+            if (!connections.TryGet(name, out var current) || (client is not null && !ReferenceEquals(current.Client, client)))
+                return;
+            connections.Remove(name, forgetConfig: false);
+        }
+        _lastCheck.TryRemove(name, out _);
+        _logger.LogInformation("Disconnected MCP server {Name}: {Reason}", name, reason);
+    }
+
     private async Task RemoveAsync(string name, string reason, CancellationToken ct, bool keepError = false)
     {
+        oauth.Forget(name);
         using (await connections.LockAsync(name, ct))
             connections.Remove(name, forgetConfig: true);
         _lastCheck.TryRemove(name, out _);
@@ -286,7 +331,8 @@ internal sealed class McpConnector(
 
     // Its own HttpClient with no overall timeout (the default is 100 seconds): each call's own
     // timeout, TimeoutSeconds, is what bounds it. Owned by the transport, disposed with the client.
-    private HttpClientTransport CreateTransport(string name, McpServerSettings settings) =>
+    // A sign-in's connect passes its PendingSignIn; every other connect, null.
+    internal HttpClientTransport CreateTransport(string name, McpServerSettings settings, PendingSignIn? signIn) =>
         new(new HttpClientTransportOptions
         {
             Endpoint = new Uri(settings.Url!),
@@ -299,6 +345,7 @@ internal sealed class McpConnector(
                 _ => HttpTransportMode.AutoDetect,
             },
             AdditionalHeaders = settings.Headers.Count == 0 ? null : new Dictionary<string, string>(settings.Headers),
+            OAuth = settings.UsesOAuth ? oauth.OptionsFor(name, settings, signIn) : null,
         },
         new HttpClient { Timeout = Timeout.InfiniteTimeSpan },
         loggerFactory,

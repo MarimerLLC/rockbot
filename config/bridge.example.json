@@ -6,6 +6,11 @@
         "Headers": { "X-Api-Key": "the server's key" },
         "DeniedTools": [ "delete_message" ],
         "TimeoutSeconds": 60
+      },
+      "calendar": {
+        "Url": "https://calendar-mcp.example.com/mcp",
+        "Auth": "oauth",
+        "AllowedTools": [ "list_events", "get_event" ]
       }
     }
   }

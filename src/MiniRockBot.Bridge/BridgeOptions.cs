@@ -23,6 +23,18 @@ public sealed class BridgeOptions
 
     /// <summary>Most one connect attempt (initialize and the first tools/list) may take.</summary>
     public int ConnectTimeoutSeconds { get; set; } = 30;
+
+    /// <summary>Where the bridge keeps what it must not lose, such as OAuth tokens. <c>/data</c> in the container.</summary>
+    public string DataDirectory { get; set; } = "data";
+
+    /// <summary>How long the user has to finish an OAuth sign-in in the browser.</summary>
+    public double SignInMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// How often a server that needs a new sign-in is tried anyway, while it still has tokens: a
+    /// refresh can fail because the authorization server was down, not only because the grant was revoked.
+    /// </summary>
+    public double SignedOutRetryMinutes { get; set; } = 10;
 }
 
 /// <summary>Where one model alias's calls go, and with which key.</summary>
@@ -59,14 +71,23 @@ public sealed class McpServerSettings
     /// <summary>Seconds the bridge waits for one call.</summary>
     public int TimeoutSeconds { get; set; } = 60;
 
+    /// <summary><c>oauth</c>: the user signs in, and the bridge keeps and refreshes the tokens. Default: none.</summary>
+    public string? Auth { get; set; }
+
+    /// <summary>The OAuth client, when the server's authorization server doesn't register one itself.</summary>
+    public McpOAuthSettings OAuth { get; set; } = new();
+
+    internal bool UsesOAuth => string.Equals(Auth?.Trim(), "oauth", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// What the connection itself depends on: endpoint, transport and headers (the credentials). A
-    /// connection made under another identity must not serve under this one.
+    /// What the connection itself depends on: endpoint, transport, headers and OAuth client (the
+    /// credentials). A connection made under another identity must not serve under this one.
     /// </summary>
     internal string Identity() => Hash(
         $"{Url}\u001f{TransportMode?.ToLowerInvariant()}\u001f" +
         string.Join('\u001e', Headers.OrderBy(h => h.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(h => $"{h.Key.ToLowerInvariant()}\u001f{h.Value}")));
+            .Select(h => $"{h.Key.ToLowerInvariant()}\u001f{h.Value}")) +
+        (UsesOAuth ? $"\u001foauth\u001f{OAuth.ClientIdentity()}\u001f{OAuth.ClientSecret}\u001f{string.Join(' ', OAuth.Scopes)}" : ""));
 
     /// <summary>Everything in the settings; a change means the server is connected again.</summary>
     internal string Signature() => Hash(
@@ -82,7 +103,40 @@ public sealed class McpServerSettings
     internal string? Problem() =>
         string.IsNullOrWhiteSpace(Url) ? "it has no Url"
         : !Uri.TryCreate(Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ? "its Url is not an http or https URL"
+        : !string.IsNullOrWhiteSpace(Auth) && !UsesOAuth ? $"its Auth is \"{Auth}\"; the only value is \"oauth\""
+        // A static token beside OAuth would decide which credentials a request carries (lesson 13).
+        : UsesOAuth && Headers.ContainsKey("Authorization") ? "it has both Auth \"oauth\" and an Authorization header"
+        : UsesOAuth && OAuth.Problem() is { } oauth ? oauth
         : null;
 
-    private static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+}
+
+/// <summary>The OAuth client for a server. All optional: by default the bridge registers itself.</summary>
+public sealed class McpOAuthSettings
+{
+    /// <summary>A client registered with the authorization server ahead of time.</summary>
+    public string? ClientId { get; set; }
+
+    /// <summary>That client's secret, for a confidential client.</summary>
+    public string? ClientSecret { get; set; }
+
+    /// <summary>An https URL of a client ID metadata document, for servers that take one.</summary>
+    public string? ClientMetadataUrl { get; set; }
+
+    /// <summary>Scopes to ask for when the server doesn't say which it wants.</summary>
+    public List<string> Scopes { get; set; } = [];
+
+    /// <summary>Which client the tokens belong to: tokens never move to another client.</summary>
+    internal string ClientIdentity() =>
+        !string.IsNullOrWhiteSpace(ClientId) ? $"id:{ClientId.Trim()}"
+        : !string.IsNullOrWhiteSpace(ClientMetadataUrl) ? $"cimd:{ClientMetadataUrl.Trim()}"
+        : "registered";
+
+    internal string? Problem() =>
+        string.IsNullOrWhiteSpace(ClientMetadataUrl) ? null
+        // Lesson 16: the authorization server fetches it, and only over https.
+        : !Uri.TryCreate(ClientMetadataUrl, UriKind.Absolute, out var uri) || uri.Scheme != "https"
+            ? "its OAuth ClientMetadataUrl is not an https URL"
+        : null;
 }

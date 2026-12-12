@@ -26,8 +26,13 @@ public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? A
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
-    McpServerConnections connections, McpConnector connector, IOptionsMonitor<BridgeOptions> options, ILogger<McpGateway> logger)
+    McpServerConnections connections, McpConnector connector, McpOAuth oauth,
+    IOptionsMonitor<BridgeOptions> options, ILogger<McpGateway> logger)
 {
+    /// <summary>Why a server is not connected.</summary>
+    private string NotConnectedReason(string name) =>
+        oauth.IsRequired(name) ? McpOAuth.SignInRequiredMessage(name) : connector.LastError(name) ?? "not connected yet";
+
     public McpSearchResponse Search(McpSearchRequest request)
     {
         var query = request.Query?.Trim() ?? "";
@@ -60,7 +65,7 @@ internal sealed class McpGateway(
                 snapshot?.Title,
                 snapshot?.Version,
                 snapshot?.Tools.Count ?? 0,
-                snapshot is null ? connector.LastError(name) ?? "not connected yet" : null,
+                snapshot is null ? NotConnectedReason(name) : null,
                 snapshot is not null && withInstructions.Contains(name) && !string.IsNullOrWhiteSpace(snapshot.Instructions)
                     ? snapshot.Instructions
                     : null);
@@ -160,6 +165,13 @@ internal sealed class McpGateway(
         {
             return (McpCallResponse.Fail("rejected", $"MCP server '{server.Name}' answered {toolName} with an error: {ex.Message}"), null);
         }
+        catch (Exception ex) when (McpOAuth.IsSignInRequired(ex))
+        {
+            // The grant was revoked: the connection can't serve until the user signs in again,
+            // and later calls must not retry the refused refresh token.
+            await connector.DropAsync(server.Name, server.Client, "the server refused the stored sign-in");
+            return (McpCallResponse.Fail("sign-in-required", McpOAuth.SignInRequiredMessage(server.Name)), null);
+        }
         catch (Exception ex) when (HttpStatus(ex) is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             return (McpCallResponse.Fail("auth",
@@ -195,9 +207,11 @@ internal sealed class McpGateway(
         return null;
     }
 
-    private McpCallResponse Unavailable(string name) => McpCallResponse.Fail("unavailable",
-        $"MCP server '{name}' is not connected ({connector.LastError(name) ?? "not connected yet"}). " +
-        $"The bridge tries again every {Math.Max(1, options.CurrentValue.ReconnectSweepSeconds)} seconds.");
+    private McpCallResponse Unavailable(string name) => oauth.IsRequired(name)
+        ? McpCallResponse.Fail("sign-in-required", McpOAuth.SignInRequiredMessage(name))
+        : McpCallResponse.Fail("unavailable",
+            $"MCP server '{name}' is not connected ({NotConnectedReason(name)}). " +
+            $"The bridge tries again every {Math.Max(1, options.CurrentValue.ReconnectSweepSeconds)} seconds.");
 
     private static McpCallResponse UnknownTool(ConnectedServer server, string toolName) => McpCallResponse.Fail("unknown-tool",
         $"MCP server '{server.Name}' has no tool '{toolName}'. Its tools: {string.Join(", ", server.Tools.Select(t => t.Name).Order(StringComparer.Ordinal))}.");

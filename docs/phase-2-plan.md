@@ -192,9 +192,11 @@ Outward-facing or credential steps, asked for when their stage arrives:
   lhotkalake-k8s like RockBot's #39; the phone subscribed to the new topic. Mini shares no secret
   with `rockbot`.
 - **Foragent (stage 2.7):** an API key for caller `MiniRockBot` in `foragent-config`.
-- **OAuth server for item 7 (stage 2.3):** the plan is a local Development instance of Adjutant
-  (its token login can approve consent, so the sign-in can be scripted), which touches no live
-  account. Needs a clone of `MarimerLLC/adjutant` on this machine.
+- **OAuth server for item 7 (stage 2.3):** the tests use a fake authorization server. The live
+  check used a local Development instance of Adjutant with no accounts (its token login approves
+  consent): dynamic registration, PKCE and a real browser redirect to the Host, with the bridge
+  limited to read-only tools by `AllowedTools`. Reaching a server on this computer from the bridge
+  container needs it listening on 127.0.0.1 too: `host.docker.internal` is Docker's gateway there.
 
 ## Not in phase 2
 

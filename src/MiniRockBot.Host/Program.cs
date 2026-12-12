@@ -51,6 +51,8 @@ builder.Services.AddSingleton<Notifier>();
 builder.Services.AddSingleton<SessionRunner>();
 builder.Services.AddSingleton<Scheduler>();
 builder.Services.AddHostedService<KernelService>();
+// A sign-in's start and callback each wait up to a minute at the bridge.
+builder.Services.AddHttpClient(SignInEndpoints.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(3));
 
 var app = builder.Build();
 
@@ -61,6 +63,12 @@ if (string.IsNullOrWhiteSpace(accessToken))
 var expected = Encoding.UTF8.GetBytes($"Bearer {accessToken}");
 app.Use(async (context, next) =>
 {
+    // The browser's return from an OAuth sign-in carries no token; see SignInEndpoints.
+    if (context.Request.Path.Equals(SignInEndpoints.CallbackPath, StringComparison.OrdinalIgnoreCase) && HttpMethods.IsGet(context.Request.Method))
+    {
+        await next(context);
+        return;
+    }
     var given = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
     if (!CryptographicOperations.FixedTimeEquals(given, expected))
     {
@@ -75,6 +83,7 @@ await app.Services.GetRequiredService<KernelStore>().InitializeAsync();
 app.Services.GetRequiredService<AgentLoop>();
 
 app.MapAgUi();
+app.MapSignIn();
 app.Run();
 
 // The bridge's MCP endpoints, or null when no bridge is configured (then the agent has no MCP tools).

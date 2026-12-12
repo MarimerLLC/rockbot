@@ -399,18 +399,4 @@ public sealed class McpGatewayTests
         Assert.AreEqual(HttpStatusCode.Unauthorized, call.StatusCode);
         Assert.AreEqual(0, _server.State.Reads);
     }
-
-    /// <summary>Configuration a test can change while the bridge runs, as an edited appsettings.json would.</summary>
-    private sealed class LiveConfig : ConfigurationProvider, IConfigurationSource
-    {
-        public IConfigurationProvider Build(IConfigurationBuilder builder) => this;
-
-        public void RemovePrefix(string prefix)
-        {
-            foreach (var key in Data.Keys.Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToList())
-                Data.Remove(key);
-        }
-
-        public void Reload() => OnReload();
-    }
 }
