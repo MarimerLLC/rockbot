@@ -374,3 +374,63 @@ passed when run again (the row above).
   its question each need the user's approval. That is consistent, since an answer can steer the
   agent, but it may be more asking than people want.
 - **Approvals from a peer's session.** The push names the session (`a2a-peer-…`), not the caller.
+
+## Phase 5: real accounts, side by side with RockBot (stage 5.2)
+
+Runs on 2026-12-12 against the deployment in the cluster (`deploy/k8s`):
+- Real servers, every one limited to its read-only tools: Adjutant (mail and calendar), todo, scheduler (signed in with mini's own grant), GitHub, both OneDrive accounts, owntracks, and SocialAgent's MCP endpoint.
+- RockBot (0.21.0) got the same requests through its CLI, using its own models, which it routes between Claude Haiku 5.5 and GPT-5.6.
+- Ground truth came from calling the servers directly through `rb`, with no model involved, wherever the three answers differed.
+- The answers themselves contain personal data, so they stay off this page.
+
+### Eight read-only tasks, three agents
+
+| Task | mini `strong` | mini `local` | RockBot |
+|---|---|---|---|
+| Calendar, three days, all accounts; follow-up after a Host restart (item 1) | pass | pass | pass (no restart) |
+| Unread mail per account | pass | pass | pass |
+| Overdue and upcoming todos | pass | pass | pass |
+| Open pull requests in two repositories | pass | pass | pass, delivered late (below) |
+| OneDrive file search | pass | pass | pass |
+| Current location from the tracker | pass | pass | pass |
+| Three most recent social mentions (Mastodon and Bluesky) | pass | pass | pass, delivered late (below) |
+| Scheduling polls waiting or open | pass | pass | pass for its own account (below) |
+
+All three agreed on every fact: the same events and overlap, the same unread counts, the same tasks, the same files, the same location fix, and the same mentions. Where the Mastodon and Bluesky posts were copies, each agent counted them once.
+
+| Agent | Model calls | Input tokens | Cached | Output | Cost (USD) | Wall time, sum (s) |
+|---|---|---|---|---|---|---|
+| mini, `strong` (Sonnet 5.5) | 27 | 237,579 | 182,582 | 4,840 | 0.204 | 72 |
+| mini, `local` (qwen4) | 28 | 167,460 | 132,634 | 4,425 | 0 | 60 |
+| RockBot (Haiku 5.5 / GPT-5.6) | 48 | 3,355,306 | 1,244,074 | 16,061 | 0.330 | 195 |
+
+- **Tokens.** RockBot sends about 70,000 input tokens per model call, and mini 6,000 to 9,000. So mini on Sonnet, which costs 20 times as much per token as Haiku, came out at about 60% of RockBot's cost for the same answers. RockBot's figure includes the subagents it started for two tasks.
+- **Wall time.** RockBot's mail count took 104 s to mini's 35 s. Its two delegated tasks (pull requests, social mentions) gave a holding reply at once and the answer later, so their times here are to the first reply only.
+
+### Mini only
+
+| Item | What | `strong` | `local` |
+|---|---|---|---|
+| 1 | Multi-turn chat with tool use, across a Host restart | pass | pass |
+| 3 | Remember a fact across sessions, correct it, recall the correction | pass | pass |
+| 4 | Write a script and a skill note, then use it in a new session without being told | pass (wrote it) | pass (used it) |
+| 16 | Result shown in the CLI, follow-up asked in the web client | pass | — |
+| 20 | Usage and cost per run from the ledger | pass | pass |
+
+### What the transcripts show
+
+- **RockBot answers delegated work out of turn.** It handed the pull-request and social tasks to background subagents. Each answer arrived during the next request, mixed into the reply to that next question. Mini answered every task in its own turn, because its read-only tools are quick and it never delegated. That suits a chat client better, but it means the comparison is unfinished for genuinely long work.
+- **The polls differ by account, not by quality.** RockBot reports two open polls "you organize". They were created under RockBot's own scheduler account. Mini signs in with its own grant on the user's account, where the scheduler lists none (checked with `rb`). Each agent answered correctly for its own grant.
+- **Learned context carries over.** In mini's workspace, the user had saved a note on how they mark placeholder blocks in the calendar. Both models read it and didn't report the resulting overlap as a conflict. RockBot reported the same overlap from its own memory.
+- **Restart window.** In the first run, the follow-up after a Host restart and the next seven requests got HTTP 502 from the tailnet ingress for a few seconds. The Host still ran three of them: their replies are in the threads' history, but the CLI never got them. A second run, with the same restart, passed. Retrying is enough for a person; the CLI doesn't retry.
+
+### Not run on real data
+
+- **Items 8, 9, 10, 11, 13, 14, 17 and 19** need writes to real accounts, agents that aren't connected (research, Foragent, a second A2A agent), inbound A2A exposed beyond the cluster, or a planted email. They passed on test servers in phases 2–4.
+- **Items 2 and 5** passed there too, and real accounts would add nothing.
+- **Item 12** is SocialAgent over A2A. Mini's SocialAgent agent is `writes`, so every message needs approval during the read-only stretch. The social task above used SocialAgent's read-only MCP tools instead.
+- **Still to come:**
+  - Item 6, a schedule in local time: the briefing schedules fire from Monday, 2026-12-14, 10:00 America/Chicago.
+  - Item 7, the silent token refresh: wait for scheduler's first token to expire.
+  - Item 15, a push to the phone: the test message reached the ntfy topic, and the user still has to confirm the phone received it.
+  - Item 21, the briefing: stage 5.3.
