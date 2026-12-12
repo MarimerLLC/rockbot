@@ -68,6 +68,111 @@ public class AttachmentStorageTests
     }
 
     [TestMethod]
+    public async Task ReadAsync_RelativeAndAbsolutePathsInsideTheBase_AreRead()
+    {
+        var written = await _storage.WriteAsync("report.pdf", [7, 8], CancellationToken.None);
+
+        CollectionAssert.AreEqual(new byte[] { 7, 8 }, await _storage.ReadAsync("report.pdf", CancellationToken.None));
+        CollectionAssert.AreEqual(new byte[] { 7, 8 }, await _storage.ReadAsync(written, CancellationToken.None));
+    }
+
+    // The read path is named by model-controlled tool arguments, and the bridge sends the file to
+    // an MCP server, so leaving the base directory here is exfiltration, not a tidiness bug (#956).
+    [DataTestMethod]
+    [DataRow("../outside.txt")]
+    [DataRow("sub/../../outside.txt")]
+    [DataRow("attachments/../../outside.txt")]
+    public async Task ReadAsync_RelativeTraversal_IsRejected(string hostilePath)
+    {
+        var outside = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_root))!, "outside.txt");
+        await File.WriteAllTextAsync(outside, "secret");
+
+        try
+        {
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(
+                () => _storage.ReadAsync(hostilePath, CancellationToken.None));
+        }
+        finally
+        {
+            File.Delete(outside);
+        }
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_SiblingDirectorySharingTheBasePrefix_IsRejected()
+    {
+        // `<base>-evil/x` starts with `<base>` as a string but is not inside it.
+        var sibling = Path.GetFullPath(_root) + "-evil";
+        Directory.CreateDirectory(sibling);
+        var target = Path.Combine(sibling, "token.json");
+        await File.WriteAllTextAsync(target, "secret");
+
+        try
+        {
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(
+                () => _storage.ReadAsync(target, CancellationToken.None));
+        }
+        finally
+        {
+            Directory.Delete(sibling, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_FileReachedThroughASymbolicLink_IsRejected()
+    {
+        // Script pods write to the same volume, so a link planted in the attachments directory
+        // could point at the agent's own files.
+        var outside = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}.txt");
+        await File.WriteAllTextAsync(outside, "secret");
+
+        try
+        {
+            Link(() => File.CreateSymbolicLink(Path.Combine(_root, "innocent.png"), outside));
+
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(
+                () => _storage.ReadAsync("innocent.png", CancellationToken.None));
+        }
+        finally
+        {
+            File.Delete(outside);
+        }
+    }
+
+    [TestMethod]
+    public async Task ReadAsync_FileBelowALinkedDirectory_IsRejected()
+    {
+        var outsideDir = Path.Combine(Path.GetTempPath(), $"outside-dir-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(outsideDir);
+        await File.WriteAllTextAsync(Path.Combine(outsideDir, "mcp.json"), "secret");
+
+        try
+        {
+            Link(() => Directory.CreateSymbolicLink(Path.Combine(_root, "linked"), outsideDir));
+
+            await Assert.ThrowsExactlyAsync<UnauthorizedAccessException>(
+                () => _storage.ReadAsync("linked/mcp.json", CancellationToken.None));
+        }
+        finally
+        {
+            Directory.Delete(outsideDir, recursive: true);
+        }
+    }
+
+    private static void Link(Action create)
+    {
+        try
+        {
+            create();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Creating links needs a privilege on Windows (Developer Mode or admin).
+            Assert.Inconclusive($"Cannot create a symbolic link here: {ex.Message}");
+        }
+    }
+
+    [TestMethod]
     public async Task ReadAsync_PathOutsideTheBase_IsRejected()
     {
         var outside = Path.Combine(Path.GetTempPath(), $"outside-{Guid.NewGuid():N}.txt");
