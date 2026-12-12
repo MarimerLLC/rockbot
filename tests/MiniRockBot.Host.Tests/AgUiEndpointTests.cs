@@ -20,6 +20,7 @@ public sealed class AgUiEndpointTests
 
     private string _dataDirectory = null!;
     private ScriptedChatClient _model = null!;
+    private InMemorySandbox _sandbox = null!;
     private WebApplicationFactory<Program> _factory = null!;
 
     [TestInitialize]
@@ -27,6 +28,7 @@ public sealed class AgUiEndpointTests
     {
         _dataDirectory = Path.Combine(Path.GetTempPath(), "minirockbot-host-tests", Guid.NewGuid().ToString("N"));
         _model = new ScriptedChatClient();
+        _sandbox = new InMemorySandbox();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Host:AccessToken", Token);
@@ -38,7 +40,7 @@ public sealed class AgUiEndpointTests
             b.ConfigureServices(s =>
             {
                 s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000)]));
-                s.AddSingleton<ISandbox>(new InMemorySandbox());
+                s.AddSingleton<ISandbox>(_sandbox);
             });
         });
     }
@@ -117,6 +119,38 @@ public sealed class AgUiEndpointTests
         using var response = await client.PostAsync("/agui", Body("thread-4", ""));
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AMessageToABusyThread_JoinsTheRunningTurn_AndStreamsTheRestOfIt()
+    {
+        var started = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        _sandbox.OnExec = async _ =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return new ExecResult(0, false, "ok", "", null, null);
+        };
+        _model.CallTool("c1", "shell", new() { ["command"] = "long job" }).ReplyText("Both", " handled.");
+        using var client = AuthorizedClient();
+        var store = _factory.Services.GetRequiredService<MiniRockBot.Kernel.Store.KernelStore>();
+
+        var first = RunAsync(client, "busy", "start a long job");
+        await started.Task;
+        var second = RunAsync(client, "busy", "and also this");
+        while (!await store.HasPendingAsync("busy"))
+            await Task.Delay(10);
+        release.SetResult();
+
+        var firstEvents = await first;
+        var secondEvents = await second;
+        CollectionAssert.AreEqual(
+            new[] { "RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED" },
+            secondEvents.Select(e => e["type"]!.GetValue<string>()).ToArray());
+        Assert.AreEqual((string?)firstEvents[0]["runId"], (string?)secondEvents[0]["runId"], "one run took both messages");
+        Assert.AreEqual("RUN_FINISHED", (string?)firstEvents[^1]["type"]);
+        Assert.HasCount(2, _model.Requests);
     }
 
     private HttpClient AuthorizedClient()

@@ -29,6 +29,9 @@ public interface ISandbox
     /// <summary>Writes the file, creating its directories.</summary>
     Task WriteFileAsync(string path, string content, CancellationToken ct);
 
+    /// <summary>Appends to the file, creating it and its directories.</summary>
+    Task AppendFileAsync(string path, string content, CancellationToken ct);
+
     /// <summary>The directory's entries, or empty when it does not exist.</summary>
     Task<IReadOnlyList<WorkspaceEntry>> ListAsync(string path, CancellationToken ct);
 }
@@ -62,6 +65,13 @@ public sealed class SandboxClient(HttpClient http, SandboxConnection connection)
     public async Task WriteFileAsync(string path, string content, CancellationToken ct)
     {
         using var request = Request(HttpMethod.Put, "files?path=" + Uri.EscapeDataString(path));
+        request.Content = new StringContent(content, new UTF8Encoding(false), "text/plain");
+        using var response = await SendAsync(request, ct);
+    }
+
+    public async Task AppendFileAsync(string path, string content, CancellationToken ct)
+    {
+        using var request = Request(HttpMethod.Post, "files/append?path=" + Uri.EscapeDataString(path));
         request.Content = new StringContent(content, new UTF8Encoding(false), "text/plain");
         using var response = await SendAsync(request, ct);
     }

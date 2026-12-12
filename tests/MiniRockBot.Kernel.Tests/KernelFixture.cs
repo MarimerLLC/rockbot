@@ -8,7 +8,9 @@ namespace MiniRockBot.Kernel.Tests;
 /// <summary>A kernel on a temporary database with a scripted model under the alias <c>test</c>.</summary>
 internal sealed class KernelFixture : IDisposable
 {
-    public KernelFixture(ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null, InMemorySandbox? sandbox = null)
+    public KernelFixture(
+        ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null,
+        InMemorySandbox? sandbox = null, KernelOptions? options = null, int contextWindowTokens = 100_000, ModelPrice? price = null)
     {
         Directory = databasePath is null
             ? Path.Combine(Path.GetTempPath(), "minirockbot-tests", Guid.NewGuid().ToString("N"))
@@ -17,17 +19,20 @@ internal sealed class KernelFixture : IDisposable
         DatabasePath = databasePath ?? Path.Combine(Directory, "kernel.db");
 
         Model = model ?? new ScriptedChatClient();
-        Options = new KernelOptions { HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test" };
+        Options = options ?? new KernelOptions { HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test" };
         Store = new KernelStore(DatabasePath);
         Sandbox = sandbox ?? new InMemorySandbox();
         Loop = new AgentLoop(
             Store,
-            new ModelCatalog([new ModelEntry("test", client ?? Model, 100_000)]),
+            new ModelCatalog([new ModelEntry("test", client ?? Model, contextWindowTokens, price)]),
             new ToolSet(tools ?? []),
             new PromptBuilder(Options),
             new WorkspaceContextLoader(Sandbox, NullLogger<WorkspaceContextLoader>.Instance),
+            new Compactor(Store, Options, NullLogger<Compactor>.Instance),
+            new HistoryMirror(Store, Sandbox, NullLogger<HistoryMirror>.Instance),
             Options,
             NullLogger<AgentLoop>.Instance);
+        Runner = new SessionRunner(Store, Loop, NullLogger<SessionRunner>.Instance);
     }
 
     /// <summary>Creates the database; call once before use.</summary>
@@ -51,18 +56,23 @@ internal sealed class KernelFixture : IDisposable
 
     public AgentLoop Loop { get; }
 
+    public SessionRunner Runner { get; }
+
     public List<TurnEvent> Events { get; } = [];
 
-    /// <summary>Creates a user session (if new) and runs one turn, collecting its events.</summary>
+    /// <summary>Creates a user session (if new), queues <paramref name="text"/> and runs one turn, collecting its events.</summary>
     public async Task RunAsync(string text, string sessionId = "s1", string model = "test")
     {
         await Store.GetOrCreateSessionAsync(sessionId, "user", model);
-        await Loop.RunAsync(sessionId, text, e =>
-        {
-            lock (Events)
-                Events.Add(e);
-            return ValueTask.CompletedTask;
-        }, CancellationToken.None);
+        await Store.EnqueueAsync(sessionId, "user", text);
+        await Loop.RunTurnAsync(sessionId, Collect, CancellationToken.None);
+    }
+
+    public ValueTask Collect(TurnEvent e)
+    {
+        lock (Events)
+            Events.Add(e);
+        return ValueTask.CompletedTask;
     }
 
     public void Dispose()

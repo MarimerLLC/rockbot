@@ -13,7 +13,7 @@ public sealed class AgentLoopTests
         await fx.RunAsync("hi");
 
         CollectionAssert.AreEqual(
-            new[] { typeof(RunStarted), typeof(TextStarted), typeof(TextDelta), typeof(TextDelta), typeof(TextEnded), typeof(RunFinished) },
+            new[] { typeof(RunStarted), typeof(InputDelivered), typeof(TextStarted), typeof(TextDelta), typeof(TextDelta), typeof(TextEnded), typeof(RunFinished) },
             fx.Events.Select(e => e.GetType()).ToArray());
         Assert.AreEqual("Hello, Rocky", string.Concat(fx.Events.OfType<TextDelta>().Select(d => d.Text)));
         Assert.IsNull(fx.Events.OfType<RunFinished>().Single().StopReason);
@@ -79,7 +79,8 @@ public sealed class AgentLoopTests
 
         var inside = 0;
         var overlapped = false;
-        await fx.Loop.RunAsync("s1", "go", async _ =>
+        await fx.Store.EnqueueAsync("s1", "user", "go");
+        await fx.Loop.RunTurnAsync("s1", async _ =>
         {
             if (Interlocked.Increment(ref inside) > 1)
                 overlapped = true;
@@ -98,7 +99,8 @@ public sealed class AgentLoopTests
         using var fx = await new KernelFixture(model).InitAsync();
         await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
 
-        await fx.Loop.RunAsync("s1", "hi", _ => throw new IOException("connection reset"), CancellationToken.None);
+        await fx.Store.EnqueueAsync("s1", "user", "hi");
+        await fx.Loop.RunTurnAsync("s1", _ => throw new IOException("connection reset"), CancellationToken.None);
 
         var stored = await fx.Store.GetMessagesAsync("s1");
         Assert.AreEqual("Still here.", stored.Last().Message.Text, "the turn completed and was stored");
@@ -113,7 +115,7 @@ public sealed class AgentLoopTests
 
         var types = fx.Events.Select(e => e.GetType()).ToList();
         CollectionAssert.AreEqual(
-            new[] { typeof(RunStarted), typeof(TextStarted), typeof(TextDelta), typeof(TextEnded), typeof(RunFailed) },
+            new[] { typeof(RunStarted), typeof(InputDelivered), typeof(TextStarted), typeof(TextDelta), typeof(TextEnded), typeof(RunFailed) },
             types.ToArray());
     }
 
@@ -188,7 +190,7 @@ public sealed class AgentLoopTests
         await fx.RunAsync("hi", model: "missing");
 
         StringAssert.Contains(fx.Events.OfType<RunFailed>().Single().Message, "'missing'");
-        Assert.IsEmpty(await fx.Store.GetMessagesAsync("s1"), "nothing is stored for a run that never started");
+        Assert.AreEqual("hi", (await fx.Store.GetMessagesAsync("s1")).Single().Message.Text, "the input is kept for a later run");
     }
 
     [TestMethod]
@@ -200,20 +202,5 @@ public sealed class AgentLoopTests
 
         Assert.IsNotNull(fx.Events.OfType<RunFailed>().SingleOrDefault());
         Assert.AreEqual("hello?", (await fx.Store.GetMessagesAsync("s1")).Single().Message.Text);
-    }
-
-    [TestMethod]
-    public async Task TwoTurnsOnOneSession_RunOneAfterTheOther()
-    {
-        var model = new ScriptedChatClient { Delay = TimeSpan.FromMilliseconds(100) }.ReplyText("first").ReplyText("second");
-        using var fx = await new KernelFixture(model).InitAsync();
-        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
-
-        await Task.WhenAll(fx.RunAsync("one"), fx.RunAsync("two"));
-
-        // The second call saw the whole first turn, so the turns did not overlap.
-        var secondRequest = model.Requests[1].Skip(1).Select(m => m.Text).ToList();
-        Assert.HasCount(3, secondRequest, string.Join(" | ", secondRequest));
-        Assert.AreEqual("first", secondRequest[1]);
     }
 }

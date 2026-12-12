@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Threading.Channels;
 using AGUI.Abstractions;
 using Microsoft.Extensions.AI;
 using MiniRockBot.Kernel;
@@ -8,7 +9,7 @@ using MiniRockBot.Kernel.Store;
 namespace MiniRockBot.Host;
 
 /// <summary>
-/// The AG-UI channel: <c>POST /agui</c> runs a turn on a thread and streams it as server-sent
+/// The AG-UI channel: <c>POST /agui</c> puts a message in a thread's inbox and streams the run that takes it as server-sent
 /// events; <c>GET /agui/threads/{id}/messages</c> returns the thread's history.
 /// </summary>
 public static class AgUiEndpoints
@@ -29,7 +30,7 @@ public static class AgUiEndpoints
     }
 
     private static async Task RunAsync(
-        HttpContext context, AgentLoop loop, KernelStore store, KernelOptions options, IModelCatalog models,
+        HttpContext context, SessionRunner runner, KernelStore store, KernelOptions options, IModelCatalog models,
         IHostApplicationLifetime lifetime)
     {
         var ct = context.RequestAborted;
@@ -68,19 +69,60 @@ public static class AgUiEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
+        // Subscribe before submitting, so no event of the run that takes the message is missed.
         // The turn is the agent's work, not the request's: a client that goes away stops getting
-        // events, but the turn runs to the end (stopped only by the host shutting down).
-        await loop.RunAsync(input.ThreadId, text, async turnEvent =>
+        // events, but the turn runs on.
+        var events = Channel.CreateUnbounded<TurnEvent>();
+        using var subscription = runner.Subscribe(input.ThreadId, e =>
         {
-            if (ct.IsCancellationRequested)
-                return;
-            foreach (var e in Map(turnEvent))
+            events.Writer.TryWrite(e);
+            return ValueTask.CompletedTask;
+        });
+        var inboxId = await runner.SubmitAsync(input.ThreadId, "user", text, ct);
+
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
+        string? runId = null;
+        try
+        {
+            await foreach (var turnEvent in events.Reader.ReadAllAsync(stop.Token))
             {
-                e.Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                await response.WriteAsync($"data: {JsonSerializer.Serialize(e, Json.BaseEvent)}\n\n", ct);
+                // The stream is the run that takes this message: from a new run's start, or from
+                // the step where it joins a run already going.
+                if (runId is null)
+                {
+                    if (turnEvent is RunFailed { RunId: "" })
+                    {
+                        await WriteAsync(response, turnEvent, stop.Token);
+                        break;
+                    }
+                    if (turnEvent is InputDelivered delivered && delivered.InboxId == inboxId)
+                    {
+                        runId = delivered.RunId;
+                        await WriteAsync(response, new RunStarted(input.ThreadId, runId), stop.Token);
+                    }
+                    continue;
+                }
+                if (turnEvent.RunId != runId || turnEvent is RunStarted or InputDelivered)
+                    continue;
+
+                await WriteAsync(response, turnEvent, stop.Token);
+                if (turnEvent is RunFinished or RunFailed)
+                    break;
             }
-            await response.Body.FlushAsync(ct);
-        }, lifetime.ApplicationStopping);
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static async Task WriteAsync(HttpResponse response, TurnEvent turnEvent, CancellationToken ct)
+    {
+        foreach (var e in Map(turnEvent))
+        {
+            e.Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            await response.WriteAsync($"data: {JsonSerializer.Serialize(e, Json.BaseEvent)}\n\n", ct);
+        }
+        await response.Body.FlushAsync(ct);
     }
 
     private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, CancellationToken ct)
@@ -88,7 +130,7 @@ public static class AgUiEndpoints
         if (await store.GetSessionAsync(threadId, ct) is null)
             return Results.NotFound();
 
-        var messages = await store.GetMessagesAsync(threadId, includeCompacted: true, ct);
+        var messages = await store.GetMessagesAsync(threadId, includeCompacted: true, ct: ct);
         return Results.Ok(messages
             .Where(m => m.Message.Role == ChatRole.User || m.Message.Role == ChatRole.Assistant)
             .Where(m => !string.IsNullOrEmpty(m.Message.Text))

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -8,42 +7,99 @@ using MiniRockBot.Kernel.Workspace;
 namespace MiniRockBot.Kernel;
 
 /// <summary>
-/// The one model loop: call the model, run the tools it asks for, repeat until it answers
-/// without a tool call or a cap ends the run. Every message is stored as it happens, so a
-/// restart loses at most the step in flight.
+/// The one model loop: take the session's pending inputs, call the model, run the tools it asks
+/// for, take inputs that arrived meanwhile, repeat until it answers without a tool call or a cap
+/// ends the run. Every message is stored as it happens, and a run cut short by a restart is
+/// resumed, so a restart loses at most the step in flight. One run per session at a time is the
+/// caller's job (<see cref="SessionRunner"/>).
 /// </summary>
-public sealed class AgentLoop(
-    KernelStore store,
-    IModelCatalog models,
-    ToolSet tools,
-    PromptBuilder prompts,
-    WorkspaceContextLoader workspace,
-    KernelOptions options,
-    ILogger<AgentLoop> logger,
-    TimeProvider? time = null)
+public sealed class AgentLoop
 {
-    private readonly TimeProvider _time = time ?? TimeProvider.System;
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _sessionGates = new();
+    private readonly KernelStore _store;
+    private readonly IModelCatalog _models;
+    private readonly ToolSet _tools;
+    private readonly PromptBuilder _prompts;
+    private readonly WorkspaceContextLoader _workspace;
+    private readonly Compactor _compactor;
+    private readonly HistoryMirror _mirror;
+    private readonly KernelOptions _options;
+    private readonly ILogger<AgentLoop> _logger;
+    private readonly TimeProvider _time;
+    private readonly TimeZoneInfo _homeZone;
+
+    public AgentLoop(
+        KernelStore store, IModelCatalog models, ToolSet tools, PromptBuilder prompts, WorkspaceContextLoader workspace,
+        Compactor compactor, HistoryMirror mirror, KernelOptions options, ILogger<AgentLoop> logger, TimeProvider? time = null)
+    {
+        _store = store;
+        _models = models;
+        _tools = tools;
+        _prompts = prompts;
+        _workspace = workspace;
+        _compactor = compactor;
+        _mirror = mirror;
+        _options = options;
+        _logger = logger;
+        _time = time ?? TimeProvider.System;
+        _homeZone = TimeZoneInfo.FindSystemTimeZoneById(options.HomeTimeZone);
+    }
+
+    /// <summary>The message an inbox input becomes.</summary>
+    public static ChatMessage Render(InboxItem item) => item.Kind == "user"
+        ? new ChatMessage(ChatRole.User, item.Payload)
+        : new ChatMessage(ChatRole.User, $"[Event: {item.Kind}]\n{item.Payload}");
 
     /// <summary>
-    /// Runs one turn for <paramref name="sessionId"/> on <paramref name="userText"/>. One turn per
-    /// session at a time; a second caller waits for the first.
+    /// Runs one turn for the session on its pending inputs (or, after a restart, on where the cut
+    /// short run left off). Cancelling <paramref name="ct"/> leaves the run open, to resume.
     /// </summary>
-    public async Task RunAsync(string sessionId, string userText, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+    public async Task RunTurnAsync(string sessionId, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
-        var session = await store.GetSessionAsync(sessionId, ct)
+        var session = await _store.GetSessionAsync(sessionId, ct)
             ?? throw new InvalidOperationException($"No session '{sessionId}'.");
+        var runId = Guid.NewGuid().ToString("N");
+        emit = Serialized(sessionId, emit, ct);
+        await _store.SetOpenRunAsync(sessionId, runId, ct);
 
-        // Never removed; stage 1.3 replaces these gates with the inbox serializer.
-        var gate = _sessionGates.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
         try
         {
-            await RunLockedAsync(session, userText, Serialized(session.Id, emit, ct), ct);
+            await emit(new RunStarted(sessionId, runId));
+            if (await DeliverAsync(sessionId, runId, emit, ct) == 0 && await AlreadyAnsweredAsync(sessionId, ct))
+            {
+                // A run cut short after its final answer was stored: nothing is left to do.
+                await emit(new RunFinished(sessionId, runId, null));
+                return;
+            }
+
+            var model = _models.Find(session.Model);
+            if (model is null)
+            {
+                await emit(new RunFailed(sessionId, runId, $"No model is configured with the alias '{session.Model}'."));
+                return;
+            }
+
+            try
+            {
+                var stopReason = await LoopAsync(sessionId, runId, model, emit, ct);
+                await emit(new RunFinished(sessionId, runId, stopReason));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Run {RunId} in session {SessionId} failed", runId, sessionId);
+                await emit(new RunFailed(sessionId, runId, ex.Message));
+            }
         }
         finally
         {
-            gate.Release();
+            if (!ct.IsCancellationRequested)
+            {
+                await _store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
+                await _mirror.SyncAsync(sessionId, CancellationToken.None);
+            }
         }
     }
 
@@ -66,7 +122,7 @@ public sealed class AgentLoop(
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
                 broken = true;
-                logger.LogWarning(ex, "A listener for session {SessionId} failed; the run continues without it", sessionId);
+                _logger.LogWarning(ex, "A listener for session {SessionId} failed; the run continues without it", sessionId);
             }
             finally
             {
@@ -75,63 +131,107 @@ public sealed class AgentLoop(
         };
     }
 
-    private async Task RunLockedAsync(SessionInfo session, string userText, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+    private async Task<int> DeliverAsync(string sessionId, string runId, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
-        var runId = Guid.NewGuid().ToString("N");
-        await emit(new RunStarted(session.Id, runId));
+        var items = await _store.DeliverPendingAsync(sessionId, Render, ct);
+        foreach (var item in items)
+            await emit(new InputDelivered(sessionId, runId, item.Id));
+        return items.Count;
+    }
 
-        var model = models.Find(session.Model);
-        if (model is null)
-        {
-            await emit(new RunFailed(session.Id, runId, $"No model is configured with the alias '{session.Model}'."));
-            return;
-        }
-
-        await store.AppendMessagesAsync(session.Id, [new ChatMessage(ChatRole.User, userText)], ct);
-
-        try
-        {
-            var stopReason = await LoopAsync(session, runId, model, emit, ct);
-            await emit(new RunFinished(session.Id, runId, stopReason));
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Run {RunId} in session {SessionId} failed", runId, session.Id);
-            await emit(new RunFailed(session.Id, runId, ex.Message));
-        }
+    /// <summary>True when the session's last message is a final answer (assistant, no tool call).</summary>
+    private async Task<bool> AlreadyAnsweredAsync(string sessionId, CancellationToken ct)
+    {
+        var history = await _store.GetMessagesAsync(sessionId, ct: ct);
+        return history.Count > 0
+            && history[^1].Message.Role == ChatRole.Assistant
+            && !history[^1].Message.Contents.OfType<FunctionCallContent>().Any();
     }
 
     private async Task<string?> LoopAsync(
-        SessionInfo session, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+        string sessionId, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
-        var chatOptions = tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. tools.Functions] };
+        var chatOptions = _tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. _tools.Functions] };
 
         for (var iteration = 0; ; iteration++)
         {
-            if (iteration >= options.MaxIterationsPerRun)
-                return $"The run reached its limit of {options.MaxIterationsPerRun} model calls.";
+            if (iteration >= _options.MaxIterationsPerRun)
+                return $"The run reached its limit of {_options.MaxIterationsPerRun} model calls.";
+            if (await CapReachedAsync(runId, ct) is { } cap)
+                return cap;
 
-            var history = await store.GetMessagesAsync(session.Id, ct: ct);
-            var messages = prompts.Build(session, history, await workspace.LoadAsync(ct), _time.GetUtcNow());
+            var (session, history, messages) = await BuildAsync(sessionId, ct);
+            if (_compactor.IsDue(model, messages) && await TryCompactAsync(session, runId, model, history, messages[0], ct))
+                (_, _, messages) = await BuildAsync(sessionId, ct);
 
-            var response = await StreamAsync(session, runId, model, messages, chatOptions, emit, ct);
-            await store.AppendMessagesAsync(session.Id, response.Messages, ct);
+            var response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
+            await RecordUsageAsync(sessionId, runId, model, response);
+            await _store.AppendMessagesAsync(sessionId, response.Messages, ct);
+            await _mirror.SyncAsync(sessionId, ct);
 
             var calls = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
             if (calls.Count == 0)
                 return null;
 
-            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(session, runId, call, emit, ct)));
-            await store.AppendMessagesAsync(session.Id, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
+            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, emit, ct)));
+            await _store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
+            // Inputs that arrived while the model and tools worked join this run here.
+            await DeliverAsync(sessionId, runId, emit, ct);
         }
     }
 
+    private async Task<(SessionInfo Session, IReadOnlyList<StoredMessage> History, List<ChatMessage> Messages)> BuildAsync(
+        string sessionId, CancellationToken ct)
+    {
+        var session = (await _store.GetSessionAsync(sessionId, ct))!;
+        var history = await _store.GetMessagesAsync(sessionId, ct: ct);
+        var workspace = await _workspace.LoadAsync(ct);
+        return (session, history, _prompts.Build(session, history, workspace, _time.GetUtcNow()));
+    }
+
+    /// <summary>Compacts, or logs why it could not: a failed summary leaves the prompt as it was.</summary>
+    private async Task<bool> TryCompactAsync(
+        SessionInfo session, string runId, ModelEntry model, IReadOnlyList<StoredMessage> history, ChatMessage system, CancellationToken ct)
+    {
+        try
+        {
+            return await _compactor.CompactAsync(
+                session, model, history, Compactor.Estimate(system), r => RecordUsageAsync(session.Id, runId, model, r), ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Compaction of session {SessionId} failed; the run goes on uncompacted", session.Id);
+            return false;
+        }
+    }
+
+    /// <summary>The reason to stop when a token or spend cap is reached; null otherwise.</summary>
+    private async Task<string?> CapReachedAsync(string runId, CancellationToken ct)
+    {
+        if (await _store.GetRunTokensAsync(runId, ct) >= _options.MaxTokensPerRun)
+            return $"The run reached its limit of {_options.MaxTokensPerRun:N0} tokens.";
+
+        var local = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), _homeZone);
+        var midnight = new DateTimeOffset(local.Date, _homeZone.GetUtcOffset(local.Date));
+        if (await _store.GetSpendSinceAsync(midnight, ct) >= _options.MaxSpendPerDay)
+            return $"Today's estimated model spend reached the daily limit of ${_options.MaxSpendPerDay:0.00}.";
+        return null;
+    }
+
+    private async Task RecordUsageAsync(string sessionId, string runId, ModelEntry model, ChatResponse response)
+    {
+        if (response.Usage is not { } usage)
+            return;
+        var input = usage.InputTokenCount ?? 0;
+        var output = usage.OutputTokenCount ?? 0;
+        var cached = usage.CachedInputTokenCount ?? 0;
+        var write = usage.AdditionalCounts?.TryGetValue(ModelPrice.CacheWriteKey, out var w) == true ? w : 0;
+        var cost = model.Price?.Cost(input, output, cached, write) ?? 0;
+        await _store.RecordUsageAsync(new UsageRecord(runId, sessionId, model.Alias, input, output, cached, write, cost));
+    }
+
     private static async Task<ChatResponse> StreamAsync(
-        SessionInfo session, string runId, ModelEntry model, List<ChatMessage> messages, ChatOptions? chatOptions,
+        string sessionId, string runId, ModelEntry model, List<ChatMessage> messages, ChatOptions? chatOptions,
         Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
         var updates = new List<ChatResponseUpdate>();
@@ -148,29 +248,29 @@ public sealed class AgentLoop(
                 if (textId is null)
                 {
                     textId = Guid.NewGuid().ToString("N");
-                    await emit(new TextStarted(session.Id, runId, textId));
+                    await emit(new TextStarted(sessionId, runId, textId));
                 }
-                await emit(new TextDelta(session.Id, runId, textId, text));
+                await emit(new TextDelta(sessionId, runId, textId, text));
             }
         }
         finally
         {
             // A stream that fails part-way still closes the message it opened.
             if (textId is not null)
-                await emit(new TextEnded(session.Id, runId, textId));
+                await emit(new TextEnded(sessionId, runId, textId));
         }
 
         return updates.ToChatResponse();
     }
 
     private async Task<AIContent> InvokeAsync(
-        SessionInfo session, string runId, FunctionCallContent call, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+        string sessionId, string runId, FunctionCallContent call, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
     {
         var argumentsJson = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
-        await emit(new ToolCallStarted(session.Id, runId, call.CallId, call.Name, argumentsJson));
+        await emit(new ToolCallStarted(sessionId, runId, call.CallId, call.Name, argumentsJson));
 
         string result;
-        var function = tools.Find(call.Name);
+        var function = _tools.Find(call.Name);
         if (function is null)
         {
             result = $"Error: there is no tool named '{call.Name}'.";
@@ -179,6 +279,7 @@ public sealed class AgentLoop(
         {
             try
             {
+                var session = (await _store.GetSessionAsync(sessionId, ct))!;
                 var arguments = new AIFunctionArguments(call.Arguments)
                 {
                     Context = new Dictionary<object, object?> { [ToolSet.SessionKey] = session },
@@ -198,12 +299,12 @@ public sealed class AgentLoop(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "Tool {Tool} failed in session {SessionId}", call.Name, session.Id);
+                _logger.LogWarning(ex, "Tool {Tool} failed in session {SessionId}", call.Name, sessionId);
                 result = $"Error: {ex.Message}";
             }
         }
 
-        await emit(new ToolCallFinished(session.Id, runId, call.CallId, result));
+        await emit(new ToolCallFinished(sessionId, runId, call.CallId, result));
         return new FunctionResultContent(call.CallId, result);
     }
 }

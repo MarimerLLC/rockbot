@@ -4,15 +4,28 @@ using Microsoft.Extensions.AI;
 
 namespace MiniRockBot.Kernel.Store;
 
-public sealed record SessionInfo(string Id, string Kind, string? ParentId, string Model, DateTimeOffset CreatedAt);
+/// <summary>
+/// A session. <paramref name="Summary"/> stands for its compacted messages; <paramref name="OpenRun"/>
+/// is set while a run is going, so a run cut short by a restart is resumed.
+/// </summary>
+public sealed record SessionInfo(
+    string Id, string Kind, string? ParentId, string Model, DateTimeOffset CreatedAt, string? Summary = null, string? OpenRun = null);
 
 public sealed record StoredMessage(long Sequence, ChatMessage Message, bool Compacted, DateTimeOffset CreatedAt);
+
+/// <summary>One input for a session: a user message, a background result, a schedule fire.</summary>
+public sealed record InboxItem(long Id, string SessionId, string Kind, string Payload, DateTimeOffset CreatedAt);
+
+/// <summary>Tokens and estimated cost of one model call.</summary>
+public sealed record UsageRecord(
+    string RunId, string SessionId, string Model, long InputTokens, long OutputTokens, long CachedInputTokens,
+    long CacheWriteTokens, double Cost);
 
 /// <summary>
 /// The kernel's durable state in one SQLite file. Schema changes are numbered migrations,
 /// tracked with <c>PRAGMA user_version</c>.
 /// </summary>
-public sealed class KernelStore
+public sealed partial class KernelStore
 {
     private static readonly string[] Migrations =
     [
@@ -34,7 +47,38 @@ public sealed class KernelStore
             PRIMARY KEY (session_id, seq)
         );
         """,
+        """
+        ALTER TABLE sessions ADD COLUMN summary TEXT NULL;
+        ALTER TABLE sessions ADD COLUMN open_run TEXT NULL;
+        ALTER TABLE sessions ADD COLUMN mirrored_seq INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE inbox (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id   TEXT NOT NULL REFERENCES sessions(id),
+            kind         TEXT NOT NULL,
+            payload      TEXT NOT NULL,
+            state        TEXT NOT NULL DEFAULT 'pending',
+            created_at   TEXT NOT NULL,
+            delivered_at TEXT NULL
+        );
+        CREATE INDEX inbox_pending ON inbox (state, session_id);
+        CREATE TABLE usage (
+            id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_id              TEXT NOT NULL,
+            session_id          TEXT NOT NULL,
+            model               TEXT NOT NULL,
+            input_tokens        INTEGER NOT NULL,
+            output_tokens       INTEGER NOT NULL,
+            cached_input_tokens INTEGER NOT NULL,
+            cache_write_tokens  INTEGER NOT NULL,
+            cost                REAL NOT NULL,
+            at                  TEXT NOT NULL
+        );
+        CREATE INDEX usage_run ON usage (run_id);
+        CREATE INDEX usage_at ON usage (at);
+        """,
     ];
+
+    private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";
 
     private readonly string _connectionString;
     private readonly TimeProvider _time;
@@ -69,7 +113,7 @@ public sealed class KernelStore
     {
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, kind, parent_id, model, created_at FROM sessions WHERE id = $id;";
+        command.CommandText = $"SELECT {SessionColumns} FROM sessions WHERE id = $id;";
         command.Parameters.AddWithValue("$id", id);
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? ReadSession(reader) : null;
@@ -103,7 +147,16 @@ public sealed class KernelStore
     {
         await using var connection = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+        await AppendAsync(connection, tx, sessionId, messages, ct);
+        await tx.CommitAsync(ct);
+    }
 
+    /// <summary>Appends in the caller's transaction, stamped now or with each message's own time.</summary>
+    private async Task AppendAsync(
+        SqliteConnection connection, SqliteTransaction tx, string sessionId, IEnumerable<ChatMessage> messages, CancellationToken ct,
+        IReadOnlyList<DateTimeOffset>? times = null)
+    {
+        var index = 0;
         var next = Convert.ToInt64(await Scalar(connection,
             "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE session_id = $id;", ct, tx, ("$id", sessionId)));
         var now = _time.GetUtcNow().ToString("O");
@@ -120,25 +173,25 @@ public sealed class KernelStore
             command.Parameters.AddWithValue("$seq", next++);
             command.Parameters.AddWithValue("$role", message.Role.Value);
             command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(message, AIJsonUtilities.DefaultOptions));
-            command.Parameters.AddWithValue("$created", now);
+            command.Parameters.AddWithValue("$created", times is null ? now : times[index].ToString("O"));
+            index++;
             await command.ExecuteNonQueryAsync(ct);
         }
-
-        await tx.CommitAsync(ct);
     }
 
     /// <summary>A session's messages in order; compacted ones only when asked for.</summary>
     public async Task<IReadOnlyList<StoredMessage>> GetMessagesAsync(
-        string sessionId, bool includeCompacted = false, CancellationToken ct = default)
+        string sessionId, bool includeCompacted = false, long afterSequence = 0, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT seq, json, compacted, created_at FROM messages
-            WHERE session_id = $id {(includeCompacted ? "" : "AND compacted = 0")}
+            WHERE session_id = $id AND seq > $after {(includeCompacted ? "" : "AND compacted = 0")}
             ORDER BY seq;
             """;
         command.Parameters.AddWithValue("$id", sessionId);
+        command.Parameters.AddWithValue("$after", afterSequence);
 
         var result = new List<StoredMessage>();
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -163,7 +216,9 @@ public sealed class KernelStore
         reader.GetString(1),
         reader.IsDBNull(2) ? null : reader.GetString(2),
         reader.GetString(3),
-        DateTimeOffset.Parse(reader.GetString(4)));
+        DateTimeOffset.Parse(reader.GetString(4)),
+        reader.IsDBNull(5) ? null : reader.GetString(5),
+        reader.IsDBNull(6) ? null : reader.GetString(6));
 
     private static async Task Execute(SqliteConnection connection, string sql, CancellationToken ct, SqliteTransaction? tx = null)
     {

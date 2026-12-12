@@ -69,6 +69,19 @@ app.MapPut("/files", async (string? path, HttpRequest request, CancellationToken
     return Results.NoContent();
 });
 
+app.MapPost("/files/append", async (string? path, HttpRequest request, CancellationToken ct) =>
+{
+    var full = WorkspacePath.Resolve(settings.Root, path);
+    if (full is null)
+        return Refused(path);
+    if (Directory.Exists(full))
+        return Results.Text($"'{path}' is a directory.", statusCode: 400);
+    Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+    using var reader = new StreamReader(request.Body, Encoding.UTF8);
+    await File.AppendAllTextAsync(full, await reader.ReadToEndAsync(ct), new UTF8Encoding(false), ct);
+    return Results.NoContent();
+});
+
 app.MapGet("/files/list", (string? path) =>
 {
     var full = WorkspacePath.Resolve(settings.Root, path, allowRoot: true);

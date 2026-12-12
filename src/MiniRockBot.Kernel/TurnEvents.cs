@@ -8,6 +8,9 @@ public abstract record TurnEvent(string SessionId, string RunId);
 
 public sealed record RunStarted(string SessionId, string RunId) : TurnEvent(SessionId, RunId);
 
+/// <summary>An inbox input became part of this run (at its start, or between model steps).</summary>
+public sealed record InputDelivered(string SessionId, string RunId, long InboxId) : TurnEvent(SessionId, RunId);
+
 public sealed record TextStarted(string SessionId, string RunId, string MessageId) : TurnEvent(SessionId, RunId);
 
 public sealed record TextDelta(string SessionId, string RunId, string MessageId, string Text) : TurnEvent(SessionId, RunId);

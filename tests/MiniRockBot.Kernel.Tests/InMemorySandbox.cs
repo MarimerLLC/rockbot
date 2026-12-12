@@ -8,7 +8,7 @@ internal class InMemorySandbox : ISandbox
 {
     public ConcurrentDictionary<string, string> Files { get; } = new(StringComparer.Ordinal);
 
-    public Func<string, ExecResult> OnExec { get; set; } = command => new ExecResult(0, false, "", "", null, null);
+    public Func<string, Task<ExecResult>> OnExec { get; set; } = command => Task.FromResult(new ExecResult(0, false, "", "", null, null));
 
     public List<string> Commands { get; } = [];
 
@@ -20,7 +20,7 @@ internal class InMemorySandbox : ISandbox
         Check();
         lock (Commands)
             Commands.Add(command);
-        return Task.FromResult(OnExec(command));
+        return OnExec(command);
     }
 
     public virtual Task<string?> ReadFileAsync(string path, CancellationToken ct)
@@ -33,6 +33,13 @@ internal class InMemorySandbox : ISandbox
     {
         Check();
         Files[Normalize(path)] = content;
+        return Task.CompletedTask;
+    }
+
+    public virtual Task AppendFileAsync(string path, string content, CancellationToken ct)
+    {
+        Check();
+        Files.AddOrUpdate(Normalize(path), content, (_, old) => old + content);
         return Task.CompletedTask;
     }
 

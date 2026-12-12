@@ -3,7 +3,30 @@ using Microsoft.Extensions.AI;
 namespace MiniRockBot.Kernel;
 
 /// <summary>A configured model: an alias the user, a schedule or the model itself can name.</summary>
-public sealed record ModelEntry(string Alias, IChatClient Client, int ContextWindowTokens);
+public sealed record ModelEntry(string Alias, IChatClient Client, int ContextWindowTokens, ModelPrice? Price = null);
+
+/// <summary>
+/// USD per million tokens. Cache reads default to a tenth of the input price and cache writes to
+/// 1.25 times it, Anthropic's rates; the result is an estimate for the spend cap, not a bill.
+/// </summary>
+public sealed record ModelPrice(double InputPerMillion, double OutputPerMillion, double? CachedInputPerMillion = null, double? CacheWritePerMillion = null)
+{
+    /// <summary>Key under which an adapter may report cache-write tokens in <see cref="UsageDetails.AdditionalCounts"/>.</summary>
+    public const string CacheWriteKey = "CacheCreationInputTokens";
+
+    /// <summary>
+    /// Cost of one call. <paramref name="inputTokens"/> includes cached and cache-write tokens, as
+    /// the Anthropic and OpenAI adapters report it.
+    /// </summary>
+    public double Cost(long inputTokens, long outputTokens, long cachedInputTokens, long cacheWriteTokens)
+    {
+        var uncached = Math.Max(0, inputTokens - cachedInputTokens - cacheWriteTokens);
+        return (uncached * InputPerMillion
+            + cachedInputTokens * (CachedInputPerMillion ?? InputPerMillion * 0.1)
+            + cacheWriteTokens * (CacheWritePerMillion ?? InputPerMillion * 1.25)
+            + outputTokens * OutputPerMillion) / 1_000_000;
+    }
+}
 
 /// <summary>The models this kernel can use, by alias.</summary>
 public interface IModelCatalog

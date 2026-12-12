@@ -29,7 +29,12 @@ builder.Services.AddHostedService<SandboxLauncher>();
 builder.Services.AddSingleton<WorkspaceContextLoader>();
 builder.Services.AddSingleton(sp => new ToolSet(WorkspaceTools.Create(sp.GetRequiredService<ISandbox>())));
 builder.Services.AddSingleton<PromptBuilder>();
+builder.Services.AddSingleton<Compactor>();
+builder.Services.AddSingleton<HistoryMirror>();
 builder.Services.AddSingleton<AgentLoop>();
+builder.Services.AddSingleton<SessionRunner>();
+// After the sandbox launcher: started after it, stopped before it.
+builder.Services.AddHostedService<KernelService>();
 
 var app = builder.Build();
 

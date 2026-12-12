@@ -12,6 +12,15 @@ public sealed class KernelOptions
     /// <summary>Most model calls in one run before the kernel ends it.</summary>
     public int MaxIterationsPerRun { get; set; } = 50;
 
+    /// <summary>Most input plus output tokens in one run before the kernel ends it.</summary>
+    public long MaxTokensPerRun { get; set; } = 2_000_000;
+
+    /// <summary>Most estimated model spend (USD) per day in the home time zone; no run starts a model call past it.</summary>
+    public double MaxSpendPerDay { get; set; } = 10;
+
+    /// <summary>Compact a session when its prompt is estimated past this fraction of the model's context window.</summary>
+    public double CompactAtFraction { get; set; } = 0.6;
+
     /// <summary>Model alias for new sessions that don't name one.</summary>
     public string DefaultModel { get; set; } = "strong";
 }

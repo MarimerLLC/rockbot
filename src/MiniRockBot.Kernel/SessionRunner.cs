@@ -1,0 +1,147 @@
+using System.Collections.Concurrent;
+using System.Collections.Immutable;
+using Microsoft.Extensions.Logging;
+using MiniRockBot.Kernel.Store;
+
+namespace MiniRockBot.Kernel;
+
+/// <summary>
+/// The serializer: every input goes into the session's inbox, and one worker per session runs
+/// turns on it, one at a time. An input for an idle session starts a turn; one for a busy session
+/// joins the running turn at its next model step. Listeners see a session's events, whoever
+/// started the turn.
+/// </summary>
+public sealed class SessionRunner(KernelStore store, AgentLoop loop, ILogger<SessionRunner> logger)
+{
+    private readonly object _gate = new();
+    // Running workers, and whether each was woken again while it ran.
+    private readonly Dictionary<string, (Task Task, bool WokenAgain)> _workers = [];
+    private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
+    private readonly CancellationTokenSource _stopping = new();
+
+    /// <summary>Wakes every session with pending inputs or a run that a restart cut short.</summary>
+    public async Task StartAsync(CancellationToken ct)
+    {
+        foreach (var sessionId in await store.GetSessionsWithWorkAsync(ct))
+            Wake(sessionId);
+    }
+
+    /// <summary>Cancels the running turns (they stay open, to resume) and waits for the workers to end.</summary>
+    public async Task StopAsync()
+    {
+        Task[] running;
+        lock (_gate)
+        {
+            _stopping.Cancel();
+            running = _workers.Values.Select(w => w.Task).ToArray();
+        }
+        await Task.WhenAll(running);
+    }
+
+    /// <summary>Adds an input to the session's inbox and makes sure a worker will take it.</summary>
+    public async Task<long> SubmitAsync(string sessionId, string kind, string payload, CancellationToken ct)
+    {
+        var id = await store.EnqueueAsync(sessionId, kind, payload, ct);
+        Wake(sessionId);
+        return id;
+    }
+
+    /// <summary>Sends the session's events to <paramref name="listener"/> until the result is disposed.</summary>
+    public IDisposable Subscribe(string sessionId, Func<TurnEvent, ValueTask> listener)
+    {
+        _listeners.AddOrUpdate(sessionId, _ => [listener], (_, list) => list.Add(listener));
+        return new Subscription(() => _listeners.AddOrUpdate(sessionId, _ => [], (_, list) => list.Remove(listener)));
+    }
+
+    /// <summary>Completes when the session has no worker running (for tests and shutdown).</summary>
+    public Task IdleAsync(string sessionId)
+    {
+        lock (_gate)
+            return _workers.TryGetValue(sessionId, out var worker) ? worker.Task : Task.CompletedTask;
+    }
+
+    private void Wake(string sessionId)
+    {
+        lock (_gate)
+        {
+            if (_workers.TryGetValue(sessionId, out var worker))
+                _workers[sessionId] = worker with { WokenAgain = true };
+            else if (!_stopping.IsCancellationRequested)
+                _workers[sessionId] = (Task.Run(() => WorkAsync(sessionId)), false);
+        }
+    }
+
+    private async Task WorkAsync(string sessionId)
+    {
+        var ct = _stopping.Token;
+        try
+        {
+            while (true)
+            {
+                lock (_gate)
+                    _workers[sessionId] = _workers[sessionId] with { WokenAgain = false };
+
+                var session = await store.GetSessionAsync(sessionId, ct);
+                if (session is not null && (session.OpenRun is not null || await store.HasPendingAsync(sessionId, ct)))
+                {
+                    await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct);
+                    continue;
+                }
+
+                lock (_gate)
+                {
+                    if (!_workers[sessionId].WokenAgain)
+                    {
+                        _workers.Remove(sessionId);
+                        return;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Remove(sessionId);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "The worker for session {SessionId} failed; its pending inputs wait for the next one", sessionId);
+            Remove(sessionId);
+            // A failure outside any run (an empty run id), so listeners waiting for their input stop waiting.
+            await BroadcastAsync(sessionId, new RunFailed(sessionId, "", $"The session could not run: {ex.Message}"));
+        }
+    }
+
+    private void Remove(string sessionId)
+    {
+        lock (_gate)
+            _workers.Remove(sessionId);
+    }
+
+    private async ValueTask BroadcastAsync(string sessionId, TurnEvent e)
+    {
+        if (!_listeners.TryGetValue(sessionId, out var listeners))
+            return;
+        foreach (var listener in listeners)
+        {
+            try
+            {
+                await listener(e);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "A listener for session {SessionId} failed", sessionId);
+            }
+        }
+    }
+
+    private sealed class Subscription(Action dispose) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                dispose();
+        }
+    }
+}

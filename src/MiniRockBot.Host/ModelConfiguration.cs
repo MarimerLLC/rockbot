@@ -21,6 +21,15 @@ public sealed class ModelSettings
     public string? ApiKey { get; set; }
 
     public int ContextWindowTokens { get; set; } = 200_000;
+
+    /// <summary>USD per million input tokens, for the daily spend cap. Unset means the model is free.</summary>
+    public double? InputPricePerMillion { get; set; }
+
+    public double? OutputPricePerMillion { get; set; }
+
+    public double? CachedInputPricePerMillion { get; set; }
+
+    public double? CacheWritePricePerMillion { get; set; }
 }
 
 /// <summary>Builds the model catalog from configuration.</summary>
@@ -34,7 +43,12 @@ public static class ModelConfiguration
             var settings = section.Get<ModelSettings>() ?? new ModelSettings();
             var client = TryCreateClient(section.Key, settings, logger);
             if (client is not null)
-                entries.Add(new ModelEntry(section.Key, client, settings.ContextWindowTokens));
+            {
+                var price = settings.InputPricePerMillion is { } input
+                    ? new ModelPrice(input, settings.OutputPricePerMillion ?? 0, settings.CachedInputPricePerMillion, settings.CacheWritePricePerMillion)
+                    : null;
+                entries.Add(new ModelEntry(section.Key, client, settings.ContextWindowTokens, price));
+            }
         }
         return new ModelCatalog(entries);
     }
