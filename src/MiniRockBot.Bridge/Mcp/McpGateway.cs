@@ -21,8 +21,8 @@ public sealed record McpToolView(string Server, string Name, string? Title, stri
 
 public sealed record McpSearchResponse(IReadOnlyList<McpServerView> Servers, IReadOnlyList<McpToolView> Tools);
 
-/// <summary>Body of <c>POST /mcp/call</c>. The session (a run has its own) says who is calling, for the log.</summary>
-public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? Arguments = null, string? Session = null);
+/// <summary>Body of <c>POST /mcp/call</c>. The session and run say who is calling: the log, and from stage 2.5 the gate.</summary>
+public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? Arguments = null, string? Session = null, string? Run = null);
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
@@ -75,7 +75,7 @@ internal sealed class McpGateway(
             t.Server.Name, t.Tool.Name, t.Tool.Title ?? t.Tool.Annotations?.Title, t.Tool.Description, Effect(t.Tool), t.Tool.InputSchema))]);
     }
 
-    public async Task<McpCallResponse> CallAsync(McpCallRequest request, CancellationToken ct)
+    public async Task<McpCallResponse> CallAsync(McpCallRequest request, string caller, CancellationToken ct)
     {
         var name = request.Server?.Trim() ?? "";
         var toolName = request.Tool?.Trim() ?? "";
@@ -91,7 +91,7 @@ internal sealed class McpGateway(
         else
             return McpCallResponse.Fail("invalid-arguments", "arguments must be a JSON object, matching the tool's input schema.");
 
-        logger.LogInformation("MCP call {Server}/{Tool} for session {Session}", name, toolName, request.Session);
+        logger.LogInformation("MCP call {Server}/{Tool} from {Caller} for session {Session} run {Run}", name, toolName, caller, request.Session, request.Run);
 
         using var lease = connections.Lease(name);
         if (lease is null)
@@ -217,16 +217,16 @@ internal sealed class McpGateway(
         $"MCP server '{server.Name}' has no tool '{toolName}'. Its tools: {string.Join(", ", server.Tools.Select(t => t.Name).Order(StringComparer.Ordinal))}.");
 }
 
-/// <summary>The bridge's MCP endpoints, for the Host (and, from stage 2.4, the sandbox's <c>rb</c>).</summary>
+/// <summary>The bridge's MCP endpoints, for the Host and the sandbox's <c>rb</c>.</summary>
 public static class McpEndpoints
 {
     public static IEndpointRouteBuilder MapMcpEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapPost("/mcp/search", (McpSearchRequest request, McpGateway gateway) => Results.Ok(gateway.Search(request)))
-            .RequireHostToken();
-        app.MapPost("/mcp/call", async (McpCallRequest request, McpGateway gateway, CancellationToken ct) =>
-                Results.Ok(await gateway.CallAsync(request, ct)))
-            .RequireHostToken();
+            .RequireCallerToken();
+        app.MapPost("/mcp/call", async (McpCallRequest request, McpGateway gateway, HttpContext http, CancellationToken ct) =>
+                Results.Ok(await gateway.CallAsync(request, TokenAuth.Caller(http), ct)))
+            .RequireCallerToken();
         return app;
     }
 }

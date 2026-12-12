@@ -86,6 +86,18 @@ Each server takes `Url`, `TransportMode` (`auto`, `sse` or `streamable-http`), `
 the file without a restart, retries servers that are down every minute, and notices when a
 server's tools change.
 
+Scripts the agent writes reach the same servers from the sandbox with `rb`:
+
+```bash
+rb mcp search "unread mail"
+rb mcp call mail read_inbox '{"limit": 5}'    # files it returns are saved under inbox/
+```
+
+`rb` holds no server key either: the sandbox has a token of its own
+(`MINIROCKBOT_BRIDGE_SANDBOX_TOKEN`), which the bridge accepts for MCP search and call only.
+Calls are attributed to the session and run whose `shell` command started the script. A `.env`
+made before `rb` existed lacks that token; add it with any random value (`openssl rand -hex 32`).
+
 #### Servers that need you to sign in (OAuth)
 
 For a server that uses OAuth, set `"Auth": "oauth"` and no `Authorization` header. The bridge

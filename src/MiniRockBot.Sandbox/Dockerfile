@@ -15,6 +15,8 @@ RUN apt-get update \
  && mkdir /work && chown app:app /work
 WORKDIR /app
 COPY --from=build /app .
+# rb: scripts' way to the user's MCP servers, through the bridge.
+COPY --chmod=755 src/MiniRockBot.Sandbox/rb/rb /usr/local/bin/rb
 # The aspnet image's non-root user.
 USER app
 ENV Sandbox__Root=/work

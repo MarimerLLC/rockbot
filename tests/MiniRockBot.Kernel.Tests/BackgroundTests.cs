@@ -129,7 +129,8 @@ public sealed class BackgroundTests
         var schedules = (await fx.Store.ListSchedulesAsync()).ToDictionary(s => s.Id);
         Assert.IsFalse(schedules["schedule-bad"].Enabled);
         Assert.IsTrue(schedules["schedule-good"].Enabled);
-        Assert.IsTrue(await fx.Store.HasPendingAsync("schedule-good"));
+        // Fired: its input waits, or the woken session has already taken it.
+        Assert.IsTrue(await fx.Store.HasPendingAsync("schedule-good") || (await fx.Store.GetMessagesAsync("schedule-good")).Count > 0);
     }
 
     [TestMethod]

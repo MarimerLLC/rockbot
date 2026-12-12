@@ -64,6 +64,21 @@ public sealed class WorkspaceTests
     }
 
     [TestMethod]
+    public async Task Shell_TellsTheCommandItsSessionAndRun_ForRb()
+    {
+        var model = new ScriptedChatClient().CallTool("c1", "shell", new() { ["command"] = "rb mcp search mail" }).ReplyText("Done.");
+        var sandbox = new InMemorySandbox();
+        using var fx = await new KernelFixture(model, WorkspaceTools.Create(sandbox), sandbox: sandbox).InitAsync();
+
+        await fx.RunAsync("find mail tools");
+
+        var environment = sandbox.Environments.Single()!;
+        var started = fx.Events.OfType<RunStarted>().Single();
+        Assert.AreEqual(started.SessionId, environment["MINIROCKBOT_SESSION"]);
+        Assert.AreEqual(started.RunId, environment["MINIROCKBOT_RUN"]);
+    }
+
+    [TestMethod]
     public async Task AToolError_ReachesTheModelAsTheResult()
     {
         var model = new ScriptedChatClient().CallTool("c4", "read", new() { ["path"] = "missing.md" }).ReplyText("It is missing.");

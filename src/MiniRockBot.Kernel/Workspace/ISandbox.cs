@@ -21,7 +21,14 @@ public sealed class SandboxException(string message) : Exception(message);
 /// </summary>
 public interface ISandbox
 {
-    Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, CancellationToken ct);
+    Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, CancellationToken ct) =>
+        ExecAsync(command, cwd, timeoutSeconds, null, ct);
+
+    /// <summary>
+    /// Runs a command. <paramref name="environment"/> may set only who is calling
+    /// (<c>MINIROCKBOT_SESSION</c>, <c>MINIROCKBOT_RUN</c>), which <c>rb</c> passes to the bridge.
+    /// </summary>
+    Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, IReadOnlyDictionary<string, string>? environment, CancellationToken ct);
 
     /// <summary>The file's text, or null when it does not exist.</summary>
     Task<string?> ReadFileAsync(string path, CancellationToken ct);
@@ -50,10 +57,13 @@ public sealed class SandboxConnection
 /// <summary><see cref="ISandbox"/> over the sandbox's HTTP API.</summary>
 public sealed class SandboxClient(HttpClient http, SandboxConnection connection) : ISandbox
 {
-    public async Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, CancellationToken ct)
+    public Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, CancellationToken ct) =>
+        ExecAsync(command, cwd, timeoutSeconds, null, ct);
+
+    public async Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, IReadOnlyDictionary<string, string>? environment, CancellationToken ct)
     {
         using var request = Request(HttpMethod.Post, "exec");
-        request.Content = JsonContent.Create(new { command, cwd, timeoutSeconds });
+        request.Content = JsonContent.Create(new { command, cwd, timeoutSeconds, environment });
         using var response = await SendAsync(request, ct);
         return (await response.Content.ReadFromJsonAsync<ExecResult>(ct))!;
     }

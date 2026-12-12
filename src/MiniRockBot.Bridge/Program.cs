@@ -23,6 +23,9 @@ var app = builder.Build();
 
 if (string.IsNullOrWhiteSpace(app.Configuration["Bridge:HostToken"]))
     throw new InvalidOperationException("Bridge:HostToken is not set. Set it with an environment variable or dotnet user-secrets.");
+// The sandbox's token must not open what only the Host may use (models, sign-ins).
+if (app.Configuration["Bridge:SandboxToken"] is { Length: > 0 } sandboxToken && sandboxToken == app.Configuration["Bridge:HostToken"])
+    throw new InvalidOperationException("Bridge:SandboxToken must differ from Bridge:HostToken.");
 foreach (var (alias, model) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Models)
 {
     app.Logger.LogInformation("Model '{Alias}': {Provider} at {Endpoint}, {Key}", alias, model.Provider,

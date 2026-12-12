@@ -13,6 +13,17 @@ public static class WorkspaceTools
     /// <summary>Most characters in one read result, so one read cannot fill the context.</summary>
     public const int MaxReadChars = 50_000;
 
+    /// <summary>Who runs a command, for <c>rb</c>: the bridge attributes its calls to this session and run.</summary>
+    internal static IReadOnlyDictionary<string, string>? Caller(AIFunctionArguments context)
+    {
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (context.Context?.TryGetValue(ToolSet.SessionKey, out var value) == true && value is Store.SessionInfo session)
+            values["MINIROCKBOT_SESSION"] = session.Id;
+        if (ToolSet.RunOf(context) is { } run)
+            values["MINIROCKBOT_RUN"] = run;
+        return values.Count == 0 ? null : values;
+    }
+
     public static IEnumerable<AIFunction> Create(ISandbox sandbox)
     {
         // A step's tool calls run in parallel; one writer at a time keeps an edit's read-replace-write whole.
@@ -21,13 +32,14 @@ public static class WorkspaceTools
     [
         AIFunctionFactory.Create(
             async (
+                AIFunctionArguments context,
                 [Description("The bash command to run.")] string command,
                 [Description("Working directory, relative to /work. Default: /work.")] string? cwd = null,
                 [Description("Seconds before the command is killed. Default 120, most 600.")] int timeout_seconds = 120,
                 CancellationToken ct = default) =>
             {
                 var timeout = Math.Clamp(timeout_seconds, 1, 600);
-                return Shell(await sandbox.ExecAsync(command, cwd, timeout, ct), timeout);
+                return Shell(await sandbox.ExecAsync(command, cwd, timeout, Caller(context), ct), timeout);
             },
             "shell",
             "Run a bash command in the sandbox, a Linux container whose workspace is /work. Returns the exit code, stdout and stderr."),

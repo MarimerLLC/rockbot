@@ -312,7 +312,7 @@ public sealed class AgentLoop
                 var session = (await _store.GetSessionAsync(sessionId, ct))!;
                 var arguments = new AIFunctionArguments(call.Arguments)
                 {
-                    Context = new Dictionary<object, object?> { [ToolSet.SessionKey] = session },
+                    Context = new Dictionary<object, object?> { [ToolSet.SessionKey] = session, [ToolSet.RunKey] = runId },
                 };
                 var value = await function.InvokeAsync(arguments, ct);
                 result = value switch

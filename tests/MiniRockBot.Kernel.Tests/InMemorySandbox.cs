@@ -12,14 +12,20 @@ internal class InMemorySandbox : ISandbox
 
     public List<string> Commands { get; } = [];
 
+    /// <summary>The environment each command was given, in order.</summary>
+    public List<IReadOnlyDictionary<string, string>?> Environments { get; } = [];
+
     /// <summary>When set, every call fails with this message, as an unreachable sandbox would.</summary>
     public string? Unreachable { get; set; }
 
-    public Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, CancellationToken ct)
+    public Task<ExecResult> ExecAsync(string command, string? cwd, int timeoutSeconds, IReadOnlyDictionary<string, string>? environment, CancellationToken ct)
     {
         Check();
         lock (Commands)
+        {
             Commands.Add(command);
+            Environments.Add(environment);
+        }
         return OnExec(command);
     }
 

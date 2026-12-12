@@ -1,0 +1,219 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace MiniRockBot.Sandbox.Tests;
+
+/// <summary><c>rb</c>, the sandbox's MCP client, against a fake bridge. Needs python3.</summary>
+[TestClass]
+public sealed class RbTests
+{
+    private const string Token = "rb-token";
+
+    private WebApplication _bridge = null!;
+    private string _url = null!;
+    private string _workspace = null!;
+    private readonly List<(string Path, string? Authorization, JsonObject Body)> _requests = [];
+
+    /// <summary>What the fake bridge answers to <c>/mcp/call</c>.</summary>
+    private JsonObject _callReply = new() { ["isError"] = false, ["content"] = new JsonArray() };
+
+    [TestInitialize]
+    public async Task Init()
+    {
+        _workspace = Path.Combine(Path.GetTempPath(), "minirockbot-rb-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_workspace);
+
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = ["--urls=http://127.0.0.1:0"] });
+        builder.Logging.ClearProviders();
+        _bridge = builder.Build();
+        _bridge.MapPost("/mcp/{action}", async (string action, HttpContext context) =>
+        {
+            var body = (await JsonNode.ParseAsync(context.Request.Body))!.AsObject();
+            lock (_requests)
+                _requests.Add((action, context.Request.Headers.Authorization.ToString(), body));
+            return action == "search"
+                ? Results.Json(JsonNode.Parse("""
+                    {"servers":[{"name":"mail","connected":true,"toolCount":2},{"name":"cal","connected":false,"toolCount":0,"error":"the server could not be reached"}],
+                     "tools":[{"server":"mail","name":"read_inbox","effect":"read-only","description":"Read the inbox.","inputSchema":{"type":"object"}}]}
+                    """))
+                : Results.Json(_callReply);
+        });
+        await _bridge.StartAsync();
+        _url = _bridge.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    }
+
+    [TestCleanup]
+    public async Task Cleanup()
+    {
+        await _bridge.DisposeAsync();
+        try { Directory.Delete(_workspace, recursive: true); } catch (IOException) { }
+    }
+
+    [TestMethod]
+    public async Task Search_PrintsTheServersAndTools()
+    {
+        var (exit, stdout, _) = await RbAsync(["mcp", "search", "read", "mail", "--server", "mail"]);
+
+        Assert.AreEqual(0, exit);
+        StringAssert.Contains(stdout, "server mail: connected, 2 tools");
+        StringAssert.Contains(stdout, "server cal: not connected (the server could not be reached)");
+        StringAssert.Contains(stdout, "mail read_inbox [read-only] Read the inbox.");
+        var sent = _requests.Single();
+        Assert.AreEqual("read mail", (string?)sent.Body["query"]);
+        Assert.AreEqual("mail", (string?)sent.Body["server"]);
+        Assert.AreEqual($"Bearer {Token}", sent.Authorization);
+    }
+
+    [TestMethod]
+    public async Task Call_SaysWhoCalls_PrintsTheText_AndSavesFilesInTheInbox()
+    {
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+        _callReply = new JsonObject
+        {
+            ["isError"] = false,
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "text", ["text"] = "two messages" },
+                new JsonObject { ["type"] = "image", ["mimeType"] = "image/png", ["data"] = Convert.ToBase64String(png) }),
+        };
+
+        var (exit, stdout, _) = await RbAsync(["mcp", "call", "mail", "get_logo", """{"size":1}"""]);
+
+        Assert.AreEqual(0, exit);
+        StringAssert.StartsWith(stdout, "two messages\n");
+        var saved = stdout.Split('\n').Single(l => l.StartsWith("saved ", StringComparison.Ordinal))["saved ".Length..];
+        StringAssert.StartsWith(saved, "inbox/mail-get-logo-");
+        StringAssert.EndsWith(saved, ".png");
+        CollectionAssert.AreEqual(png, await File.ReadAllBytesAsync(Path.Combine(_workspace, saved)));
+        var body = _requests.Single().Body;
+        Assert.AreEqual("mail", (string?)body["server"]);
+        Assert.AreEqual("get_logo", (string?)body["tool"]);
+        Assert.AreEqual(1, (int)body["arguments"]!["size"]!);
+        Assert.AreEqual("s1", (string?)body["session"]);
+        Assert.AreEqual("r1", (string?)body["run"]);
+    }
+
+    [TestMethod]
+    public async Task Call_ReadsTheArgumentsFromStdin()
+    {
+        var (exit, _, _) = await RbAsync(["mcp", "call", "mail", "read_inbox", "-"], stdin: """{"limit": 5}""");
+
+        Assert.AreEqual(0, exit);
+        Assert.AreEqual(5, (int)_requests.Single().Body["arguments"]!["limit"]!);
+    }
+
+    [TestMethod]
+    [DataRow("tool-error", 1)]
+    [DataRow("waiting-for-approval", 3)]
+    public async Task AFailedCall_ExitsWithItsCode(string error, int expected)
+    {
+        _callReply = new JsonObject
+        {
+            ["isError"] = true,
+            ["error"] = error,
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "what happened" }),
+        };
+
+        var (exit, stdout, _) = await RbAsync(["mcp", "call", "mail", "send_email"]);
+
+        Assert.AreEqual(expected, exit);
+        StringAssert.Contains(stdout, "what happened");
+    }
+
+    [TestMethod]
+    [DataRow("not json")]
+    [DataRow("[1,2]")]
+    public async Task ArgumentsThatAreNotAnObject_AreRefusedBeforeTheBridge(string arguments)
+    {
+        var (exit, _, stderr) = await RbAsync(["mcp", "call", "mail", "read_inbox", arguments]);
+
+        Assert.AreEqual(2, exit);
+        StringAssert.Contains(stderr, "rb:");
+        Assert.IsEmpty(_requests);
+    }
+
+    [TestMethod]
+    public async Task AnAnswerRbDoesNotUnderstand_Exits4_WithoutATraceback()
+    {
+        await _bridge.StopAsync();
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [$"--urls={_url}"] });
+        builder.Logging.ClearProviders();
+        await using var proxy = builder.Build();
+        proxy.MapPost("/mcp/{action}", () => Results.Content("<html>gateway</html>", "text/html"));
+        await proxy.StartAsync();
+
+        var (exit, _, stderr) = await RbAsync(["mcp", "search", "mail"]);
+
+        Assert.AreEqual(4, exit);
+        StringAssert.Contains(stderr, "not understood");
+        Assert.DoesNotContain("Traceback", stderr);
+    }
+
+    [TestMethod]
+    public async Task ABridgeThatIsDown_Exits4()
+    {
+        await _bridge.StopAsync();
+
+        var (exit, _, stderr) = await RbAsync(["mcp", "search", "mail"]);
+
+        Assert.AreEqual(4, exit);
+        StringAssert.Contains(stderr, "could not be reached");
+    }
+
+    private async Task<(int Exit, string Stdout, string Stderr)> RbAsync(string[] args, string? stdin = null)
+    {
+        var start = new ProcessStartInfo("python3")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        start.ArgumentList.Add(RbPath());
+        foreach (var arg in args)
+            start.ArgumentList.Add(arg);
+        start.Environment["MINIROCKBOT_BRIDGE_URL"] = _url;
+        start.Environment["MINIROCKBOT_BRIDGE_TOKEN"] = Token;
+        start.Environment["MINIROCKBOT_SESSION"] = "s1";
+        start.Environment["MINIROCKBOT_RUN"] = "r1";
+        start.Environment["MINIROCKBOT_WORKSPACE"] = _workspace;
+        start.Environment["PYTHONIOENCODING"] = "utf-8";
+
+        Process process;
+        try
+        {
+            process = Process.Start(start)!;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            Assert.Inconclusive("rb's tests need python3.");
+            throw;
+        }
+        using (process)
+        {
+            await process.StandardInput.WriteAsync(stdin ?? "");
+            process.StandardInput.Close();
+            var stdout = process.StandardOutput.ReadToEndAsync();
+            var stderr = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            return (process.ExitCode, (await stdout).ReplaceLineEndings("\n"), await stderr);
+        }
+    }
+
+    private static string RbPath()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "src", "MiniRockBot.Sandbox", "rb", "rb");
+            if (File.Exists(candidate))
+                return candidate;
+        }
+        throw new FileNotFoundException("src/MiniRockBot.Sandbox/rb/rb not found above the test directory.");
+    }
+}

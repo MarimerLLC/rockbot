@@ -9,6 +9,9 @@ public sealed class ToolSet(IEnumerable<AIFunction> functions)
     /// <summary>Key under which a tool finds the calling session in <see cref="AIFunctionArguments.Context"/>.</summary>
     public const string SessionKey = "session";
 
+    /// <summary>Key under which a tool finds the calling run's id.</summary>
+    public const string RunKey = "run";
+
     private readonly Dictionary<string, AIFunction> _byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
     public IReadOnlyCollection<AIFunction> Functions => _byName.Values;
@@ -20,4 +23,8 @@ public sealed class ToolSet(IEnumerable<AIFunction> functions)
         arguments.Context?.TryGetValue(SessionKey, out var value) == true && value is SessionInfo session
             ? session
             : throw new InvalidOperationException("The tool was called without a session.");
+
+    /// <summary>The calling run's id, when the tool runs in one.</summary>
+    public static string? RunOf(AIFunctionArguments arguments) =>
+        arguments.Context?.TryGetValue(RunKey, out var value) == true ? value as string : null;
 }

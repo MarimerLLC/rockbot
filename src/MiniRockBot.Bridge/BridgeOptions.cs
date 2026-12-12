@@ -9,6 +9,12 @@ public sealed class BridgeOptions
     /// <summary>The token the Host presents. Required.</summary>
     public string? HostToken { get; set; }
 
+    /// <summary>
+    /// The token <c>rb</c> presents from the sandbox: MCP search and call only, through the same
+    /// path (and, from stage 2.5, the same gate) as the Host's. Optional; without it the sandbox has no bridge.
+    /// </summary>
+    public string? SandboxToken { get; set; }
+
     /// <summary>Model providers by alias: the real keys, which no other container holds.</summary>
     public Dictionary<string, UpstreamModel> Models { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 

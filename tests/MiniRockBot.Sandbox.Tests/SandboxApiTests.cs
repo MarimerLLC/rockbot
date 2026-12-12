@@ -238,9 +238,24 @@ public sealed class SandboxApiTests
         }
     }
 
-    private async Task<ExecResponse> ExecAsync(string command, int timeoutSeconds = 30)
+    [TestMethod]
+    public async Task ACommand_GetsItsSessionAndRun_AndNoOtherVariableFromTheCaller()
     {
-        using var response = await _client.PostAsJsonAsync("/exec", new { command, timeoutSeconds });
+        RequireBash();
+
+        var result = await ExecAsync("echo \"$MINIROCKBOT_SESSION|$MINIROCKBOT_RUN|$EVIL\"", environment: new()
+        {
+            ["MINIROCKBOT_SESSION"] = "s1",
+            ["MINIROCKBOT_RUN"] = "r1",
+            ["EVIL"] = "x",
+        });
+
+        Assert.AreEqual("s1|r1|\n", result.Stdout);
+    }
+
+    private async Task<ExecResponse> ExecAsync(string command, int timeoutSeconds = 30, Dictionary<string, string>? environment = null)
+    {
+        using var response = await _client.PostAsJsonAsync("/exec", new { command, timeoutSeconds, environment });
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         return (await response.Content.ReadFromJsonAsync<ExecResponse>())!;
     }

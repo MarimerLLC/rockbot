@@ -25,6 +25,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     private readonly string _accessToken = Token();
     private readonly string _bridgeToken = Token();
     private readonly string _sandboxToken = Token();
+    private readonly string _bridgeSandboxToken = Token();
     private readonly int _port = FreePort();
     private HttpClient? _http;
 
@@ -49,6 +50,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["MINIROCKBOT_ACCESS_TOKEN"] = "x",
                 ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = "x",
                 ["MINIROCKBOT_SANDBOX_TOKEN"] = "x",
+            ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = "x",
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
             },
             CancellationToken.None);
@@ -231,6 +233,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["MINIROCKBOT_ACCESS_TOKEN"] = _accessToken,
                 ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = _bridgeToken,
                 ["MINIROCKBOT_SANDBOX_TOKEN"] = _sandboxToken,
+            ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = _bridgeSandboxToken,
                 ["MINIROCKBOT_PORT"] = _port.ToString(),
                 ["MINIROCKBOT_MODEL"] = model,
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,

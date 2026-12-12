@@ -30,7 +30,8 @@ state; nothing else carries over between sessions. The `shell` tool runs bash th
   then the steps; scripts and assets beside it. Follow a skill when its description fits the
   task; write or improve one after working out something you will need again.
 - `scripts/`: saved scripts. When a job repeats, make it a script, so later runs cost a command
-  instead of thinking.
+  instead of thinking. Scripts reach the user's MCP servers with `rb mcp search` and
+  `rb mcp call SERVER TOOL '{json}'` (`rb` with no arguments explains it).
 - `results/`: finished results worth keeping.
 - `.out/`: the full output of commands and tool results that were cut.
 - `inbox/`: files that tools returned, such as images from MCP servers.

@@ -3,7 +3,8 @@ using System.Text;
 
 namespace MiniRockBot.Sandbox;
 
-public sealed record ExecRequest(string Command, string? Cwd, int? TimeoutSeconds);
+/// <summary>One command. <see cref="Environment"/> may set only <see cref="CommandRunner.AllowedVariables"/>.</summary>
+public sealed record ExecRequest(string Command, string? Cwd, int? TimeoutSeconds, Dictionary<string, string>? Environment = null);
 
 /// <summary>
 /// The result of a command. <see cref="ExitCode"/> is null when the command timed out and was killed.
@@ -16,6 +17,9 @@ public sealed record ExecResponse(
 /// <summary>Runs one shell command in the workspace, with a timeout and bounded output.</summary>
 internal sealed class CommandRunner(SandboxSettings settings)
 {
+    /// <summary>What the kernel may set for a command: who is calling, so <c>rb</c> can say so to the bridge.</summary>
+    public static readonly IReadOnlySet<string> AllowedVariables = new HashSet<string>(StringComparer.Ordinal) { "MINIROCKBOT_SESSION", "MINIROCKBOT_RUN" };
+
     public const int DefaultTimeoutSeconds = 120;
     public const int MaxTimeoutSeconds = 600;
 
@@ -45,6 +49,9 @@ internal sealed class CommandRunner(SandboxSettings settings)
         // The token guards the API from other local processes; commands have no use for it.
         foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("Sandbox__", StringComparison.OrdinalIgnoreCase)).ToList())
             start.Environment.Remove(key);
+        foreach (var (key, value) in request.Environment ?? [])
+            if (AllowedVariables.Contains(key))
+                start.Environment[key] = value;
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException($"Could not start '{settings.Shell}'.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
