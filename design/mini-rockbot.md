@@ -249,8 +249,8 @@ wait for the decision or move on. Whether a script may instead block for a short
    $12.74 patrol run. Prompt caching and saved scripts help. A local model such as qwen4 could
    remove most per-token cost, and Rocky finds it comparable to frontier models for coding. Two
    things are untested: whether that holds for assistant work, where nothing like a compiler checks
-   the result, and whether one GPU slot keeps up with an always-on agent (the bake-off had to run
-   strictly one job at a time). By Freehand's own account, weaker models do better with more
+   the result, and whether the local server's capacity (two parallel slots today, `np=2`) keeps up
+   with an always-on agent whose user sessions, schedules and background runs can overlap. By Freehand's own account, weaker models do better with more
    structure, so a model that falls short may bring some scaffolding back. The checklist measures
    this directly (item 21, and open question 6).
 2. **Verification.** In coding, the compiler and tests check the model's work. An assistant has no
