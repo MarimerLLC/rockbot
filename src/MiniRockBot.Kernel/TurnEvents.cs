@@ -27,3 +27,43 @@ public sealed record ToolCallFinished(string SessionId, string RunId, string Cal
 public sealed record RunFinished(string SessionId, string RunId, string? StopReason) : TurnEvent(SessionId, RunId);
 
 public sealed record RunFailed(string SessionId, string RunId, string Message) : TurnEvent(SessionId, RunId);
+
+/// <summary>Kinds of inbox input.</summary>
+public static class InputKinds
+{
+    /// <summary>A message from the user.</summary>
+    public const string User = "user";
+
+    /// <summary>The task of a background run, from <c>spawn</c>.</summary>
+    public const string Task = "task";
+
+    /// <summary>A schedule's prompt, when it fires.</summary>
+    public const string Schedule = "schedule";
+
+    /// <summary>The outcome of a background run, for the session that started it.</summary>
+    public const string RunResult = "run-result";
+}
+
+/// <summary>
+/// How a run ended: its final <paramref name="Reply"/>, the cap that stopped it, or the error that
+/// failed it, and the kinds of input it took.
+/// </summary>
+public sealed record TurnResult(string RunId, IReadOnlyList<string> InputKinds, string? Reply, string? StopReason, string? Error)
+{
+    /// <summary>The outcome as one text, for a parent session or a notification; null when there is nothing to say.</summary>
+    public string? Outcome => Error is not null ? $"The run failed: {Error}"
+        : StopReason is not null ? $"{Reply}\n\n[The run stopped: {StopReason}]".TrimStart()
+        : string.IsNullOrWhiteSpace(Reply) ? null : Reply;
+}
+/// <summary>Kinds of session.</summary>
+public static class SessionKinds
+{
+    /// <summary>A conversation with the user: one per client thread.</summary>
+    public const string User = "user";
+
+    /// <summary>A background run started by <c>spawn</c>; its outcome goes to its parent.</summary>
+    public const string Run = "run";
+
+    /// <summary>One per schedule; its replies go to the notification channel.</summary>
+    public const string Schedule = "schedule";
+}

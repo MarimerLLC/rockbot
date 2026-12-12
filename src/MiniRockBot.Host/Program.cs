@@ -27,12 +27,20 @@ builder.Services.AddSingleton<ISandbox>(sp =>
     new SandboxClient(new HttpClient { Timeout = Timeout.InfiniteTimeSpan }, sp.GetRequiredService<SandboxConnection>()));
 builder.Services.AddHostedService<SandboxLauncher>();
 builder.Services.AddSingleton<WorkspaceContextLoader>();
-builder.Services.AddSingleton(sp => new ToolSet(WorkspaceTools.Create(sp.GetRequiredService<ISandbox>())));
+builder.Services.AddSingleton(sp => new ToolSet(
+[
+    .. WorkspaceTools.Create(sp.GetRequiredService<ISandbox>()),
+    .. KernelTools.Create(
+        sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
+        sp.GetRequiredService<KernelOptions>()),
+]));
 builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<Compactor>();
 builder.Services.AddSingleton<HistoryMirror>();
 builder.Services.AddSingleton<AgentLoop>();
+builder.Services.AddSingleton<Notifier>();
 builder.Services.AddSingleton<SessionRunner>();
+builder.Services.AddSingleton<Scheduler>();
 // After the sandbox launcher: started after it, stopped before it.
 builder.Services.AddHostedService<KernelService>();
 

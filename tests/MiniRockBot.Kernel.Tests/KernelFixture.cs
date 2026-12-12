@@ -10,7 +10,8 @@ internal sealed class KernelFixture : IDisposable
 {
     public KernelFixture(
         ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null,
-        InMemorySandbox? sandbox = null, KernelOptions? options = null, int contextWindowTokens = 100_000, ModelPrice? price = null)
+        InMemorySandbox? sandbox = null, KernelOptions? options = null, int contextWindowTokens = 100_000, ModelPrice? price = null,
+        bool kernelTools = false, TimeProvider? time = null)
     {
         Directory = databasePath is null
             ? Path.Combine(Path.GetTempPath(), "minirockbot-tests", Guid.NewGuid().ToString("N"))
@@ -22,17 +23,25 @@ internal sealed class KernelFixture : IDisposable
         Options = options ?? new KernelOptions { HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test" };
         Store = new KernelStore(DatabasePath);
         Sandbox = sandbox ?? new InMemorySandbox();
+        Time = time ?? TimeProvider.System;
+        Models = new ModelCatalog([new ModelEntry("test", client ?? Model, contextWindowTokens, price)]);
+        var allTools = (tools ?? []).ToList();
+        if (kernelTools)
+            allTools.AddRange(KernelTools.Create(Store, Models, () => Runner!, Options, Time));
         Loop = new AgentLoop(
             Store,
-            new ModelCatalog([new ModelEntry("test", client ?? Model, contextWindowTokens, price)]),
-            new ToolSet(tools ?? []),
+            Models,
+            new ToolSet(allTools),
             new PromptBuilder(Options),
             new WorkspaceContextLoader(Sandbox, NullLogger<WorkspaceContextLoader>.Instance),
             new Compactor(Store, Options, NullLogger<Compactor>.Instance),
             new HistoryMirror(Store, Sandbox, NullLogger<HistoryMirror>.Instance),
             Options,
-            NullLogger<AgentLoop>.Instance);
-        Runner = new SessionRunner(Store, Loop, NullLogger<SessionRunner>.Instance);
+            NullLogger<AgentLoop>.Instance,
+            Time);
+        Notifier = new Notifier(Store);
+        Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance);
+        Scheduler = new Scheduler(Store, Runner, NullLogger<Scheduler>.Instance, Time);
     }
 
     /// <summary>Creates the database; call once before use.</summary>
@@ -57,6 +66,14 @@ internal sealed class KernelFixture : IDisposable
     public AgentLoop Loop { get; }
 
     public SessionRunner Runner { get; }
+
+    public Notifier Notifier { get; }
+
+    public Scheduler Scheduler { get; }
+
+    public ModelCatalog Models { get; }
+
+    public TimeProvider Time { get; }
 
     public List<TurnEvent> Events { get; } = [];
 

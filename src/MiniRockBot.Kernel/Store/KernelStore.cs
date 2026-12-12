@@ -76,6 +76,27 @@ public sealed partial class KernelStore
         CREATE INDEX usage_run ON usage (run_id);
         CREATE INDEX usage_at ON usage (at);
         """,
+        """
+        CREATE TABLE schedules (
+            id         TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL REFERENCES sessions(id),
+            cron       TEXT NULL,
+            time_zone  TEXT NOT NULL,
+            prompt     TEXT NOT NULL,
+            next_fire  TEXT NULL,
+            enabled    INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX schedules_due ON schedules (enabled, next_fire);
+        CREATE TABLE notifications (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            run_id     TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            text       TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";

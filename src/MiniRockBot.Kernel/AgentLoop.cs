@@ -45,53 +45,37 @@ public sealed class AgentLoop
     }
 
     /// <summary>The message an inbox input becomes.</summary>
-    public static ChatMessage Render(InboxItem item) => item.Kind == "user"
-        ? new ChatMessage(ChatRole.User, item.Payload)
-        : new ChatMessage(ChatRole.User, $"[Event: {item.Kind}]\n{item.Payload}");
+    public static ChatMessage Render(InboxItem item) => new(ChatRole.User, item.Kind switch
+    {
+        InputKinds.User or InputKinds.Task => item.Payload,
+        InputKinds.Schedule => $"[Scheduled job fired. Its instructions, saved when it was created:]\n{item.Payload}",
+        _ => $"[Event: {item.Kind}]\n{item.Payload}",
+    });
 
     /// <summary>
     /// Runs one turn for the session on its pending inputs (or, after a restart, on where the cut
     /// short run left off). Cancelling <paramref name="ct"/> leaves the run open, to resume.
     /// </summary>
-    public async Task RunTurnAsync(string sessionId, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+    /// <param name="handOn">
+    /// Receives the run's outcome before the run is closed, so an outcome a restart interrupts is
+    /// handed on again by the resumed run rather than lost.
+    /// </param>
+    public async Task<TurnResult> RunTurnAsync(
+        string sessionId, Func<TurnEvent, ValueTask> emit, CancellationToken ct, Func<TurnResult, Task>? handOn = null)
     {
         var session = await _store.GetSessionAsync(sessionId, ct)
             ?? throw new InvalidOperationException($"No session '{sessionId}'.");
         var runId = Guid.NewGuid().ToString("N");
+        var kinds = new List<string>();
         emit = Serialized(sessionId, emit, ct);
         await _store.SetOpenRunAsync(sessionId, runId, ct);
 
         try
         {
-            await emit(new RunStarted(sessionId, runId));
-            if (await DeliverAsync(sessionId, runId, emit, ct) == 0 && await AlreadyAnsweredAsync(sessionId, ct))
-            {
-                // A run cut short after its final answer was stored: nothing is left to do.
-                await emit(new RunFinished(sessionId, runId, null));
-                return;
-            }
-
-            var model = _models.Find(session.Model);
-            if (model is null)
-            {
-                await emit(new RunFailed(sessionId, runId, $"No model is configured with the alias '{session.Model}'."));
-                return;
-            }
-
-            try
-            {
-                var stopReason = await LoopAsync(sessionId, runId, model, emit, ct);
-                await emit(new RunFinished(sessionId, runId, stopReason));
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Run {RunId} in session {SessionId} failed", runId, sessionId);
-                await emit(new RunFailed(sessionId, runId, ex.Message));
-            }
+            var result = await RunAsync(session, runId, emit, kinds, ct);
+            if (handOn is not null)
+                await handOn(result);
+            return result;
         }
         finally
         {
@@ -100,6 +84,45 @@ public sealed class AgentLoop
                 await _store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
                 await _mirror.SyncAsync(sessionId, CancellationToken.None);
             }
+        }
+    }
+
+    private async Task<TurnResult> RunAsync(
+        SessionInfo session, string runId, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
+    {
+        var sessionId = session.Id;
+        await emit(new RunStarted(sessionId, runId));
+        if (await DeliverAsync(sessionId, runId, emit, kinds, ct) == 0 && await FinalAnswerAsync(sessionId, ct) is { } answer)
+        {
+            // A run cut short after its final answer was stored: no model call is left to make,
+            // but the answer is handed on again, since a restart may have come before that.
+            await emit(new RunFinished(sessionId, runId, null));
+            return new TurnResult(runId, kinds, answer, null, null);
+        }
+
+        var model = _models.Find(session.Model);
+        if (model is null)
+        {
+            var error = $"No model is configured with the alias '{session.Model}'.";
+            await emit(new RunFailed(sessionId, runId, error));
+            return new TurnResult(runId, kinds, null, null, error);
+        }
+
+        try
+        {
+            var (reply, stopReason) = await LoopAsync(sessionId, runId, model, emit, kinds, ct);
+            await emit(new RunFinished(sessionId, runId, stopReason));
+            return new TurnResult(runId, kinds, reply, stopReason, null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Run {RunId} in session {SessionId} failed", runId, sessionId);
+            await emit(new RunFailed(sessionId, runId, ex.Message));
+            return new TurnResult(runId, kinds, null, null, ex.Message);
         }
     }
 
@@ -131,34 +154,41 @@ public sealed class AgentLoop
         };
     }
 
-    private async Task<int> DeliverAsync(string sessionId, string runId, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+    private async Task<int> DeliverAsync(
+        string sessionId, string runId, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
     {
         var items = await _store.DeliverPendingAsync(sessionId, Render, ct);
         foreach (var item in items)
+        {
+            kinds.Add(item.Kind);
             await emit(new InputDelivered(sessionId, runId, item.Id));
+        }
         return items.Count;
     }
 
-    /// <summary>True when the session's last message is a final answer (assistant, no tool call).</summary>
-    private async Task<bool> AlreadyAnsweredAsync(string sessionId, CancellationToken ct)
+    /// <summary>The session's last message when it is a final answer (assistant, no tool call); null otherwise.</summary>
+    private async Task<string?> FinalAnswerAsync(string sessionId, CancellationToken ct)
     {
         var history = await _store.GetMessagesAsync(sessionId, ct: ct);
         return history.Count > 0
             && history[^1].Message.Role == ChatRole.Assistant
-            && !history[^1].Message.Contents.OfType<FunctionCallContent>().Any();
+            && !history[^1].Message.Contents.OfType<FunctionCallContent>().Any()
+                ? history[^1].Message.Text
+                : null;
     }
 
-    private async Task<string?> LoopAsync(
-        string sessionId, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+    /// <summary>Runs model steps to the end of the run: the final reply, or the reason a cap stopped it.</summary>
+    private async Task<(string? Reply, string? StopReason)> LoopAsync(
+        string sessionId, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
     {
         var chatOptions = _tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. _tools.Functions] };
 
         for (var iteration = 0; ; iteration++)
         {
             if (iteration >= _options.MaxIterationsPerRun)
-                return $"The run reached its limit of {_options.MaxIterationsPerRun} model calls.";
+                return (null, $"The run reached its limit of {_options.MaxIterationsPerRun} model calls.");
             if (await CapReachedAsync(runId, ct) is { } cap)
-                return cap;
+                return (null, cap);
 
             var (session, history, messages) = await BuildAsync(sessionId, ct);
             if (_compactor.IsDue(model, messages) && await TryCompactAsync(session, runId, model, history, messages[0], ct))
@@ -171,12 +201,12 @@ public sealed class AgentLoop
 
             var calls = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
             if (calls.Count == 0)
-                return null;
+                return (response.Text, null);
 
             var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, emit, ct)));
             await _store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
             // Inputs that arrived while the model and tools worked join this run here.
-            await DeliverAsync(sessionId, runId, emit, ct);
+            await DeliverAsync(sessionId, runId, emit, kinds, ct);
         }
     }
 

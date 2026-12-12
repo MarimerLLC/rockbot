@@ -11,7 +11,7 @@ namespace MiniRockBot.Kernel;
 /// joins the running turn at its next model step. Listeners see a session's events, whoever
 /// started the turn.
 /// </summary>
-public sealed class SessionRunner(KernelStore store, AgentLoop loop, ILogger<SessionRunner> logger)
+public sealed class SessionRunner(KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
@@ -60,7 +60,8 @@ public sealed class SessionRunner(KernelStore store, AgentLoop loop, ILogger<Ses
             return _workers.TryGetValue(sessionId, out var worker) ? worker.Task : Task.CompletedTask;
     }
 
-    private void Wake(string sessionId)
+    /// <summary>Makes sure a worker looks at the session (after inputs were queued some other way).</summary>
+    public void Wake(string sessionId)
     {
         lock (_gate)
         {
@@ -84,7 +85,7 @@ public sealed class SessionRunner(KernelStore store, AgentLoop loop, ILogger<Ses
                 var session = await store.GetSessionAsync(sessionId, ct);
                 if (session is not null && (session.OpenRun is not null || await store.HasPendingAsync(sessionId, ct)))
                 {
-                    await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct);
+                    await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct, r => HandOnAsync(session, r));
                     continue;
                 }
 
@@ -109,6 +110,22 @@ public sealed class SessionRunner(KernelStore store, AgentLoop loop, ILogger<Ses
             // A failure outside any run (an empty run id), so listeners waiting for their input stop waiting.
             await BroadcastAsync(sessionId, new RunFailed(sessionId, "", $"The session could not run: {ex.Message}"));
         }
+    }
+
+    /// <summary>
+    /// Sends a run's outcome where it is wanted: a background run's to the session that started
+    /// it; a schedule's, or that of a run no user message started, to the notification channel.
+    /// A user's own run needs neither: the client that sent the message streams it.
+    /// </summary>
+    /// <remarks>Not cancellable: the run is still open, and a hand-on half done is worse than a slow stop.</remarks>
+    private async Task HandOnAsync(SessionInfo session, TurnResult result)
+    {
+        if (result.Outcome is not { } outcome)
+            return;
+        if (session.Kind == SessionKinds.Run && session.ParentId is not null)
+            await SubmitAsync(session.ParentId, InputKinds.RunResult, $"Background run {session.Id} finished.\n\n{outcome}", CancellationToken.None);
+        else if (session.Kind == SessionKinds.Schedule || !result.InputKinds.Contains(InputKinds.User))
+            await notifier.PublishAsync(session.Id, result.RunId, session.Kind, outcome, CancellationToken.None);
     }
 
     private void Remove(string sessionId)

@@ -153,6 +153,45 @@ public sealed class AgUiEndpointTests
         Assert.HasCount(2, _model.Requests);
     }
 
+    [TestMethod]
+    public async Task Notify_ReplaysAfterLastEventId_ThenStreamsNewOnes()
+    {
+        var notifier = _factory.Services.GetRequiredService<Notifier>();
+        await notifier.PublishAsync("s1", "r1", "schedule", "first", CancellationToken.None);
+        await notifier.PublishAsync("s1", "r2", "schedule", "second", CancellationToken.None);
+        using var client = AuthorizedClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/agui/notify");
+        request.Headers.Add("Last-Event-ID", "1");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var replayed = await NextNotificationAsync(reader, timeout.Token);
+        await notifier.PublishAsync("s1", "r3", "user", "third", CancellationToken.None);
+        var live = await NextNotificationAsync(reader, timeout.Token);
+
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        Assert.AreEqual((2, "second"), replayed);
+        Assert.AreEqual((3, "third"), live);
+    }
+
+    private static async Task<(long Id, string Text)> NextNotificationAsync(StreamReader reader, CancellationToken ct)
+    {
+        long id = 0;
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.StartsWith("id: ", StringComparison.Ordinal))
+                id = long.Parse(line[4..]);
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                var e = JsonNode.Parse(line[6..])!;
+                Assert.AreEqual("minirockbot.notification", (string?)e["name"]);
+                return (id, (string)e["value"]!["text"]!);
+            }
+        }
+        throw new AssertFailedException("The stream ended.");
+    }
+
     private HttpClient AuthorizedClient()
     {
         var client = _factory.CreateClient();

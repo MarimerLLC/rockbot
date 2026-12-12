@@ -1,0 +1,190 @@
+using System.Runtime.CompilerServices;
+using Microsoft.Extensions.AI;
+using MiniRockBot.Kernel.Store;
+
+namespace MiniRockBot.Kernel.Tests;
+
+/// <summary><c>spawn</c>, schedules and the notification channel.</summary>
+[TestClass]
+public sealed class BackgroundTests
+{
+    private static readonly DateTimeOffset Morning = new(2026, 12, 11, 12, 0, 0, TimeSpan.Zero); // 06:00 in Chicago
+
+    [TestMethod]
+    public async Task ASpawnedRun_SendsItsOutcomeToItsParent_WhoseReplyIsANotification()
+    {
+        var parent = new ScriptedChatClient()
+            .CallTool("c1", "spawn", new() { ["prompt"] = "Work out the answer." })
+            .ReplyText("Started it.")
+            .ReplyText("The answer is 42.");
+        // Slower than the parent, so its outcome starts a new parent run instead of joining the first.
+        var child = new ScriptedChatClient { Delay = TimeSpan.FromMilliseconds(500) }.ReplyText("42");
+        using var fx = await new KernelFixture(client: new ByKind(parent, child: child), kernelTools: true).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        var notified = Listen(fx.Notifier);
+
+        await fx.Runner.SubmitAsync("s1", "user", "find the answer", CancellationToken.None);
+        var notification = await notified.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.AreEqual("The answer is 42.", notification.Text);
+        Assert.AreEqual("s1", notification.SessionId);
+        var history = await fx.Store.GetMessagesAsync("s1");
+        var resultEvent = history.Single(m => m.Message.Text.StartsWith("[Event: run-result]", StringComparison.Ordinal));
+        StringAssert.Contains(resultEvent.Message.Text, "finished.\n\n42");
+        Assert.AreEqual("Work out the answer.", child.Requests[0].Last().Text[19..], "the run's task is its first message");
+    }
+
+    [TestMethod]
+    public async Task ARepeatingSchedule_FiresIntoItsSession_AndItsReplyIsANotification()
+    {
+        var time = new ManualTime(Morning);
+        var user = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "create", ["cron"] = "0 8 * * *", ["prompt"] = "Say good morning." })
+            .ReplyText("Scheduled.");
+        var scheduled = new ScriptedChatClient().ReplyText("Good morning!");
+        using var fx = await new KernelFixture(client: new ByKind(user, schedule: scheduled), kernelTools: true, time: time).InitAsync();
+        await fx.RunAsync("every day at 8, say good morning");
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Single().Result, "next fires 2026-12-11 08:00 (America/Chicago)");
+        Assert.AreEqual(0, await fx.Scheduler.FireDueAsync(CancellationToken.None), "not due yet");
+
+        var notified = Listen(fx.Notifier);
+        time.Now = Morning.AddHours(2).AddSeconds(5);
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        var notification = await notified.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.AreEqual("Good morning!", notification.Text);
+        Assert.AreEqual("schedule", notification.Kind);
+        StringAssert.Contains(scheduled.Requests[0].Last().Text, "Say good morning.");
+        var schedule = (await fx.Store.ListSchedulesAsync()).Single();
+        Assert.AreEqual(new DateTimeOffset(2026, 12, 12, 14, 0, 0, TimeSpan.Zero), schedule.NextFire, "moved to the next day");
+        Assert.AreEqual(0, await fx.Scheduler.FireDueAsync(CancellationToken.None), "a fire happens once");
+    }
+
+    [TestMethod]
+    public async Task AOneShotSchedule_FiresOnce_ThenEnds()
+    {
+        var time = new ManualTime(Morning);
+        var user = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "create", ["at"] = "2026-12-11T09:30", ["prompt"] = "Remind me." })
+            .ReplyText("Done.");
+        var scheduled = new ScriptedChatClient().ReplyText("Reminder!");
+        using var fx = await new KernelFixture(client: new ByKind(user, schedule: scheduled), kernelTools: true, time: time).InitAsync();
+        await fx.RunAsync("remind me at 9:30");
+
+        time.Now = Morning.AddHours(4);
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        time.Now = Morning.AddDays(2);
+        Assert.AreEqual(0, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+
+        var schedule = (await fx.Store.ListSchedulesAsync()).Single();
+        Assert.IsFalse(schedule.Enabled);
+        Assert.IsNull(schedule.NextFire);
+    }
+
+    [TestMethod]
+    [DataRow("""{"action":"create","prompt":"x","cron":"not cron"}""", "not a valid cron expression")]
+    [DataRow("""{"action":"create","prompt":"x","at":"2020-01-01T09:00"}""", "is in the past")]
+    [DataRow("""{"action":"create","prompt":"x"}""", "either cron or at")]
+    [DataRow("""{"action":"create","prompt":"x","cron":"0 8 * * *","time_zone":"Mars/Olympus"}""", "Unknown time zone")]
+    [DataRow("""{"action":"cancel","id":"schedule-nope"}""", "no active schedule")]
+    [DataRow("""{"action":"pause"}""", "Unknown action")]
+    public async Task BadScheduleArguments_AreReportedToTheModel(string json, string expected)
+    {
+        var arguments = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(json)!;
+        var model = new ScriptedChatClient().CallTool("c1", "schedule", arguments).ReplyText("Sorry.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+
+        await fx.RunAsync("schedule it");
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Single().Result, expected);
+    }
+
+    [TestMethod]
+    public async Task ListAndCancel_WorkOnCreatedSchedules()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "create", ["cron"] = "*/30 * * * *", ["prompt"] = "Check the build." })
+            .CallTool("c2", "schedule", new() { ["action"] = "list" })
+            .ReplyText("Listed.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+        await fx.RunAsync("set it up");
+        var id = (await fx.Store.ListSchedulesAsync()).Single().Id;
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Last().Result, $"- {id}: cron '*/30 * * * *', next 2026-12-11 06:30");
+        Assert.IsTrue(await fx.Store.CancelScheduleAsync(id));
+        Assert.IsFalse(await fx.Store.CancelScheduleAsync(id), "already cancelled");
+    }
+
+    [TestMethod]
+    public async Task AScheduleThatCannotComputeItsNextTime_IsDisabled_AndTheOthersStillFire()
+    {
+        var time = new ManualTime(Morning);
+        using var fx = await new KernelFixture(time: time).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-bad", "schedule-bad", "0 7 * * *", "Nowhere/Zone", "x", Morning, true), "test", null);
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-good", "schedule-good", "0 7 * * *", "UTC", "x", Morning, true), "test", null);
+
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+
+        var schedules = (await fx.Store.ListSchedulesAsync()).ToDictionary(s => s.Id);
+        Assert.IsFalse(schedules["schedule-bad"].Enabled);
+        Assert.IsTrue(schedules["schedule-good"].Enabled);
+        Assert.IsTrue(await fx.Store.HasPendingAsync("schedule-good"));
+    }
+
+    [TestMethod]
+    public async Task ARunResumedAfterItsFinalAnswer_HandsTheAnswerOnToItsParent()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Store.AppendMessagesAsync("run-1", [new ChatMessage(ChatRole.User, "task"), new ChatMessage(ChatRole.Assistant, "42")]);
+        await fx.Store.SetOpenRunAsync("run-1", "cut-short");
+        await fx.Store.SetOpenRunAsync("s1", null);
+
+        await fx.Runner.StartAsync(CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        // The parent's own run fails (its model has no script), but the event it took is stored.
+        var parent = await fx.Store.GetMessagesAsync("s1");
+        StringAssert.StartsWith(parent.Single().Message.Text, "[Event: run-result]");
+        StringAssert.EndsWith(parent.Single().Message.Text, "42");
+    }
+
+    private static Task<Notification> Listen(Notifier notifier)
+    {
+        var received = new TaskCompletionSource<Notification>(TaskCreationOptions.RunContinuationsAsynchronously);
+        notifier.Subscribe(n =>
+        {
+            received.TrySetResult(n);
+            return ValueTask.CompletedTask;
+        });
+        return received.Task;
+    }
+
+    /// <summary>Answers from a different script for each session kind, read from the system prompt.</summary>
+    private sealed class ByKind(ScriptedChatClient user, ScriptedChatClient? child = null, ScriptedChatClient? schedule = null) : IChatClient
+    {
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Pick(messages).GetResponseAsync(messages, options, cancellationToken);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Pick(messages).GetStreamingResponseAsync(messages, options, cancellationToken);
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
+
+        private ScriptedChatClient Pick(IEnumerable<ChatMessage> messages)
+        {
+            var system = messages.First().Text;
+            return system.Contains("This is a run session.") ? child!
+                : system.Contains("This is a schedule session.") ? schedule!
+                : user;
+        }
+    }
+}

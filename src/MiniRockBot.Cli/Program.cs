@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -8,7 +8,11 @@ using Spectre.Console;
 using Spectre.Console.Cli;
 
 var app = new CommandApp<ChatCommand>();
-app.Configure(c => c.SetApplicationName("minirockbot"));
+app.Configure(c =>
+{
+    c.SetApplicationName("minirockbot");
+    c.AddCommand<ListenCommand>("listen").WithDescription("Print notifications: schedule replies and other output no chat asked for.");
+});
 return await app.RunAsync(args);
 
 /// <summary>Chat with a Mini-RockBot host over AG-UI: a REPL, or one prompt with <c>-p</c>.</summary>
@@ -157,5 +161,65 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
                 return false;
         }
         return true;
+    }
+}
+
+/// <summary>Prints the host's notifications as they arrive, from <c>GET /agui/notify</c>.</summary>
+internal sealed class ListenCommand : AsyncCommand<ListenCommand.Settings>
+{
+    public sealed class Settings : CommandSettings
+    {
+        [CommandOption("--url <URL>"), Description("Host URL. Default: MINIROCKBOT_URL or http://127.0.0.1:5295.")]
+        public string? Url { get; init; }
+
+        [CommandOption("--token <TOKEN>"), Description("Access token. Default: MINIROCKBOT_TOKEN.")]
+        public string? Token { get; init; }
+
+        [CommandOption("--after <ID>"), Description("Replay notifications after this id first (0 for all).")]
+        public long? After { get; init; }
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        var url = settings.Url ?? Environment.GetEnvironmentVariable("MINIROCKBOT_URL") ?? "http://127.0.0.1:5295";
+        var token = settings.Token ?? Environment.GetEnvironmentVariable("MINIROCKBOT_TOKEN");
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            AnsiConsole.MarkupLine("[red]No access token: pass --token or set MINIROCKBOT_TOKEN.[/]");
+            return 2;
+        }
+
+        using var http = new HttpClient { BaseAddress = new Uri(url), Timeout = Timeout.InfiniteTimeSpan };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var path = settings.After is { } after ? $"/agui/notify?after={after}" : "/agui/notify";
+        try
+        {
+            using var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode)
+            {
+                AnsiConsole.MarkupLine($"[red]{(int)response.StatusCode}: {Markup.Escape(await response.Content.ReadAsStringAsync())}[/]");
+                return 1;
+            }
+            AnsiConsole.MarkupLine($"[grey]Listening at {Markup.Escape(url)}. Ctrl+C to stop.[/]");
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                if (!line.StartsWith("data: ", StringComparison.Ordinal))
+                    continue;
+                var value = JsonNode.Parse(line["data: ".Length..])?["value"];
+                if (value is null)
+                    continue;
+                var at = DateTimeOffset.Parse((string)value["at"]!).ToLocalTime();
+                AnsiConsole.MarkupLine($"[grey]{at:yyyy-MM-dd HH:mm} {Markup.Escape((string?)value["kind"] ?? "")} {Markup.Escape((string?)value["sessionId"] ?? "")}[/]");
+                Console.WriteLine((string?)value["text"]);
+                Console.WriteLine();
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return 1;
+        }
+        return 0;
     }
 }

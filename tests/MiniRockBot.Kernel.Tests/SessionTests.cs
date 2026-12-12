@@ -136,7 +136,7 @@ public sealed class SessionTests
         var session = (await fx.Store.GetSessionAsync("s1"))!;
         Assert.AreEqual("SUMMARY: the user likes blue.", session.Summary);
         var all = await fx.Store.GetMessagesAsync("s1", includeCompacted: true);
-        Assert.IsTrue(all.Count(m => m.Compacted) >= 6, "the old messages are compacted, not deleted");
+        Assert.IsGreaterThanOrEqualTo(6, all.Count(m => m.Compacted), "the old messages are compacted, not deleted");
         var lead = model.Requests[1][1];
         Assert.AreEqual(ChatRole.User, lead.Role, "the summary leads the messages, so they never start with the assistant's");
         StringAssert.Contains(lead.Text, "SUMMARY: the user likes blue.");

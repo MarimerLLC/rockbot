@@ -27,6 +27,7 @@ public static class AgUiEndpoints
     {
         app.MapPost("/agui", RunAsync);
         app.MapGet("/agui/threads/{threadId}/messages", HistoryAsync);
+        app.MapGet("/agui/notify", NotifyAsync);
     }
 
     private static async Task RunAsync(
@@ -123,6 +124,65 @@ public static class AgUiEndpoints
             await response.WriteAsync($"data: {JsonSerializer.Serialize(e, Json.BaseEvent)}\n\n", ct);
         }
         await response.Body.FlushAsync(ct);
+    }
+
+    /// <summary>
+    /// Server-sent notifications, each a <c>minirockbot.notification</c> custom event with its id.
+    /// With <c>Last-Event-ID</c> (or <c>?after=</c>) it first replays what came after that id;
+    /// without, it starts from now.
+    /// </summary>
+    private static async Task NotifyAsync(
+        HttpContext context, Notifier notifier, KernelStore store, IHostApplicationLifetime lifetime, long? after)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
+        var ct = stop.Token;
+        var response = context.Response;
+        response.ContentType = "text/event-stream";
+        response.Headers.CacheControl = "no-cache";
+        response.Headers["X-Accel-Buffering"] = "no";
+
+        // Subscribe first, then replay, so nothing published in between is missed.
+        var live = Channel.CreateUnbounded<Notification>();
+        using var subscription = notifier.Subscribe(n =>
+        {
+            live.Writer.TryWrite(n);
+            return ValueTask.CompletedTask;
+        });
+
+        var last = long.TryParse(context.Request.Headers["Last-Event-ID"], out var header) ? header
+            : after ?? await store.GetLastNotificationIdAsync(ct);
+        try
+        {
+            await response.Body.FlushAsync(ct);
+            while (await store.GetNotificationsAfterAsync(last, ct: ct) is { Count: > 0 } missed)
+            {
+                foreach (var n in missed)
+                    last = await WriteNotificationAsync(response, n, ct);
+            }
+            // A push only says something new was stored: reading from the store keeps the ids in
+            // order even when concurrent publishes are pushed out of order.
+            await foreach (var _ in live.Reader.ReadAllAsync(ct))
+            {
+                foreach (var n in await store.GetNotificationsAfterAsync(last, ct: ct))
+                    last = await WriteNotificationAsync(response, n, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static async Task<long> WriteNotificationAsync(HttpResponse response, Notification n, CancellationToken ct)
+    {
+        var e = new CustomEvent
+        {
+            Name = "minirockbot.notification",
+            Value = JsonSerializer.SerializeToElement(new { id = n.Id, sessionId = n.SessionId, runId = n.RunId, kind = n.Kind, text = n.Text, at = n.CreatedAt }),
+            Timestamp = n.CreatedAt.ToUnixTimeMilliseconds(),
+        };
+        await response.WriteAsync($"id: {n.Id}\ndata: {JsonSerializer.Serialize<BaseEvent>(e, Json.BaseEvent)}\n\n", ct);
+        await response.Body.FlushAsync(ct);
+        return n.Id;
     }
 
     private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, CancellationToken ct)
