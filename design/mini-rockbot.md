@@ -1,6 +1,7 @@
 # Mini-RockBot: a minimal harness with RockBot's guarantees
 
-**Status: proposal for an experiment. Nothing here is built.** This document is for review. The
+**Status: accepted for an experiment; phase 0 done, phase 1 starting (2026-12-11).** The build
+happens in a separate repository (decision 2). The
 phases at the end are the suggested order of work, and the parity checklist is how the experiment
 gets judged.
 
@@ -364,7 +365,7 @@ The full audit is in [mini-rockbot-bridge-audit.md](mini-rockbot-bridge-audit.md
 
 ## Open questions
 
-Each question now carries a recommendation from phase 0. None is decided until it is moved to
+Each question carries its phase 0 recommendation. All seven were accepted on 2026-12-11; see
 [Decisions](#decisions).
 
 1. **Bridge: lift or rewrite?** *Recommendation: rewrite small against SDK 2.4.1, porting the
@@ -404,4 +405,19 @@ Each question now carries a recommendation from phase 0. None is decided until i
 
 ## Decisions
 
-None yet.
+Taken by Rocky on 2026-12-11, accepting the phase 0 recommendations:
+
+1. **Bridge:** rewrite it small against MCP C# SDK 2.4.1, porting the parts the
+   [bridge audit](mini-rockbot-bridge-audit.md) lists, with their tests.
+2. **Repository:** a new repository. Ported files name the RockBot commit they came from.
+3. **User channel:** AG-UI only, served by the kernel directly; no RabbitMQ.
+4. **Scripts and the gate:** a script whose call needs approval stops at once and gets the
+   operation id back.
+5. **Where it runs:** a local container for phase 1, then its own namespace on lhotkalake from
+   phase 2, sharing no PVC, secret or OAuth grant with `rockbot`.
+6. **Models:** the whole checklist runs twice, on a frontier model (native Anthropic) and on
+   qwen4, scored separately.
+7. **`openWorldHint`:** not used by the approval gate at first.
+
+Also from phase 0: the size budget is split, about 8,000 lines for the bridge and about 6,000
+for everything else.
