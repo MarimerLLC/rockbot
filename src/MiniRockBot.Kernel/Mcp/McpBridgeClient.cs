@@ -29,9 +29,23 @@ public interface IMcpBridge
 /// <summary>An MCP bridge that could not be reached; the message is meant for the model.</summary>
 public sealed class McpBridgeException(string message) : Exception(message);
 
-/// <summary><see cref="IMcpBridge"/> over HTTP, presenting the Host's bridge token.</summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge
+/// <summary><see cref="IMcpBridge"/> and <see cref="IPushChannel"/> over HTTP, presenting the Host's bridge token.</summary>
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel
 {
+    private sealed record NotifyResult(bool Sent, string Message);
+
+    public async Task<string> NotifyAsync(string message, string? title, string? priority, string session, CancellationToken ct)
+    {
+        try
+        {
+            return (await PostAsync<NotifyResult>("push/notify", new { message, title, priority, session }, ct)).Message;
+        }
+        catch (McpBridgeException ex)
+        {
+            return $"Not sent: {ex.Message}";
+        }
+    }
+
     public Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct) =>
         PostAsync<McpSearchResult>("mcp/search", new { query, server }, ct);
 

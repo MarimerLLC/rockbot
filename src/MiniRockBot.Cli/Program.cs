@@ -18,6 +18,7 @@ app.Configure(c =>
     c.AddCommand<ApprovalsCommand>("approvals").WithDescription("List the calls waiting for your approval, and proposed rules.");
     c.AddCommand<ApproveCommand>("approve").WithDescription("Approve a waiting call: it runs once, now.");
     c.AddCommand<RejectCommand>("reject").WithDescription("Reject a waiting call: it never runs.");
+    c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
 });
 return await app.RunAsync(args);
 

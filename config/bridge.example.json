@@ -18,6 +18,12 @@
         "ToolEffects": { "find_tools": "read-only" }
       }
     },
+    "Push": {
+      "Url": "https://ntfy.example.com",
+      "Token": "the ntfy access token",
+      "Topic": "minirockbot",
+      "ApprovalTopic": "minirockbot-approvals"
+    },
     "Autonomy": [
       { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }
     ]

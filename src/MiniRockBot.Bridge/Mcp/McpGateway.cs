@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using MiniRockBot.Bridge.Approvals;
+using MiniRockBot.Bridge.Push;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -27,7 +28,7 @@ public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? A
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
-    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals,
+    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals, PushService push,
     IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
 {
     /// <summary>Why a server is not connected.</summary>
@@ -123,6 +124,8 @@ internal sealed class McpGateway(
             {
                 var id = await approvals.RequestAsync(name, toolName, effect, arguments, request.Session, request.Run, caller, time.GetUtcNow(), ct);
                 logger.LogInformation("MCP call {Server}/{Tool} ({Effect}) waits for the user's approval as {Id}", name, toolName, effect, id);
+                // Not awaited: the model hears at once, whether or not the push server answers.
+                _ = push.ApprovalAsync(id, name, toolName, effect, request.Session, ApprovalGate.Redact(arguments), CancellationToken.None);
                 return McpCallResponse.Fail("waiting-for-approval",
                     $"{name}/{toolName} changes something ({effect}), so it waits for the user's approval as {id}. " +
                     $"Tell the user: they approve it with `minirockbot approve {id}` or reject it with `minirockbot reject {id}`. " +

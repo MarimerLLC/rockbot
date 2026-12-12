@@ -112,6 +112,54 @@ public sealed partial class KernelStore
             "SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM usage WHERE run_id = $run;", ct, null, ("$run", runId)));
     }
 
+    /// <summary>Model calls since <paramref name="since"/>, by model (all of them when <paramref name="byModel"/> is false, under model "*").</summary>
+    public async Task<IReadOnlyList<UsageTotal>> GetUsageTotalsAsync(DateTimeOffset since, bool byModel, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {(byModel ? "model" : "'*'")}, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(cached_input_tokens), 0),
+                   COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cost), 0)
+            FROM usage WHERE at >= $since {(byModel ? "GROUP BY model ORDER BY SUM(cost) DESC, model" : "")};
+            """;
+        command.Parameters.AddWithValue("$since", since.ToUniversalTime().ToString("O"));
+        var result = new List<UsageTotal>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new UsageTotal(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3),
+                reader.GetInt64(4), reader.GetDouble(5)));
+        }
+        return result;
+    }
+
+    /// <summary>The newest runs since <paramref name="since"/>, each with its calls, tokens and cost.</summary>
+    public async Task<IReadOnlyList<RunUsage>> GetRunUsageAsync(
+        DateTimeOffset since, int limit, string? sessionId = null, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT run_id, MIN(session_id), GROUP_CONCAT(DISTINCT model), MIN(at), MAX(at), COUNT(*),
+                   SUM(input_tokens), SUM(cached_input_tokens), SUM(output_tokens), SUM(cost)
+            FROM usage WHERE at >= $since {(sessionId is null ? "" : "AND session_id = $session")}
+            GROUP BY run_id ORDER BY MAX(at) DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$since", since.ToUniversalTime().ToString("O"));
+        command.Parameters.AddWithValue("$limit", limit);
+        if (sessionId is not null)
+            command.Parameters.AddWithValue("$session", sessionId);
+        var result = new List<RunUsage>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new RunUsage(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                DateTimeOffset.Parse(reader.GetString(3)), DateTimeOffset.Parse(reader.GetString(4)), reader.GetInt64(5),
+                reader.GetInt64(6), reader.GetInt64(7), reader.GetInt64(8), reader.GetDouble(9)));
+        }
+        return result;
+    }
+
     /// <summary>Estimated spend on model calls since <paramref name="since"/>.</summary>
     public async Task<double> GetSpendSinceAsync(DateTimeOffset since, CancellationToken ct = default)
     {

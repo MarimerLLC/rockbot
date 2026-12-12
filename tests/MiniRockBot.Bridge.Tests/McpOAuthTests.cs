@@ -291,9 +291,10 @@ public sealed class McpOAuthTests
         Assert.AreEqual(1, _auth.Registrations);
         Assert.IsFalse((await CallAsync()).IsError);
 
-        // A restart refreshes with the registered client, without registering again.
-        RestartBridge();
+        // A restart refreshes with the registered client, without registering again. Expired
+        // first: otherwise the new bridge can connect with the stored access token, and never refresh.
         _auth.ExpireAccessTokens();
+        RestartBridge();
         await Until(async () => (await SearchViewAsync()).Connected, "the server is connected again");
         var response = await CallAsync();
         Assert.IsFalse(response.IsError, Text(response));

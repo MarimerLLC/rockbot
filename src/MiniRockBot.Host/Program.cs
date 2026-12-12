@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Extensions.AI;
 using MiniRockBot.Host;
 using MiniRockBot.Kernel;
 using MiniRockBot.Kernel.Mcp;
@@ -41,7 +42,7 @@ builder.Services.AddSingleton(sp => new ToolSet(
     .. KernelTools.Create(
         sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
         sp.GetRequiredService<KernelOptions>()),
-    .. McpBridge(sp) is { } bridge ? McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()) : [],
+    .. McpBridge(sp) is { } bridge ? [.. McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()), NotifyTool.Create(bridge)] : (AIFunction[])[],
 ]));
 builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<Compactor>();
@@ -101,10 +102,11 @@ app.Services.GetRequiredService<AgentLoop>();
 app.MapAgUi();
 app.MapSignIn();
 app.MapApprovals();
+app.MapUsage();
 app.Run();
 
-// The bridge's MCP endpoints, or null when no bridge is configured (then the agent has no MCP tools).
-static IMcpBridge? McpBridge(IServiceProvider services)
+// The bridge's MCP and push endpoints, or null when no bridge is configured (then the agent has neither).
+static McpBridgeClient? McpBridge(IServiceProvider services)
 {
     var settings = services.GetRequiredService<IConfiguration>().GetSection("Bridge").Get<BridgeSettings>();
     if (string.IsNullOrWhiteSpace(settings?.Url) || string.IsNullOrWhiteSpace(settings.Token))

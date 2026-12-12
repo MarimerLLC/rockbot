@@ -28,7 +28,7 @@ public sealed record RejectRequest(string? Reason);
 /// Host missed, and proposes a rule when the user keeps approving the same call.
 /// </summary>
 internal sealed class ApprovalService(
-    ApprovalStore store, McpGateway gateway, IOptionsMonitor<BridgeOptions> options, IHttpClientFactory clients,
+    ApprovalStore store, McpGateway gateway, Push.PushService push, IOptionsMonitor<BridgeOptions> options, IHttpClientFactory clients,
     TimeProvider time, IHostApplicationLifetime lifetime, ILogger<ApprovalService> logger) : BackgroundService
 {
     public const string HttpClientName = "host-events";
@@ -259,6 +259,7 @@ internal sealed class ApprovalService(
             return null;
         logger.LogInformation("Proposed an autonomy rule for {Server}/{Tool} after {Count} approvals: {Rule}",
             approval.Server, approval.Tool, count, json);
+        _ = push.ProposalAsync(approval.Server, approval.Tool, count, json, CancellationToken.None);
         return ProposalView(proposal);
     }
 

@@ -1,6 +1,7 @@
 using MiniRockBot.Bridge;
 using MiniRockBot.Bridge.Approvals;
 using MiniRockBot.Bridge.Mcp;
+using MiniRockBot.Bridge.Push;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,6 +25,8 @@ builder.Services.AddSingleton(sp => new ApprovalStore(
 builder.Services.AddSingleton<ApprovalService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
 builder.Services.AddHttpClient(ApprovalService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddSingleton<PushService>();
+builder.Services.AddHttpClient(PushService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
 
 var app = builder.Build();
 
@@ -46,6 +49,7 @@ app.MapModelPassthrough();
 app.MapMcpEndpoints();
 app.MapMcpSignInEndpoints();
 app.MapApprovalEndpoints();
+app.MapPushEndpoints();
 app.Run();
 
 /// <summary>Entry point, visible to the integration tests.</summary>

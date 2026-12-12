@@ -55,7 +55,7 @@ public static partial class KernelTools
                     _ => throw new InvalidOperationException($"Unknown action '{action}': use create, list or cancel."),
                 },
                 "schedule",
-                "Create, list or cancel schedules. Each schedule fires its prompt into its own persistent session; its replies reach the user as notifications."),
+                "Create, list or cancel schedules. Each schedule fires its prompt into its own persistent session; its replies go to the user's notification feed, not their phone (that takes notify_user)."),
         ];
     }
 

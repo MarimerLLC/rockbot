@@ -163,6 +163,38 @@ To try it without a server of your own, add the test mailbox (`tools/MiniRockBot
 docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
 ```
 
+### Push notifications
+
+The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it
+proposes, and what the agent sends with its `notify_user` tool. Set it up in
+`config/bridge.json`; the token is a credential, so it stays with the bridge:
+
+```json
+"Push": { "Url": "https://ntfy.example.com", "Token": "tk_...", "Topic": "minirockbot", "ApprovalTopic": "minirockbot-approvals" }
+```
+
+Subscribe to the topics in the ntfy app. An approval's push names the call and the commands to
+decide it; its arguments are left out unless you set `"IncludeArguments": true`, since the push
+server sees what it carries. `notify_user` is limited to `NotifyPerHour` (default 20), and
+scripts in the sandbox can't push. To try it with a local ntfy server instead of your own:
+
+```bash
+docker compose -f compose.yaml -f compose.ntfy.yaml up -d --build
+curl -s "http://127.0.0.1:5298/minirockbot/json?poll=1&since=all"
+```
+
+### Usage
+
+Every model call's tokens and estimated cost are recorded by the Host as it happens, so usage
+never depends on asking the model:
+
+```bash
+minirockbot usage                      # last 24 hours, 7 and 30 days; by model; the newest runs
+minirockbot usage --days 30 --runs 50 --session cli
+```
+
+`GET /usage` on the Host returns the same as JSON.
+
 ### Running the Host from an IDE
 
 `compose.debug.yaml` starts only the bridge and the sandbox, on 127.0.0.1:5296 and :5297, which

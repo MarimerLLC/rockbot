@@ -21,6 +21,14 @@ public sealed record UsageRecord(
     string RunId, string SessionId, string Model, long InputTokens, long OutputTokens, long CachedInputTokens,
     long CacheWriteTokens, double Cost);
 
+/// <summary>Model calls added up: by model, or for everything (<paramref name="Model"/> "*").</summary>
+public sealed record UsageTotal(string Model, long Calls, long InputTokens, long CachedInputTokens, long OutputTokens, double Cost);
+
+/// <summary>One run's model calls added up. <paramref name="Model"/> lists every model it used.</summary>
+public sealed record RunUsage(
+    string RunId, string SessionId, string Model, DateTimeOffset Started, DateTimeOffset Ended, long Calls,
+    long InputTokens, long CachedInputTokens, long OutputTokens, double Cost);
+
 /// <summary>
 /// The kernel's durable state in one SQLite file. Schema changes are numbered migrations,
 /// tracked with <c>PRAGMA user_version</c>.

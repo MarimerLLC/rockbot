@@ -56,6 +56,9 @@ public sealed class BridgeOptions
 
     /// <summary>How many approvals of the same call, within 30 days, make the bridge propose a rule for it.</summary>
     public int ProposalThreshold { get; set; } = 3;
+
+    /// <summary>Push notifications to the user's phone (ntfy).</summary>
+    public Push.PushSettings Push { get; set; } = new();
 }
 
 /// <summary>

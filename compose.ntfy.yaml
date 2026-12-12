@@ -1,0 +1,27 @@
+# Adds a local ntfy server as the bridge's push channel: a stand-in for your own ntfy server and
+# phone, for trying push out and for scenarios. It sits on its own internal network with the
+# bridge, and on 127.0.0.1 for you to read what was pushed:
+#
+#   docker compose -f compose.yaml -f compose.ntfy.yaml up -d --build
+#   curl -s "http://127.0.0.1:5298/minirockbot/json?poll=1&since=all"
+#
+# Subscribe a phone to a real server's topic instead, with Bridge:Push in config/bridge.json.
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    command: serve
+    networks: [push-test, push-front]
+    ports: ["127.0.0.1:${MINIROCKBOT_NTFY_PORT:-5298}:80"]
+    restart: unless-stopped
+
+  bridge:
+    environment:
+      Bridge__Push__Url: http://ntfy:80
+      Bridge__Push__Topic: minirockbot
+      Bridge__Push__IncludeArguments: "true"
+    networks: [agent, egress, push-test]
+
+networks:
+  push-test:
+    internal: true
+  push-front: {}
