@@ -1,6 +1,7 @@
 using System.Reflection;
 using Microsoft.Extensions.AI;
 using MiniRockBot.Kernel.Store;
+using MiniRockBot.Kernel.Workspace;
 
 namespace MiniRockBot.Kernel;
 
@@ -20,11 +21,14 @@ public sealed class PromptBuilder
         _homeZone = TimeZoneInfo.FindSystemTimeZoneById(options.HomeTimeZone);
     }
 
-    public List<ChatMessage> Build(SessionInfo session, IReadOnlyList<StoredMessage> history, DateTimeOffset now)
+    public List<ChatMessage> Build(
+        SessionInfo session, IReadOnlyList<StoredMessage> history, WorkspaceContext workspace, DateTimeOffset now)
     {
         var today = TimeZoneInfo.ConvertTime(now, _homeZone);
         var system = $"""
             {BasePrompt.TrimEnd()}
+
+            {Workspace(workspace)}
 
             Today is {today:dddd, d MMMM yyyy} in the user's home time zone ({_homeZone.Id}).
             This is a {session.Kind} session.
@@ -36,6 +40,29 @@ public sealed class PromptBuilder
 
         CloseInterruptedToolCalls(messages);
         return messages;
+    }
+
+    private static string Workspace(WorkspaceContext workspace)
+    {
+        if (workspace.Error is not null)
+            return $"# Workspace\n\nThe workspace could not be read for this prompt: {workspace.Error}";
+
+        var skills = workspace.Skills.Count == 0
+            ? "(none yet)"
+            : string.Join("\n", workspace.Skills.Select(s => $"- {s.Name}: {s.Description} ({s.Path})"));
+        return $"""
+            # AGENTS.md
+
+            {workspace.Agents?.Trim() ?? "(The file does not exist yet.)"}
+
+            # memory/MEMORY.md
+
+            {workspace.Memory?.Trim() ?? "(The file does not exist yet.)"}
+
+            # Skills
+
+            {skills}
+            """;
     }
 
     private ChatMessage Stamp(StoredMessage stored)

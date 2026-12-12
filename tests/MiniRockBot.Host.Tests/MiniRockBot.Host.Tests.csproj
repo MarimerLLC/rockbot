@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
     <PackageReference Include="MSTest" Version="4.0.2" />
@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Compile Include="..\MiniRockBot.Kernel.Tests\ScriptedChatClient.cs" Link="ScriptedChatClient.cs" />
+    <Compile Include="..\MiniRockBot.Kernel.Tests\InMemorySandbox.cs" Link="InMemorySandbox.cs" />
   </ItemGroup>
 
 </Project>

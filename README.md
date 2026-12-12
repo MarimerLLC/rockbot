@@ -29,6 +29,18 @@ This repository's own plans are in [docs/](docs/).
 
 ## Running locally
 
+The model's shell runs in a Docker container. Build its image once (and again after changing
+`src/MiniRockBot.Sandbox`):
+
+```bash
+docker build -t minirockbot-sandbox:dev -f src/MiniRockBot.Sandbox/Dockerfile .
+```
+
+The host starts the container when it starts, with a fresh token and the API published on
+127.0.0.1 only, and mounts `data/workspace` as the model's `/work`. Read and edit those files
+to see or change what the agent keeps. In phase 1 the container has outbound network access
+but holds no credentials.
+
 Secrets and endpoints go in user-secrets, never in `appsettings.json`:
 
 ```bash

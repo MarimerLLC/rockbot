@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using MiniRockBot.Kernel.Store;
+using MiniRockBot.Kernel.Workspace;
 
 namespace MiniRockBot.Kernel;
 
@@ -16,6 +17,7 @@ public sealed class AgentLoop(
     IModelCatalog models,
     ToolSet tools,
     PromptBuilder prompts,
+    WorkspaceContextLoader workspace,
     KernelOptions options,
     ILogger<AgentLoop> logger,
     TimeProvider? time = null)
@@ -114,7 +116,7 @@ public sealed class AgentLoop(
                 return $"The run reached its limit of {options.MaxIterationsPerRun} model calls.";
 
             var history = await store.GetMessagesAsync(session.Id, ct: ct);
-            var messages = prompts.Build(session, history, _time.GetUtcNow());
+            var messages = prompts.Build(session, history, await workspace.LoadAsync(ct), _time.GetUtcNow());
 
             var response = await StreamAsync(session, runId, model, messages, chatOptions, emit, ct);
             await store.AppendMessagesAsync(session.Id, response.Messages, ct);

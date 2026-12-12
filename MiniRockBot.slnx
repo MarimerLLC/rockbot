@@ -3,9 +3,11 @@
     <Project Path="src/MiniRockBot.Cli/MiniRockBot.Cli.csproj" />
     <Project Path="src/MiniRockBot.Host/MiniRockBot.Host.csproj" />
     <Project Path="src/MiniRockBot.Kernel/MiniRockBot.Kernel.csproj" />
+    <Project Path="src/MiniRockBot.Sandbox/MiniRockBot.Sandbox.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MiniRockBot.Host.Tests/MiniRockBot.Host.Tests.csproj" />
     <Project Path="tests/MiniRockBot.Kernel.Tests/MiniRockBot.Kernel.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Sandbox.Tests/MiniRockBot.Sandbox.Tests.csproj" />
   </Folder>
 </Solution>

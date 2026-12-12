@@ -3,6 +3,7 @@ using System.Text;
 using MiniRockBot.Host;
 using MiniRockBot.Kernel;
 using MiniRockBot.Kernel.Store;
+using MiniRockBot.Kernel.Workspace;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -18,7 +19,15 @@ builder.Services.AddSingleton(sp =>
 builder.Services.AddSingleton<IModelCatalog>(sp =>
     ModelConfiguration.Build(
         sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILoggerFactory>().CreateLogger("Models")));
-builder.Services.AddSingleton(_ => new ToolSet([]));
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Sandbox").Get<SandboxSettings>() ?? new SandboxSettings());
+builder.Services.AddSingleton<SandboxConnection>();
+// No overall timeout: the sandbox bounds each command itself (at most 600 seconds).
+builder.Services.AddSingleton<ISandbox>(sp =>
+    new SandboxClient(new HttpClient { Timeout = Timeout.InfiniteTimeSpan }, sp.GetRequiredService<SandboxConnection>()));
+builder.Services.AddHostedService<SandboxLauncher>();
+builder.Services.AddSingleton<WorkspaceContextLoader>();
+builder.Services.AddSingleton(sp => new ToolSet(WorkspaceTools.Create(sp.GetRequiredService<ISandbox>())));
 builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<AgentLoop>();
 

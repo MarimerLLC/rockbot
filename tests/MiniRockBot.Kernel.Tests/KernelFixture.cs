@@ -1,13 +1,14 @@
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using MiniRockBot.Kernel.Store;
+using MiniRockBot.Kernel.Workspace;
 
 namespace MiniRockBot.Kernel.Tests;
 
 /// <summary>A kernel on a temporary database with a scripted model under the alias <c>test</c>.</summary>
 internal sealed class KernelFixture : IDisposable
 {
-    public KernelFixture(ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null)
+    public KernelFixture(ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null, InMemorySandbox? sandbox = null)
     {
         Directory = databasePath is null
             ? Path.Combine(Path.GetTempPath(), "minirockbot-tests", Guid.NewGuid().ToString("N"))
@@ -18,11 +19,13 @@ internal sealed class KernelFixture : IDisposable
         Model = model ?? new ScriptedChatClient();
         Options = new KernelOptions { HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test" };
         Store = new KernelStore(DatabasePath);
+        Sandbox = sandbox ?? new InMemorySandbox();
         Loop = new AgentLoop(
             Store,
             new ModelCatalog([new ModelEntry("test", client ?? Model, 100_000)]),
             new ToolSet(tools ?? []),
             new PromptBuilder(Options),
+            new WorkspaceContextLoader(Sandbox, NullLogger<WorkspaceContextLoader>.Instance),
             Options,
             NullLogger<AgentLoop>.Instance);
     }
@@ -43,6 +46,8 @@ internal sealed class KernelFixture : IDisposable
     public KernelOptions Options { get; }
 
     public KernelStore Store { get; }
+
+    public InMemorySandbox Sandbox { get; }
 
     public AgentLoop Loop { get; }
 

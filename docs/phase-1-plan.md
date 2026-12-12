@@ -125,6 +125,11 @@ Per model call, in a stable order so the prefix caches:
 5. Per call, after the cached prefix: current time (home and local zone), session kind, and the
    structural cue when earlier messages were compacted.
 
+Items 2–4 are read fresh for every model call, so a change to `AGENTS.md` or the memory index
+in the middle of a turn shows at the next step. The cost: that change also invalidates the
+prompt cache for the whole conversation once. Stage 1.5's usage numbers show whether loading
+them once per run would be worth the staleness.
+
 ### Model loop
 
 One loop the kernel owns, not `FunctionInvokingChatClient`, because between model steps it must

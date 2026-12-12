@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using MiniRockBot.Kernel;
 using MiniRockBot.Kernel.Tests;
+using MiniRockBot.Kernel.Workspace;
 
 namespace MiniRockBot.Host.Tests;
 
@@ -31,7 +32,14 @@ public sealed class AgUiEndpointTests
             b.UseSetting("Host:AccessToken", Token);
             b.UseSetting("Kernel:DataDirectory", _dataDirectory);
             b.UseSetting("Kernel:DefaultModel", "test");
-            b.ConfigureServices(s => s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000)])));
+            b.UseSetting("Sandbox:Mode", "External");
+            b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
+            b.UseSetting("Sandbox:Token", "unused");
+            b.ConfigureServices(s =>
+            {
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000)]));
+                s.AddSingleton<ISandbox>(new InMemorySandbox());
+            });
         });
     }
 
