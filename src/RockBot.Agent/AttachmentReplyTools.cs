@@ -106,8 +106,9 @@ public sealed class AttachmentReplyTools
         }
         catch (UnauthorizedAccessException)
         {
-            return $"Could not attach '{path}': it is outside the shared attachments directory. " +
-                   "Only files under the shared attachments directory can be attached.";
+            return $"Could not attach '{path}': it is outside the shared attachments directory, or is " +
+                   "reached through a symbolic link. Only regular files under the shared attachments " +
+                   "directory can be attached.";
         }
 
         if (!File.Exists(resolved))
@@ -284,38 +285,22 @@ public sealed class AttachmentReplyTools
 
     /// <summary>
     /// Resolves <paramref name="path"/> to an absolute path under <see cref="IAttachmentStorage.BasePath"/>,
-    /// throwing <see cref="UnauthorizedAccessException"/> if it escapes the base. Mirrors
-    /// <c>AttachmentStorage.ResolveReadPath</c> so model-controlled input cannot reach arbitrary
-    /// filesystem locations.
+    /// throwing <see cref="UnauthorizedAccessException"/> if it escapes the base or is reached
+    /// through a symbolic link. Uses <see cref="SharedVolumePath"/>, like
+    /// <c>AttachmentStorage.ResolveReadPath</c>, so model-controlled input cannot reach arbitrary
+    /// filesystem locations (#956).
     /// </summary>
     private string ResolveUnderBase(string path)
     {
+        // The shared-volume convention refers to files as `<subdir>/<file>`; the model may
+        // write `attachments/foo.png` even though BasePath already ends in `/attachments`.
+        // Strip the redundant leaf so it resolves to a single layer.
         var fullBase = Path.GetFullPath(_storage.BasePath);
-
-        string candidate;
-        if (Path.IsPathRooted(path))
-        {
-            candidate = Path.GetFullPath(path);
-        }
-        else
-        {
-            // The shared-volume convention refers to files as `<subdir>/<file>`; the model may
-            // write `attachments/foo.png` even though BasePath already ends in `/attachments`.
-            // Strip the redundant leaf so it resolves to a single layer.
-            candidate = Path.GetFullPath(Path.Combine(fullBase, StripRedundantBaseLeaf(fullBase, path)));
-        }
-
-        var baseWithSep = fullBase.EndsWith(Path.DirectorySeparatorChar)
-            ? fullBase
-            : fullBase + Path.DirectorySeparatorChar;
-        if (!candidate.StartsWith(baseWithSep, StringComparison.OrdinalIgnoreCase)
-            && !candidate.Equals(fullBase, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new UnauthorizedAccessException(
-                $"Attachment path '{path}' is outside the shared attachments directory '{_storage.BasePath}'.");
-        }
-
-        return candidate;
+        var normalized = Path.IsPathRooted(path) ? path : StripRedundantBaseLeaf(fullBase, path);
+        return SharedVolumePath.Resolve(fullBase, normalized)
+            ?? throw new UnauthorizedAccessException(
+                $"Attachment path '{path}' is outside the shared attachments directory '{_storage.BasePath}', " +
+                "or is reached through a symbolic link.");
     }
 
     private static string StripRedundantBaseLeaf(string basePath, string relativePath)

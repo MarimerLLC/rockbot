@@ -112,6 +112,33 @@ public sealed class AttachmentReplyToolsTests
     }
 
     [TestMethod]
+    public void AttachImage_Rejects_ImageReachedThroughASymbolicLink()
+    {
+        var outside = Path.Combine(Path.GetTempPath(), $"rb-attach-link-{Guid.NewGuid():N}.png");
+        File.WriteAllBytes(outside, [1, 2, 3]);
+        try
+        {
+            try
+            {
+                File.CreateSymbolicLink(Path.Combine(_baseDir, "linked.png"), outside);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Assert.Inconclusive($"Cannot create a symbolic link here: {ex.Message}");
+            }
+
+            var result = _tools.AttachImage("linked.png");
+
+            StringAssert.Contains(result, "outside");
+            Assert.AreEqual(0, _buffer.Drain("session-1", "turn-1").Count);
+        }
+        finally
+        {
+            try { File.Delete(outside); } catch { /* best effort */ }
+        }
+    }
+
+    [TestMethod]
     public void AttachImage_Rejects_EmptyPath()
     {
         var result = _tools.AttachImage("");

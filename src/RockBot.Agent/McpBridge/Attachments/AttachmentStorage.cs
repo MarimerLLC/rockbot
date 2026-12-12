@@ -1,3 +1,5 @@
+using RockBot.Tools;
+
 namespace RockBot.Agent.McpBridge.Attachments;
 
 /// <summary>
@@ -43,26 +45,23 @@ public sealed class AttachmentStorage : IAttachmentStorage
         if (string.IsNullOrWhiteSpace(path))
             throw new ArgumentException("Attachment path must not be empty.", nameof(path));
 
-        // Bare filenames resolve under the base directory; absolute paths must point inside
-        // the base directory so callers can't reach arbitrary filesystem locations through
-        // model-controlled inputs.
-        if (!Path.IsPathRooted(path))
-        {
-            // The shared-volume convention is to refer to files via `<subdir>/<file>` from
-            // the volume root. Scripts and the file-tools speak that form, so the model
-            // naturally writes `attachments/foo.pdf` even though the gateway's BasePath
-            // already ends in `/attachments`. Strip the redundant leaf so the path resolves
-            // to a single layer instead of `<base>/attachments/foo.pdf`.
-            var normalized = StripRedundantBaseLeaf(path);
-            return Path.Combine(BasePath, normalized);
-        }
-
-        var fullBase = Path.GetFullPath(BasePath);
-        var fullPath = Path.GetFullPath(path);
-        if (!fullPath.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException(
-                $"Attachment path '{path}' is outside the shared attachments directory '{BasePath}'.");
-        return fullPath;
+        // The path comes from model-controlled tool arguments, and the bridge sends the file it
+        // names to an MCP server, so it must stay inside the base directory (#956). Relative paths
+        // resolve under the base; absolute paths must point inside it. SharedVolumePath refuses
+        // `..` escapes, sibling directories that merely share the base's name as a prefix, and
+        // anything reached through a symbolic link: script pods run model-written code against
+        // the same volume, so a link planted there could point at the agent's own files.
+        //
+        // The shared-volume convention is to refer to files via `<subdir>/<file>` from the volume
+        // root. Scripts and the file tools speak that form, so the model naturally writes
+        // `attachments/foo.pdf` even though BasePath already ends in `/attachments`. Strip the
+        // redundant leaf so the path resolves to a single layer instead of
+        // `<base>/attachments/foo.pdf`.
+        var normalized = Path.IsPathRooted(path) ? path : StripRedundantBaseLeaf(path);
+        return SharedVolumePath.Resolve(BasePath, normalized)
+            ?? throw new UnauthorizedAccessException(
+                $"Attachment path '{path}' is outside the shared attachments directory '{BasePath}', " +
+                "or is reached through a symbolic link.");
     }
 
     private string StripRedundantBaseLeaf(string relativePath)
