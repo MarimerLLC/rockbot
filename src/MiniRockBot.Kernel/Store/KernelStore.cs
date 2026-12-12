@@ -148,6 +148,27 @@ public sealed partial class KernelStore
         return await reader.ReadAsync(ct) ? ReadSession(reader) : null;
     }
 
+    /// <summary>Sessions of the given kinds, most recently active first, with the time of their last message.</summary>
+    public async Task<IReadOnlyList<(SessionInfo Session, DateTimeOffset LastActivity)>> ListSessionsAsync(
+        IReadOnlyCollection<string> kinds, int limit, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        var names = kinds.Select((_, i) => $"$k{i}").ToList();
+        command.CommandText = $"""
+            SELECT {SessionColumns}, COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at) AS last
+            FROM sessions s WHERE kind IN ({string.Join(", ", names)}) ORDER BY last DESC LIMIT $limit;
+            """;
+        foreach (var (kind, i) in kinds.Select((k, i) => (k, i)))
+            command.Parameters.AddWithValue($"$k{i}", kind);
+        command.Parameters.AddWithValue("$limit", limit);
+        var list = new List<(SessionInfo, DateTimeOffset)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            list.Add((ReadSession(reader), DateTimeOffset.Parse(reader.GetString(7))));
+        return list;
+    }
+
     /// <summary>Returns the session, creating it with the given kind and model if it is new.</summary>
     public async Task<SessionInfo> GetOrCreateSessionAsync(
         string id, string kind, string model, string? parentId = null, CancellationToken ct = default)

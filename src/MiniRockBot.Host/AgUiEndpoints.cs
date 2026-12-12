@@ -10,7 +10,8 @@ namespace MiniRockBot.Host;
 
 /// <summary>
 /// The AG-UI channel: <c>POST /agui</c> puts a message in a thread's inbox and streams the run that takes it as server-sent
-/// events; <c>GET /agui/threads/{id}/messages</c> returns the thread's history.
+/// events; <c>GET /agui/threads</c> lists the threads a client may show and <c>GET /agui/threads/{id}/messages</c>
+/// returns one's history.
 /// </summary>
 public static class AgUiEndpoints
 {
@@ -26,6 +27,7 @@ public static class AgUiEndpoints
     public static void MapAgUi(this WebApplication app)
     {
         app.MapPost("/agui", RunAsync);
+        app.MapGet("/agui/threads", ThreadsAsync);
         app.MapGet("/agui/threads/{threadId}/messages", HistoryAsync);
         app.MapGet("/agui/notify", NotifyAsync);
     }
@@ -183,6 +185,23 @@ public static class AgUiEndpoints
         await response.WriteAsync($"id: {n.Id}\ndata: {JsonSerializer.Serialize<BaseEvent>(e, Json.BaseEvent)}\n\n", ct);
         await response.Body.FlushAsync(ct);
         return n.Id;
+    }
+
+    /// <summary>The user's threads, and the schedule, A2A and operations sessions whose replies they read; newest first.</summary>
+    private static async Task<IResult> ThreadsAsync(int? limit, KernelStore store, KernelOptions options, IModelCatalog models, CancellationToken ct)
+    {
+        var sessions = await store.ListSessionsAsync(
+            [SessionKinds.User, SessionKinds.Schedule, SessionKinds.A2A, SessionKinds.Operations], Math.Clamp(limit ?? 100, 1, 500), ct);
+        return Results.Ok(new
+        {
+            defaultModel = options.DefaultModel,
+            models = models.Aliases,
+            threads = sessions.Select(s => new
+            {
+                id = s.Session.Id, kind = s.Session.Kind, model = s.Session.Model, created = s.Session.CreatedAt,
+                lastActivity = s.LastActivity, running = s.Session.OpenRun is not null,
+            }),
+        });
     }
 
     private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, CancellationToken ct)

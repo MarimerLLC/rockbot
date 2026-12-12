@@ -86,6 +86,13 @@ app.Use(async (context, next) =>
         return;
     }
 
+    // The web client's own files hold no data; the calls it makes need the token.
+    if (WebUiEndpoints.IsPublic(context.Request))
+    {
+        await next(context);
+        return;
+    }
+
     // The browser's return from an OAuth sign-in carries no token; see SignInEndpoints.
     if (context.Request.Path.Equals(SignInEndpoints.CallbackPath, StringComparison.OrdinalIgnoreCase) && HttpMethods.IsGet(context.Request.Method))
     {
@@ -109,6 +116,7 @@ app.MapAgUi();
 app.MapSignIn();
 app.MapApprovals();
 app.MapUsage();
+app.MapWebUi();
 app.Run();
 
 // The bridge's MCP and push endpoints, or null when no bridge is configured (then the agent has neither).

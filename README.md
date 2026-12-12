@@ -55,6 +55,12 @@ dotnet run --project src/MiniRockBot.Cli -- --thread demo -p "Hello"         # o
 dotnet run --project src/MiniRockBot.Cli -- listen                           # notifications
 ```
 
+Or open the Host in a browser (`http://127.0.0.1:5295/` with Compose) and give it the same
+token. The web client chats (with the tool calls shown), lists threads (schedule sessions
+read-only), follows the notification feed, and handles approvals, operations and questions,
+MCP sign-ins and usage. It is three files embedded in the Host (`src/MiniRockBot.Host/ui/`),
+plain JavaScript with no build step; the token stays in the browser's local storage.
+
 `--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
 are Docker volumes (`minirockbot_workspace`, `minirockbot_host-data`); set
 `MINIROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and
