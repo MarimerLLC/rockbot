@@ -50,9 +50,10 @@ The agent and the sandbox never see a URL or key, only names.
 - **An answer at once** (a message, or a task already terminal) is returned to the caller. A task
   that is still working becomes an operation of kind `a2a` in the ledger: `remote` holds the
   agent's task id and `contextId`, and the caller hears "started as op-…".
-- **Observing.** The bridge subscribes to the task's stream where the card offers streaming and
-  polls `GetTask` otherwise, on its own lifetime. After a restart it re-attaches with `GetTask`
-  by task id. A2A push notifications (webhooks) are not in this phase; they need an inbound URL
+- **Observing.** The bridge polls `GetTask` on its own lifetime, more slowly the longer a task
+  takes. After a restart it re-attaches with `GetTask` by task id. (The plan was to subscribe to
+  the task's stream where the card offers streaming; stage 4.1 polls only, as for MCP tasks. A
+  stream would bring an answer a few seconds sooner, and nothing in the checklist needs that.) A2A push notifications (webhooks) are not in this phase; they need an inbound URL
   per operation, and nothing in the checklist needs them yet.
 - **Endings** go as `operation-result`, the remote's output labelled as data, as for MCP tasks.
   Deadlines, caps, cancel (`CancelTask`), handover and `minirockbot ops` are the ledger's.
@@ -145,7 +146,10 @@ models, a code review, CI, squash-merge.
 
 1. **The SDK is a preview.** 1.0.0-preview4 changed types from the version RockBot uses. The
    client and server parts are tried in a spike at the start of 4.1, against the test agent and
-   against SocialAgent's card shape, before the design above is built on them.
+   against SocialAgent's card shape, before the design above is built on them. *Done:* a spike
+   (server and client in one process) did a message answer, a task with `ReturnImmediately` polled
+   to completion, an input-required round trip continued with the task's id and `contextId`, and
+   an unknown task id (`A2AException`, `TaskNotFound`). Stage 4.1 is built on those calls.
 2. **Budget.** 1,500 bridge lines for outbound, the adapter and inbound is tight. If 4.3 doesn't
    fit, inbound moves to a small container of its own and the plan says so.
 3. **Inbound trust.** A peer's message must never read as the user's. The label and the session

@@ -14,6 +14,9 @@ internal static class OperationKinds
 
     /// <summary>A watched resource: its changes go to the session, with the instructions it was set with.</summary>
     public const string Watch = "watch";
+
+    /// <summary>A message to an A2A agent that runs as a task: <c>remote</c> is the agent's task id.</summary>
+    public const string A2A = "a2a";
 }
 
 /// <summary>Operation states. An operation is <c>running</c> until it ends in one of the others.</summary>

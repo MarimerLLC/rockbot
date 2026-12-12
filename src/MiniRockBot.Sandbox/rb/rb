@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
-"""rb: the user's MCP servers, from scripts in the sandbox, through the bridge.
+"""rb: the user's MCP servers and A2A agents, from scripts in the sandbox, through the bridge.
 
   rb mcp search [QUERY ...] [--server NAME] [--json]
   rb mcp call SERVER TOOL [ARGUMENTS_JSON | -] [--json]
+  rb a2a list [--json]
+  rb a2a send AGENT MESSAGE|- [--json]
   rb ops list [--all] [--json]
   rb ops cancel ID
 
 `call` prints the tool's text; files it returns (images, documents) are saved under inbox/ in the
 workspace and their paths printed. ARGUMENTS_JSON is a JSON object; `-` reads it from stdin.
 A slow tool may run in the background as an operation: `call` prints its id and exits 5, and the
-result goes to the session as an event. `ops` lists this session's operations, or stops one.
+result goes to the session as an event. `a2a send` sends a message to another AI agent and prints
+its answer, with the same exit codes as `call` (an agent that takes a while answers as an event).
+`ops` lists this session's operations, or stops one.
 
 Exit codes: 0 done; 1 the tool or the bridge reported an error (printed to stderr); 2 bad usage;
 3 waiting for the user's approval (the id is printed; the result goes to the session);
@@ -130,6 +134,29 @@ def call(args):
     return 0
 
 
+def a2a(args):
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if args == ["list"]:
+        agents = bridge("/a2a/agents", None, "GET", list)
+        if as_json:
+            print(json.dumps(agents, indent=2))
+        elif not agents:
+            print("No A2A agents are configured.")
+        for a in [] if as_json else agents:
+            if a.get("error"):
+                print(f"agent {a.get('name')}: not available ({a.get('error')})")
+                continue
+            print(f"agent {a.get('name')} [{a.get('effect')}]: {a.get('description') or ''}".rstrip())
+            for s in a.get("skills") or []:
+                print(f"  skill {s.get('name')}: {s.get('description') or ''}".rstrip())
+        return 0
+    if args[:1] == ["send"] and len(args) == 3:
+        message = sys.stdin.read() if args[2] == "-" else args[2]
+        return call([args[1], "send", json.dumps({"message": message})] + (["--json"] if as_json else []))
+    fail(2, "usage: rb a2a list [--json] | rb a2a send AGENT MESSAGE|- [--json]")
+
+
 def session_query():
     session = os.environ.get("MINIROCKBOT_SESSION")
     if not session:
@@ -174,6 +201,8 @@ def slug(text):
 def main(argv):
     if len(argv) >= 1 and argv[0] == "ops":
         return ops(argv[1:])
+    if len(argv) >= 1 and argv[0] == "a2a":
+        return a2a(argv[1:])
     if len(argv) < 2 or argv[0] != "mcp" or argv[1] not in ("search", "call"):
         fail(2, __doc__.strip())
     return search(argv[2:]) if argv[1] == "search" else call(argv[2:])

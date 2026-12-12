@@ -226,6 +226,34 @@ set; a session may have `MaxWatchesPerSession` (10). `minirockbot ops` lists wat
 `minirockbot cancel ID` stops one (the session is told). The test MCP server serves documents
 at `fixture://watch/{name}`; `POST /fixture/watch/{name}` on it changes one as someone else would.
 
+### A2A agents
+
+The agent talks to other AI agents over [A2A](https://a2a-protocol.org) with its `a2a_send` tool
+(scripts: `rb a2a list` and `rb a2a send AGENT MESSAGE`), again only through the bridge, which
+holds their keys. List them in `config/bridge.json` beside the servers:
+
+```json
+"Agents": {
+  "social": { "Url": "https://social.example.com/a2a", "Headers": { "X-Api-Key": "the agent's key" }, "Effect": "writes" }
+}
+```
+
+`Url` is the agent's JSON-RPC endpoint: messages and keys go only there, and the agent card is read
+from that URL's origin (`/.well-known/agent-card.json`). `Effect` says whether a message needs your
+approval, as for MCP tools: `writes` (the default) and `destructive` ask, `read-only` doesn't. An
+agent can act on what it is told and the bridge can't see inside a message, so the default asks.
+Autonomy rules name the agent as `Server` and `send` as `Tool`. An agent that answers at once
+answers the call; one that takes a while runs as an operation, like an MCP task: the bridge
+follows it (`GetTask`, after a restart too), stops it at `TaskTimeoutMinutes` (default 60), and
+its answer reaches the session as an event. `TimeoutSeconds` (default 60) bounds each request.
+
+To try it, add the test agent (`tools/MiniRockBot.TestA2A`) as `helper`: it answers at once,
+researches slowly ("research …"), fails ("fail …"), and asks for input ("report …").
+
+```bash
+docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
+```
+
 ### Push notifications
 
 The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it

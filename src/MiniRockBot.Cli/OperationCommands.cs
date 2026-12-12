@@ -40,6 +40,7 @@ internal sealed class OperationsCommand : AsyncCommand<OperationsCommand.Setting
                 {
                     "question" => (string?)op["server"] is { Length: > 0 } server ? $"question from {server}/{op["tool"]}" : "question from the agent",
                     "watch" => $"watch on {op["server"]} {op["tool"]}",
+                    "a2a" => $"message to agent {op["server"]}",
                     _ => $"{op["server"]}/{op["tool"]}",
                 };
                 AnsiConsole.MarkupLine($"[bold]{Markup.Escape((string?)op["id"] ?? "")}[/] {Markup.Escape(status)} " +

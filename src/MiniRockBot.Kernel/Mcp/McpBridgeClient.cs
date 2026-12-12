@@ -43,8 +43,11 @@ public sealed class McpBridgeException(string message) : Exception(message);
 /// <see cref="IMcpBridge"/>, <see cref="IPushChannel"/> and <see cref="IOperationOwners"/> over HTTP,
 /// presenting the Host's bridge token.
 /// </summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches, IA2AAgents
 {
+    public async Task<IReadOnlyList<A2AAgentInfo>> AgentsAsync(CancellationToken ct) =>
+        await SendAsync<List<A2AAgentInfo>>(HttpMethod.Get, "a2a/agents", null, ct);
+
     private sealed record WatchAnswer(string Message);
 
     public async Task<string> WatchAsync(
@@ -116,11 +119,13 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
         }
     }
 
-    private async Task<T> PostAsync<T>(string relative, object body, CancellationToken ct)
+    private Task<T> PostAsync<T>(string relative, object body, CancellationToken ct) => SendAsync<T>(HttpMethod.Post, relative, body, ct);
+
+    private async Task<T> SendAsync<T>(HttpMethod method, string relative, object? body, CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, relative))
+        using var request = new HttpRequestMessage(method, new Uri(baseAddress, relative))
         {
-            Content = JsonContent.Create(body),
+            Content = body is null ? null : JsonContent.Create(body),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         HttpResponseMessage response;

@@ -28,7 +28,7 @@ public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? A
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
-    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals, PushService push, Operations.TaskOperations operations,
+    McpServerConnections connections, McpConnector connector, McpOAuth oauth, A2A.A2AAgents agents, ApprovalStore approvals, PushService push, Operations.TaskOperations operations,
     IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
 {
     /// <summary>Why a server is not connected.</summary>
@@ -91,7 +91,8 @@ internal sealed class McpGateway(
     {
         var name = request.Server?.Trim() ?? "";
         var toolName = request.Tool?.Trim() ?? "";
-        if (!options.CurrentValue.Servers.ContainsKey(name))
+        var agent = agents.Settings(name);
+        if (agent is null && !options.CurrentValue.Servers.ContainsKey(name))
             return McpCallResponse.Fail("unknown-server",
                 $"There is no MCP server '{name}'. Servers: {string.Join(", ", options.CurrentValue.Servers.Keys.Order())}.");
 
@@ -102,6 +103,8 @@ internal sealed class McpGateway(
             arguments = [];
         else
             return McpCallResponse.Fail("invalid-arguments", "arguments must be a JSON object, matching the tool's input schema.");
+        if (agent is not null)
+            return await SendToAgentAsync(name, agent, toolName, arguments, request, caller, ct, approved);
 
         logger.LogInformation("MCP call {Server}/{Tool} from {Caller} for session {Session} run {Run}", name, toolName, caller, request.Session, request.Run);
 
@@ -113,28 +116,8 @@ internal sealed class McpGateway(
             return UnknownTool(server, toolName);
 
         var effect = ApprovalGate.Effect(tool.ProtocolTool, SettingsOf(server));
-        if (!approved && effect != ApprovalGate.ReadOnly)
-        {
-            if (ApprovalGate.Match(options.CurrentValue.Autonomy, name, toolName, arguments) is { } rule)
-            {
-                logger.LogInformation("MCP call {Server}/{Tool} ({Effect}) allowed by autonomy rule {Rule}",
-                    name, toolName, effect, rule.Name ?? $"{rule.Server}/{rule.Tool}");
-            }
-            else
-            {
-                var id = await approvals.RequestAsync(name, toolName, effect, arguments, request.Session, request.Run, caller, time.GetUtcNow(), ct);
-                logger.LogInformation("MCP call {Server}/{Tool} ({Effect}) waits for the user's approval as {Id}", name, toolName, effect, id);
-                // Not awaited: the model hears at once, whether or not the push server answers.
-                _ = push.ApprovalAsync(id, name, toolName, effect, request.Session, ApprovalGate.Redact(arguments), CancellationToken.None);
-                return McpCallResponse.Fail("waiting-for-approval",
-                    $"{name}/{toolName} changes something ({effect}), so it waits for the user's approval as {id}. " +
-                    $"Tell the user: they approve it with `minirockbot approve {id}` or reject it with `minirockbot reject {id}`. " +
-                    "Don't call it again. " +
-                    (string.IsNullOrWhiteSpace(request.Session)
-                        ? "Its outcome stays with the approval (`minirockbot approvals`)."
-                        : "When the user decides, the outcome comes to this session as an event."));
-            }
-        }
+        if (!approved && await GateAsync(name, toolName, effect, arguments, request, caller, $"{name}/{toolName} changes something ({effect})", ct) is { } waiting)
+            return waiting;
 
         // A change this session makes itself isn't news to its watches.
         if (effect != ApprovalGate.ReadOnly)
@@ -161,6 +144,55 @@ internal sealed class McpGateway(
         var second = await AttemptAsync(retryLease.Server, toolName, arguments, request, caller, ct);
         return second.Response ?? McpCallResponse.Fail("failed",
             $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
+    }
+
+    /// <summary>
+    /// A message to an A2A agent: tool <c>send</c> with <c>{"message": "..."}</c>, through the same
+    /// gate as a tool call, with the agent's <c>Effect</c>.
+    /// </summary>
+    private async Task<McpCallResponse> SendToAgentAsync(
+        string name, A2AAgentSettings agent, string toolName, Dictionary<string, object?> arguments, McpCallRequest request, string caller,
+        CancellationToken ct, bool approved)
+    {
+        if (agent.Problem() is { } problem)
+            return McpCallResponse.Fail("unavailable", $"A2A agent '{name}' can't be used: {problem}. The user must fix its configuration.");
+        if (toolName != "send")
+            return McpCallResponse.Fail("unknown-tool", $"A2A agent '{name}' takes messages only: tool \"send\" with {{\"message\": \"...\"}}.");
+        logger.LogInformation("A2A message to {Agent} from {Caller} for session {Session} run {Run}", name, caller, request.Session, request.Run);
+        if (!approved && await GateAsync(name, toolName, agent.Effect, arguments, request, caller,
+                $"A message to A2A agent {name} may lead it to act ({agent.Effect})", ct) is { } waiting)
+            return waiting;
+        var message = arguments.TryGetValue("message", out var text) && text is not null ? ApprovalGate.ArgumentText(text) : "";
+        return await operations.SendA2AAsync(name, agent, message, request.Session, request.Run, caller, ct);
+    }
+
+    /// <summary>
+    /// The gate for a call that changes something: null when an autonomy rule lets it through;
+    /// otherwise the approval it now waits for.
+    /// </summary>
+    private async Task<McpCallResponse?> GateAsync(
+        string name, string toolName, string effect, Dictionary<string, object?> arguments, McpCallRequest request, string caller, string what,
+        CancellationToken ct)
+    {
+        if (effect == ApprovalGate.ReadOnly)
+            return null;
+        if (ApprovalGate.Match(options.CurrentValue.Autonomy, name, toolName, arguments) is { } rule)
+        {
+            logger.LogInformation("{Server}/{Tool} ({Effect}) allowed by autonomy rule {Rule}",
+                name, toolName, effect, rule.Name ?? $"{rule.Server}/{rule.Tool}");
+            return null;
+        }
+        var id = await approvals.RequestAsync(name, toolName, effect, arguments, request.Session, request.Run, caller, time.GetUtcNow(), ct);
+        logger.LogInformation("{Server}/{Tool} ({Effect}) waits for the user's approval as {Id}", name, toolName, effect, id);
+        // Not awaited: the model hears at once, whether or not the push server answers.
+        _ = push.ApprovalAsync(id, name, toolName, effect, request.Session, ApprovalGate.Redact(arguments), CancellationToken.None);
+        return McpCallResponse.Fail("waiting-for-approval",
+            $"{what}, so it waits for the user's approval as {id}. " +
+            $"Tell the user: they approve it with `minirockbot approve {id}` or reject it with `minirockbot reject {id}`. " +
+            "Don't call it again. " +
+            (string.IsNullOrWhiteSpace(request.Session)
+                ? "Its outcome stays with the approval (`minirockbot approvals`)."
+                : "When the user decides, the outcome comes to this session as an event."));
     }
 
     /// <summary>

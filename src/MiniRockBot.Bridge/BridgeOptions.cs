@@ -21,6 +21,12 @@ public sealed class BridgeOptions
     /// <summary>MCP servers by name. Edited by the user only; the model can see them but never change them.</summary>
     public Dictionary<string, McpServerSettings> Servers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A2A agents by name, with their keys. Edited by the user only, like the servers; a name that is
+    /// also a server's is not used.
+    /// </summary>
+    public Dictionary<string, A2AAgentSettings> Agents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>How often servers that are not connected are tried again.</summary>
     public int ReconnectSweepSeconds { get; set; } = 60;
 
@@ -236,6 +242,39 @@ public sealed class McpServerSettings
         : null;
 
     internal static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+}
+
+/// <summary>One A2A agent the bridge sends messages to.</summary>
+public sealed class A2AAgentSettings
+{
+    /// <summary>
+    /// The agent's JSON-RPC endpoint. Required. Messages, and the keys in <see cref="Headers"/>, go
+    /// only here, whatever the agent's card names; the card is read from this URL's origin.
+    /// </summary>
+    public string? Url { get; set; }
+
+    /// <summary>Headers sent with every request, such as an API key. Kept in user-secrets or the environment.</summary>
+    public Dictionary<string, string> Headers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// <c>read-only</c>, <c>writes</c> (default) or <c>destructive</c>: whether a message to it needs the
+    /// user's approval, as for MCP tools. An agent can act on what it is told, and the bridge can't see
+    /// inside a message, so the default is to ask.
+    /// </summary>
+    public string Effect { get; set; } = "writes";
+
+    /// <summary>Seconds the bridge waits for the agent to answer or accept a message.</summary>
+    public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>How long a task may run before the bridge cancels it and reports it timed out.</summary>
+    public double TaskTimeoutMinutes { get; set; } = 60;
+
+    /// <summary>Why these settings cannot be used, or null.</summary>
+    internal string? Problem() =>
+        string.IsNullOrWhiteSpace(Url) ? "it has no Url"
+        : !Uri.TryCreate(Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ? "its Url is not an http or https URL"
+        : Effect is not ("read-only" or "writes" or "destructive") ? $"its Effect is \"{Effect}\"; the values are \"read-only\", \"writes\" and \"destructive\""
+        : null;
 }
 
 /// <summary>The OAuth client for a server. All optional: by default the bridge registers itself.</summary>

@@ -21,6 +21,9 @@
         "ToolEffects": { "find_tools": "read-only" }
       }
     },
+    "Agents": {
+      "social": { "Url": "https://social.example.com/a2a", "Headers": { "X-Api-Key": "the agent's key" }, "Effect": "writes" }
+    },
     "Push": {
       "Url": "https://ntfy.example.com",
       "Token": "the ntfy access token",
