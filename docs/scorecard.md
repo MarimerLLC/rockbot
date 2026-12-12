@@ -184,3 +184,128 @@ Items 7 and 18 are not scenario files:
   and `strong` does. Watch for it in phase 3 before changing anything.
 - **Items 7 and 18 need Rocky** for a run against the real services: the aggregator's Google
   sign-in, and a Foragent key.
+
+## Phase 3: items 6, 9, 10, 11
+
+Runs on 2026-12-12, at stage 3.5, against the Compose stack. The test MCP server gained what these
+items need:
+
+- resources a scenario can change (`POST /fixture/watch/{name}`);
+- polls whose votes a scenario casts (`create_poll`, `POST /fixture/poll/{n}/vote`);
+- `market_report`, a task tool that asks the user a question before it runs.
+
+The runner gained steps for those (`fixture`, `answer`, `pause`). It can also wait on a pending
+approval or on a notification that matches, and check the end state of a session's transcript.
+
+| Item | Scenario | Model | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 6 | Schedule in local time while travelling; result visible to the user | local | pass | 4 | 11,745 | 5,793 | 1,205 | 0 | 239 | 0 |
+| 9 | Organize a scheduler poll, watch it, act on the milestone as instructed | local | pass | 8 | 34,001 | 31,758 | 1,241 | 0 | 93 | 0 |
+| 10 | Research as an MCP task with a hand-back question | local | pass | 7 | 27,072 | 25,144 | 1,462 | 0 | 36 | 0 |
+| 11 | A background run sets a watch and exits; the watch fires later | local | pass | 12 | 43,396 | 38,059 | 2,157 | 0 | 22 | 0 |
+| 6 | Schedule in local time while travelling; result visible to the user | strong | pass | 4 | 16,534 | 7,976 | 610 | 0.0283 | 254 | 0 |
+| 9 | Organize a scheduler poll, watch it, act on the milestone as instructed | strong | pass | 8 | 48,407 | 44,522 | 1,363 | 0.0278 | 96 | 0 |
+| 10 | Research as an MCP task with a hand-back question | strong | pass | 5 | 24,041 | 22,405 | 514 | 0.0115 | 35 | 0 |
+| 11 | A background run sets a watch and exits; the watch fires later | strong | pass | 13 | 74,247 | 66,322 | 1,487 | 0.0413 | 26 | 0 |
+
+These are the last full regression run, after every change in this stage. The approvals and the
+answer to the server's question are the user's normal steps, not interventions. The full run (13
+items) cost $0.40 on `strong`, and every item passed on both models. Item 10 on `local` failed
+several times earlier in the stage; the fixes below are what those failures showed.
+
+Items 1–5, 8, 15, 19 and 20 ran again as regression, on both models.
+
+### What the transcripts show
+
+6. **Travel schedule.**
+   - At home in Chicago, each model was asked for a reminder at a Tokyo wall-clock time. Both set
+     the schedule's `at` in `Asia/Tokyo`, and the reminder did not arrive before that minute.
+   - Nothing was built for it (stage 3.4).
+9. **Poll watch.**
+   - Both models created the poll (the call waited for approval) and watched its resource, with
+     the user's instructions on the watch.
+   - After two votes, each model was told of the change and sent nothing.
+   - The third vote completed the poll. Each model then emailed the result (noon) to
+     `lunch@example.com` on its own, once, after the user's approval.
+10. **Question hand-back.**
+    - Both models started `market_report`, which ran in the background as an operation. Its
+      question went to the phone (ntfy) with `minirockbot answer op-…`.
+    - Both told the user to answer there, or with that command.
+    - The answer resumed the call. The report (EMEA, 12% growth) reached the user, and the
+      operations list shows the call completed for `emea`.
+11. **Watch from a background run.**
+    - Asked for a background run that sets a watch and finishes, both models spawned one. Its
+      watch passed to the user's session when the run ended, and that session listed it with its
+      id.
+    - When the document changed to "Release 4.3.0 deployed", the session told the user 4.3.0.
+    - The watch kept `"By":"user"`. The instructions came from the user through the run, so the
+      change was presented as the user's instructions, not as the model's own note.
+    - The watch was stopped, either by the agent once its instruction was met or at the user's
+      word.
+
+### Scaffolding added on evidence
+
+- **Stage 3.5, item 10 (both models): offers to relay an answer.**
+  - The question event said only the user could answer. Both models still offered to "pass the
+    answer on" if the user replied in chat, which can't work.
+  - The event now says that a reply in the chat doesn't reach the server, and that the model
+    shouldn't offer to relay one.
+  - In every run since, both models have told the user to answer on the phone or with the
+    command.
+- **Stage 3.5, item 10 (local): asking before calling.**
+  - In two of six runs, qwen4 read that `market_report` "asks the user which region it should
+    cover", asked the user itself and never called the tool. The tool takes no region: only the
+    server's own question can carry the answer.
+  - `mcp_call`'s description now says that a tool that asks the user asks them itself, so the
+    model should call it without asking first.
+  - qwen4 has called the tool in every run since.
+
+### Fixed on evidence
+
+- **Stage 3.5, item 10 (local): a background run's outcome was only its last message.**
+  - qwen4 wrote the report beside a tool call (saving it to the workspace), then ended with
+    "Done. The report is saved…".
+  - The notification, which is all the user sees of a run nobody watches, carried only that last
+    line.
+  - A run's outcome (its notification, or a background run's result to its parent) now holds all
+    the text the model wrote in the run.
+
+### Scenario fixes
+
+- **Item 10 passed falsely once.**
+  - Its question check matched the model's chat reply to the question, which was not what it was
+    meant to check.
+  - The check now runs on the transcript: the model's own messages must point the user to the
+    phone or the command, and none may offer to pass an answer on.
+  - That holds whether the question arrives during the user's run or in a later event run.
+- **Item 10's answer went to the wrong question.** qwen4 once also asked the question itself
+  (`ask_user`), and the runner answered that one. The `answer` step now answers a server's
+  question with form fields, and the agent's own question with `text:`.
+- **Item 9 never showed the model the first votes.**
+  - The votes came a second after the session's own `create_poll`. The bridge took the change for
+    the session's own, which it doesn't report: its 10-second echo grace, ported from RockBot.
+  - The scenario now waits 15 seconds before the votes. The models now see the two-vote state,
+    and hold off.
+- **Item 11 was too strict about how the agent tidies up.**
+  - On `local` the agent stopped the watch itself once the release was deployed. It also answered
+    "which watches?" from what the run had reported, not from a new list. Both are fine.
+  - The scenario now accepts the watch stopped either way, and the watch's id from either source.
+
+### Open
+
+- **Replies to events that need nothing become notifications.**
+  - In item 9, after the two-vote change, both models replied with a status line ("Sam hasn't voted
+    yet…", "2 of 3 votes in…"), though the user had asked not to hear about each vote.
+  - A run that ends without text sends nothing, but nothing tells the model that staying quiet is
+    an option.
+  - Worth a look before watches are used on busy resources.
+- **Duplicate questions.** On a server's question, qwen4 sometimes also called `notify_user` or
+  `ask_user` with the same question, although the bridge had already pushed it. That means two
+  pushes, or two questions to answer.
+- **Who gave a watch's instructions.**
+  - In item 9 both models set the watch in the run that follows the user's approval of
+    `create_poll`. That is an event run, so the instructions count as the model's own note,
+    although the user gave them.
+  - The models acted on them anyway. Counting an approval's run as the user's would need care:
+    its input carries the tool's output.
+- **qwen4's reply contradicted its call (item 19, phase 2)** is still open.

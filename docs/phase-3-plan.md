@@ -156,6 +156,8 @@ review checklist for these stages.
 | 3.4 | Item 6, scenario first: schedules already take a time zone, so the scenario runs before anything is built, and code or prompt changes follow only from what it shows. The `operations` fallback session | 6 |
 | 3.5 | Scenarios for items 6, 9, 10, 11 on `strong` and `local`; the scorecard; items 1–5, 8, 15, 19 and 20 again as regression | 6, 9–11 |
 
+All five stages are done; the results are in the [scorecard](scorecard.md).
+
 Each stage gets the same treatment as phases 1 and 2: unit and end-to-end tests, a live check on
 both models, a code review, CI, squash-merge.
 

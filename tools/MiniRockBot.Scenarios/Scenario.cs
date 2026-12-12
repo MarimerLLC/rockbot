@@ -48,7 +48,9 @@ public sealed class Scenario
 
 /// <summary>
 /// One step: exactly one of <see cref="Say"/>, <see cref="Restart"/>, <see cref="WaitNotifications"/>,
-/// <see cref="Call"/>, <see cref="Approve"/>, <see cref="Pushed"/> or <see cref="Get"/>.
+/// <see cref="Call"/>, <see cref="Approve"/> (it waits for a match), <see cref="Pushed"/>, <see cref="Get"/>,
+/// <see cref="Fixture"/> or <see cref="Answer"/>. For <see cref="WaitNotifications"/>, <see cref="Expect"/>
+/// also waits: until one of the notifications matches.
 /// </summary>
 public sealed class Step
 {
@@ -69,6 +71,23 @@ public sealed class Step
 
     /// <summary>A GET on the Host, such as <c>/approvals/proposals</c>; <see cref="Expect"/> and <see cref="Reject"/> apply to the body.</summary>
     public string? Get { get; set; }
+
+    /// <summary>
+    /// A POST of <see cref="Text"/> to the test MCP server's <c>/fixture/</c> path, such as
+    /// <c>watch/release</c> or <c>poll/1/vote</c>: someone else changing what it serves.
+    /// </summary>
+    public string? Fixture { get; set; }
+
+    public string? Text { get; set; }
+
+    /// <summary>
+    /// Answer, as the user would, the first question waiting (waiting for one to appear):
+    /// <c>field=value</c> pairs separated by <c>;</c> for a server's form, or <c>text:…</c> for the agent's own question.
+    /// </summary>
+    public string? Answer { get; set; }
+
+    /// <summary>Wait this many seconds, for something that should not happen to have its chance.</summary>
+    public int? Pause { get; set; }
 
     /// <summary>
     /// A user message, sent to <see cref="Thread"/>; the step waits for the run to finish.

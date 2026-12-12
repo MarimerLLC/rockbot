@@ -46,6 +46,8 @@ public static class McpTools
             "Call a tool on one of the user's MCP servers. Find it with mcp_search first. " +
             "A tool that changes something may need the user's approval first; then its outcome comes later as an event. " +
             "A slow tool may run in the background as an operation: the call returns its id at once, and the result comes later as an event. " +
+            // Item 10 (local): told the tool asks the user for a region, qwen4 asked first and didn't call it.
+            "A tool that asks the user something during the call asks them itself: call it without asking first, since an answer given to you can't reach it. " +
             "A long result is cut and saved whole under .out/; images and other files are saved under inbox/."),
     ];
 

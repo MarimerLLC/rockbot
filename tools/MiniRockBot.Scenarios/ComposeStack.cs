@@ -1,7 +1,8 @@
-using System.Globalization;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -194,10 +195,11 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
 
     /// <summary>
     /// Reads the notification channel from the start until it has carried <paramref name="count"/>
-    /// notifications of <paramref name="kind"/> (any kind when null). Fewer come back if the stream ends.
+    /// notifications of <paramref name="kind"/> (any kind when null) and, when <paramref name="until"/>
+    /// is given, one of them matches it. Returns them with when the Host published each; fewer come
+    /// back if the stream ends.
     /// </summary>
-    /// <summary>Notifications from the start of the stream, with when the Host published each.</summary>
-    public async Task<List<(string Text, DateTimeOffset At)>> WaitNotificationsAsync(int count, string? kind, CancellationToken ct)
+    public async Task<List<(string Text, DateTimeOffset At)>> WaitNotificationsAsync(int count, string? kind, string? until, CancellationToken ct)
     {
         var texts = new List<(string, DateTimeOffset)>();
         using var response = await Http.GetAsync("/agui/notify?after=0", HttpCompletionOption.ResponseHeadersRead, ct);
@@ -208,7 +210,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 continue;
             texts.Add(((string?)e["value"]?["text"] ?? "",
                 DateTimeOffset.TryParse((string?)e["value"]?["at"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var at) ? at : DateTimeOffset.UtcNow));
-            if (texts.Count >= count)
+            if (texts.Count >= count && (until is null || texts.Any(t => System.Text.RegularExpressions.Regex.IsMatch(t.Item1, until))))
                 break;
         }
         return texts;
@@ -221,6 +223,18 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     /// <summary>Approves, as the user would, each waiting call whose <c>server/tool arguments</c> matches; returns what happened.</summary>
     public async Task<List<string>> ApproveAsync(string pattern, CancellationToken ct)
     {
+        // A call made by a later run (an event's) may not be waiting yet.
+        while (true)
+        {
+            var done = await TryApproveAsync(pattern, ct);
+            if (done.Count > 0)
+                return done;
+            await Task.Delay(2000, ct);
+        }
+    }
+
+    private async Task<List<string>> TryApproveAsync(string pattern, CancellationToken ct)
+    {
         var pending = JsonNode.Parse(await Http.GetStringAsync("/approvals?state=pending", ct))!.AsArray();
         var done = new List<string>();
         foreach (var approval in pending.OfType<JsonObject>())
@@ -232,6 +246,40 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
             done.Add($"{call} -> {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(ct)}");
         }
         return done;
+    }
+
+    /// <summary>POSTs <paramref name="text"/> to the test MCP server's <c>/fixture/{path}</c>, from a container on its network.</summary>
+    public async Task<(int ExitCode, string Output)> FixtureAsync(string path, string text, CancellationToken ct) =>
+        await DockerAsync(["run", "--rm", "--network", $"{_project}_mcp-test", "busybox",
+            "wget", "-qO-", "--post-data", text, $"http://testmcp:8080/fixture/{path}"], ct);
+
+    /// <summary>
+    /// Answers the first question waiting of the answer's sort, once there is one: a server's form
+    /// for <c>field=value</c>, the agent's own (<c>ask_user</c>, no server) for <c>text:</c>.
+    /// Returns what the Host said.
+    /// </summary>
+    public async Task<string> AnswerAsync(string answer, CancellationToken ct)
+    {
+        var text = answer.StartsWith("text:", StringComparison.Ordinal);
+        while (true)
+        {
+            var running = JsonNode.Parse(await Http.GetStringAsync("/operations", ct))!.AsArray().OfType<JsonObject>()
+                .FirstOrDefault(o => (string?)o["kind"] == "question" && (string?)o["status"] == "running"
+                    && string.IsNullOrEmpty((string?)o["server"]) == text);
+            if (running is not null)
+            {
+                var pairs = text ? [] : answer.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(p => p.Split('=', 2)).ToList();
+                if (pairs.Any(p => p.Length != 2))
+                    return $"{running["id"]} -> not answered: \"{answer}\" is not field=value pairs or text:…";
+                var content = text
+                    ? new Dictionary<string, string> { ["answer"] = answer[5..] }
+                    : pairs.ToDictionary(p => p[0], p => p[1]);
+                using var response = await Http.PostAsJsonAsync($"/operations/{running["id"]}/answer", new { action = "accept", content }, ct);
+                return $"{running["id"]} -> {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(ct)}";
+            }
+            await Task.Delay(2000, ct);
+        }
     }
 
     /// <summary>What the scenario's ntfy server has received, as <c>title\nmessage</c> per push.</summary>
@@ -284,7 +332,14 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["MINIROCKBOT_BRIDGE_CONFIG"] = BridgeConfigPath,
             }, ct);
 
-    private static async Task<(int ExitCode, string Output)> ComposeAsync(string root, string project, string[] args,
+    private Task<(int ExitCode, string Output)> DockerAsync(string[] args, CancellationToken ct) =>
+        ProcessAsync(repositoryRoot, args, [], ct);
+
+    private static Task<(int ExitCode, string Output)> ComposeAsync(string root, string project, string[] args,
+        Dictionary<string, string> environment, CancellationToken ct) =>
+        ProcessAsync(root, ["compose", "-p", project, .. args], environment, ct);
+
+    private static async Task<(int ExitCode, string Output)> ProcessAsync(string root, string[] args,
         Dictionary<string, string> environment, CancellationToken ct)
     {
         var start = new ProcessStartInfo("docker")
@@ -294,7 +349,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
             RedirectStandardError = true,
             UseShellExecute = false,
         };
-        foreach (var arg in (string[])["compose", "-p", project, .. args])
+        foreach (var arg in args)
             start.ArgumentList.Add(arg);
         foreach (var (key, value) in environment)
             start.Environment[key] = value;

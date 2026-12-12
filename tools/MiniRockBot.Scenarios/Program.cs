@@ -201,6 +201,9 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             { Approve: { } pattern } => $"approve /{pattern}/",
             { Pushed: { } pattern } => $"pushed /{pattern}/",
             { Get: { } path } => $"GET {path}",
+            { Fixture: { } path } => $"fixture {path}: {Shorten(step.Text ?? "")}",
+            { Answer: { } answer } => $"answer {answer}",
+            { Pause: { } seconds } => $"pause {seconds}s",
             _ => $"[{step.Thread}] {Shorten(step.Say ?? "")}",
         };
         var clock = Stopwatch.StartNew();
@@ -215,7 +218,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             }
             if (step.WaitNotifications is { } count)
             {
-                var notifications = await host.WaitNotificationsAsync(count, step.NotificationKind, timeout.Token);
+                var notifications = await host.WaitNotificationsAsync(count, step.NotificationKind, step.Expect, timeout.Token);
                 var texts = notifications.Select(n => n.Text).ToList();
                 var problems = new List<string>();
                 if (texts.Count < count)
@@ -225,6 +228,8 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                     problems.Add($"one arrived at {early.At.ToUniversalTime():HH:mm:ss}Z, before {Target(step.NotBefore):HH:mm}Z");
                 if (step.Expect is not null && !Regex.IsMatch(string.Join("\n", texts), step.Expect))
                     problems.Add($"notifications do not match /{step.Expect}/");
+                if (step.Reject is not null && texts.FirstOrDefault(t => Regex.IsMatch(t, step.Reject)) is { } rejected)
+                    problems.Add($"a notification matches /{step.Reject}/: {Shorten(rejected)}");
                 return new StepResult(name, problems.Count == 0, Reply: string.Join("\n---\n", texts),
                     Error: problems.Count == 0 ? null : string.Join("; ", problems), Seconds: clock.Elapsed.TotalSeconds);
             }
@@ -246,7 +251,13 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                 }
                 else
                 {
+                    // What a later run does may not show yet: a GET with expect waits for it.
                     output = await host.Http.GetStringAsync(step.Get, timeout.Token);
+                    while (step.Expect is not null && !Regex.IsMatch(output, step.Expect) && clock.Elapsed < TimeSpan.FromSeconds(step.TimeoutSeconds) - TimeSpan.FromSeconds(3))
+                    {
+                        await Task.Delay(2000, timeout.Token);
+                        output = await host.Http.GetStringAsync(step.Get, timeout.Token);
+                    }
                 }
                 if (step.Expect is not null && !Regex.IsMatch(output, step.Expect))
                     problems.Add($"output does not match /{step.Expect}/");
@@ -254,6 +265,22 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                     problems.Add($"output matches /{step.Reject}/");
                 return new StepResult(name, problems.Count == 0, output,
                     Error: problems.Count == 0 ? null : string.Join("; ", problems), Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.Pause is { } pause)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(pause), timeout.Token);
+                return new StepResult(name, true, Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.Fixture is not null)
+            {
+                var (exit, output) = await host.FixtureAsync(step.Fixture, step.Text ?? "", timeout.Token);
+                return new StepResult(name, exit == 0, output, Error: exit == 0 ? null : $"exit {exit}", Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.Answer is not null)
+            {
+                var said = await host.AnswerAsync(step.Answer, timeout.Token);
+                var ok = said.Contains(" -> 200 ", StringComparison.Ordinal);
+                return new StepResult(name, ok, said, Error: ok ? null : "the answer was refused", Seconds: clock.Elapsed.TotalSeconds);
             }
             if (step.Approve is not null)
             {

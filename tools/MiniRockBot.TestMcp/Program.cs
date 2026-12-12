@@ -13,6 +13,8 @@ using MiniRockBot.TestMcp;
 var builder = WebApplication.CreateSlimBuilder(args);
 var watches = new WatchableResources();
 builder.Services.AddSingleton<Mailbox>();
+builder.Services.AddSingleton(watches);
+builder.Services.AddSingleton<Polls>();
 builder.Services
     .AddMcpServer(o =>
     {
@@ -22,12 +24,13 @@ builder.Services
             "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG; " +
             "research looks a topic up in the archive, slowly (it runs as a task); market_report writes a market report, " +
             "asking the user which region it should cover (a task). The resources fixture://watch/{name} are shared " +
-            "documents others edit; set_watch_resource changes one.";
+            "documents others edit; set_watch_resource changes one. create_poll starts a poll whose status is one of them.";
         watches.Configure(o);
     })
     .WithHttpTransport()
     .WithTools<MailboxTools>()
     .WithTools(watches.Tools())
+    .WithTools<PollTools>()
     .WithResources(watches.Resources())
     // research and market_report run as tasks (when the client asks for one); every other tool answers at once.
     .WithTasks(new InMemoryMcpTaskStore(), o => o.ExecutionModeSelector = r =>
@@ -53,6 +56,9 @@ app.MapPost("/fixture/watch/{name}", async (string name, HttpRequest request) =>
     watches.Set(name, await new StreamReader(request.Body).ReadToEndAsync());
     return Results.Ok();
 });
+// A vote, "Name:option", as a voter would cast it.
+app.MapPost("/fixture/poll/{number:int}/vote", async (int number, HttpRequest request, Polls polls) =>
+    polls.Vote(number, await new StreamReader(request.Body).ReadToEndAsync()) ? Results.Ok() : Results.BadRequest());
 app.MapMcp("/mcp");
 app.Run();
 

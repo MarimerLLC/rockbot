@@ -267,8 +267,8 @@ the Host is not contained; use it for debugging.
 
 ## Status
 
-Phases 1 (the kernel) and 2 (the bridge) are done: see the [scorecard](docs/scorecard.md). Phase 3
-(operations: MCP tasks, questions and watches done; item 6 next) is in progress; see [its plan](docs/phase-3-plan.md).
+Phases 1 (the kernel), 2 (the bridge) and 3 (operations: MCP tasks, questions and watches) are
+done: see the [scorecard](docs/scorecard.md). Phase 4 (A2A) is next; see [its plan](docs/phase-4-plan.md).
 Nothing here is ready for use.
 
 ## License
