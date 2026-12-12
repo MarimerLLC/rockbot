@@ -3,3 +3,6 @@
 **/data/
 .git/
 .vs/
+scenario-results/
+.env
+docs/

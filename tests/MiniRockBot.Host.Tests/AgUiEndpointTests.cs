@@ -34,7 +34,6 @@ public sealed class AgUiEndpointTests
             b.UseSetting("Host:AccessToken", Token);
             b.UseSetting("Kernel:DataDirectory", _dataDirectory);
             b.UseSetting("Kernel:DefaultModel", "test");
-            b.UseSetting("Sandbox:Mode", "External");
             b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
             b.UseSetting("Sandbox:Token", "unused");
             b.ConfigureServices(s =>

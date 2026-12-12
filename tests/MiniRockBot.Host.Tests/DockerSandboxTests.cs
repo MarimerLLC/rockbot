@@ -1,13 +1,12 @@
 using System.Diagnostics;
-using Microsoft.Extensions.Logging.Abstractions;
-using MiniRockBot.Kernel;
+using System.Security.Cryptography;
 using MiniRockBot.Kernel.Workspace;
 
 namespace MiniRockBot.Host.Tests;
 
 /// <summary>
-/// The real sandbox image, started by the launcher and used through the kernel's client.
-/// Inconclusive without Docker.
+/// The real sandbox image, started here as Compose would start it, and used through the kernel's
+/// client. Inconclusive without Docker.
 /// </summary>
 [TestClass]
 [DoNotParallelize]
@@ -17,7 +16,7 @@ public sealed class DockerSandboxTests
 
     private static string? _skip;
     private static string _workspace = null!;
-    private static SandboxLauncher _launcher = null!;
+    private static string? _container;
     private static SandboxClient _sandbox = null!;
 
     [ClassInitialize]
@@ -34,21 +33,50 @@ public sealed class DockerSandboxTests
         Assert.AreEqual(0, build.ExitCode, build.Output);
 
         _workspace = Path.Combine(Path.GetTempPath(), "minirockbot-docker-tests", Guid.NewGuid().ToString("N"));
-        var connection = new SandboxConnection();
-        _launcher = new SandboxLauncher(
-            new SandboxSettings { Image = Image, ContainerName = "minirockbot-sandbox-test-" + Guid.NewGuid().ToString("N")[..8], WorkspaceDirectory = _workspace },
-            new KernelOptions(),
-            connection,
-            NullLogger<SandboxLauncher>.Instance);
-        await _launcher.StartAsync(CancellationToken.None);
+        Directory.CreateDirectory(_workspace);
+        _container = "minirockbot-sandbox-test-" + Guid.NewGuid().ToString("N")[..8];
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        List<string> run = ["run", "-d", "--name", _container, "-p", "127.0.0.1::8080", "-v", $"{_workspace}:/work", "-e", "Sandbox__Token"];
+        if (OperatingSystem.IsLinux())
+        {
+            // A bind mount keeps the host's owner, so run as the test's user (CI runs as non-root).
+            var user = (await RunAsync("id", "-u")).Output.Trim();
+            var group = (await RunAsync("id", "-g")).Output.Trim();
+            run.AddRange(["--user", $"{user}:{group}", "-e", "HOME=/tmp"]);
+        }
+        run.Add(Image);
+        // The token travels in the docker CLI's environment, not on its command line.
+        var started = await RunAsync("docker", [.. run], ("Sandbox__Token", token));
+        Assert.AreEqual(0, started.ExitCode, started.Output);
+
+        var port = (await RunAsync("docker", "port", _container, "8080/tcp")).Output
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .First(l => l.StartsWith("127.0.0.1:", StringComparison.Ordinal));
+        var connection = new SandboxConnection { BaseAddress = new Uri($"http://{port}/"), Token = token };
         _sandbox = new SandboxClient(new HttpClient(), connection);
+
+        using var http = new HttpClient();
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                if ((await http.GetAsync(new Uri(connection.BaseAddress, "health"))).IsSuccessStatusCode)
+                    break;
+            }
+            catch (HttpRequestException)
+            {
+            }
+            if (i >= 120)
+                Assert.Fail("The sandbox did not become healthy in 30 seconds.");
+            await Task.Delay(250);
+        }
     }
 
     [ClassCleanup]
     public static async Task StopAsync()
     {
-        if (_launcher is not null)
-            await _launcher.StopAsync(CancellationToken.None);
+        if (_container is not null)
+            await RunAsync("docker", "rm", "-f", _container);
     }
 
     [TestInitialize]
@@ -115,11 +143,15 @@ public sealed class DockerSandboxTests
         throw new InvalidOperationException("The repository root was not found.");
     }
 
-    private static async Task<(int ExitCode, string Output)> RunAsync(string file, params string[] args)
+    private static Task<(int ExitCode, string Output)> RunAsync(string file, params string[] args) => RunAsync(file, args, null);
+
+    private static async Task<(int ExitCode, string Output)> RunAsync(string file, string[] args, (string Name, string Value)? environment)
     {
         var start = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in args)
             start.ArgumentList.Add(arg);
+        if (environment is { } env)
+            start.Environment[env.Name] = env.Value;
         try
         {
             using var process = Process.Start(start)!;

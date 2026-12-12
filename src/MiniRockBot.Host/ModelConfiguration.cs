@@ -6,19 +6,16 @@ using RockBot.Llm.Anthropic;
 
 namespace MiniRockBot.Host;
 
-/// <summary>One model alias in the <c>Models</c> configuration section.</summary>
+/// <summary>
+/// One model alias in the <c>Models</c> configuration section. No endpoint and no key: every model
+/// call goes through the bridge, which holds the provider keys (the agent holds none).
+/// </summary>
 public sealed class ModelSettings
 {
-    /// <summary><c>Anthropic</c> (native, with prompt caching) or <c>OpenAICompatible</c>.</summary>
+    /// <summary><c>Anthropic</c> (native, with prompt caching) or <c>OpenAICompatible</c>; the bridge's alias must match.</summary>
     public string Provider { get; set; } = "Anthropic";
 
     public string ModelId { get; set; } = "";
-
-    /// <summary>Base URL. Required for <c>OpenAICompatible</c>; optional for Anthropic.</summary>
-    public string? Endpoint { get; set; }
-
-    /// <summary>From user-secrets or the environment, never from appsettings.json.</summary>
-    public string? ApiKey { get; set; }
 
     public int ContextWindowTokens { get; set; } = 200_000;
 
@@ -32,16 +29,32 @@ public sealed class ModelSettings
     public double? CacheWritePricePerMillion { get; set; }
 }
 
-/// <summary>Builds the model catalog from configuration.</summary>
+/// <summary>The bridge as the Host sees it: where it is and the token the Host presents.</summary>
+public sealed class BridgeSettings
+{
+    public string? Url { get; set; }
+
+    public string? Token { get; set; }
+}
+
+/// <summary>Builds the model catalog from configuration, each alias reached through the bridge.</summary>
 public static class ModelConfiguration
 {
     public static ModelCatalog Build(IConfiguration configuration, ILogger logger)
     {
+        var bridge = configuration.GetSection("Bridge").Get<BridgeSettings>() ?? new BridgeSettings();
+        if (string.IsNullOrWhiteSpace(bridge.Url) || string.IsNullOrWhiteSpace(bridge.Token))
+        {
+            logger.LogWarning("Bridge:Url or Bridge:Token is not set, so no model is available");
+            return new ModelCatalog([]);
+        }
+
         var entries = new List<ModelEntry>();
         foreach (var section in configuration.GetSection("Models").GetChildren())
         {
             var settings = section.Get<ModelSettings>() ?? new ModelSettings();
-            var client = TryCreateClient(section.Key, settings, logger);
+            var endpoint = $"{bridge.Url.TrimEnd('/')}/llm/{Uri.EscapeDataString(section.Key)}";
+            var client = TryCreateClient(section.Key, settings, endpoint, bridge.Token, logger);
             if (client is not null)
             {
                 var price = settings.InputPricePerMillion is { } input
@@ -53,7 +66,8 @@ public static class ModelConfiguration
         return new ModelCatalog(entries);
     }
 
-    private static IChatClient? TryCreateClient(string alias, ModelSettings settings, ILogger logger)
+    /// <summary>A client for one alias; the bridge token goes where the provider key would.</summary>
+    private static IChatClient? TryCreateClient(string alias, ModelSettings settings, string endpoint, string token, ILogger logger)
     {
         if (string.IsNullOrWhiteSpace(settings.ModelId))
         {
@@ -63,20 +77,16 @@ public static class ModelConfiguration
 
         switch (settings.Provider)
         {
-            case "Anthropic" when !string.IsNullOrWhiteSpace(settings.ApiKey):
+            case "Anthropic":
                 return AnthropicChatClientFactory.Create(
-                    settings.ApiKey, settings.ModelId, settings.Endpoint, reasoningEffort: null, new AnthropicProviderOptions());
+                    token, settings.ModelId, endpoint, reasoningEffort: null, new AnthropicProviderOptions());
 
-            case "OpenAICompatible" when !string.IsNullOrWhiteSpace(settings.Endpoint):
-                var openAi = new OpenAIClient(
-                    new ApiKeyCredential(string.IsNullOrWhiteSpace(settings.ApiKey) ? "none" : settings.ApiKey),
-                    new OpenAIClientOptions { Endpoint = new Uri(settings.Endpoint) });
-                return openAi.GetChatClient(settings.ModelId).AsIChatClient();
+            case "OpenAICompatible":
+                return new OpenAIClient(new ApiKeyCredential(token), new OpenAIClientOptions { Endpoint = new Uri(endpoint) })
+                    .GetChatClient(settings.ModelId).AsIChatClient();
 
             default:
-                logger.LogWarning(
-                    "Model '{Alias}' ({Provider}) is missing its {Setting}; it is not available",
-                    alias, settings.Provider, settings.Provider == "OpenAICompatible" ? "Endpoint" : "ApiKey");
+                logger.LogWarning("Model '{Alias}' has an unknown provider '{Provider}'; it is not available", alias, settings.Provider);
                 return null;
         }
     }

@@ -1,0 +1,80 @@
+# Mini-RockBot: three containers, and only the bridge holds credentials.
+#
+#   scripts/init-env.sh      # once: writes .env with fresh tokens; then add your model keys to it
+#   docker compose up -d --build
+#
+# The Host (the agent) has no keys and no Docker access; its model calls go through the bridge,
+# which adds the keys. The Host does have a route out (Docker cannot publish a port from an
+# internal-only network, and your clients need its port), but nothing secret to send. The sandbox
+# (where model-written code runs) has no keys and no route out. Values come from .env; see
+# .env.example.
+name: minirockbot
+
+services:
+  host:
+    build: { context: ., dockerfile: src/MiniRockBot.Host/Dockerfile }
+    image: minirockbot-host:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      Host__AccessToken: ${MINIROCKBOT_ACCESS_TOKEN:?set MINIROCKBOT_ACCESS_TOKEN in .env}
+      Kernel__DefaultModel: ${MINIROCKBOT_MODEL:-strong}
+      Kernel__HomeTimeZone: ${MINIROCKBOT_TIME_ZONE:-UTC}
+      Bridge__Url: http://bridge:8080
+      Bridge__Token: ${MINIROCKBOT_BRIDGE_HOST_TOKEN:?set MINIROCKBOT_BRIDGE_HOST_TOKEN in .env}
+      Sandbox__Url: http://sandbox:8080
+      Sandbox__Token: ${MINIROCKBOT_SANDBOX_TOKEN:?set MINIROCKBOT_SANDBOX_TOKEN in .env}
+    volumes:
+      - ${MINIROCKBOT_HOST_DATA:-host-data}:/data
+    ports:
+      # Your clients (the CLI, an AG-UI client) connect here; only from this machine by default.
+      - "127.0.0.1:${MINIROCKBOT_PORT:-5295}:8080"
+    networks: [front, agent]
+    depends_on:
+      sandbox: { condition: service_healthy }
+      bridge: { condition: service_started }
+    restart: unless-stopped
+
+  sandbox:
+    build: { context: ., dockerfile: src/MiniRockBot.Sandbox/Dockerfile }
+    image: minirockbot-sandbox:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      Sandbox__Token: ${MINIROCKBOT_SANDBOX_TOKEN:?set MINIROCKBOT_SANDBOX_TOKEN in .env}
+    volumes:
+      - ${MINIROCKBOT_WORKSPACE:-workspace}:/work
+    # Internal only: no route out. Later phases add the bridge's MCP endpoints for `rb`.
+    networks: [agent]
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
+  bridge:
+    build: { context: ., dockerfile: src/MiniRockBot.Bridge/Dockerfile }
+    image: minirockbot-bridge:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      Bridge__HostToken: ${MINIROCKBOT_BRIDGE_HOST_TOKEN:?set MINIROCKBOT_BRIDGE_HOST_TOKEN in .env}
+      Bridge__Models__strong__Provider: Anthropic
+      Bridge__Models__strong__ApiKey: ${ANTHROPIC_API_KEY:-}
+      Bridge__Models__local__Provider: OpenAICompatible
+      Bridge__Models__local__Endpoint: ${LOCAL_MODEL_ENDPOINT:-}
+      Bridge__Models__local__ApiKey: ${LOCAL_MODEL_API_KEY:-}
+    volumes:
+      - bridge-data:/data
+    # The only container with a route out.
+    networks: [agent, egress]
+    extra_hosts:
+      # So LOCAL_MODEL_ENDPOINT can name a server on this machine, on Linux as on Docker Desktop.
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+networks:
+  agent:
+    internal: true
+  front: {}
+  egress: {}
+
+volumes:
+  host-data: {}
+  workspace: {}
+  bridge-data: {}

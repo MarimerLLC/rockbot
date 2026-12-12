@@ -1,0 +1,275 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace MiniRockBot.Scenarios;
+
+/// <summary>What one run of a model produced, as the AG-UI stream showed it.</summary>
+public sealed record TurnOutput(string Reply, IReadOnlyList<string> ToolCalls, string? Error, string? Stopped);
+
+/// <summary>
+/// A Mini-RockBot stack (Host, sandbox, bridge) started from the repository's compose.yaml as its
+/// own Compose project, with fresh tokens, a free port, and the Host's data and the workspace
+/// bind-mounted from the scenario's directory so the runner can check them. Model keys reach the
+/// bridge the same way as for any Compose run: from .env or the runner's environment.
+/// </summary>
+public sealed class ComposeStack(string repositoryRoot, string dataDirectory, string model,
+    IReadOnlyDictionary<string, string> hostSettings) : IAsyncDisposable
+{
+    private readonly string _project = "mrb-scenario-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
+    private readonly string _accessToken = Token();
+    private readonly string _bridgeToken = Token();
+    private readonly string _sandboxToken = Token();
+    private readonly int _port = FreePort();
+    private HttpClient? _http;
+
+    /// <summary>Scenario images get their own tag, so a run never replaces the images a real stack uses.</summary>
+    private const string ImageTag = "scenario";
+
+    public string LogPath => Path.Combine(dataDirectory, "..", "stack.log");
+
+    private string OverridePath => Path.Combine(dataDirectory, "..", "compose.scenario.yaml");
+
+    public HttpClient Http => _http ?? throw new InvalidOperationException("The host is not running.");
+
+    /// <summary>Builds the stack's images; the scenarios then start them without building.</summary>
+    public static async Task BuildAsync(string repositoryRoot)
+    {
+        // The compose file requires the tokens even to build; any value will do.
+        var result = await ComposeAsync(repositoryRoot, "mrb-scenario-build", ["build"],
+            new()
+            {
+                ["MINIROCKBOT_ACCESS_TOKEN"] = "x",
+                ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = "x",
+                ["MINIROCKBOT_SANDBOX_TOKEN"] = "x",
+                ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
+            },
+            CancellationToken.None);
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException($"docker compose build failed:\n{result.Output}");
+    }
+
+    /// <summary>Starts the stack (or what of it is stopped) and waits until the Host answers.</summary>
+    public async Task StartAsync(CancellationToken ct)
+    {
+        if (!File.Exists(OverridePath))
+            await File.WriteAllTextAsync(OverridePath, await OverrideYamlAsync(ct), ct);
+
+        var up = await RunAsync(["up", "-d", "--no-build", "--wait"], ct);
+        if (up.ExitCode != 0)
+            throw new InvalidOperationException($"docker compose up failed:\n{up.Output}");
+
+        _http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{_port}"), Timeout = Timeout.InfiniteTimeSpan };
+        _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _accessToken);
+
+        var deadline = DateTime.UtcNow.AddMinutes(2);
+        while (true)
+        {
+            try
+            {
+                using var probe = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                using var response = await _http.GetAsync("/agui/threads/ready-probe/messages", probe.Token);
+                // Our host, with our token, knows no such thread. Anything else is not our host.
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    return;
+                throw new InvalidOperationException($"Port {_port} answered {(int)response.StatusCode} instead of the host.");
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                if (DateTime.UtcNow > deadline)
+                    throw new TimeoutException($"The host did not answer within 2 minutes; see {LogPath}.");
+                await Task.Delay(500, ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The scenario's own settings for the stack: its Host settings (a smaller context window, say)
+    /// and, on Linux, the user the Host and the sandbox run as, so they can write the bind-mounted
+    /// directories, which belong to whoever runs the scenarios.
+    /// </summary>
+    private async Task<string> OverrideYamlAsync(CancellationToken ct)
+    {
+        var user = OperatingSystem.IsLinux()
+            ? $"{(await IdAsync("-u", ct))}:{(await IdAsync("-g", ct))}"
+            : null;
+        var yaml = new StringBuilder("services:\n  host:\n");
+        if (user is not null)
+            yaml.Append($"    user: \"{user}\"\n");
+        yaml.Append("    environment:\n      HOME: /tmp\n");
+        foreach (var (key, value) in hostSettings)
+            yaml.Append($"      {JsonSerializer.Serialize(key)}: {JsonSerializer.Serialize(value)}\n");
+        if (user is not null)
+            yaml.Append($"  sandbox:\n    user: \"{user}\"\n    environment:\n      HOME: /tmp\n");
+        return yaml.ToString();
+    }
+
+    private static async Task<string> IdAsync(string flag, CancellationToken ct)
+    {
+        using var process = Process.Start(new ProcessStartInfo("id", [flag]) { RedirectStandardOutput = true })
+            ?? throw new InvalidOperationException("Could not run id.");
+        var output = await process.StandardOutput.ReadToEndAsync(ct);
+        await process.WaitForExitAsync(ct);
+        return output.Trim();
+    }
+
+    /// <summary>Kills the Host container, as a crash would; the sandbox and the bridge keep running.</summary>
+    public async Task KillAsync()
+    {
+        _http?.Dispose();
+        _http = null;
+        await RunAsync(["kill", "host"], CancellationToken.None);
+    }
+    /// <summary>Sends one user message and reads the run's stream to its end.</summary>
+    public async Task<TurnOutput> SayAsync(string thread, string text, CancellationToken ct)
+    {
+        var body = new JsonObject
+        {
+            ["threadId"] = thread,
+            ["runId"] = Guid.NewGuid().ToString("N"),
+            ["messages"] = new JsonArray(new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["role"] = "user", ["content"] = text }),
+            ["tools"] = new JsonArray(),
+            ["context"] = new JsonArray(),
+            ["state"] = new JsonObject(),
+            ["forwardedProps"] = new JsonObject(),
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/agui")
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            return new TurnOutput("", [], $"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}", null);
+
+        var reply = new StringBuilder();
+        var calls = new List<(string Id, string Name, StringBuilder Args)>();
+        string? error = null, stopped = null;
+        var finished = false;
+        await foreach (var e in EventsAsync(response, ct))
+        {
+            switch ((string?)e["type"])
+            {
+                case "TEXT_MESSAGE_CONTENT":
+                    reply.Append((string?)e["delta"]);
+                    break;
+                case "TEXT_MESSAGE_END":
+                    reply.AppendLine();
+                    break;
+                case "TOOL_CALL_START":
+                    calls.Add(((string)e["toolCallId"]!, (string)e["toolCallName"]!, new StringBuilder()));
+                    break;
+                case "TOOL_CALL_ARGS":
+                    calls.Find(c => c.Id == (string?)e["toolCallId"]).Args?.Append((string?)e["delta"]);
+                    break;
+                case "CUSTOM" when (string?)e["name"] == "minirockbot.stopped":
+                    stopped = e["value"]?.ToJsonString();
+                    break;
+                case "RUN_ERROR":
+                    error = (string?)e["message"];
+                    break;
+                case "RUN_FINISHED":
+                    finished = true;
+                    break;
+            }
+        }
+        if (!finished && error is null)
+            error = "The stream ended before the run finished.";
+        return new TurnOutput(reply.ToString().Trim(), calls.Select(c => $"{c.Name} {c.Args}").ToList(), error, stopped);
+    }
+
+    /// <summary>
+    /// Reads the notification channel from the start until it has carried <paramref name="count"/>
+    /// notifications of <paramref name="kind"/> (any kind when null). Fewer come back if the stream ends.
+    /// </summary>
+    public async Task<List<string>> WaitNotificationsAsync(int count, string? kind, CancellationToken ct)
+    {
+        var texts = new List<string>();
+        using var response = await Http.GetAsync("/agui/notify?after=0", HttpCompletionOption.ResponseHeadersRead, ct);
+        response.EnsureSuccessStatusCode();
+        await foreach (var e in EventsAsync(response, ct))
+        {
+            if (kind is not null && (string?)e["value"]?["kind"] != kind)
+                continue;
+            texts.Add((string?)e["value"]?["text"] ?? "");
+            if (texts.Count >= count)
+                break;
+        }
+        return texts;
+    }
+
+    private static async IAsyncEnumerable<JsonNode> EventsAsync(HttpResponseMessage response,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(ct));
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.StartsWith("data: ", StringComparison.Ordinal) && JsonNode.Parse(line[6..]) is { } e)
+                yield return e;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _http?.Dispose();
+        var logs = await RunAsync(["logs", "--no-color", "--timestamps"], CancellationToken.None);
+        await File.WriteAllTextAsync(LogPath, logs.Output);
+        await RunAsync(["down", "--volumes", "--remove-orphans"], CancellationToken.None);
+    }
+
+    private Task<(int ExitCode, string Output)> RunAsync(string[] args, CancellationToken ct) =>
+        ComposeAsync(repositoryRoot, _project, ["-f", Path.Combine(repositoryRoot, "compose.yaml"), "-f", OverridePath, .. args],
+            new()
+            {
+                ["MINIROCKBOT_ACCESS_TOKEN"] = _accessToken,
+                ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = _bridgeToken,
+                ["MINIROCKBOT_SANDBOX_TOKEN"] = _sandboxToken,
+                ["MINIROCKBOT_PORT"] = _port.ToString(),
+                ["MINIROCKBOT_MODEL"] = model,
+                ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
+                ["MINIROCKBOT_HOST_DATA"] = Path.GetFullPath(dataDirectory),
+                ["MINIROCKBOT_WORKSPACE"] = Path.GetFullPath(Path.Combine(dataDirectory, "workspace")),
+            }, ct);
+
+    private static async Task<(int ExitCode, string Output)> ComposeAsync(string root, string project, string[] args,
+        Dictionary<string, string> environment, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo("docker")
+        {
+            WorkingDirectory = root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        foreach (var arg in (string[])["compose", "-p", project, .. args])
+            start.ArgumentList.Add(arg);
+        foreach (var (key, value) in environment)
+            start.Environment[key] = value;
+        using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start docker.");
+        var output = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+        var error = process.StandardError.ReadToEndAsync(CancellationToken.None);
+        try
+        {
+            await process.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
+        return (process.ExitCode, await output + await error);
+    }
+
+    private static string Token() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
+    }
+}

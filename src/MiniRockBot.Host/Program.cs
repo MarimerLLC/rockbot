@@ -20,12 +20,19 @@ builder.Services.AddSingleton<IModelCatalog>(sp =>
     ModelConfiguration.Build(
         sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<ILoggerFactory>().CreateLogger("Models")));
 builder.Services.AddSingleton(sp =>
-    sp.GetRequiredService<IConfiguration>().GetSection("Sandbox").Get<SandboxSettings>() ?? new SandboxSettings());
-builder.Services.AddSingleton<SandboxConnection>();
+{
+    var settings = sp.GetRequiredService<IConfiguration>().GetSection("Sandbox").Get<SandboxSettings>() ?? new SandboxSettings();
+    if (string.IsNullOrWhiteSpace(settings.Url) || string.IsNullOrWhiteSpace(settings.Token))
+        throw new InvalidOperationException("Sandbox:Url and Sandbox:Token must be set.");
+    return new SandboxConnection
+    {
+        BaseAddress = new Uri(settings.Url.EndsWith('/') ? settings.Url : settings.Url + "/"),
+        Token = settings.Token,
+    };
+});
 // No overall timeout: the sandbox bounds each command itself (at most 600 seconds).
 builder.Services.AddSingleton<ISandbox>(sp =>
     new SandboxClient(new HttpClient { Timeout = Timeout.InfiniteTimeSpan }, sp.GetRequiredService<SandboxConnection>()));
-builder.Services.AddHostedService<SandboxLauncher>();
 builder.Services.AddSingleton<WorkspaceContextLoader>();
 builder.Services.AddSingleton(sp => new ToolSet(
 [
@@ -41,7 +48,6 @@ builder.Services.AddSingleton<AgentLoop>();
 builder.Services.AddSingleton<Notifier>();
 builder.Services.AddSingleton<SessionRunner>();
 builder.Services.AddSingleton<Scheduler>();
-// After the sandbox launcher: started after it, stopped before it.
 builder.Services.AddHostedService<KernelService>();
 
 var app = builder.Build();

@@ -17,7 +17,7 @@ public sealed class Scenario
     /// <summary>What passing means, copied from the checklist, for the scorecard.</summary>
     public string PassesWhen { get; set; } = "";
 
-    /// <summary>Extra host configuration as environment variables; <c>{model}</c> becomes the model alias.</summary>
+    /// <summary>Extra Host configuration, as environment variables for the Host container; <c>{model}</c> becomes the model alias.</summary>
     public Dictionary<string, string> Config { get; set; } = [];
 
     /// <summary>Workspace files to write before the host starts: relative path to content.</summary>
@@ -63,7 +63,7 @@ public sealed class Step
     /// <summary>A regular expression one of the run's tool calls (<c>name arguments</c>) must match.</summary>
     public string? ExpectTool { get; set; }
 
-    /// <summary>Stop the host (killed, as a crash would) and start it again on the same data.</summary>
+    /// <summary>Kill the Host container, as a crash would, and start it again on the same data.</summary>
     public bool Restart { get; set; }
 
     /// <summary>Wait until the notification channel has carried this many notifications (of <see cref="NotificationKind"/>) in all.</summary>

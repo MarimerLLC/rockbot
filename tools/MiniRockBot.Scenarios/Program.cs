@@ -27,9 +27,6 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         [CommandOption("-m|--model <ALIAS>"), Description("Model alias the host uses for new sessions, as configured on the host.")]
         public string Model { get; init; } = "local";
 
-        [CommandOption("--host <DLL>"), Description("The built host. Default: src/MiniRockBot.Host/bin/Debug/net10.0/MiniRockBot.Host.dll.")]
-        public string? Host { get; init; }
-
         [CommandOption("--out <DIR>"), Description("Results directory. Default: scenario-results.")]
         public string? Out { get; init; }
     }
@@ -37,12 +34,6 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
     {
         var root = FindRepositoryRoot();
-        var hostDll = Path.GetFullPath(settings.Host ?? Path.Combine(root, "src/MiniRockBot.Host/bin/Debug/net10.0/MiniRockBot.Host.dll"));
-        if (!File.Exists(hostDll))
-        {
-            AnsiConsole.MarkupLine($"[red]No host at {Markup.Escape(hostDll)}. Build the solution first.[/]");
-            return 2;
-        }
         var files = settings.Scenarios.Length > 0
             ? settings.Scenarios.Select(Path.GetFullPath).ToArray()
             : Directory.GetFiles(Path.Combine(root, "scenarios"), "*.json").Order().ToArray();
@@ -67,6 +58,17 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             return 2;
         }
 
+        AnsiConsole.MarkupLine("[grey]Building the images (docker compose build)…[/]");
+        try
+        {
+            await ComposeStack.BuildAsync(root);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+            return 2;
+        }
+
         var outDir = Path.Combine(Path.GetFullPath(settings.Out ?? Path.Combine(root, "scenario-results")),
             $"{DateTime.Now:yyyyMMdd-HHmmss}-{settings.Model}");
         Directory.CreateDirectory(outDir);
@@ -75,7 +77,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         {
             AnsiConsole.MarkupLine($"[bold]Item {scenario.Item}: {Markup.Escape(scenario.Name)}[/] on {Markup.Escape(settings.Model)}");
             var dir = Path.Combine(outDir, Path.GetFileNameWithoutExtension(file));
-            var result = await RunScenarioAsync(scenario, settings.Model, hostDll, dir);
+            var result = await RunScenarioAsync(scenario, settings.Model, root, dir);
             await File.WriteAllTextAsync(Path.Combine(dir, "result.json"), JsonSerializer.Serialize(result, Scenario.Json));
             AnsiConsole.MarkupLine(result.Passed ? "  [green]passed[/]" : "  [red]failed[/]");
             results.Add(result);
@@ -89,7 +91,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         return results.All(r => r.Passed) ? 0 : 1;
     }
 
-    private static async Task<ScenarioResult> RunScenarioAsync(Scenario scenario, string model, string hostDll, string dir)
+    private static async Task<ScenarioResult> RunScenarioAsync(Scenario scenario, string model, string root, string dir)
     {
         var data = Path.Combine(dir, "data");
         var workspace = Path.Combine(data, "workspace");
@@ -100,13 +102,12 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             Directory.CreateDirectory(Path.GetDirectoryName(full)!);
             await File.WriteAllTextAsync(full, content.ReplaceLineEndings("\n"));
         }
-        var environment = scenario.Config.ToDictionary(c => c.Key.Replace("{model}", model), c => c.Value.Replace("{model}", model));
-        environment["Kernel__DefaultModel"] = model;
+        var hostSettings = scenario.Config.ToDictionary(c => c.Key.Replace("{model}", model), c => c.Value.Replace("{model}", model));
 
         var steps = new List<StepResult>();
         var checks = new List<CheckResult>();
         var clock = Stopwatch.StartNew();
-        await using (var host = new HostProcess(hostDll, data, environment))
+        await using (var host = new ComposeStack(root, data, model, hostSettings))
         {
             try
             {
@@ -156,7 +157,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             steps.All(s => s.Passed) && checks.All(c => c.Passed), Math.Round(wall), usage, steps, checks);
     }
 
-    private static async Task<StepResult> RunStepAsync(HostProcess host, Step step)
+    private static async Task<StepResult> RunStepAsync(ComposeStack host, Step step)
     {
         var name = step switch
         {

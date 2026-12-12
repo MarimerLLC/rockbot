@@ -27,43 +27,50 @@ The design and its decisions live in the RockBot repository:
 
 This repository's own plans are in [docs/](docs/).
 
-## Running locally
+## Running it
 
-The model's shell runs in a Docker container. Build its image once (and again after changing
-`src/MiniRockBot.Sandbox`):
+Mini-RockBot runs as three containers with Docker Compose:
+
+| Container | Holds | Network |
+|---|---|---|
+| `host` | The agent: kernel, model loop, AG-UI channel. **No credentials**, no Docker access | Reaches the bridge and the sandbox; its port is published on 127.0.0.1 for your clients |
+| `sandbox` | The model's shell and the workspace (`/work`). No credentials | Internal only: no route to the internet |
+| `bridge` | **Every key**: model provider keys today, MCP server keys and OAuth tokens later | The only container with a route out |
+
+The Host reaches the model provider through the bridge, which adds the key, so a bug in the agent
+cannot leak one. Only random tokens, scoped to each pair of containers, cross between them.
 
 ```bash
-docker build -t minirockbot-sandbox:dev -f src/MiniRockBot.Sandbox/Dockerfile .
+scripts/init-env.sh              # writes .env with fresh tokens (Git Bash on Windows)
+# edit .env: set ANTHROPIC_API_KEY, or LOCAL_MODEL_ENDPOINT for an OpenAI-compatible server
+docker compose up -d --build
 ```
 
-The host starts the container when it starts, with a fresh token and the API published on
-127.0.0.1 only, and mounts `data/workspace` as the model's `/work`. Read and edit those files
-to see or change what the agent keeps. In phase 1 the container has outbound network access
-but holds no credentials.
-
-Secrets and endpoints go in user-secrets, never in `appsettings.json`:
+Then chat with the CLI (`src/MiniRockBot.Cli`), using `MINIROCKBOT_ACCESS_TOKEN` from `.env`:
 
 ```bash
-cd src/MiniRockBot.Host
-dotnet user-secrets set "Host:AccessToken" "<any long random string>"
-dotnet user-secrets set "Models:strong:ApiKey" "<Claude API key>"            # native Anthropic
-dotnet user-secrets set "Models:local:Endpoint" "<OpenAI-compatible base URL>" # e.g. a local model server
-dotnet run --launch-profile http                                             # listens on 127.0.0.1:5295
-```
-
-Then chat with the CLI (`src/MiniRockBot.Cli`):
-
-```bash
-export MINIROCKBOT_TOKEN="<the access token>"
-dotnet run --project src/MiniRockBot.Cli -- --thread demo --model local      # REPL
+export MINIROCKBOT_TOKEN="<MINIROCKBOT_ACCESS_TOKEN from .env>"
+dotnet run --project src/MiniRockBot.Cli -- --thread demo                    # REPL
 dotnet run --project src/MiniRockBot.Cli -- --thread demo -p "Hello"         # one message
+dotnet run --project src/MiniRockBot.Cli -- listen                           # notifications
 ```
 
-`--output jsonl` prints the raw AG-UI events, one per line.
+`--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
+are Docker volumes (`minirockbot_workspace`, `minirockbot_host-data`); set
+`MINIROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and
+edit it. On Linux that directory must be writable by the containers' user (uid 1654), for
+example with `chown 1654 <dir>`.
 
+### Running the Host from an IDE
+
+`compose.debug.yaml` starts only the bridge and the sandbox, on 127.0.0.1:5296 and :5297, which
+the Host's `appsettings.json` points at. Give the Host the tokens from `.env` with user-secrets
+(`Host:AccessToken`, `Bridge:Token`, `Sandbox:Token`) and run it with `dotnet run`. In this setup
+the Host is not contained; use it for debugging.
 ## Status
 
-Phase 1 (the kernel) is in progress. Nothing here is ready for use.
+Phase 1 (the kernel) is done: see the [scorecard](docs/scorecard.md). Phase 2 (the bridge) is in
+progress. Nothing here is ready for use.
 
 ## License
 

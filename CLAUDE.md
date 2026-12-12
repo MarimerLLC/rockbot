@@ -16,13 +16,14 @@ are in `docs/`.
 dotnet build MiniRockBot.slnx
 dotnet test MiniRockBot.slnx
 bash scripts/loc.sh   # size budget report
-dotnet run --project tools/MiniRockBot.Scenarios -- -m local   # parity scenarios on real models
+docker compose up -d --build   # run it (see README; .env from scripts/init-env.sh)
+dotnet run --project tools/MiniRockBot.Scenarios -- -m strong   # parity scenarios on real models
 ```
 
 The scenario runner (`tools/`, outside the size budget: it is a test harness, not the agent)
-starts a fresh host per `scenarios/*.json` file with the host's own user-secrets, and writes
-results under `scenario-results/` (ignored). It calls real models and costs money on `strong`.
-The scorecard is `docs/scorecard.md`.
+starts a fresh Compose project per `scenarios/*.json` file, with model keys from `.env` or its
+own environment, and writes results under `scenario-results/` (ignored). It calls real models
+and costs money on `strong`. The scorecard is `docs/scorecard.md`.
 
 Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 
@@ -30,6 +31,9 @@ Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 
 - **Nothing trusts the model.** The model never holds a credential. Model-written code runs only in
   the sandbox container, never in the kernel process.
+- **The agent holds no keys.** Every credential (model provider keys, MCP server keys, OAuth
+  tokens) lives in the bridge's container and configuration. The Host gets tokens, never keys,
+  and has no Docker access. Don't add a key setting to the Host or the sandbox.
 - **Things the model must not change live outside the workspace**: budgets, autonomy rules, the
   bridge's server list, the kernel's own prompt.
 - **Scaffolding is added only on evidence.** Do not add nudges, argument repair, routing or

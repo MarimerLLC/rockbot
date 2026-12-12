@@ -65,10 +65,12 @@ the Host's process.
   sandbox launcher becomes an "external" connection only. The Host has no Docker socket. For
   debugging, the Host can run from an IDE beside a Compose stack of the other two, which is the
   one setup where the Host is not contained.
-- **Network.** Compose networks give only the bridge egress to model providers, MCP servers and
-  ntfy: the Host and the sandbox sit on internal networks with no route out, and reach the bridge
-  (and later the fetch service) only. The Host's AG-UI port is published to the machine for the
-  user's clients. If the Host runs from an IDE, it is not network-isolated; that is the debug
+- **Network.** Compose networks give the sandbox no route out: it sits on an internal network
+  and reaches only the bridge (and later the fetch service). The bridge is the only container
+  meant to reach model providers, MCP servers and ntfy. The Host also has a route out, because
+  Docker cannot publish a port from an internal-only network and the user's clients need its
+  AG-UI port; it holds no key and runs no model-written code, so that route carries nothing
+  secret. If the Host runs from an IDE, it is not network-isolated; that is the debug
   setup's accepted gap.
 
 What it costs: an HTTP hop per MCP call and per model call (small next to either), the
