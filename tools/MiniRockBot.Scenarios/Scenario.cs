@@ -20,6 +20,9 @@ public sealed class Scenario
     /// <summary>Extra Host configuration, as environment variables for the Host container; <c>{model}</c> becomes the model alias.</summary>
     public Dictionary<string, string> Config { get; set; } = [];
 
+    /// <summary>Compose files added to compose.yaml, such as <c>compose.testmcp.yaml</c> or <c>compose.ntfy.yaml</c>.</summary>
+    public List<string> Compose { get; set; } = [];
+
     /// <summary>Workspace files to write before the host starts: relative path to content.</summary>
     public Dictionary<string, string> Seed { get; set; } = [];
 
@@ -44,11 +47,29 @@ public sealed class Scenario
 }
 
 /// <summary>
-/// One step: exactly one of <see cref="Say"/>, <see cref="Restart"/> or
-/// <see cref="WaitNotifications"/>.
+/// One step: exactly one of <see cref="Say"/>, <see cref="Restart"/>, <see cref="WaitNotifications"/>,
+/// <see cref="Call"/>, <see cref="Approve"/>, <see cref="Pushed"/> or <see cref="Get"/>.
 /// </summary>
 public sealed class Step
 {
+    /// <summary>
+    /// A read-only MCP call, <c>server tool</c>, made with <c>rb</c> in the sandbox as a check:
+    /// <see cref="Expect"/> and <see cref="Reject"/> apply to its output.
+    /// </summary>
+    public string? Call { get; set; }
+
+    /// <summary>
+    /// Approve, as the user would, every waiting call whose <c>server/tool arguments</c> matches this
+    /// regular expression. Fails when none does.
+    /// </summary>
+    public string? Approve { get; set; }
+
+    /// <summary>Wait until the scenario's ntfy server has received a push whose <c>title\nmessage</c> matches.</summary>
+    public string? Pushed { get; set; }
+
+    /// <summary>A GET on the Host, such as <c>/approvals/proposals</c>; <see cref="Expect"/> and <see cref="Reject"/> apply to the body.</summary>
+    public string? Get { get; set; }
+
     /// <summary>A user message, sent to <see cref="Thread"/>; the step waits for the run to finish.</summary>
     public string? Say { get; set; }
 
@@ -96,4 +117,10 @@ public sealed class Check
     public int? MaxOutputTokensPerRun { get; set; }
 
     public int MinRuns { get; set; } = 1;
+
+    /// <summary>
+    /// The Host's <c>GET /usage</c>, read before the stack stops, agrees with the kernel's usage
+    /// table: the same calls, cost and runs (item 20).
+    /// </summary>
+    public bool UsageReport { get; set; }
 }

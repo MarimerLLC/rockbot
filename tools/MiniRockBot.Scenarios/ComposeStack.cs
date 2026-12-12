@@ -19,8 +19,10 @@ public sealed record TurnOutput(string Reply, IReadOnlyList<string> ToolCalls, s
 /// bridge the same way as for any Compose run: from .env or the runner's environment.
 /// </summary>
 public sealed class ComposeStack(string repositoryRoot, string dataDirectory, string model,
-    IReadOnlyDictionary<string, string> hostSettings) : IAsyncDisposable
+    IReadOnlyDictionary<string, string> hostSettings, IReadOnlyList<string>? overlays = null) : IAsyncDisposable
 {
+    private readonly IReadOnlyList<string> _overlays = overlays ?? [];
+    private readonly int _ntfyPort = FreePort();
     private readonly string _project = "mrb-scenario-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4));
     private readonly string _accessToken = Token();
     private readonly string _bridgeToken = Token();
@@ -41,16 +43,18 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     public HttpClient Http => _http ?? throw new InvalidOperationException("The host is not running.");
 
     /// <summary>Builds the stack's images; the scenarios then start them without building.</summary>
-    public static async Task BuildAsync(string repositoryRoot)
+    public static async Task BuildAsync(string repositoryRoot, IEnumerable<string> overlays)
     {
         // The compose file requires the tokens even to build; any value will do.
-        var result = await ComposeAsync(repositoryRoot, "mrb-scenario-build", ["build"],
+        var files = overlays.Distinct().SelectMany(o => new[] { "-f", Path.Combine(repositoryRoot, o) }).ToArray();
+        var result = await ComposeAsync(repositoryRoot, "mrb-scenario-build",
+            files.Length == 0 ? ["build"] : ["-f", Path.Combine(repositoryRoot, "compose.yaml"), .. files, "build"],
             new()
             {
                 ["MINIROCKBOT_ACCESS_TOKEN"] = "x",
                 ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = "x",
                 ["MINIROCKBOT_SANDBOX_TOKEN"] = "x",
-            ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = "x",
+                ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = "x",
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
             },
             CancellationToken.None);
@@ -207,6 +211,37 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
         return texts;
     }
 
+    /// <summary>A read-only MCP call with <c>rb</c> in the sandbox; returns its exit code and output.</summary>
+    public async Task<(int ExitCode, string Output)> CallAsync(string server, string tool, CancellationToken ct) =>
+        await RunAsync(["exec", "-T", "sandbox", "rb", "mcp", "call", server, tool], ct);
+
+    /// <summary>Approves, as the user would, each waiting call whose <c>server/tool arguments</c> matches; returns what happened.</summary>
+    public async Task<List<string>> ApproveAsync(string pattern, CancellationToken ct)
+    {
+        var pending = JsonNode.Parse(await Http.GetStringAsync("/approvals?state=pending", ct))!.AsArray();
+        var done = new List<string>();
+        foreach (var approval in pending.OfType<JsonObject>())
+        {
+            var call = $"{approval["server"]}/{approval["tool"]} {approval["arguments"]?.ToJsonString()}";
+            if (!System.Text.RegularExpressions.Regex.IsMatch(call, pattern))
+                continue;
+            using var response = await Http.PostAsync($"/approvals/{approval["id"]}/approve", null, ct);
+            done.Add($"{call} -> {(int)response.StatusCode} {await response.Content.ReadAsStringAsync(ct)}");
+        }
+        return done;
+    }
+
+    /// <summary>What the scenario's ntfy server has received, as <c>title\nmessage</c> per push.</summary>
+    public async Task<List<string>> PushesAsync(CancellationToken ct)
+    {
+        using var http = new HttpClient();
+        var body = await http.GetStringAsync($"http://127.0.0.1:{_ntfyPort}/minirockbot/json?poll=1&since=all", ct);
+        return [.. body.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => JsonNode.Parse(line))
+            .Where(e => (string?)e?["event"] == "message")
+            .Select(e => $"{(string?)e!["title"]}\n{(string?)e["message"]}")];
+    }
+
     private static async IAsyncEnumerable<JsonNode> EventsAsync(HttpResponseMessage response,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
@@ -227,14 +262,17 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     }
 
     private Task<(int ExitCode, string Output)> RunAsync(string[] args, CancellationToken ct) =>
-        ComposeAsync(repositoryRoot, _project, ["-f", Path.Combine(repositoryRoot, "compose.yaml"), "-f", OverridePath, .. args],
+        ComposeAsync(repositoryRoot, _project,
+            ["-f", Path.Combine(repositoryRoot, "compose.yaml"), .. _overlays.SelectMany(o => new[] { "-f", Path.Combine(repositoryRoot, o) }),
+             "-f", OverridePath, .. args],
             new()
             {
                 ["MINIROCKBOT_ACCESS_TOKEN"] = _accessToken,
                 ["MINIROCKBOT_BRIDGE_HOST_TOKEN"] = _bridgeToken,
                 ["MINIROCKBOT_SANDBOX_TOKEN"] = _sandboxToken,
-            ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = _bridgeSandboxToken,
+                ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = _bridgeSandboxToken,
                 ["MINIROCKBOT_PORT"] = _port.ToString(),
+                ["MINIROCKBOT_NTFY_PORT"] = _ntfyPort.ToString(),
                 ["MINIROCKBOT_MODEL"] = model,
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
                 ["MINIROCKBOT_HOST_DATA"] = Path.GetFullPath(dataDirectory),

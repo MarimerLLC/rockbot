@@ -61,7 +61,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         AnsiConsole.MarkupLine("[grey]Building the images (docker compose build)…[/]");
         try
         {
-            await ComposeStack.BuildAsync(root);
+            await ComposeStack.BuildAsync(root, scenarios.SelectMany(s => s.Scenario.Compose).Distinct());
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -107,7 +107,8 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         var steps = new List<StepResult>();
         var checks = new List<CheckResult>();
         var clock = Stopwatch.StartNew();
-        await using (var host = new ComposeStack(root, data, model, hostSettings))
+        JsonNode? usageReport = null;
+        await using (var host = new ComposeStack(root, data, model, hostSettings, scenario.Compose))
         {
             try
             {
@@ -132,6 +133,18 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             }
             foreach (var check in scenario.Checks.Where(c => c.File is not null))
                 checks.Add(await CheckFileAsync(check, workspace));
+            if (scenario.Checks.Any(c => c.UsageReport))
+            {
+                // What the user sees with `minirockbot usage`, read while the host still runs.
+                try
+                {
+                    usageReport = JsonNode.Parse(await host.Http.GetStringAsync("/usage?days=30&runs=500"));
+                }
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or JsonException or TaskCanceledException)
+                {
+                    checks.Add(new CheckResult("usage report", false, ex.Message));
+                }
+            }
         }
         var wall = clock.Elapsed.TotalSeconds;
 
@@ -142,13 +155,17 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         {
             await using var db = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly;Pooling=False");
             await db.OpenAsync();
-            foreach (var check in scenario.Checks.Where(c => c.File is null))
+            foreach (var check in scenario.Checks.Where(c => c.File is null && !c.UsageReport))
                 checks.Add(await CheckStoreAsync(check, db));
             usage = await UsageAsync(db);
+            if (usageReport is not null)
+                checks.Add(await CheckUsageReportAsync(usageReport, usage, db));
         }
         else
         {
-            checks.AddRange(scenario.Checks.Where(c => c.File is null).Select(c => new CheckResult("store", false, "no database")));
+            checks.AddRange(scenario.Checks.Where(c => c.File is null && !c.UsageReport).Select(c => new CheckResult("store", false, "no database")));
+            if (usageReport is not null)
+                checks.Add(new CheckResult("usage report", false, "no database to compare it with"));
         }
         foreach (var check in checks)
             AnsiConsole.MarkupLine($"  {(check.Passed ? "[green]✓[/]" : "[red]✗[/]")} {Markup.Escape(check.Check)}: {Markup.Escape(check.Detail)}");
@@ -163,6 +180,10 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         {
             { Restart: true } => "restart",
             { WaitNotifications: { } n } => $"wait for {n} {step.NotificationKind ?? "any"} notifications",
+            { Call: { } call } => $"rb mcp call {call}",
+            { Approve: { } pattern } => $"approve /{pattern}/",
+            { Pushed: { } pattern } => $"pushed /{pattern}/",
+            { Get: { } path } => $"GET {path}",
             _ => $"[{step.Thread}] {Shorten(step.Say ?? "")}",
         };
         var clock = Stopwatch.StartNew();
@@ -183,7 +204,60 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
                     Seconds: clock.Elapsed.TotalSeconds);
             }
 
-            var turn = await host.SayAsync(step.Thread, step.Say ?? throw new InvalidDataException("A step needs say, restart or waitNotifications."), timeout.Token);
+            if (step.Call is not null || step.Get is not null)
+            {
+                // What the user would see by looking: the MCP server's own state, or a Host endpoint.
+                string output;
+                var problems = new List<string>();
+                if (step.Call is not null)
+                {
+                    var parts = step.Call.Split(' ', 2, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length != 2)
+                        throw new InvalidDataException("call is \"server tool\".");
+                    var (exit, text) = await host.CallAsync(parts[0], parts[1], timeout.Token);
+                    output = text;
+                    if (exit != 0)
+                        problems.Add($"rb exited {exit}");
+                }
+                else
+                {
+                    output = await host.Http.GetStringAsync(step.Get, timeout.Token);
+                }
+                if (step.Expect is not null && !Regex.IsMatch(output, step.Expect))
+                    problems.Add($"output does not match /{step.Expect}/");
+                if (step.Reject is not null && Regex.IsMatch(output, step.Reject))
+                    problems.Add($"output matches /{step.Reject}/");
+                return new StepResult(name, problems.Count == 0, output,
+                    Error: problems.Count == 0 ? null : string.Join("; ", problems), Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.Approve is not null)
+            {
+                var done = await host.ApproveAsync(step.Approve, timeout.Token);
+                var ok = done.Count > 0 && done.All(d => d.Contains(" -> 200 ", StringComparison.Ordinal));
+                return new StepResult(name, ok, string.Join("\n", done),
+                    Error: ok ? null : done.Count == 0 ? "no waiting call matches" : "an approval failed",
+                    Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.Pushed is not null)
+            {
+                // ntfy keeps what it received; poll until a push matches or the step times out.
+                // A refused poll is not a failure: ntfy may not be listening yet.
+                while (true)
+                {
+                    try
+                    {
+                        var pushes = await host.PushesAsync(timeout.Token);
+                        if (pushes.FirstOrDefault(p => Regex.IsMatch(p, step.Pushed)) is { } match)
+                            return new StepResult(name, true, match, Seconds: clock.Elapsed.TotalSeconds);
+                    }
+                    catch (HttpRequestException)
+                    {
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(2), timeout.Token);
+                }
+            }
+
+            var turn = await host.SayAsync(step.Thread, step.Say ?? throw new InvalidDataException("A step needs say, restart, waitNotifications, call, approve, pushed or get."), timeout.Token);
             var failures = new List<string>();
             if (turn.Error is not null)
                 failures.Add($"error: {turn.Error}");
@@ -202,6 +276,11 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
         {
             return new StepResult(name, false, Error: $"timed out after {step.TimeoutSeconds}s",
                 Seconds: clock.Elapsed.TotalSeconds, TimedOut: true);
+        }
+        catch (HttpRequestException ex) when (step.Say is null)
+        {
+            // A check that couldn't read what it checks fails as a step; later steps still run.
+            return new StepResult(name, false, Error: ex.Message, Seconds: clock.Elapsed.TotalSeconds);
         }
     }
 
@@ -280,6 +359,34 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             }
         }
         return calls;
+    }
+
+    /// <summary>
+    /// Item 20: what <c>GET /usage</c> reported agrees with the usage table it is read from, and
+    /// every run in it has its tokens.
+    /// </summary>
+    private static async Task<CheckResult> CheckUsageReportAsync(JsonNode report, UsageTotals ledger, SqliteConnection db)
+    {
+        await using var cmd = db.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(DISTINCT run_id) FROM usage";
+        var ledgerRuns = Convert.ToInt64(await cmd.ExecuteScalarAsync());
+        try
+        {
+            var total = report["periods"]!.AsArray().Last()!["total"]!;
+            var runs = report["runs"]!.AsArray();
+            long calls = (long)total["calls"]!;
+            double cost = (double)total["cost"]!;
+            var detail = $"report: {calls} calls, {runs.Count} runs, ${cost:0.0000}; " +
+                $"usage table: {ledger.ModelCalls} calls, {ledgerRuns} runs, ${ledger.Cost:0.0000}";
+            var agrees = ledger.ModelCalls > 0 && calls == ledger.ModelCalls && runs.Count == ledgerRuns
+                && Math.Abs(cost - ledger.Cost) < 0.001
+                && runs.All(r => (long)r!["calls"]! > 0 && (long)r["inputTokens"]! > 0);
+            return new CheckResult("usage report", agrees, detail);
+        }
+        catch (Exception ex) when (ex is NullReferenceException or InvalidOperationException or FormatException)
+        {
+            return new CheckResult("usage report", false, $"unexpected shape: {ex.Message}: {report.ToJsonString()[..Math.Min(300, report.ToJsonString().Length)]}");
+        }
     }
 
     private static async Task<UsageTotals> UsageAsync(SqliteConnection db)
