@@ -28,6 +28,7 @@ public sealed class SandboxTokenTests
         _bridge = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Bridge:HostToken", HostToken);
+            b.UseSetting("Bridge:DataDirectory", TestData.NewDirectory());
             b.UseSetting("Bridge:SandboxToken", SandboxToken);
             b.UseSetting("Bridge:Servers:notes:Url", _server.Url);
             b.UseSetting("Bridge:Models:strong:Provider", "Anthropic");
@@ -96,6 +97,7 @@ public sealed class SandboxTokenTests
         using var bridge = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Bridge:HostToken", HostToken);
+            b.UseSetting("Bridge:DataDirectory", TestData.NewDirectory());
             b.ConfigureAppConfiguration((_, c) => c.Add(config));
         });
         using var client = bridge.CreateClient();
@@ -114,6 +116,7 @@ public sealed class SandboxTokenTests
         using var bad = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Bridge:HostToken", HostToken);
+            b.UseSetting("Bridge:DataDirectory", TestData.NewDirectory());
             b.UseSetting("Bridge:SandboxToken", HostToken);
         });
 

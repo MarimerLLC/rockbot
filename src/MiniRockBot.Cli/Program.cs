@@ -15,6 +15,9 @@ app.Configure(c =>
     c.AddCommand<ListenCommand>("listen").WithDescription("Print notifications: schedule replies and other output no chat asked for.");
     c.AddCommand<SignInCommand>("signin").WithDescription("Sign in to an MCP server that uses OAuth, or list them.");
     c.AddCommand<SignOutCommand>("signout").WithDescription("Delete the bridge's tokens for an MCP server.");
+    c.AddCommand<ApprovalsCommand>("approvals").WithDescription("List the calls waiting for your approval, and proposed rules.");
+    c.AddCommand<ApproveCommand>("approve").WithDescription("Approve a waiting call: it runs once, now.");
+    c.AddCommand<RejectCommand>("reject").WithDescription("Reject a waiting call: it never runs.");
 });
 return await app.RunAsync(args);
 

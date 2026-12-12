@@ -54,15 +54,15 @@ public sealed class McpToolsTests
     }
 
     [TestMethod]
-    public async Task Call_PassesTheSessionAndArguments_AndReturnsTheText()
+    public async Task Call_PassesTheSessionRunAndArguments_AndReturnsTheText()
     {
         _bridge.Call = new McpCallResult(false, null, [new McpContent("text", "Sent message 3.")]);
         var arguments = JsonDocument.Parse("""{"to":"a@example.com"}""").RootElement;
 
-        var text = await McpTools.CallAsync(_bridge, _sandbox, "user-1", "mail", "send_email", arguments, CancellationToken.None);
+        var text = await McpTools.CallAsync(_bridge, _sandbox, "user-1", "run-1", "mail", "send_email", arguments, CancellationToken.None);
 
         Assert.AreEqual("Sent message 3.", text);
-        Assert.AreEqual(("mail", "send_email", "user-1"), (_bridge.LastServer, _bridge.LastTool, _bridge.LastSession));
+        Assert.AreEqual(("mail", "send_email", "user-1", "run-1"), (_bridge.LastServer, _bridge.LastTool, _bridge.LastSession, _bridge.LastRun));
         Assert.AreEqual("a@example.com", _bridge.LastArguments!.Value.GetProperty("to").GetString());
     }
 
@@ -71,14 +71,24 @@ public sealed class McpToolsTests
     {
         _bridge.Call = new McpCallResult(true, "timeout", [new McpContent("text", "did not answer")]);
 
-        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", "mail", "read_inbox", null, CancellationToken.None);
+        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", null, "mail", "read_inbox", null, CancellationToken.None);
 
         Assert.AreEqual("The call failed (timeout).\ndid not answer".ReplaceLineEndings(), text);
     }
 
     [TestMethod]
-    public async Task Call_Binary_IsSavedToTheInbox()
+    public async Task Call_WaitingForApproval_ReturnsTheBridgesWords_NotAFailure()
     {
+        _bridge.Call = new McpCallResult(true, "waiting-for-approval",
+            [new McpContent("text", "mail/send_email changes something (destructive), so it waits for the user's approval as apr-1.")]);
+
+        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", "r", "mail", "send_email", null, CancellationToken.None);
+
+        Assert.AreEqual("mail/send_email changes something (destructive), so it waits for the user's approval as apr-1.", text);
+    }
+
+    [TestMethod]
+    public async Task Call_Binary_IsSavedToTheInbox()    {
         var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 1, 2, 3 };
         var pdf = Encoding.ASCII.GetBytes("%PDF");
         _bridge.Call = new McpCallResult(false, null,
@@ -88,7 +98,7 @@ public sealed class McpToolsTests
             new McpContent("resource", MimeType: null, Data: Convert.ToBase64String(pdf), Uri: "file:///reports/q3.pdf"),
         ]);
 
-        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", "Mail Server", "get files", null, CancellationToken.None);
+        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", null, "Mail Server", "get files", null, CancellationToken.None);
 
         var saved = _sandbox.Binaries.Keys.Order().ToList();
         Assert.HasCount(2, saved);
@@ -106,7 +116,7 @@ public sealed class McpToolsTests
         var big = string.Join('\n', Enumerable.Range(0, 5000).Select(i => $"line {i}"));
         _bridge.Call = new McpCallResult(false, null, [new McpContent("text", big)]);
 
-        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", "mail", "read_inbox", null, CancellationToken.None);
+        var text = await McpTools.CallAsync(_bridge, _sandbox, "s", null, "mail", "read_inbox", null, CancellationToken.None);
 
         Assert.IsLessThan(McpTools.HeadChars + 200, text.Length);
         StringAssert.StartsWith(text, "line 0");
@@ -129,15 +139,15 @@ public sealed class McpToolsTests
 
         public McpCallResult Call { get; set; } = new(false, null, []);
 
-        public string? LastServer, LastTool, LastSession;
+        public string? LastServer, LastTool, LastSession, LastRun;
 
         public JsonElement? LastArguments;
 
         public Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct) => Task.FromResult(Search);
 
-        public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, CancellationToken ct)
+        public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct)
         {
-            (LastServer, LastTool, LastSession, LastArguments) = (server, tool, session, arguments);
+            (LastServer, LastTool, LastSession, LastRun, LastArguments) = (server, tool, session, run, arguments);
             return Task.FromResult(Call);
         }
     }

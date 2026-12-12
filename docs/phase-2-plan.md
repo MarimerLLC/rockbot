@@ -131,8 +131,9 @@ config mechanisms) and the bridge's own data directory.
   normalized server URL and client identity (lesson 15).
 - **Autonomy rules:** a `Bridge:Autonomy` configuration section, edited by the user. The model
   can propose a rule (#880); a proposal is a notification with the rule text, never a write.
-- **Approvals:** a SQLite table in the bridge (id, session, run, server, tool, redacted
-  arguments, state, created, decided). Phase 3 folds it into the operations ledger.
+- **Approvals:** a SQLite table in the bridge (id, session, run, server, tool, arguments, state,
+  created, decided, result). The arguments are kept whole because the approved call runs from
+  them; what the user is shown hides secret-looking ones. Phase 3 folds it into the operations ledger.
 - **Results going to files:** binary and oversized results are returned to the client, which
   writes them into `/work` (the Host through the sandbox API, `rb` directly). The bridge never
   writes into the workspace.

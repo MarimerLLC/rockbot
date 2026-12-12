@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
+using MiniRockBot.Bridge.Approvals;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
@@ -21,13 +22,13 @@ public sealed record McpToolView(string Server, string Name, string? Title, stri
 
 public sealed record McpSearchResponse(IReadOnlyList<McpServerView> Servers, IReadOnlyList<McpToolView> Tools);
 
-/// <summary>Body of <c>POST /mcp/call</c>. The session and run say who is calling: the log, and from stage 2.5 the gate.</summary>
+/// <summary>Body of <c>POST /mcp/call</c>. The session and run say who is calling, and where an approved call's outcome goes.</summary>
 public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? Arguments = null, string? Session = null, string? Run = null);
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
-    McpServerConnections connections, McpConnector connector, McpOAuth oauth,
-    IOptionsMonitor<BridgeOptions> options, ILogger<McpGateway> logger)
+    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals,
+    IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
 {
     /// <summary>Why a server is not connected.</summary>
     private string NotConnectedReason(string name) =>
@@ -72,10 +73,20 @@ internal sealed class McpGateway(
         }).ToList();
 
         return new McpSearchResponse(servers, [.. tools.Select(t => new McpToolView(
-            t.Server.Name, t.Tool.Name, t.Tool.Title ?? t.Tool.Annotations?.Title, t.Tool.Description, Effect(t.Tool), t.Tool.InputSchema))]);
+            t.Server.Name, t.Tool.Name, t.Tool.Title ?? t.Tool.Annotations?.Title, t.Tool.Description,
+            ApprovalGate.Effect(t.Tool, SettingsOf(t.Server)), t.Tool.InputSchema))]);
     }
 
-    public async Task<McpCallResponse> CallAsync(McpCallRequest request, string caller, CancellationToken ct)
+    /// <summary>The server's settings now: the gate follows edits at once, without a reconnect.</summary>
+    private McpServerSettings SettingsOf(ConnectedServer server) =>
+        options.CurrentValue.Servers.TryGetValue(server.Name, out var current) ? current : server.Settings;
+
+    /// <summary>
+    /// Calls a tool. A call that changes something runs only when an autonomy rule allows it;
+    /// otherwise it waits for the user, and this returns <c>waiting-for-approval</c> with the
+    /// approval's id at once. <paramref name="approved"/>: the user approved this call, so it runs.
+    /// </summary>
+    public async Task<McpCallResponse> CallAsync(McpCallRequest request, string caller, CancellationToken ct, bool approved = false)
     {
         var name = request.Server?.Trim() ?? "";
         var toolName = request.Tool?.Trim() ?? "";
@@ -97,6 +108,31 @@ internal sealed class McpGateway(
         if (lease is null)
             return Unavailable(name);
         var server = lease.Server;
+        if (server.Tools.FirstOrDefault(t => t.Name == toolName) is not { } tool)
+            return UnknownTool(server, toolName);
+
+        var effect = ApprovalGate.Effect(tool.ProtocolTool, SettingsOf(server));
+        if (!approved && effect != ApprovalGate.ReadOnly)
+        {
+            if (ApprovalGate.Match(options.CurrentValue.Autonomy, name, toolName, arguments) is { } rule)
+            {
+                logger.LogInformation("MCP call {Server}/{Tool} ({Effect}) allowed by autonomy rule {Rule}",
+                    name, toolName, effect, rule.Name ?? $"{rule.Server}/{rule.Tool}");
+            }
+            else
+            {
+                var id = await approvals.RequestAsync(name, toolName, effect, arguments, request.Session, request.Run, caller, time.GetUtcNow(), ct);
+                logger.LogInformation("MCP call {Server}/{Tool} ({Effect}) waits for the user's approval as {Id}", name, toolName, effect, id);
+                return McpCallResponse.Fail("waiting-for-approval",
+                    $"{name}/{toolName} changes something ({effect}), so it waits for the user's approval as {id}. " +
+                    $"Tell the user: they approve it with `minirockbot approve {id}` or reject it with `minirockbot reject {id}`. " +
+                    "Don't call it again. " +
+                    (string.IsNullOrWhiteSpace(request.Session)
+                        ? "Its outcome stays with the approval (`minirockbot approvals`)."
+                        : "When the user decides, the outcome comes to this session as an event."));
+            }
+        }
+
         var first = await AttemptAsync(server, toolName, arguments, ct);
         if (first.Response is { } answered)
             return answered;
@@ -106,8 +142,7 @@ internal sealed class McpGateway(
         // retry once only when the call cannot have done anything.
         if (options.CurrentValue.Servers.TryGetValue(name, out var current) && current.Problem() is null)
             await connector.ConnectAsync(name, current, ct, replacing: server.Client);
-        var readOnly = server.Tools.First(t => t.Name == toolName).ProtocolTool.Annotations?.ReadOnlyHint == true;
-        if (!readOnly && !NeverReachedTool(first.Failure!))
+        if (effect != ApprovalGate.ReadOnly && !NeverReachedTool(first.Failure!))
         {
             return McpCallResponse.Fail("failed",
                 $"The connection to MCP server '{name}' failed during the call ({McpConnector.Describe(first.Failure!)}). " +
@@ -184,14 +219,6 @@ internal sealed class McpGateway(
             return (null, ex);
         }
     }
-
-    /// <summary>Spec defaults: not read-only, and destructive unless the tool says otherwise.</summary>
-    internal static string Effect(Tool tool) => tool.Annotations switch
-    {
-        { ReadOnlyHint: true } => "read-only",
-        { DestructiveHint: false } => "writes",
-        _ => "destructive",
-    };
 
     /// <summary>
     /// A 404 on the session: the server had forgotten it (restarted), so the request never reached

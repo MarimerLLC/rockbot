@@ -11,7 +11,15 @@
         "Url": "https://calendar-mcp.example.com/mcp",
         "Auth": "oauth",
         "AllowedTools": [ "list_events", "get_event" ]
+      },
+      "aggregator": {
+        "Url": "https://aggregator.example.com/mcp",
+        "TrustAnnotations": false,
+        "ToolEffects": { "find_tools": "read-only" }
       }
-    }
+    },
+    "Autonomy": [
+      { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }
+    ]
   }
 }

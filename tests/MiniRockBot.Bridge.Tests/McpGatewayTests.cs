@@ -24,6 +24,7 @@ public sealed class McpGatewayTests
     private LiveConfig _config = null!;
     private WebApplicationFactory<Program>? _bridge;
     private HttpClient _http = null!;
+    private readonly string _data = TestData.NewDirectory();
 
     [TestInitialize]
     public async Task Init()
@@ -32,6 +33,7 @@ public sealed class McpGatewayTests
         await _server.StartAsync();
         _config = new LiveConfig();
         _config.Set("Bridge:ReconnectSweepSeconds", "1");
+        _config.Set("Bridge:DataDirectory", _data);
     }
 
     [TestCleanup]
@@ -39,6 +41,7 @@ public sealed class McpGatewayTests
     {
         _bridge?.Dispose();
         await _server.DisposeAsync();
+        TestData.Delete(_data);
     }
 
     private void UseNotesServer(string name = "notes", string? url = null)
@@ -46,6 +49,9 @@ public sealed class McpGatewayTests
         _config.Set($"Bridge:Servers:{name}:Url", url ?? _server.Url);
         _config.Set($"Bridge:Servers:{name}:DeniedTools:0", "secret");
         _config.Set($"Bridge:Servers:{name}:TimeoutSeconds", "2");
+        // These tests are about the call path, not the gate (ApprovalTests): let every call through.
+        _config.Set($"Bridge:Autonomy:{name}:Server", name);
+        _config.Set($"Bridge:Autonomy:{name}:Tool", "*");
     }
 
     private void StartBridge()

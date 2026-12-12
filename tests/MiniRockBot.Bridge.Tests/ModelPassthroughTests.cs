@@ -27,6 +27,7 @@ public sealed class ModelPassthroughTests
         _bridge = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Bridge:HostToken", HostToken);
+            b.UseSetting("Bridge:DataDirectory", TestData.NewDirectory());
             b.UseSetting("Bridge:Models:strong:Provider", "Anthropic");
             b.UseSetting("Bridge:Models:strong:Endpoint", "https://anthropic.example");
             b.UseSetting("Bridge:Models:strong:ApiKey", AnthropicKey);

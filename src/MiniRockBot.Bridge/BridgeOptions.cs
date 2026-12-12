@@ -11,7 +11,7 @@ public sealed class BridgeOptions
 
     /// <summary>
     /// The token <c>rb</c> presents from the sandbox: MCP search and call only, through the same
-    /// path (and, from stage 2.5, the same gate) as the Host's. Optional; without it the sandbox has no bridge.
+    /// path and the same approval gate as the Host's. Optional; without it the sandbox has no bridge.
     /// </summary>
     public string? SandboxToken { get; set; }
 
@@ -41,6 +41,43 @@ public sealed class BridgeOptions
     /// refresh can fail because the authorization server was down, not only because the grant was revoked.
     /// </summary>
     public double SignedOutRetryMinutes { get; set; } = 10;
+
+    /// <summary>
+    /// What the agent may do without asking: calls that change something and match a rule run at
+    /// once. Edited by the user only; the bridge proposes rules, it never adds one.
+    /// </summary>
+    public List<AutonomyRule> Autonomy { get; set; } = [];
+
+    /// <summary>Where the Host takes events, such as an approved call's result (<c>http://host:8080</c>). Without it, results stay with their approval.</summary>
+    public string? HostUrl { get; set; }
+
+    /// <summary>How long an approval waits for the user before it expires.</summary>
+    public double ApprovalDays { get; set; } = 7;
+
+    /// <summary>How many approvals of the same call, within 30 days, make the bridge propose a rule for it.</summary>
+    public int ProposalThreshold { get; set; } = 3;
+}
+
+/// <summary>
+/// One autonomy rule: calls to <see cref="Tool"/> on <see cref="Server"/> run without approval
+/// when every argument named in <see cref="Arguments"/> matches its pattern.
+/// </summary>
+public sealed class AutonomyRule
+{
+    /// <summary>Shown in the log when the rule lets a call through.</summary>
+    public string? Name { get; set; }
+
+    public string? Server { get; set; }
+
+    /// <summary>A tool name, or <c>*</c> for every tool on the server.</summary>
+    public string? Tool { get; set; }
+
+    /// <summary>
+    /// Argument name to pattern: <c>*</c> matches any run of characters and <c>?</c> one, ignoring
+    /// case. A string argument is matched as it is; any other value as its JSON. Arguments not
+    /// named here may be anything.
+    /// </summary>
+    public Dictionary<string, string> Arguments { get; set; } = new(StringComparer.Ordinal);
 }
 
 /// <summary>Where one model alias's calls go, and with which key.</summary>
@@ -76,6 +113,17 @@ public sealed class McpServerSettings
 
     /// <summary>Seconds the bridge waits for one call.</summary>
     public int TimeoutSeconds { get; set; } = 60;
+
+    /// <summary>
+    /// Whether the tools' own <c>readOnlyHint</c> and <c>destructiveHint</c> decide what needs
+    /// approval. Set it to false for a server that relays other servers' tools (an aggregator), whose
+    /// hints say nothing about the tools behind them: then every tool needs approval unless
+    /// <see cref="ToolEffects"/> says otherwise.
+    /// </summary>
+    public bool TrustAnnotations { get; set; } = true;
+
+    /// <summary>Tool name to effect (<c>read-only</c>, <c>writes</c> or <c>destructive</c>), overriding what the tool says.</summary>
+    public Dictionary<string, string> ToolEffects { get; set; } = new(StringComparer.Ordinal);
 
     /// <summary><c>oauth</c>: the user signs in, and the bridge keeps and refreshes the tokens. Default: none.</summary>
     public string? Auth { get; set; }

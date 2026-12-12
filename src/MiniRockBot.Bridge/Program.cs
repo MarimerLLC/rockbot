@@ -1,4 +1,5 @@
 using MiniRockBot.Bridge;
+using MiniRockBot.Bridge.Approvals;
 using MiniRockBot.Bridge.Mcp;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -18,6 +19,11 @@ builder.Services.AddSingleton<McpConnector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<McpConnector>());
 builder.Services.AddSingleton<McpGateway>();
 builder.Services.AddSingleton<McpSignInFlow>();
+builder.Services.AddSingleton(sp => new ApprovalStore(
+    Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.DataDirectory, "approvals.db")));
+builder.Services.AddSingleton<ApprovalService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
+builder.Services.AddHttpClient(ApprovalService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
 
 var app = builder.Build();
 
@@ -39,6 +45,7 @@ app.MapGet("/health", () => Results.Ok());
 app.MapModelPassthrough();
 app.MapMcpEndpoints();
 app.MapMcpSignInEndpoints();
+app.MapApprovalEndpoints();
 app.Run();
 
 /// <summary>Entry point, visible to the integration tests.</summary>

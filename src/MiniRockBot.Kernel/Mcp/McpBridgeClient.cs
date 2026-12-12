@@ -22,7 +22,8 @@ public interface IMcpBridge
 {
     Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct);
 
-    Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, CancellationToken ct);
+    /// <summary>A call that changes something may come back waiting for approval; its outcome then reaches <paramref name="session"/> as an event.</summary>
+    Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct);
 }
 
 /// <summary>An MCP bridge that could not be reached; the message is meant for the model.</summary>
@@ -34,8 +35,8 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
     public Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct) =>
         PostAsync<McpSearchResult>("mcp/search", new { query, server }, ct);
 
-    public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, CancellationToken ct) =>
-        PostAsync<McpCallResult>("mcp/call", new { server, tool, arguments, session }, ct);
+    public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct) =>
+        PostAsync<McpCallResult>("mcp/call", new { server, tool, arguments, session, run }, ct);
 
     private async Task<T> PostAsync<T>(string relative, object body, CancellationToken ct)
     {

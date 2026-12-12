@@ -67,12 +67,14 @@ public static class SignInEndpoints
         });
     }
 
-    private static async Task<IResult> ForwardAsync(
-        IConfiguration configuration, IHttpClientFactory clients, HttpMethod method, string path, object? body, CancellationToken ct)
+    /// <summary>Sends a request to the bridge with the Host's token and returns its answer as it is.</summary>
+    internal static async Task<IResult> ForwardAsync(
+        IConfiguration configuration, IHttpClientFactory clients, HttpMethod method, string path, object? body, CancellationToken ct,
+        string clientName = HttpClientName)
     {
         try
         {
-            using var response = await SendAsync(configuration, clients, method, path, body, ct);
+            using var response = await SendAsync(configuration, clients, method, path, body, ct, clientName);
             return Results.Content(await response.Content.ReadAsStringAsync(ct), "application/json", statusCode: (int)response.StatusCode);
         }
         catch (HttpRequestException ex)
@@ -86,7 +88,8 @@ public static class SignInEndpoints
     }
 
     private static async Task<HttpResponseMessage> SendAsync(
-        IConfiguration configuration, IHttpClientFactory clients, HttpMethod method, string path, object? body, CancellationToken ct)
+        IConfiguration configuration, IHttpClientFactory clients, HttpMethod method, string path, object? body, CancellationToken ct,
+        string clientName = HttpClientName)
     {
         var bridge = configuration.GetSection("Bridge").Get<BridgeSettings>();
         if (string.IsNullOrWhiteSpace(bridge?.Url) || string.IsNullOrWhiteSpace(bridge.Token))
@@ -96,6 +99,6 @@ public static class SignInEndpoints
             Content = body is null ? null : JsonContent.Create(body),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bridge.Token);
-        return await clients.CreateClient(HttpClientName).SendAsync(request, ct);
+        return await clients.CreateClient(clientName).SendAsync(request, ct);
     }
 }

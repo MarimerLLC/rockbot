@@ -42,6 +42,9 @@ public static class InputKinds
 
     /// <summary>The outcome of a background run, for the session that started it.</summary>
     public const string RunResult = "run-result";
+
+    /// <summary>From the bridge: what became of a call that waited for the user's approval.</summary>
+    public const string ApprovalResult = "approval-result";
 }
 
 /// <summary>

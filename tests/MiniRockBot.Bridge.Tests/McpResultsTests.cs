@@ -119,17 +119,6 @@ public sealed class McpResultsTests
         Assert.AreEqual(expected, McpResults.SoftError(content));
 
     [TestMethod]
-    public void Effect_FollowsTheHints_AndTheSpecDefaults()
-    {
-        Tool With(ToolAnnotations? a) => new() { Name = "t", InputSchema = Json(Empty), Annotations = a };
-
-        Assert.AreEqual("read-only", McpGateway.Effect(With(new ToolAnnotations { ReadOnlyHint = true })));
-        Assert.AreEqual("writes", McpGateway.Effect(With(new ToolAnnotations { DestructiveHint = false })));
-        Assert.AreEqual("destructive", McpGateway.Effect(With(new ToolAnnotations { DestructiveHint = true })));
-        Assert.AreEqual("destructive", McpGateway.Effect(With(null)), "No hints: the spec says destructive.");
-    }
-
-    [TestMethod]
     public void Search_RanksANameMatchAboveADescriptionMatch()
     {
         var tools = new[]

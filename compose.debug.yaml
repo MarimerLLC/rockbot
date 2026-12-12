@@ -10,6 +10,9 @@ services:
   bridge:
     ports: ["127.0.0.1:5296:8080"]
     networks: [agent, egress]
+    environment:
+      # Approved calls' outcomes go to the Host on this computer.
+      Bridge__HostUrl: http://host.docker.internal:5295
   sandbox:
     ports: ["127.0.0.1:5297:8080"]
     networks: [agent, front]

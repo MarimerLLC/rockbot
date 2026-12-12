@@ -70,6 +70,8 @@ services:
       Bridge__ConfigFile: /config/bridge.json
       # OAuth tokens for servers you sign in to (minirockbot signin <server>) live here, owner-only.
       Bridge__DataDirectory: /data
+      # Where an approved call's outcome goes: the session that asked, through the Host.
+      Bridge__HostUrl: http://host:8080
       DOTNET_USE_POLLING_FILE_WATCHER: "true"
     volumes:
       - bridge-data:/data

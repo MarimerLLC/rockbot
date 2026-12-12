@@ -53,6 +53,7 @@ builder.Services.AddSingleton<Scheduler>();
 builder.Services.AddHostedService<KernelService>();
 // A sign-in's start and callback each wait up to a minute at the bridge.
 builder.Services.AddHttpClient(SignInEndpoints.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(3));
+builder.Services.AddHttpClient(ApprovalEndpoints.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
 
 var app = builder.Build();
 
@@ -61,8 +62,23 @@ if (string.IsNullOrWhiteSpace(accessToken))
     throw new InvalidOperationException("Host:AccessToken is not set. Set it with dotnet user-secrets or an environment variable.");
 
 var expected = Encoding.UTF8.GetBytes($"Bearer {accessToken}");
+// The bridge's events take the bridge's token, and only that (the bridge has no access token).
+var bridgeToken = app.Configuration["Bridge:Token"];
+var expectedBridge = string.IsNullOrWhiteSpace(bridgeToken) ? null : Encoding.UTF8.GetBytes($"Bearer {bridgeToken}");
 app.Use(async (context, next) =>
 {
+    if (context.Request.Path.Equals(ApprovalEndpoints.EventsPath, StringComparison.OrdinalIgnoreCase))
+    {
+        var presented = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
+        if (expectedBridge is null || !CryptographicOperations.FixedTimeEquals(presented, expectedBridge))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+        await next(context);
+        return;
+    }
+
     // The browser's return from an OAuth sign-in carries no token; see SignInEndpoints.
     if (context.Request.Path.Equals(SignInEndpoints.CallbackPath, StringComparison.OrdinalIgnoreCase) && HttpMethods.IsGet(context.Request.Method))
     {
@@ -84,6 +100,7 @@ app.Services.GetRequiredService<AgentLoop>();
 
 app.MapAgUi();
 app.MapSignIn();
+app.MapApprovals();
 app.Run();
 
 // The bridge's MCP endpoints, or null when no bridge is configured (then the agent has no MCP tools).

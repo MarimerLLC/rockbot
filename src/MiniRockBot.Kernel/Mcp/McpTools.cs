@@ -41,9 +41,10 @@ public static class McpTools
                 [Description("The tool's name, from mcp_search.")] string tool,
                 [Description("The tool's arguments: a JSON object matching its input schema.")] JsonElement? arguments = null,
                 CancellationToken ct = default) =>
-                await CallAsync(bridge, sandbox, ToolSet.SessionOf(context).Id, server, tool, arguments, ct),
+                await CallAsync(bridge, sandbox, ToolSet.SessionOf(context).Id, ToolSet.RunOf(context), server, tool, arguments, ct),
             "mcp_call",
             "Call a tool on one of the user's MCP servers. Find it with mcp_search first. " +
+            "A tool that changes something may need the user's approval first; then its outcome comes later as an event. " +
             "A long result is cut and saved whole under .out/; images and other files are saved under inbox/."),
     ];
 
@@ -101,9 +102,11 @@ public static class McpTools
     }
 
     internal static async Task<string> CallAsync(
-        IMcpBridge bridge, ISandbox sandbox, string session, string server, string tool, JsonElement? args, CancellationToken ct)
+        IMcpBridge bridge, ISandbox sandbox, string session, string? run, string server, string tool, JsonElement? args, CancellationToken ct)
     {
-        var result = await bridge.CallAsync(server, tool, args, session, ct);
+        var result = await bridge.CallAsync(server, tool, args, session, run, ct);
+        if (result.Error == "waiting-for-approval")
+            return string.Join("\n", result.Content.Select(c => c.Text)).Trim();
         var id = Guid.NewGuid().ToString("N")[..8];
         var text = new StringBuilder();
         if (result.IsError)
