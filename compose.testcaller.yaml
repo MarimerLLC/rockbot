@@ -1,0 +1,6 @@
+# For scenarios: one inbound A2A caller, "peer", whose key the scenario runner makes up. Use with
+# compose.inbound.yaml. Without the key (when only building), the caller is refused.
+services:
+  bridge:
+    environment:
+      Bridge__Inbound__Callers__peer__Key: ${MINIROCKBOT_A2A_PEER_KEY:-}

@@ -80,13 +80,26 @@ internal sealed class A2AAgents(IHttpClientFactory http, IOptionsMonitor<BridgeO
     }
 }
 
-/// <summary>The agents, for the Host's <c>a2a_send</c> and the sandbox's <c>rb a2a list</c>.</summary>
+/// <summary>
+/// The agents, for the Host's <c>a2a_send</c> and the sandbox's <c>rb a2a list</c>; and the Host's
+/// replies to inbound callers.
+/// </summary>
 public static class A2AEndpoints
 {
+    public sealed record ReplyBody(string? Session, string? State, string? Text);
+
     public static IEndpointRouteBuilder MapA2AEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet("/a2a/agents", async (A2AAgents agents, CancellationToken ct) => Results.Ok(await agents.ListAsync(ct)))
             .RequireCallerToken();
+        app.MapPost("/a2a/replies", (ReplyBody body, InboundA2A inbound) =>
+            string.IsNullOrWhiteSpace(body.Session) || string.IsNullOrWhiteSpace(body.Text)
+                || body.State is not (InboundA2A.Completed or InboundA2A.InputRequired or InboundA2A.Failed)
+                ? Results.Problem("A reply needs a session, a state (completed, input-required or failed) and text.", statusCode: StatusCodes.Status400BadRequest)
+                : inbound.Reply(body.Session, body.State, body.Text)
+                    ? Results.Ok(new { delivered = true })
+                    : Results.Problem($"No A2A caller waits on session {body.Session}.", statusCode: StatusCodes.Status404NotFound))
+            .RequireHostToken();
         return app;
     }
 }

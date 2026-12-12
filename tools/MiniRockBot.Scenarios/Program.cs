@@ -204,6 +204,7 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             { Fixture: { } path } => $"fixture {path}: {Shorten(step.Text ?? "")}",
             { Answer: { } answer } => $"answer {answer}",
             { Pause: { } seconds } => $"pause {seconds}s",
+            { A2A: { } message } => $"[a2a peer] {Shorten(message)}",
             _ => $"[{step.Thread}] {Shorten(step.Say ?? "")}",
         };
         var clock = Stopwatch.StartNew();
@@ -270,6 +271,17 @@ internal sealed class RunCommand : AsyncCommand<RunCommand.Settings>
             {
                 await Task.Delay(TimeSpan.FromSeconds(pause), timeout.Token);
                 return new StepResult(name, true, Seconds: clock.Elapsed.TotalSeconds);
+            }
+            if (step.A2A is not null)
+            {
+                var output = await host.A2AAsync(step.A2A, timeout.Token);
+                var problems = new List<string>();
+                if (step.Expect is not null && !Regex.IsMatch(output, step.Expect))
+                    problems.Add($"the answer does not match /{step.Expect}/");
+                if (step.Reject is not null && Regex.IsMatch(output, step.Reject))
+                    problems.Add($"the answer matches /{step.Reject}/");
+                return new StepResult(name, problems.Count == 0, output, Error: problems.Count == 0 ? null : string.Join("; ", problems),
+                    Seconds: clock.Elapsed.TotalSeconds);
             }
             if (step.Fixture is not null)
             {

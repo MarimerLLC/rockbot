@@ -22,6 +22,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<McpConnector>());
 builder.Services.AddSingleton<McpGateway>();
 builder.Services.AddSingleton<MiniRockBot.Bridge.A2A.A2AAgents>();
 builder.Services.AddHttpClient(MiniRockBot.Bridge.A2A.A2AAgents.HttpClientName);
+builder.Services.AddSingleton<MiniRockBot.Bridge.A2A.InboundA2A>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MiniRockBot.Bridge.A2A.InboundA2A>());
 builder.Services.AddSingleton<McpSignInFlow>();
 builder.Services.AddSingleton(sp => new ApprovalStore(
     Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.DataDirectory, "approvals.db")));
@@ -53,6 +55,8 @@ foreach (var (name, server) in app.Services.GetRequiredService<Microsoft.Extensi
     app.Logger.LogInformation("MCP server '{Name}': {Headers} header(s){OAuth}", name, server.Headers.Count, server.UsesOAuth ? ", OAuth sign-in" : "");
 foreach (var (name, agent) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Agents)
     app.Logger.LogInformation("A2A agent '{Name}': {Headers} header(s), effect {Effect}", name, agent.Headers.Count, agent.Effect);
+foreach (var (name, caller) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Inbound.Callers)
+    app.Logger.LogInformation("Inbound A2A caller '{Name}': {Key}", name, string.IsNullOrWhiteSpace(caller.Key) ? "no key (refused)" : "key set");
 
 app.MapGet("/health", () => Results.Ok());
 app.MapModelPassthrough();

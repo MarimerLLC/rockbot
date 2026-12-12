@@ -12,7 +12,8 @@ namespace MiniRockBot.Kernel;
 /// started the turn.
 /// </summary>
 public sealed class SessionRunner(
-    KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null)
+    KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null,
+    Mcp.A2AInbound? inbound = null)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
@@ -133,6 +134,9 @@ public sealed class SessionRunner(
                 logger.LogWarning("The operations of run {Run} were not handed to {Parent}: {Error}", session.Id, session.ParentId, ex.Message);
             }
         }
+        // A peer agent's request: the reply goes back to it. If it no longer waits, the user sees it instead.
+        if (session.Kind == SessionKinds.A2A && inbound is not null && await inbound.ReplyAsync(session, result, CancellationToken.None))
+            return;
         if (result.Outcome is not { } outcome)
             return;
         if (session.Kind == SessionKinds.Run && session.ParentId is not null)

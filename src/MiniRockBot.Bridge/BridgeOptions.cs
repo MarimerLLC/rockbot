@@ -27,6 +27,9 @@ public sealed class BridgeOptions
     /// </summary>
     public Dictionary<string, A2AAgentSettings> Agents { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Inbound A2A: which agents may ask mini-rockbot for something, and where they reach it.</summary>
+    public InboundSettings Inbound { get; set; } = new();
+
     /// <summary>How often servers that are not connected are tried again.</summary>
     public int ReconnectSweepSeconds { get; set; } = 60;
 
@@ -275,6 +278,33 @@ public sealed class A2AAgentSettings
         : !Uri.TryCreate(Url, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ? "its Url is not an http or https URL"
         : Effect is not ("read-only" or "writes" or "destructive") ? $"its Effect is \"{Effect}\"; the values are \"read-only\", \"writes\" and \"destructive\""
         : null;
+}
+
+/// <summary>Inbound A2A. Off until <see cref="Port"/> is set; a change takes a restart.</summary>
+public sealed class InboundSettings
+{
+    /// <summary>The listener's own port, which serves only the agent card and the A2A endpoint (0 picks one, for tests).</summary>
+    public int? Port { get; set; }
+
+    /// <summary>The endpoint URL the card names, as callers reach it (behind a proxy, say). Default: localhost and the port.</summary>
+    public string? PublicUrl { get; set; }
+
+    public string Name { get; set; } = "mini-rockbot";
+
+    public string Description { get; set; } =
+        "A personal assistant agent. Ask in plain language; it may ask you for details, and anything consequential waits for its user's approval.";
+
+    /// <summary>Callers by name, each with the key it presents (<c>X-Api-Key</c> or a bearer token). Unknown callers are refused.</summary>
+    public Dictionary<string, InboundCaller> Callers { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How long a caller's task waits for the agent's reply before it fails.</summary>
+    public double ReplyTimeoutMinutes { get; set; } = 30;
+}
+
+public sealed class InboundCaller
+{
+    /// <summary>The caller's key. Kept in user-secrets or the environment.</summary>
+    public string? Key { get; set; }
 }
 
 /// <summary>The OAuth client for a server. All optional: by default the bridge registers itself.</summary>

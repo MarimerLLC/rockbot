@@ -43,8 +43,23 @@ public sealed class McpBridgeException(string message) : Exception(message);
 /// <see cref="IMcpBridge"/>, <see cref="IPushChannel"/> and <see cref="IOperationOwners"/> over HTTP,
 /// presenting the Host's bridge token.
 /// </summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches, IA2AAgents
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token)
+    : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches, IA2AAgents, IA2AReplies
 {
+    private sealed record ReplyResult(bool Delivered);
+
+    public async Task<bool> ReplyAsync(string session, string state, string text, CancellationToken ct)
+    {
+        try
+        {
+            return (await PostAsync<ReplyResult>("a2a/replies", new { session, state, text }, ct)).Delivered;
+        }
+        catch (McpBridgeException)
+        {
+            return false;
+        }
+    }
+
     public async Task<IReadOnlyList<A2AAgentInfo>> AgentsAsync(CancellationToken ct) =>
         await SendAsync<List<A2AAgentInfo>>(HttpMethod.Get, "a2a/agents", null, ct);
 

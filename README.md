@@ -260,6 +260,35 @@ researches slowly ("research …"), fails ("fail …"), and asks for input ("rep
 docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
 ```
 
+### Other agents asking mini-rockbot
+
+Other agents can ask mini-rockbot for something over A2A too. The bridge serves them on a listener
+of its own, which offers only the agent card (`/.well-known/agent-card.json`) and the A2A endpoint
+(`/a2a`); `compose.inbound.yaml` publishes it on `MINIROCKBOT_A2A_PORT` (default 5296, this
+machine only). Each caller has a name and a key, which it presents as `X-Api-Key` or a bearer
+token; unknown callers are refused:
+
+```json
+"Inbound": {
+  "Callers": { "social": { "Key": "the key you gave it" } },
+  "PublicUrl": "https://minirockbot.example.com/a2a"
+}
+```
+
+A caller's conversation (its `contextId`) is a session of its own, of kind `a2a`; its message is
+labelled as that agent's words, not yours, so it is never your instruction or approval, and
+anything consequential it leads to waits for your approval as usual. What only reads doesn't wait:
+a caller can have the agent look in its memory, workspace or read-only tools and answer from them,
+so add only callers you trust with what the agent can read. The run's reply is the
+answer to the caller's task. The model can ask the caller for something first (`a2a_reply`); the
+caller's answer continues the same session. A task waits up to `ReplyTimeoutMinutes` (default 30)
+for its answer, and the open ones are lost if the bridge restarts. A reply that comes after the
+caller stopped waiting goes to your feed instead.
+
+```bash
+docker compose -f compose.yaml -f compose.inbound.yaml up -d
+```
+
 ### Push notifications
 
 The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it

@@ -16,7 +16,7 @@ public static class ApprovalEndpoints
     public const string HttpClientName = "bridge-approvals";
 
     /// <summary>Kinds of event the bridge may send.</summary>
-    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult, InputKinds.Question, InputKinds.Answer, InputKinds.WatchChange, InputKinds.A2AInput];
+    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult, InputKinds.Question, InputKinds.Answer, InputKinds.WatchChange, InputKinds.A2AInput, InputKinds.A2ARequest];
 
     public sealed record BridgeEvent(string? Session, string? Kind, string? Text);
 
@@ -54,6 +54,14 @@ public static class ApprovalEndpoints
                 return Results.Problem("An event needs a session, a known kind and text.", statusCode: StatusCodes.Status400BadRequest);
             var text = e.Text;
             var session = await store.GetSessionAsync(e.Session, ct);
+            if (e.Kind == InputKinds.A2ARequest)
+            {
+                // Another agent's request: its own a2a session, never a user's conversation.
+                if (!e.Session.StartsWith("a2a-", StringComparison.Ordinal) || session is { Kind: not SessionKinds.A2A })
+                    return Results.Problem($"Session {e.Session} can't take A2A requests.", statusCode: StatusCodes.Status409Conflict);
+                session ??= await store.GetOrCreateSessionAsync(e.Session, SessionKinds.A2A, options.DefaultModel, ct: ct);
+                return Results.Ok(new { inboxId = await runner.SubmitAsync(session.Id, e.Kind, text, ct), session = session.Id });
+            }
             if (session is null)
             {
                 // Not if a user's own thread is called "operations": the event mustn't land in a conversation.

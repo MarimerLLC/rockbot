@@ -97,6 +97,18 @@ to give.
 - **Card.** The agent card lists one general skill and says what the caller may expect. What it
   can do is the agent's, not the card's, to decide per request.
 
+As built (4.3): the listener is a second Kestrel app inside the bridge process (`InboundA2A`), on
+`Inbound.Port`, with only the card and `/a2a` mapped; `compose.inbound.yaml` publishes it. The
+session id is `a2a-<caller>-<hash of the contextId>`, so a caller's context can't name another
+session; the Host creates `a2a` sessions only for `a2a-request` events and refuses one that would
+land in any other kind. A continuation is accepted only from the caller that started the task.
+The run's reply reaches the bridge at `POST /a2a/replies` (Host token) with a state: `completed`,
+`failed` (the run failed) or `input-required` (from `a2a_reply`, after which the run's own reply
+isn't sent). Open tasks live in memory, bounded by `ReplyTimeoutMinutes`; a bridge restart loses
+them. A reply nobody waits for goes to the user's feed. One open task per caller context: a
+second one meanwhile is rejected. The scenario runner's `a2a` step plays the caller (`peer`,
+from `compose.testcaller.yaml`).
+
 ### Fan-out (item 13)
 
 Nothing new is planned: several `a2a_send` calls in one turn, or a script that runs `rb a2a send`

@@ -86,6 +86,14 @@ public sealed class Step
     /// </summary>
     public string? Answer { get; set; }
 
+    /// <summary>
+    /// A message to mini-rockbot from another agent (inbound A2A, as caller <c>peer</c>; needs
+    /// <c>compose.inbound.yaml</c> and <c>compose.testcaller.yaml</c>). When the last one's task asked
+    /// for input, this answers it. The step waits until the task ends or asks; <see cref="Expect"/> and
+    /// <see cref="Reject"/> apply to <c>state: text</c>.
+    /// </summary>
+    public string? A2A { get; set; }
+
     /// <summary>Wait this many seconds, for something that should not happen to have its chance.</summary>
     public int? Pause { get; set; }
 

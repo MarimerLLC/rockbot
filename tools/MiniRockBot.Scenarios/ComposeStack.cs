@@ -31,7 +31,10 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     private readonly string _sandboxToken = Token();
     private readonly string _bridgeSandboxToken = Token();
     private readonly int _port = FreePort();
+    private readonly int _a2aPort = FreePort();
+    private readonly string _a2aKey = Token();
     private HttpClient? _http;
+    private global::A2A.AgentTask? _a2aTask;
 
     /// <summary>Scenario images get their own tag, so a run never replaces the images a real stack uses.</summary>
     private const string ImageTag = "scenario";
@@ -282,6 +285,37 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
         }
     }
 
+    /// <summary>
+    /// Sends <paramref name="message"/> as caller <c>peer</c> over inbound A2A, answering the last task
+    /// when it asked for input, and waits until the task ends or asks: its state and text.
+    /// </summary>
+    public async Task<string> A2AAsync(string message, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
+        http.DefaultRequestHeaders.Add("X-Api-Key", _a2aKey);
+        var client = new global::A2A.A2AClient(new Uri($"http://127.0.0.1:{_a2aPort}/a2a"), http);
+        var answering = _a2aTask is { Status.State: global::A2A.TaskState.InputRequired } open ? open : null;
+        var sent = await client.SendMessageAsync(new global::A2A.SendMessageRequest
+        {
+            Message = new global::A2A.Message
+            {
+                Role = global::A2A.Role.User, MessageId = Guid.NewGuid().ToString("N"), TaskId = answering?.Id,
+                ContextId = answering?.ContextId ?? _project, Parts = [global::A2A.Part.FromText(message)],
+            },
+            // A follow-up waits: the SDK refuses one sent with ReturnImmediately.
+            Configuration = answering is null ? new global::A2A.SendMessageConfiguration { ReturnImmediately = true } : null,
+        }, ct);
+        if (sent.Task is not { } task)
+            return "message: " + string.Concat(sent.Message?.Parts.Select(p => p.Text) ?? []);
+        while (task.Status.State is global::A2A.TaskState.Submitted or global::A2A.TaskState.Working)
+        {
+            await Task.Delay(2000, ct);
+            task = await client.GetTaskAsync(new global::A2A.GetTaskRequest { Id = task.Id }, ct);
+        }
+        _a2aTask = task;
+        return $"{task.Status.State}: {string.Concat(task.Status.Message?.Parts.Select(p => p.Text) ?? [])}";
+    }
+
     /// <summary>What the scenario's ntfy server has received, as <c>title\nmessage</c> per push.</summary>
     public async Task<List<string>> PushesAsync(CancellationToken ct)
     {
@@ -324,6 +358,8 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["MINIROCKBOT_BRIDGE_SANDBOX_TOKEN"] = _bridgeSandboxToken,
                 ["MINIROCKBOT_PORT"] = _port.ToString(),
                 ["MINIROCKBOT_NTFY_PORT"] = _ntfyPort.ToString(),
+                ["MINIROCKBOT_A2A_PORT"] = _a2aPort.ToString(),
+                ["MINIROCKBOT_A2A_PEER_KEY"] = _a2aKey,
                 ["MINIROCKBOT_MODEL"] = model,
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
                 ["MINIROCKBOT_HOST_DATA"] = Path.GetFullPath(dataDirectory),

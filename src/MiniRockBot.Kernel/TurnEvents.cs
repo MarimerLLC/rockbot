@@ -63,6 +63,9 @@ public static class InputKinds
 
     /// <summary>From the bridge: an A2A agent the session sent a message to asks it for input.</summary>
     public const string A2AInput = "a2a-input";
+
+    /// <summary>From the bridge: another agent asks mini-rockbot for something (inbound A2A), in an <c>a2a</c> session.</summary>
+    public const string A2ARequest = "a2a-request";
 }
 
 /// <summary>
@@ -93,4 +96,7 @@ public static class SessionKinds
     /// schedule's, its replies go to the notification channel, so nothing the bridge sends is dropped.
     /// </summary>
     public const string Operations = "operations";
+
+    /// <summary>One per inbound A2A caller and context: a peer agent's requests, whose replies go back to it.</summary>
+    public const string A2A = "a2a";
 }

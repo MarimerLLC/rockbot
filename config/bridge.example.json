@@ -24,6 +24,10 @@
     "Agents": {
       "social": { "Url": "https://social.example.com/a2a", "Headers": { "X-Api-Key": "the agent's key" }, "Effect": "writes" }
     },
+    "Inbound": {
+      "Callers": { "social": { "Key": "the key you gave it" } },
+      "PublicUrl": "https://minirockbot.example.com/a2a"
+    },
     "Push": {
       "Url": "https://ntfy.example.com",
       "Token": "the ntfy access token",
