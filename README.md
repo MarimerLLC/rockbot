@@ -163,6 +163,27 @@ To try it without a server of your own, add the test mailbox (`tools/MiniRockBot
 docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
 ```
 
+#### Operations: slow tools in the background
+
+A server whose tools can run as tasks (the MCP Tasks extension) gets `"Tasks": true`. Then a
+call to a slow tool starts on the server and returns at once with an operation id (`op-…`); the
+bridge checks on it and sends the result to the session that called, as an event, when it ends.
+Tools the server runs at once answer as usual. An operation that hasn't ended after
+`TaskTimeoutMinutes` (default 60) is cancelled on the server and reported timed out; one that
+survives a restart of the bridge is checked again; one its server forgets is reported lost.
+
+```bash
+minirockbot ops               # what is running; --all for recent ones that ended
+minirockbot cancel op-1a2b3c4d
+```
+
+Scripts see and stop their own session's operations with `rb ops list` and `rb ops cancel ID`;
+`rb mcp call` exits 5 when a call went to the background. ("Own session" is the session the
+script names, as for every `rb` call: it keeps scripts to their own work, but the sandbox has one
+token, so it is not a wall between sessions.) When a background run ends, the
+operations it started pass to the session that started the run. The test MCP server's
+`research` tool runs as a task, so `compose.testmcp.yaml` shows it.
+
 ### Push notifications
 
 The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it
@@ -204,8 +225,9 @@ the Host is not contained; use it for debugging.
 
 ## Status
 
-Phase 1 (the kernel) is done: see the [scorecard](docs/scorecard.md). Phase 2 (the bridge) is in
-progress. Nothing here is ready for use.
+Phases 1 (the kernel) and 2 (the bridge) are done: see the [scorecard](docs/scorecard.md). Phase 3
+(operations: MCP tasks, questions, watches) is in progress; see [its plan](docs/phase-3-plan.md).
+Nothing here is ready for use.
 
 ## License
 

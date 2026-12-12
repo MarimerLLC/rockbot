@@ -15,7 +15,8 @@ public sealed record McpSearchResult(IReadOnlyList<McpServerInfo> Servers, IRead
 
 public sealed record McpContent(string Type, string? Text = null, string? MimeType = null, string? Data = null, string? Uri = null);
 
-public sealed record McpCallResult(bool IsError, string? Error, IReadOnlyList<McpContent> Content);
+/// <param name="Operation">Set when the call runs in the background; its ending comes later as an event.</param>
+public sealed record McpCallResult(bool IsError, string? Error, IReadOnlyList<McpContent> Content, string? Operation = null);
 
 /// <summary>The bridge's MCP endpoints. An interface so the tools can be tested without a bridge.</summary>
 public interface IMcpBridge
@@ -26,12 +27,29 @@ public interface IMcpBridge
     Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct);
 }
 
+/// <summary>
+/// Who owns the bridge's operations: when a background run ends, the operations it started (and
+/// endings not yet delivered) pass to the session that started it.
+/// </summary>
+public interface IOperationOwners
+{
+    Task HandOverAsync(string from, string to, CancellationToken ct);
+}
+
 /// <summary>An MCP bridge that could not be reached; the message is meant for the model.</summary>
 public sealed class McpBridgeException(string message) : Exception(message);
 
-/// <summary><see cref="IMcpBridge"/> and <see cref="IPushChannel"/> over HTTP, presenting the Host's bridge token.</summary>
-public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel
+/// <summary>
+/// <see cref="IMcpBridge"/>, <see cref="IPushChannel"/> and <see cref="IOperationOwners"/> over HTTP,
+/// presenting the Host's bridge token.
+/// </summary>
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge, IPushChannel, IOperationOwners
 {
+    private sealed record HandOverResult(int Moved);
+
+    public async Task HandOverAsync(string from, string to, CancellationToken ct) =>
+        await PostAsync<HandOverResult>("operations/handover", new { from, to }, ct);
+
     private sealed record NotifyResult(bool Sent, string Message);
 
     public async Task<string> NotifyAsync(string message, string? title, string? priority, string session, CancellationToken ct)

@@ -45,6 +45,22 @@ public sealed class RbTests
                     """))
                 : Results.Json(_callReply);
         });
+        _bridge.MapGet("/operations", (HttpContext context) =>
+        {
+            lock (_requests)
+                _requests.Add(($"GET operations{context.Request.QueryString}", context.Request.Headers.Authorization.ToString(), []));
+            return Results.Json(JsonNode.Parse("""
+                [{"id":"op-1","status":"running","server":"mail","tool":"research","created":"2026-12-12T08:00:00Z"}]
+                """));
+        });
+        _bridge.MapPost("/operations/{id}/cancel", (string id, HttpContext context) =>
+        {
+            lock (_requests)
+                _requests.Add(($"POST {id}/cancel{context.Request.QueryString}", context.Request.Headers.Authorization.ToString(), []));
+            return id == "op-1"
+                ? Results.Json(JsonNode.Parse("""{"id":"op-1","status":"cancelled","server":"mail","tool":"research"}"""))
+                : Results.Problem("There is no operation op-9 in this session.", statusCode: 404);
+        });
         await _bridge.StartAsync();
         _url = _bridge.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     }
@@ -97,6 +113,40 @@ public sealed class RbTests
         Assert.AreEqual(1, (int)body["arguments"]!["size"]!);
         Assert.AreEqual("s1", (string?)body["session"]);
         Assert.AreEqual("r1", (string?)body["run"]);
+    }
+
+    [TestMethod]
+    public async Task Call_StartedInTheBackground_PrintsTheOperation_AndExits5()
+    {
+        _callReply = new JsonObject
+        {
+            ["isError"] = false,
+            ["operation"] = "op-1",
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "mail/research runs in the background as operation op-1." }),
+        };
+
+        var (exit, stdout, _) = await RbAsync(["mcp", "call", "mail", "research", """{"topic":"x"}"""]);
+
+        Assert.AreEqual(5, exit);
+        StringAssert.Contains(stdout, "operation op-1");
+    }
+
+    [TestMethod]
+    public async Task Ops_ListsAndCancels_ThisSessionsOperations()
+    {
+        var (listed, stdout, _) = await RbAsync(["ops", "list"]);
+        var (cancelled, cancelOut, _) = await RbAsync(["ops", "cancel", "op-1"]);
+        var (missing, _, stderr) = await RbAsync(["ops", "cancel", "op-9"]);
+
+        Assert.AreEqual(0, listed);
+        StringAssert.Contains(stdout, "op-1 running mail/research");
+        Assert.AreEqual(0, cancelled);
+        StringAssert.Contains(cancelOut, "op-1 (mail/research) is cancelled.");
+        Assert.AreEqual(1, missing);
+        StringAssert.Contains(stderr, "There is no operation op-9 in this session.");
+        CollectionAssert.AreEqual(
+            new[] { "GET operations?session=s1&all=false", "POST op-1/cancel?session=s1", "POST op-9/cancel?session=s1" },
+            _requests.Select(r => r.Path).ToArray());
     }
 
     [TestMethod]

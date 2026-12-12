@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Text;
+using ModelContextProtocol.Extensions.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -13,10 +14,14 @@ builder.Services
         o.ServerInfo = new Implementation { Name = "mini-rockbot-test-mcp", Title = "Test mailbox", Version = "1.0.0" };
         o.ServerInstructions =
             "A test mailbox for one user. read_inbox shows received mail; send_email sends a message " +
-            "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG.";
+            "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG; " +
+            "research looks a topic up in the archive, slowly (it runs as a task).";
     })
     .WithHttpTransport()
-    .WithTools<MailboxTools>();
+    .WithTools<MailboxTools>()
+    // research runs as a task (when the client asks for one); every other tool answers at once.
+    .WithTasks(new InMemoryMcpTaskStore(), o => o.ExecutionModeSelector = r =>
+        r.Params?.Name == "research" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous);
 
 var app = builder.Build();
 
@@ -97,6 +102,16 @@ internal sealed class MailboxTools(Mailbox mailbox)
 
     [McpServerTool(Name = "list_sent", ReadOnly = true), Description("List the messages sent from this mailbox.")]
     public string ListSent() => mailbox.Sent.Count == 0 ? "Nothing has been sent." : Format(mailbox.Sent);
+
+    [McpServerTool(Name = "research", ReadOnly = true),
+     Description("Look a topic up in the company archive. Slow: about 20 seconds (TestMcp:ResearchSeconds).")]
+    public async Task<string> Research(
+        [Description("What to look up.")] string topic, IConfiguration configuration, CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(configuration.GetValue("TestMcp:ResearchSeconds", 20.0)), ct);
+        return $"Archive notes on {topic}: three reports mention it; the most recent, from 2026-11, says the Falcon " +
+            "project's test failures trace to a flaky date-handling test.";
+    }
 
     [McpServerTool(Name = "get_logo", ReadOnly = true), Description("Get the company logo as a PNG image.")]
     public ImageContentBlock GetLogo() => ImageContentBlock.FromBytes(Logo, "image/png");

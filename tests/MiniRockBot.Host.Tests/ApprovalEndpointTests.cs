@@ -110,6 +110,46 @@ public sealed class ApprovalEndpointTests
     }
 
     [TestMethod]
+    public async Task AnOperationResult_ForARunThatFinished_GoesToTheSessionThatStartedIt()
+    {
+        _model.ReplyText("Noted: the research is in.");
+        var store = _factory.Services.GetRequiredService<KernelStore>();
+        await store.GetOrCreateSessionAsync("s1", SessionKinds.User, "test");
+        await store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", parentId: "s1");
+        using var bridge = Client(BridgeToken);
+
+        using var response = await bridge.PostAsJsonAsync("/internal/events",
+            new { session = "run-1", kind = InputKinds.OperationResult, text = "Operation op-1 (mail/research) finished." });
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("s1", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["session"]);
+        Assert.IsFalse(await store.HasPendingAsync("run-1"), "the finished run takes no input");
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (_model.Requests.Count == 0 && DateTime.UtcNow < deadline)
+            await Task.Delay(50);
+        StringAssert.Contains(_model.Requests.Single().Last(m => m.Role == ChatRole.User).Text, "] [Event: operation-result]\n");
+    }
+
+    [TestMethod]
+    public async Task Operations_ArePassedOnToTheBridge_WithItsToken()
+    {
+        using var user = Client(Token);
+
+        using var list = await user.GetAsync("/operations?all=true");
+        using var one = await user.GetAsync("/operations/op-1");
+        using var cancel = await user.PostAsync("/operations/op-1/cancel", null);
+
+        Assert.IsTrue(new[] { list, one, cancel }.All(r => r.StatusCode == HttpStatusCode.OK));
+        CollectionAssert.AreEqual(new[]
+        {
+            "http://bridge.test:8080/operations?all=true",
+            "http://bridge.test:8080/operations/op-1",
+            "http://bridge.test:8080/operations/op-1/cancel",
+        }, _sent.Select(s => s.Uri).ToArray());
+        Assert.IsTrue(_sent.All(s => s.Authorization == $"Bearer {BridgeToken}"));
+    }
+
+    [TestMethod]
     public async Task Approvals_ArePassedOnToTheBridge_WithItsToken()
     {
         using var user = Client(Token);

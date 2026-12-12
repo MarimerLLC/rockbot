@@ -5,7 +5,9 @@
         "Url": "https://mail-mcp.example.com/mcp",
         "Headers": { "X-Api-Key": "the server's key" },
         "DeniedTools": [ "delete_message" ],
-        "TimeoutSeconds": 60
+        "TimeoutSeconds": 60,
+        "Tasks": true,
+        "TaskTimeoutMinutes": 60
       },
       "calendar": {
         "Url": "https://calendar-mcp.example.com/mcp",

@@ -16,9 +16,10 @@ public sealed record McpContentItem(string Type, string? Text = null, string? Mi
 /// Why the call failed, when it did: <c>tool-error</c> (the server said so), <c>soft-error</c> (an
 /// error in a result the server called a success), <c>timeout</c>, <c>rejected</c>,
 /// <c>unavailable</c>, <c>unknown-server</c>, <c>unknown-tool</c>, <c>invalid-arguments</c>,
-/// <c>auth</c> or <c>failed</c>. The content says it in words.
+/// <c>auth</c>, <c>too-many-operations</c> or <c>failed</c>. The content says it in words.
 /// </param>
-public sealed record McpCallResponse(bool IsError, string? Error, IReadOnlyList<McpContentItem> Content)
+/// <param name="Operation">Set when the call runs in the background: the operation whose ending comes later as an event.</param>
+public sealed record McpCallResponse(bool IsError, string? Error, IReadOnlyList<McpContentItem> Content, string? Operation = null)
 {
     public static McpCallResponse Fail(string error, string message) => new(true, error, [new("text", message)]);
 }

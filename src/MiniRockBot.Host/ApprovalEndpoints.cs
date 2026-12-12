@@ -16,7 +16,7 @@ public static class ApprovalEndpoints
     public const string HttpClientName = "bridge-approvals";
 
     /// <summary>Kinds of event the bridge may send.</summary>
-    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult];
+    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult];
 
     public sealed record BridgeEvent(string? Session, string? Kind, string? Text);
 
@@ -34,15 +34,28 @@ public static class ApprovalEndpoints
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/reject",
                 new { reason = body?.Reason }, context.RequestAborted, HttpClientName));
 
+        // Operations: what runs in the background on MCP servers; the user may stop any of them.
+        app.MapGet("/operations", (HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, $"operations{context.Request.QueryString}", null, context.RequestAborted, HttpClientName));
+        app.MapGet("/operations/{id}", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, $"operations/{Uri.EscapeDataString(id)}", null, context.RequestAborted, HttpClientName));
+        app.MapPost("/operations/{id}/cancel", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"operations/{Uri.EscapeDataString(id)}/cancel", new { }, context.RequestAborted, HttpClientName));
+
         // From the bridge: an event for a session this Host has, labelled as what it is.
         app.MapPost(EventsPath, async (BridgeEvent e, KernelStore store, SessionRunner runner, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(e.Session) || e.Kind is null || !EventKinds.Contains(e.Kind) || string.IsNullOrWhiteSpace(e.Text))
                 return Results.Problem("An event needs a session, a known kind and text.", statusCode: StatusCodes.Status400BadRequest);
-            if (await store.GetSessionAsync(e.Session, ct) is null)
+            var session = await store.GetSessionAsync(e.Session, ct);
+            if (session is null)
                 return Results.Problem($"There is no session {e.Session}.", statusCode: StatusCodes.Status404NotFound);
-            var id = await runner.SubmitAsync(e.Session, e.Kind, e.Text, ct);
-            return Results.Ok(new { inboxId = id });
+            // A background run that has finished takes no more input: its events go to the session that started it.
+            while (session is { Kind: SessionKinds.Run, ParentId: { } parent, OpenRun: null } && !await store.HasPendingAsync(session.Id, ct)
+                   && await store.GetSessionAsync(parent, ct) is { } started)
+                session = started;
+            var id = await runner.SubmitAsync(session.Id, e.Kind, e.Text, ct);
+            return Results.Ok(new { inboxId = id, session = session.Id });
         });
     }
 

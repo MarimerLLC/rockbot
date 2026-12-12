@@ -59,6 +59,20 @@ public sealed class BridgeOptions
 
     /// <summary>Push notifications to the user's phone (ntfy).</summary>
     public Push.PushSettings Push { get; set; } = new();
+
+    /// <summary>Most operations (tasks on servers) running at once, in all.</summary>
+    public int MaxOperations { get; set; } = 20;
+
+    /// <summary>Most operations one session may have running.</summary>
+    public int MaxOperationsPerSession { get; set; } = 5;
+
+    /// <summary>Shortest and longest wait between polls of a task, whatever the server suggests.</summary>
+    public int TaskPollMinMs { get; set; } = 1000;
+
+    public int TaskPollMaxMs { get; set; } = 30_000;
+
+    /// <summary>Polls in a row that may fail before a task is reported lost.</summary>
+    public int TaskPollFailureLimit { get; set; } = 20;
 }
 
 /// <summary>
@@ -127,6 +141,16 @@ public sealed class McpServerSettings
 
     /// <summary>Tool name to effect (<c>read-only</c>, <c>writes</c> or <c>destructive</c>), overriding what the tool says.</summary>
     public Dictionary<string, string> ToolEffects { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether calls with a session to tell are sent as tasks (the Tasks extension), so a slow tool
+    /// runs in the background as an operation. The server decides per tool: one that doesn't run as
+    /// a task answers at once as usual.
+    /// </summary>
+    public bool Tasks { get; set; }
+
+    /// <summary>How long a task may run before the bridge cancels it and reports it timed out.</summary>
+    public double TaskTimeoutMinutes { get; set; } = 60;
 
     /// <summary><c>oauth</c>: the user signs in, and the bridge keeps and refreshes the tokens. Default: none.</summary>
     public string? Auth { get; set; }

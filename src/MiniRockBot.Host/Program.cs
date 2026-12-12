@@ -49,7 +49,11 @@ builder.Services.AddSingleton<Compactor>();
 builder.Services.AddSingleton<HistoryMirror>();
 builder.Services.AddSingleton<AgentLoop>();
 builder.Services.AddSingleton<Notifier>();
-builder.Services.AddSingleton<SessionRunner>();
+builder.Services.AddSingleton<SessionRunner>(sp => ActivatorUtilities.CreateInstance<SessionRunner>(sp,
+    // A background run hands its operations to its parent when it ends; without a bridge there are none.
+    McpBridge(sp) is { } owners ? [owners] : []));
+// One bridge client for the tools and the runner, built once the configuration is final.
+builder.Services.AddSingleton(sp => new BridgeClient(CreateMcpBridge(sp)));
 builder.Services.AddSingleton<Scheduler>();
 builder.Services.AddHostedService<KernelService>();
 // A sign-in's start and callback each wait up to a minute at the bridge.
@@ -106,7 +110,9 @@ app.MapUsage();
 app.Run();
 
 // The bridge's MCP and push endpoints, or null when no bridge is configured (then the agent has neither).
-static McpBridgeClient? McpBridge(IServiceProvider services)
+static McpBridgeClient? McpBridge(IServiceProvider services) => services.GetRequiredService<BridgeClient>().Client;
+
+static McpBridgeClient? CreateMcpBridge(IServiceProvider services)
 {
     var settings = services.GetRequiredService<IConfiguration>().GetSection("Bridge").Get<BridgeSettings>();
     if (string.IsNullOrWhiteSpace(settings?.Url) || string.IsNullOrWhiteSpace(settings.Token))
@@ -118,3 +124,6 @@ static McpBridgeClient? McpBridge(IServiceProvider services)
 
 /// <summary>Entry point, visible to the integration tests.</summary>
 public partial class Program;
+
+/// <summary>The Host's one client for the bridge; null when no bridge is configured.</summary>
+internal sealed record BridgeClient(McpBridgeClient? Client);

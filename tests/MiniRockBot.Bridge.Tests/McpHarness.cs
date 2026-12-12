@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
+using ModelContextProtocol.Extensions.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -23,6 +24,12 @@ internal sealed class HarnessState
 
     /// <summary>Whether the server lists its extra <c>ping</c> tool; set it, then call <c>announce</c>.</summary>
     public volatile bool Ping;
+
+    /// <summary><c>research</c> answers when this is set: its text, or a failure for <c>"error"</c>.</summary>
+    public TaskCompletionSource<string> ResearchGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public int Researches;
+    public int ResearchesCancelled;
 }
 
 /// <summary>
@@ -65,6 +72,10 @@ internal sealed class McpHarness : IAsyncDisposable
             })
             .WithHttpTransport()
             .WithTools<HarnessTools>()
+            // research runs as a task when the client asks for one; every other tool answers at once.
+            // A new store per start: a restarted server has forgotten its tasks.
+            .WithTasks(new InMemoryMcpTaskStore { DefaultPollIntervalMs = 20 }, o => o.ExecutionModeSelector = r =>
+                r.Params?.Name == "research" ? McpTaskExecutionMode.Optional : McpTaskExecutionMode.Synchronous)
             // A tool that comes and goes: listed after the attributed tools, called when they don't match.
             .WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
             {
@@ -144,6 +155,22 @@ internal sealed class HarnessTools(HarnessState state)
     {
         await Task.Delay(TimeSpan.FromSeconds(seconds), ct);
         return "done";
+    }
+
+    [McpServerTool(Name = "research", ReadOnly = true), ToolDescription("Look a topic up, slowly (a task).")]
+    public async Task<string> Research(string topic, CancellationToken ct)
+    {
+        Interlocked.Increment(ref state.Researches);
+        try
+        {
+            var answer = await state.ResearchGate.Task.WaitAsync(ct);
+            return answer == "error" ? throw new McpException("the archive is offline") : $"researched {topic}: {answer}";
+        }
+        catch (OperationCanceledException)
+        {
+            Interlocked.Increment(ref state.ResearchesCancelled);
+            throw;
+        }
     }
 
     [McpServerTool(Name = "picky", ReadOnly = true), ToolDescription("Takes only mode ok.")]

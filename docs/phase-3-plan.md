@@ -47,7 +47,7 @@ inbox events.
 | `instructions` | For a watch: what to do on a change (see [Instructions](#instructions)) |
 | `arguments` | The redacted arguments that started it (the approval gate's redaction) |
 | `created`, `deadline`, `renew`, `expires`, `ended`, `delivered` | Timing; `delivered` marks the outcome as accepted by the Host |
-| `result` | Where the result is kept (`/data/results/op-….txt`), not the result itself |
+| `result` | The ending: the call's result, or why there is none. Kept in the ledger (stage 3.1) |
 
 Deliberate differences from RockBot's design, which is written for RockBot's bus and wisps:
 
@@ -66,9 +66,9 @@ Deliberate differences from RockBot's design, which is written for RockBot's bus
 Outcomes reach the kernel through the Host's `/internal/events`, as approval results do now
 (bridge token only, known sessions only, retried until delivered):
 
-- `operation-result`: a task call ended. The text names the operation, its purpose, the outcome
-  and where the result is; the result itself is written into the workspace inbox, labelled as
-  data from the server.
+- `operation-result`: a task call ended. The text names the operation, the tool, when it started
+  and the outcome, with the result labelled as data from the server and cut at 20,000 characters,
+  as an approved call's is (stage 3.1). The whole result stays in the ledger.
 - `watch-change`: a watched resource changed. The stored instructions are quoted with who gave
   them; the new content is written into the inbox and labelled as data.
 - `question`: a server asks the user something (see [Questions](#questions)). The model sees

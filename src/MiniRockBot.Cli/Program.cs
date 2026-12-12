@@ -18,6 +18,8 @@ app.Configure(c =>
     c.AddCommand<ApprovalsCommand>("approvals").WithDescription("List the calls waiting for your approval, and proposed rules.");
     c.AddCommand<ApproveCommand>("approve").WithDescription("Approve a waiting call: it runs once, now.");
     c.AddCommand<RejectCommand>("reject").WithDescription("Reject a waiting call: it never runs.");
+    c.AddCommand<OperationsCommand>("ops").WithDescription("List calls running in the background on MCP servers.");
+    c.AddCommand<CancelCommand>("cancel").WithDescription("Stop a call running in the background.");
     c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
 });
 return await app.RunAsync(args);

@@ -35,6 +35,39 @@ public sealed class BackgroundTests
     }
 
     [TestMethod]
+    public async Task AFinishedRun_HandsItsOperationsToItsParent_BeforeItsOutcome()
+    {
+        var parent = new ScriptedChatClient()
+            .CallTool("c1", "spawn", new() { ["prompt"] = "Start the research." })
+            .ReplyText("Started it.")
+            .ReplyText("Noted.");
+        var child = new ScriptedChatClient { Delay = TimeSpan.FromMilliseconds(300) }.ReplyText("It runs as op-1.");
+        var owners = new RecordingOwners();
+        using var fx = await new KernelFixture(client: new ByKind(parent, child: child), kernelTools: true, operations: owners).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        var notified = Listen(fx.Notifier);
+
+        await fx.Runner.SubmitAsync("s1", "user", "research it", CancellationToken.None);
+        await notified.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var (from, to) = owners.HandOvers.Single();
+        StringAssert.StartsWith(from, "run-");
+        Assert.AreEqual("s1", to);
+    }
+
+    private sealed class RecordingOwners : Mcp.IOperationOwners
+    {
+        public List<(string From, string To)> HandOvers { get; } = [];
+
+        public Task HandOverAsync(string from, string to, CancellationToken ct)
+        {
+            lock (HandOvers)
+                HandOvers.Add((from, to));
+            return Task.CompletedTask;
+        }
+    }
+
+    [TestMethod]
     public async Task ARepeatingSchedule_FiresIntoItsSession_AndItsReplyIsANotification()
     {
         var time = new ManualTime(Morning);

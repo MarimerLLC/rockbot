@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="2.4.1" />
   </ItemGroup>
 
 </Project>

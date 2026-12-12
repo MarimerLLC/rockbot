@@ -11,7 +11,8 @@ namespace MiniRockBot.Kernel;
 /// joins the running turn at its next model step. Listeners see a session's events, whoever
 /// started the turn.
 /// </summary>
-public sealed class SessionRunner(KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger)
+public sealed class SessionRunner(
+    KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
@@ -120,6 +121,18 @@ public sealed class SessionRunner(KernelStore store, AgentLoop loop, Notifier no
     /// <remarks>Not cancellable: the run is still open, and a hand-on half done is worse than a slow stop.</remarks>
     private async Task HandOnAsync(SessionInfo session, TurnResult result)
     {
+        // A background run's operations outlive it: their endings go to the session that started it.
+        if (session.Kind == SessionKinds.Run && session.ParentId is not null && operations is not null)
+        {
+            try
+            {
+                await operations.HandOverAsync(session.Id, session.ParentId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("The operations of run {Run} were not handed to {Parent}: {Error}", session.Id, session.ParentId, ex.Message);
+            }
+        }
         if (result.Outcome is not { } outcome)
             return;
         if (session.Kind == SessionKinds.Run && session.ParentId is not null)

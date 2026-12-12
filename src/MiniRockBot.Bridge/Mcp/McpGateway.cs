@@ -28,7 +28,7 @@ public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? A
 
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
-    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals, PushService push,
+    McpServerConnections connections, McpConnector connector, McpOAuth oauth, ApprovalStore approvals, PushService push, Operations.TaskOperations operations,
     IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
 {
     /// <summary>Why a server is not connected.</summary>
@@ -136,7 +136,7 @@ internal sealed class McpGateway(
             }
         }
 
-        var first = await AttemptAsync(server, toolName, arguments, ct);
+        var first = await AttemptAsync(server, toolName, arguments, request, caller, ct);
         if (first.Response is { } answered)
             return answered;
 
@@ -155,7 +155,7 @@ internal sealed class McpGateway(
         using var retryLease = connections.Lease(name);
         if (retryLease is null || ReferenceEquals(retryLease.Server.Client, server.Client))
             return Unavailable(name);
-        var second = await AttemptAsync(retryLease.Server, toolName, arguments, ct);
+        var second = await AttemptAsync(retryLease.Server, toolName, arguments, request, caller, ct);
         return second.Response ?? McpCallResponse.Fail("failed",
             $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
     }
@@ -166,7 +166,7 @@ internal sealed class McpGateway(
     /// timeout, a protocol error or an auth error (lesson 4).
     /// </summary>
     private async Task<(McpCallResponse? Response, Exception? Failure)> AttemptAsync(
-        ConnectedServer server, string toolName, Dictionary<string, object?> arguments, CancellationToken ct)
+        ConnectedServer server, string toolName, Dictionary<string, object?> arguments, McpCallRequest request, string caller, CancellationToken ct)
     {
         // The snapshot's filtered list, so a hidden tool is never callable by name (lesson 7).
         var tool = server.Tools.FirstOrDefault(t => t.Name == toolName);
@@ -178,6 +178,9 @@ internal sealed class McpGateway(
         timeout.CancelAfter(TimeSpan.FromSeconds(seconds));
         try
         {
+            // A slow tool on a server that runs tasks goes on in the background, when there is a session to tell.
+            if (SettingsOf(server).Tasks && !string.IsNullOrWhiteSpace(request.Session))
+                return (await operations.StartAsync(server, toolName, arguments, request.Session, request.Run, caller, timeout.Token), null);
             var result = await server.Client.CallToolAsync(toolName, arguments, cancellationToken: timeout.Token);
             return (McpResults.Map(result), null);
         }

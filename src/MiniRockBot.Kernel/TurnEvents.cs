@@ -45,6 +45,9 @@ public static class InputKinds
 
     /// <summary>From the bridge: what became of a call that waited for the user's approval.</summary>
     public const string ApprovalResult = "approval-result";
+
+    /// <summary>From the bridge: how an operation (a call running in the background on its server) ended.</summary>
+    public const string OperationResult = "operation-result";
 }
 
 /// <summary>

@@ -28,14 +28,10 @@ public sealed record RejectRequest(string? Reason);
 /// Host missed, and proposes a rule when the user keeps approving the same call.
 /// </summary>
 internal sealed class ApprovalService(
-    ApprovalStore store, McpGateway gateway, Push.PushService push, IOptionsMonitor<BridgeOptions> options, IHttpClientFactory clients,
+    ApprovalStore store, McpGateway gateway, Push.PushService push, IOptionsMonitor<BridgeOptions> options, HostEvents events,
     TimeProvider time, IHostApplicationLifetime lifetime, ILogger<ApprovalService> logger) : BackgroundService
 {
-    public const string HttpClientName = "host-events";
     public const string EventKind = "approval-result";
-
-    /// <summary>Longest result text sent to the session; the whole one stays with the approval.</summary>
-    public const int MaxEventChars = 20_000;
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ProposalWindow = TimeSpan.FromDays(30);
@@ -158,51 +154,13 @@ internal sealed class ApprovalService(
         {
             foreach (var approval in await store.UndeliveredAsync(ct))
             {
-                if (await SendAsync(approval, ct))
+                if (await events.SendAsync(approval.Session, EventKind, EventText(approval), $"Approval {approval.Id}", ct))
                     await store.MarkDeliveredAsync(approval.Id, ct);
             }
         }
         finally
         {
             _delivering.Release();
-        }
-    }
-
-    /// <summary>True once there is nothing more to do for it: the Host took it, or it has nowhere to go.</summary>
-    private async Task<bool> SendAsync(Approval approval, CancellationToken ct)
-    {
-        var host = options.CurrentValue.HostUrl;
-        if (approval.Session is null || string.IsNullOrWhiteSpace(host))
-            return true;
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(new Uri(host.EndsWith('/') ? host : host + "/"), "internal/events"))
-            {
-                Content = JsonContent.Create(new { session = approval.Session, kind = EventKind, text = EventText(approval) }),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.CurrentValue.HostToken);
-            using var response = await clients.CreateClient(HttpClientName).SendAsync(request, ct);
-            if (response.StatusCode == HttpStatusCode.NotFound)
-            {
-                // The Host takes events only for sessions it has; a script may name any.
-                logger.LogWarning("Approval {Id}: the Host has no session {Session}; the outcome stays with the approval", approval.Id, approval.Session);
-                return true;
-            }
-            if (response.IsSuccessStatusCode)
-                return true;
-            // A refusal that sending again won't change (a bad request, a token the Host doesn't take) is final.
-            var status = (int)response.StatusCode;
-            var final = status is >= 400 and < 500 and not 408 and not 429;
-            logger.LogWarning(final
-                    ? "Approval {Id}: the Host refused the outcome (HTTP {Status}); it stays with the approval"
-                    : "Approval {Id}: the Host answered HTTP {Status}; trying again later",
-                approval.Id, status);
-            return final;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            logger.LogWarning("Approval {Id}: the Host could not be reached ({Error}); trying again later", approval.Id, ex.Message);
-            return false;
         }
     }
 
@@ -220,25 +178,8 @@ internal sealed class ApprovalService(
         };
     }
 
-    private static string ResultText(string? json)
-    {
-        var result = json is null ? null : JsonSerializer.Deserialize<McpCallResponse>(json);
-        if (result is null)
-            return "(no result)";
-        var text = new StringBuilder();
-        if (result.IsError)
-            text.AppendLine($"The call failed ({result.Error}).");
-        foreach (var item in result.Content)
-        {
-            text.AppendLine(item.Data is null
-                ? item.Text
-                : $"[{item.Type}{(item.MimeType is null ? "" : $" {item.MimeType}")}: not passed on; call a read-only tool to fetch it if it is needed]");
-        }
-        var whole = text.ToString().TrimEnd();
-        return whole.Length <= MaxEventChars
-            ? whole
-            : $"{whole[..MaxEventChars]}\n[cut at {MaxEventChars.ToString("N0", CultureInfo.InvariantCulture)} of {whole.Length.ToString("N0", CultureInfo.InvariantCulture)} characters]";
-    }
+    private static string ResultText(string? json) =>
+        HostEvents.ResultText(json is null ? null : JsonSerializer.Deserialize<McpCallResponse>(json));
 
     /// <summary>After the user approved the same call often enough, a rule that would have let it through; never added by the bridge.</summary>
     private async Task<ProposalView?> ProposeAsync(Approval approval, CancellationToken ct)
