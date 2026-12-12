@@ -1,0 +1,90 @@
+# Who may talk to whom. Compose gets this from its networks; here the cluster enforces it.
+#
+#   clients (tailscale proxy) -> host -> bridge -> the world
+#                                host -> sandbox -> bridge (MCP search and call only)
+#
+# Everything not allowed below is dropped, in and out, for every pod in the namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: minirockbot
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Every pod may look up the Services' names.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: dns
+  namespace: minirockbot
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+# The Host: clients reach it through the tailscale ingress (or kubectl port-forward, which
+# these rules don't see); it reaches only the bridge and the sandbox. With another ingress
+# controller, change the namespace below in an overlay.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: host
+  namespace: minirockbot
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tailscale } }
+      ports: [{ port: 8080, protocol: TCP }]
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox } }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# The sandbox: only the Host calls it, and it reaches only the bridge.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox
+  namespace: minirockbot
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+      ports: [{ port: 8080, protocol: TCP }]
+---
+# The bridge: called by the Host and the sandbox; the only pod with a route out (model
+# providers, MCP servers, agents, push). Inbound A2A (Bridge:Inbound:Port) is not exposed: it
+# needs a Service port and an ingress rule here first.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: bridge
+  namespace: minirockbot
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox } }
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - {}

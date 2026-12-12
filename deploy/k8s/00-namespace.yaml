@@ -1,0 +1,7 @@
+# Mini-RockBot's own namespace: it shares no volume, Secret or OAuth grant with anything else.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: minirockbot
+  labels:
+    app.kubernetes.io/part-of: minirockbot

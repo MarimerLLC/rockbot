@@ -328,11 +328,18 @@ the Host's `appsettings.json` points at. Give the Host the tokens from `.env` wi
 (`Host:AccessToken`, `Bridge:Token`, `Sandbox:Token`) and run it with `dotnet run`. In this setup
 the Host is not contained; use it for debugging.
 
+### Running it on Kubernetes
+
+`deploy/k8s/` has the same three containers as Deployments in their own namespace, with a
+NetworkPolicy in place of Compose's internal network (here the Host gets no route out either) and
+a tailscale Ingress for the Host. See [deploy/k8s/README.md](deploy/k8s/README.md).
+
 ## Status
 
 Phases 1 (the kernel), 2 (the bridge), 3 (operations: MCP tasks, questions and watches) and 4
 (A2A, out and in) are done: see the [scorecard](docs/scorecard.md) and the
-[phase 4 plan](docs/phase-4-plan.md).
+[phase 4 plan](docs/phase-4-plan.md). Phase 5 (side by side with RockBot, read-only on real
+accounts) is under way: [phase 5 plan](docs/phase-5-plan.md).
 Nothing here is ready for use.
 
 ## License
