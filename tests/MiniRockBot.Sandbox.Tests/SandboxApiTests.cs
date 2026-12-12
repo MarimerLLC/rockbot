@@ -67,6 +67,53 @@ public sealed class SandboxApiTests
     }
 
     [TestMethod]
+    public async Task ABinaryFile_IsWrittenByteForByte()
+    {
+        // An MCP image, say: bytes that are not valid UTF-8 must not be re-encoded.
+        var bytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE, 0x00, 0x80 };
+
+        using var put = await _client.PutAsync("/files?path=inbox/logo.png", new ByteArrayContent(bytes));
+
+        Assert.AreEqual(HttpStatusCode.NoContent, put.StatusCode);
+        CollectionAssert.AreEqual(bytes, await File.ReadAllBytesAsync(Path.Combine(_root, "inbox", "logo.png")));
+    }
+
+    [TestMethod]
+    public async Task AnUploadThatFailsMidway_LeavesTheOldFileWhole()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "script.sh"), "echo old\n");
+
+        try
+        {
+            using var _ = await _client.PutAsync("/files?path=script.sh", new BrokenContent());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
+        {
+            // The client sees its own upload fail; what matters is the file.
+        }
+
+        Assert.AreEqual("echo old\n", await File.ReadAllTextAsync(Path.Combine(_root, "script.sh")));
+        Assert.HasCount(1, Directory.GetFiles(_root), "no temp file left behind");
+    }
+
+    /// <summary>Sends a few bytes, then fails, as an upload cut off mid-way would.</summary>
+    private sealed class BrokenContent : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            await stream.WriteAsync("echo new"u8.ToArray());
+            await stream.FlushAsync();
+            throw new IOException("connection lost");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [TestMethod]
     public async Task AMissingFile_IsNotFound()
     {
         Assert.AreEqual(HttpStatusCode.NotFound, (await _client.GetAsync("/files?path=nope.md")).StatusCode);

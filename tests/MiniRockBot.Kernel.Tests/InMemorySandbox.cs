@@ -36,6 +36,15 @@ internal class InMemorySandbox : ISandbox
         return Task.CompletedTask;
     }
 
+    public ConcurrentDictionary<string, byte[]> Binaries { get; } = new(StringComparer.Ordinal);
+
+    public Task WriteBytesAsync(string path, byte[] content, CancellationToken ct)
+    {
+        Check();
+        Binaries[Normalize(path)] = content;
+        return Task.CompletedTask;
+    }
+
     public virtual Task AppendFileAsync(string path, string content, CancellationToken ct)
     {
         Check();

@@ -6,3 +6,4 @@
 scenario-results/
 .env
 docs/
+config/

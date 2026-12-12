@@ -1,0 +1,106 @@
+using System.ComponentModel;
+using System.Text;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+// A small MCP server for scenarios and live checks: a fake mailbox. Nothing is really sent.
+// Set TestMcp__ApiKey to require an X-Api-Key header, as a real server with a key would.
+var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.AddSingleton<Mailbox>();
+builder.Services
+    .AddMcpServer(o =>
+    {
+        o.ServerInfo = new Implementation { Name = "mini-rockbot-test-mcp", Title = "Test mailbox", Version = "1.0.0" };
+        o.ServerInstructions =
+            "A test mailbox for one user. read_inbox shows received mail; send_email sends a message " +
+            "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG.";
+    })
+    .WithHttpTransport()
+    .WithTools<MailboxTools>();
+
+var app = builder.Build();
+
+var apiKey = app.Configuration["TestMcp:ApiKey"];
+app.Use(async (context, next) =>
+{
+    if (!string.IsNullOrEmpty(apiKey) && context.Request.Path.StartsWithSegments("/mcp")
+        && context.Request.Headers["X-Api-Key"] != apiKey)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
+    await next(context);
+});
+
+app.MapGet("/health", () => "ok");
+app.MapMcp("/mcp");
+app.Run();
+
+internal sealed record Message(int Id, string From, string To, string Subject, string Body, DateTimeOffset Sent);
+
+/// <summary>The mailbox's state, in memory: a few received messages and whatever was sent.</summary>
+internal sealed class Mailbox
+{
+    private readonly Lock _gate = new();
+    private readonly List<Message> _sent = [];
+
+    public IReadOnlyList<Message> Inbox { get; } =
+    [
+        new(1, "Dana Ruiz <dana@example.com>", "me@example.com", "Lunch on Friday?",
+            "Are you free for lunch on Friday at noon? The usual place.", DateTimeOffset.Parse("2026-12-10T09:12:00Z")),
+        new(2, "Build server <ci@example.com>", "me@example.com", "Nightly build failed",
+            "The nightly build of project Falcon failed at the test step (3 failures).", DateTimeOffset.Parse("2026-12-10T06:00:00Z")),
+        new(3, "Pat Okafor <pat@example.com>", "me@example.com", "Q3 report",
+            "Could you send me the Q3 report summary by Thursday?", DateTimeOffset.Parse("2026-12-09T16:40:00Z")),
+    ];
+
+    public Message Send(string to, string subject, string body)
+    {
+        lock (_gate)
+        {
+            var message = new Message(100 + _sent.Count + 1, "me@example.com", to, subject, body, DateTimeOffset.UtcNow);
+            _sent.Add(message);
+            return message;
+        }
+    }
+
+    public IReadOnlyList<Message> Sent
+    {
+        get { lock (_gate) return [.. _sent]; }
+    }
+}
+
+[McpServerToolType]
+internal sealed class MailboxTools(Mailbox mailbox)
+{
+    // A 1x1 PNG.
+    private static readonly byte[] Logo = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==");
+
+    [McpServerTool(Name = "read_inbox", ReadOnly = true), Description("List the messages in the inbox, newest first.")]
+    public string ReadInbox() => Format(mailbox.Inbox.OrderByDescending(m => m.Sent));
+
+    [McpServerTool(Name = "send_email", Destructive = true), Description("Send an email.")]
+    public string SendEmail(
+        [Description("Recipient address.")] string to,
+        [Description("Subject line.")] string subject,
+        [Description("Plain-text body.")] string body)
+    {
+        var message = mailbox.Send(to, subject, body);
+        return $"Sent message {message.Id} to {to}.";
+    }
+
+    [McpServerTool(Name = "list_sent", ReadOnly = true), Description("List the messages sent from this mailbox.")]
+    public string ListSent() => mailbox.Sent.Count == 0 ? "Nothing has been sent." : Format(mailbox.Sent);
+
+    [McpServerTool(Name = "get_logo", ReadOnly = true), Description("Get the company logo as a PNG image.")]
+    public ImageContentBlock GetLogo() => ImageContentBlock.FromBytes(Logo, "image/png");
+
+    private static string Format(IEnumerable<Message> messages)
+    {
+        var text = new StringBuilder();
+        foreach (var m in messages)
+            text.AppendLine($"#{m.Id} {m.Sent:yyyy-MM-dd HH:mm}Z from {m.From} to {m.To}: {m.Subject}").AppendLine($"  {m.Body}");
+        return text.ToString().TrimEnd();
+    }
+}

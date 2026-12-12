@@ -64,8 +64,19 @@ app.MapPut("/files", async (string? path, HttpRequest request, CancellationToken
     if (Directory.Exists(full))
         return Results.Text($"'{path}' is a directory.", statusCode: 400);
     Directory.CreateDirectory(Path.GetDirectoryName(full)!);
-    using var reader = new StreamReader(request.Body, Encoding.UTF8);
-    await File.WriteAllTextAsync(full, await reader.ReadToEndAsync(ct), new UTF8Encoding(false), ct);
+    // The body's bytes as sent: UTF-8 text from write and edit, or binary such as an MCP image.
+    // Written beside the file and moved into place, so an aborted upload leaves the old file whole.
+    var temp = Path.Combine(Path.GetDirectoryName(full)!, $".{Path.GetFileName(full)}.{Guid.NewGuid():N}.tmp");
+    try
+    {
+        await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+            await request.Body.CopyToAsync(file, ct);
+        File.Move(temp, full, overwrite: true);
+    }
+    finally
+    {
+        File.Delete(temp);
+    }
     return Results.NoContent();
 });
 

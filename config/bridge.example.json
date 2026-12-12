@@ -1,0 +1,12 @@
+{
+  "Bridge": {
+    "Servers": {
+      "mail": {
+        "Url": "https://mail-mcp.example.com/mcp",
+        "Headers": { "X-Api-Key": "the server's key" },
+        "DeniedTools": [ "delete_message" ],
+        "TimeoutSeconds": 60
+      }
+    }
+  }
+}

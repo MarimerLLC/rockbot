@@ -1,0 +1,331 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Options;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
+
+namespace MiniRockBot.Bridge.Mcp;
+
+/// <summary>
+/// Keeps the connections in step with <c>Bridge:Servers</c>: connects new and changed servers,
+/// drops removed ones, retries those that are down, and refreshes tool lists. Rewritten from
+/// RockBot's <c>McpBridgeService</c> connect path, after the audit's lessons 1–9.
+/// </summary>
+internal sealed class McpConnector(
+    McpServerConnections connections,
+    IOptionsMonitor<BridgeOptions> options,
+    ILoggerFactory loggerFactory,
+    TimeProvider time) : BackgroundService
+{
+    /// <summary>Attempts per connect; the sweep tries again later.</summary>
+    private const int ConnectAttempts = 2;
+
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>Folds a burst of changes (a config file written twice, several list_changed) into one pass.</summary>
+    private static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(250);
+
+    private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(30);
+
+    private readonly ILogger _logger = loggerFactory.CreateLogger<McpConnector>();
+    private readonly SemaphoreSlim _wake = new(0);
+    private readonly ConcurrentDictionary<string, byte> _stale = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastCheck = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, string> _lastError = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Why the server is not connected, when its last attempt failed.</summary>
+    public string? LastError(string name) => _lastError.GetValueOrDefault(name);
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var subscription = options.OnChange(_ => Wake());
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await ReconcileAsync(stoppingToken);
+            var sweep = TimeSpan.FromSeconds(Math.Max(1, options.CurrentValue.ReconnectSweepSeconds));
+            try
+            {
+                if (await _wake.WaitAsync(sweep, stoppingToken))
+                {
+                    await Task.Delay(Debounce, time, stoppingToken);
+                    while (_wake.Wait(0)) { }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        await connections.RetireAllAsync(TimeSpan.FromSeconds(5));
+    }
+
+    private void Wake() => _wake.Release();
+
+    /// <summary>One pass: every server's settings applied, every server that is down tried, stale lists refreshed.</summary>
+    internal async Task ReconcileAsync(CancellationToken ct)
+    {
+        var wanted = options.CurrentValue.Servers;
+        var work = new List<Task>();
+
+        foreach (var name in connections.ConfiguredNames.Where(n => !wanted.ContainsKey(n)))
+            work.Add(RemoveAsync(name, "it was removed from the configuration", ct));
+
+        var refreshAfter = TimeSpan.FromMinutes(Math.Max(1, options.CurrentValue.SurfaceRefreshMinutes));
+        foreach (var (name, settings) in wanted)
+        {
+            if (settings.Problem() is { } problem)
+            {
+                var error = $"its configuration is unusable: {problem}";
+                // Logged once per problem, not on every pass.
+                if (_lastError.GetValueOrDefault(name) != error)
+                    _logger.LogError("MCP server {Name} is not connected: {Problem}", name, problem);
+                _lastError[name] = error;
+                if (connections.TryGetConfig(name, out _))
+                    work.Add(RemoveAsync(name, error, ct, keepError: true));
+                continue;
+            }
+
+            var known = connections.TryGetConfig(name, out var current);
+            if (!known || current!.Signature() != settings.Signature())
+                work.Add(ConnectAsync(name, settings, ct));
+            else if (!connections.TryGet(name, out _))
+                work.Add(ConnectAsync(name, settings, ct, onlyIfDisconnected: true));
+            else if (_stale.TryRemove(name, out _) || time.GetUtcNow() - _lastCheck.GetValueOrDefault(name) >= refreshAfter)
+                work.Add(RefreshAsync(name, ct));
+        }
+
+        try
+        {
+            await Task.WhenAll(work);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "MCP reconcile pass failed");
+        }
+    }
+
+    /// <summary>
+    /// Connects <paramref name="name"/> and publishes it. With <paramref name="replacing"/>, does
+    /// nothing when another caller already replaced that client; with
+    /// <paramref name="onlyIfDisconnected"/>, nothing when it is connected.
+    /// </summary>
+    public async Task ConnectAsync(
+        string name, McpServerSettings settings, CancellationToken ct,
+        McpClient? replacing = null, bool onlyIfDisconnected = false)
+    {
+        using var serverLock = await connections.LockAsync(name, ct);
+
+        connections.TryGet(name, out var previous);
+        // A replacement only replaces that client: if it is gone (another caller reconnected, or
+        // the server was removed meanwhile), there is nothing to replace.
+        if ((replacing is not null && (previous is null || !ReferenceEquals(previous.Client, replacing)))
+            || (onlyIfDisconnected && previous is not null))
+            return;
+
+        // Recorded before connecting, so the sweep retries a server that never connected (lesson 2).
+        connections.SetConfig(name, settings);
+
+        for (var attempt = 1; attempt <= ConnectAttempts; attempt++)
+        {
+            McpClient? client = null;
+            // Bounded, so a server that never answers can't hold the lock and stall every pass.
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.CurrentValue.ConnectTimeoutSeconds)));
+            try
+            {
+                client = await McpClient.CreateAsync(CreateTransport(name, settings), ClientOptions(name), loggerFactory, timeout.Token);
+
+                // Discovered before publishing, so a failure leaves the current snapshot serving (lesson 5).
+                var listed = (await client.ListToolsAsync(cancellationToken: timeout.Token)).ToList();
+                var server = new ConnectedServer
+                {
+                    Name = name,
+                    Settings = settings,
+                    Client = client,
+                    Listed = listed,
+                    Tools = ConnectedServer.Filter(listed, settings),
+                    Fingerprint = McpSurfaceFingerprint.Of(listed.Select(t => t.ProtocolTool)),
+                    Title = client.ServerInfo?.Title ?? client.ServerInfo?.Name,
+                    Version = client.ServerInfo?.Version,
+                    Instructions = client.ServerInstructions,
+                    Resources = new ConnectionResources(client),
+                };
+                connections.Publish(server);
+                client = null;
+                _lastCheck[name] = time.GetUtcNow();
+                _lastError.TryRemove(name, out _);
+                _logger.LogInformation("Connected to MCP server {Name} ({Title} {Version}): {Offered} of {Listed} tools offered",
+                    name, server.Title ?? "unnamed", server.Version ?? "", server.Tools.Count, listed.Count);
+                return;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (attempt < ConnectAttempts)
+                {
+                    _logger.LogWarning("Could not connect to MCP server {Name} (attempt {Attempt}): {Error}", name, attempt, ex.Message);
+                    await Task.Delay(RetryDelay, time, ct);
+                }
+                else
+                {
+                    _logger.LogError("Could not connect to MCP server {Name}: {Error}", name, ex.Message);
+                    _lastError[name] = Describe(ex);
+                }
+            }
+            finally
+            {
+                if (client is not null)
+                    await DisposeQuietlyAsync(client);
+            }
+        }
+
+        // Every attempt failed. A connection that was being replaced has failed already: drop it, so
+        // the sweep retries the server and search reports the error instead of a dead "connected".
+        if (replacing is not null)
+        {
+            connections.Remove(name, forgetConfig: false);
+            _logger.LogWarning("MCP server {Name}: the failed connection was dropped; the sweep will retry it", name);
+        }
+        // Otherwise the previous connection (if any) keeps serving under the new settings' filters,
+        // unless the endpoint or credentials changed: then it cannot serve at all.
+        else if (previous is not null && !ReferenceEquals(previous.Settings, settings))
+        {
+            if (previous.Settings.Identity() != settings.Identity())
+            {
+                connections.Remove(name, forgetConfig: false);
+                _logger.LogWarning("MCP server {Name}: the old connection was dropped, its endpoint or credentials changed", name);
+            }
+            else
+            {
+                connections.Publish(previous with { Settings = settings, Tools = ConnectedServer.Filter(previous.Listed, settings) });
+            }
+        }
+    }
+
+    /// <summary>Lists the server's tools again and republishes when they changed; reconnects when listing fails.</summary>
+    private async Task RefreshAsync(string name, CancellationToken ct)
+    {
+        McpClient? failed = null;
+        McpServerSettings? settings = null;
+        using (await connections.LockAsync(name, ct))
+        {
+            if (!connections.TryGet(name, out var server))
+                return;
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(ListTimeout);
+                var listed = (await server.Client.ListToolsAsync(cancellationToken: timeout.Token)).ToList();
+                _lastCheck[name] = time.GetUtcNow();
+                var fingerprint = McpSurfaceFingerprint.Of(listed.Select(t => t.ProtocolTool));
+                if (fingerprint != server.Fingerprint)
+                {
+                    connections.Publish(server with
+                    {
+                        Listed = listed,
+                        Tools = ConnectedServer.Filter(listed, server.Settings),
+                        Fingerprint = fingerprint,
+                    });
+                    _logger.LogInformation("MCP server {Name} changed its tools: {Count} listed", name, listed.Count);
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning("MCP server {Name} did not list its tools ({Error}); reconnecting", name, ex.Message);
+                failed = server.Client;
+                settings = server.Settings;
+            }
+        }
+
+        if (failed is not null)
+            await ConnectAsync(name, settings!, ct, replacing: failed);
+    }
+
+    private async Task RemoveAsync(string name, string reason, CancellationToken ct, bool keepError = false)
+    {
+        using (await connections.LockAsync(name, ct))
+            connections.Remove(name, forgetConfig: true);
+        _lastCheck.TryRemove(name, out _);
+        _stale.TryRemove(name, out _);
+        if (!keepError)
+            _lastError.TryRemove(name, out _);
+        _logger.LogInformation("Disconnected MCP server {Name}: {Reason}", name, reason);
+    }
+
+    private McpClientOptions ClientOptions(string name) => new()
+    {
+        ClientInfo = new Implementation { Name = "mini-rockbot", Version = typeof(McpConnector).Assembly.GetName().Version?.ToString() ?? "0" },
+        Handlers = new McpClientHandlers
+        {
+            NotificationHandlers =
+            [
+                new(NotificationMethods.ToolListChangedNotification, (_, _) =>
+                {
+                    _stale[name] = 0;
+                    Wake();
+                    return ValueTask.CompletedTask;
+                }),
+            ],
+        },
+    };
+
+    // Its own HttpClient with no overall timeout (the default is 100 seconds): each call's own
+    // timeout, TimeoutSeconds, is what bounds it. Owned by the transport, disposed with the client.
+    private HttpClientTransport CreateTransport(string name, McpServerSettings settings) =>
+        new(new HttpClientTransportOptions
+        {
+            Endpoint = new Uri(settings.Url!),
+            Name = name,
+            // Per server (lesson 9): stateless servers misbehave under the wrong mode.
+            TransportMode = settings.TransportMode?.ToLowerInvariant() switch
+            {
+                "sse" => HttpTransportMode.Sse,
+                "streamable-http" or "streamable" or "http" => HttpTransportMode.StreamableHttp,
+                _ => HttpTransportMode.AutoDetect,
+            },
+            AdditionalHeaders = settings.Headers.Count == 0 ? null : new Dictionary<string, string>(settings.Headers),
+        },
+        new HttpClient { Timeout = Timeout.InfiniteTimeSpan },
+        loggerFactory,
+        ownsHttpClient: true);
+
+    /// <summary>A connection failure, for the model: no headers, no URL query.</summary>
+    internal static string Describe(Exception ex)
+    {
+        // The SDK wraps transport failures; the HTTP one inside says the most.
+        for (Exception? e = ex; e is not null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case HttpRequestException { StatusCode: { } status }:
+                    return $"the server answered HTTP {(int)status}";
+                case HttpRequestException:
+                    return "the server could not be reached";
+                case OperationCanceledException or TimeoutException:
+                    return "the server did not answer in time";
+            }
+        }
+        return ex.Message;
+    }
+
+    private static async Task DisposeQuietlyAsync(IAsyncDisposable disposable)
+    {
+        try { await disposable.DisposeAsync(); }
+        catch { /* Best-effort cleanup. */ }
+    }
+}

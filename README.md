@@ -35,7 +35,7 @@ Mini-RockBot runs as three containers with Docker Compose:
 |---|---|---|
 | `host` | The agent: kernel, model loop, AG-UI channel. **No credentials**, no Docker access | Reaches the bridge and the sandbox; its port is published on 127.0.0.1 for your clients |
 | `sandbox` | The model's shell and the workspace (`/work`). No credentials | Internal only: no route to the internet |
-| `bridge` | **Every key**: model provider keys today, MCP server keys and OAuth tokens later | The only container with a route out |
+| `bridge` | **Every key**: model provider keys and MCP server keys (OAuth tokens later) | The only container with a route out |
 
 The Host reaches the model provider through the bridge, which adds the key, so a bug in the agent
 cannot leak one. Only random tokens, scoped to each pair of containers, cross between them.
@@ -61,12 +61,44 @@ are Docker volumes (`minirockbot_workspace`, `minirockbot_host-data`); set
 edit it. On Linux that directory must be writable by the containers' user (uid 1654), for
 example with `chown 1654 <dir>`.
 
+### MCP servers
+
+The agent reaches MCP servers only through the bridge, with the `mcp_search` and `mcp_call`
+tools; it never sees a server's URL or key. List your servers in `config/bridge.json` (copy
+`config/bridge.example.json`; the file is ignored by Git and mounted into the bridge only):
+
+```json
+{
+  "Bridge": {
+    "Servers": {
+      "mail": {
+        "Url": "https://mail-mcp.example.com/mcp",
+        "Headers": { "X-Api-Key": "the server's key" },
+        "DeniedTools": [ "delete_message" ]
+      }
+    }
+  }
+}
+```
+
+Each server takes `Url`, `TransportMode` (`auto`, `sse` or `streamable-http`), `Headers`,
+`AllowedTools`, `DeniedTools` and `TimeoutSeconds` (default 60). The bridge picks up changes to
+the file without a restart, retries servers that are down every minute, and notices when a
+server's tools change.
+
+To try it without a server of your own, add the test mailbox (`tools/MiniRockBot.TestMcp`):
+
+```bash
+docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
+```
+
 ### Running the Host from an IDE
 
 `compose.debug.yaml` starts only the bridge and the sandbox, on 127.0.0.1:5296 and :5297, which
 the Host's `appsettings.json` points at. Give the Host the tokens from `.env` with user-secrets
 (`Host:AccessToken`, `Bridge:Token`, `Sandbox:Token`) and run it with `dotnet run`. In this setup
 the Host is not contained; use it for debugging.
+
 ## Status
 
 Phase 1 (the kernel) is done: see the [scorecard](docs/scorecard.md). Phase 2 (the bridge) is in

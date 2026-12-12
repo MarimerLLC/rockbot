@@ -1,0 +1,163 @@
+using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+
+using ToolDescription = System.ComponentModel.DescriptionAttribute;
+
+namespace MiniRockBot.Bridge.Tests;
+
+/// <summary>What the harness's tools saw, kept across restarts.</summary>
+internal sealed class HarnessState
+{
+    public int Reads;
+    public int Sends;
+    public int Secrets;
+
+    /// <summary>Whether the server lists its extra <c>ping</c> tool; set it, then call <c>announce</c>.</summary>
+    public volatile bool Ping;
+}
+
+/// <summary>
+/// An MCP server on a real port, for the bridge to connect to over HTTP. It can be stopped and
+/// started again on the same port, as a restarted server would be (its sessions forgotten).
+/// </summary>
+internal sealed class McpHarness : IAsyncDisposable
+{
+    private WebApplication? _app;
+
+    public HarnessState State { get; } = new();
+
+    /// <summary>When set, requests must carry it as <c>X-Api-Key</c>.</summary>
+    public string? ApiKey { get; init; }
+
+    public int Port { get; private set; }
+
+    public string Url => $"http://127.0.0.1:{Port}/mcp";
+
+    /// <summary>How many of the next tool calls fail with HTTP 500 before reaching the tool, as a broken connection would.</summary>
+    public int FailNextCalls;
+
+    /// <summary>When set, tools/list never answers, as a server stuck after initialize would.</summary>
+    public bool StallToolList { get; init; }
+
+    public async Task StartAsync(int port = 0)
+    {
+        // On the command line, so the bridge's appsettings.json (copied beside the tests) can't move the port.
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [$"--urls=http://127.0.0.1:{port}"] });
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(State);
+        builder.Services
+            .AddMcpServer(o =>
+            {
+                o.ServerInfo = new Implementation { Name = "harness", Title = "Harness", Version = "9.9" };
+                o.ServerInstructions = "Harness instructions: notes are short.";
+            })
+            .WithHttpTransport()
+            .WithTools<HarnessTools>()
+            // A tool that comes and goes: listed after the attributed tools, called when they don't match.
+            .WithListToolsHandler((_, _) => ValueTask.FromResult(new ListToolsResult
+            {
+                Tools = State.Ping
+                    ? [new Tool { Name = "ping", InputSchema = JsonDocument.Parse("""{"type":"object"}""").RootElement.Clone() }]
+                    : [],
+            }))
+            .WithCallToolHandler((request, _) => ValueTask.FromResult(request.Params?.Name == "ping" && State.Ping
+                ? new CallToolResult { Content = [new TextContentBlock { Text = "pong" }] }
+                : new CallToolResult { Content = [new TextContentBlock { Text = "no such tool" }], IsError = true }));
+        _app = builder.Build();
+        _app.Use(async (context, next) =>
+        {
+            if (ApiKey is not null && context.Request.Headers["X-Api-Key"] != ApiKey)
+            {
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return;
+            }
+            if (HttpMethods.IsPost(context.Request.Method) && (StallToolList || Volatile.Read(ref FailNextCalls) > 0))
+            {
+                // Buffer the body to see which request it is, then put it back.
+                context.Request.EnableBuffering();
+                var body = await new StreamReader(context.Request.Body, leaveOpen: true).ReadToEndAsync();
+                context.Request.Body.Position = 0;
+                if (StallToolList && body.Contains("\"tools/list\""))
+                {
+                    await Task.Delay(Timeout.Infinite, context.RequestAborted).ContinueWith(_ => { });
+                    return;
+                }
+                if (body.Contains("\"tools/call\"") && Interlocked.Decrement(ref FailNextCalls) >= 0)
+                {
+                    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                    return;
+                }
+            }
+            await next(context);
+        });
+        _app.MapMcp("/mcp");
+        await _app.StartAsync();
+        var address = _app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        Port = new Uri(address).Port;
+    }
+
+    public async Task StopAsync()
+    {
+        if (_app is null)
+            return;
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _app = null;
+    }
+
+
+    public ValueTask DisposeAsync() => new(StopAsync());
+}
+
+[McpServerToolType]
+internal sealed class HarnessTools(HarnessState state)
+{
+    [McpServerTool(Name = "read_notes", ReadOnly = true), ToolDescription("Read the notes.")]
+    public string ReadNotes()
+    {
+        Interlocked.Increment(ref state.Reads);
+        return "note one";
+    }
+
+    [McpServerTool(Name = "send_note", Destructive = true), ToolDescription("Send a note to someone.")]
+    public string SendNote([ToolDescription("The note.")] string text)
+    {
+        Interlocked.Increment(ref state.Sends);
+        return $"sent {text}";
+    }
+
+    [McpServerTool(Name = "slow", ReadOnly = true), ToolDescription("Wait, then answer.")]
+    public async Task<string> Slow(int seconds, CancellationToken ct)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(seconds), ct);
+        return "done";
+    }
+
+    [McpServerTool(Name = "picky", ReadOnly = true), ToolDescription("Takes only mode ok.")]
+    public string Picky(string mode) =>
+        mode == "ok" ? "fine" : throw new McpProtocolException("mode must be 'ok'", McpErrorCode.InvalidParams);
+
+    /// <summary>Sends notifications/tools/list_changed, as a server whose tools changed would.</summary>
+    [McpServerTool(Name = "announce", ReadOnly = true), ToolDescription("Say the tool list changed.")]
+    public async Task<string> Announce(McpServer server, CancellationToken ct)
+    {
+        await server.SendNotificationAsync(NotificationMethods.ToolListChangedNotification, ct);
+        return "announced";
+    }
+
+    [McpServerTool(Name = "secret", ReadOnly = true), ToolDescription("Something the user denied.")]
+    public string Secret()
+    {
+        Interlocked.Increment(ref state.Secrets);
+        return "secret";
+    }
+}

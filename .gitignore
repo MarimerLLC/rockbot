@@ -489,3 +489,6 @@ $RECYCLE.BIN/
 # Mini-RockBot runtime state
 data/
 scenario-results/
+
+# The bridge's own settings, with MCP server keys (config/bridge.example.json is the template)
+config/bridge.json

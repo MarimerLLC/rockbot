@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using MiniRockBot.Host;
 using MiniRockBot.Kernel;
+using MiniRockBot.Kernel.Mcp;
 using MiniRockBot.Kernel.Store;
 using MiniRockBot.Kernel.Workspace;
 
@@ -40,6 +41,7 @@ builder.Services.AddSingleton(sp => new ToolSet(
     .. KernelTools.Create(
         sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
         sp.GetRequiredService<KernelOptions>()),
+    .. McpBridge(sp) is { } bridge ? McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()) : [],
 ]));
 builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<Compactor>();
@@ -74,6 +76,17 @@ app.Services.GetRequiredService<AgentLoop>();
 
 app.MapAgUi();
 app.Run();
+
+// The bridge's MCP endpoints, or null when no bridge is configured (then the agent has no MCP tools).
+static IMcpBridge? McpBridge(IServiceProvider services)
+{
+    var settings = services.GetRequiredService<IConfiguration>().GetSection("Bridge").Get<BridgeSettings>();
+    if (string.IsNullOrWhiteSpace(settings?.Url) || string.IsNullOrWhiteSpace(settings.Token))
+        return null;
+    // Longer than any per-server call timeout the bridge applies, so the bridge always answers first (lesson 43).
+    var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+    return new McpBridgeClient(http, new Uri(settings.Url.EndsWith('/') ? settings.Url : settings.Url + "/"), settings.Token);
+}
 
 /// <summary>Entry point, visible to the integration tests.</summary>
 public partial class Program;

@@ -29,6 +29,9 @@ public interface ISandbox
     /// <summary>Writes the file, creating its directories.</summary>
     Task WriteFileAsync(string path, string content, CancellationToken ct);
 
+    /// <summary>Writes binary content, creating the file's directories.</summary>
+    Task WriteBytesAsync(string path, byte[] content, CancellationToken ct);
+
     /// <summary>Appends to the file, creating it and its directories.</summary>
     Task AppendFileAsync(string path, string content, CancellationToken ct);
 
@@ -66,6 +69,14 @@ public sealed class SandboxClient(HttpClient http, SandboxConnection connection)
     {
         using var request = Request(HttpMethod.Put, "files?path=" + Uri.EscapeDataString(path));
         request.Content = new StringContent(content, new UTF8Encoding(false), "text/plain");
+        using var response = await SendAsync(request, ct);
+    }
+
+    public async Task WriteBytesAsync(string path, byte[] content, CancellationToken ct)
+    {
+        using var request = Request(HttpMethod.Put, "files?path=" + Uri.EscapeDataString(path));
+        request.Content = new ByteArrayContent(content);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         using var response = await SendAsync(request, ct);
     }
 

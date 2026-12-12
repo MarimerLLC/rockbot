@@ -32,6 +32,7 @@ state; nothing else carries over between sessions. The `shell` tool runs bash th
 - `scripts/`: saved scripts. When a job repeats, make it a script, so later runs cost a command
   instead of thinking.
 - `results/`: finished results worth keeping.
-- `.out/`: the full output of commands whose output was cut.
+- `.out/`: the full output of commands and tool results that were cut.
+- `inbox/`: files that tools returned, such as images from MCP servers.
 
 AGENTS.md, the memory index and the skills index below are read fresh for every model call.

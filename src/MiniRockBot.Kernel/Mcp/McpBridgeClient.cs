@@ -1,0 +1,65 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace MiniRockBot.Kernel.Mcp;
+
+// The bridge's MCP contract (src/MiniRockBot.Bridge/Mcp/McpGateway.cs), as the kernel reads it.
+
+public sealed record McpServerInfo(
+    string Name, bool Connected, string? Title, string? Version, int ToolCount, string? Error, string? Instructions);
+
+public sealed record McpToolInfo(string Server, string Name, string? Title, string? Description, string Effect, JsonElement InputSchema);
+
+public sealed record McpSearchResult(IReadOnlyList<McpServerInfo> Servers, IReadOnlyList<McpToolInfo> Tools);
+
+public sealed record McpContent(string Type, string? Text = null, string? MimeType = null, string? Data = null, string? Uri = null);
+
+public sealed record McpCallResult(bool IsError, string? Error, IReadOnlyList<McpContent> Content);
+
+/// <summary>The bridge's MCP endpoints. An interface so the tools can be tested without a bridge.</summary>
+public interface IMcpBridge
+{
+    Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct);
+
+    Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, CancellationToken ct);
+}
+
+/// <summary>An MCP bridge that could not be reached; the message is meant for the model.</summary>
+public sealed class McpBridgeException(string message) : Exception(message);
+
+/// <summary><see cref="IMcpBridge"/> over HTTP, presenting the Host's bridge token.</summary>
+public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token) : IMcpBridge
+{
+    public Task<McpSearchResult> SearchAsync(string? query, string? server, CancellationToken ct) =>
+        PostAsync<McpSearchResult>("mcp/search", new { query, server }, ct);
+
+    public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, CancellationToken ct) =>
+        PostAsync<McpCallResult>("mcp/call", new { server, tool, arguments, session }, ct);
+
+    private async Task<T> PostAsync<T>(string relative, object body, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(baseAddress, relative))
+        {
+            Content = JsonContent.Create(body),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(request, ct);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new McpBridgeException($"The MCP bridge could not be reached: {ex.Message}");
+        }
+
+        using (response)
+        {
+            if (!response.IsSuccessStatusCode)
+                throw new McpBridgeException($"The MCP bridge answered HTTP {(int)response.StatusCode}.");
+            return await response.Content.ReadFromJsonAsync<T>(ct)
+                ?? throw new McpBridgeException("The MCP bridge sent an empty answer.");
+        }
+    }
+}

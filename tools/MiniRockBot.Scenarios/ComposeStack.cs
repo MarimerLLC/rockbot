@@ -35,6 +35,8 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
 
     private string OverridePath => Path.Combine(dataDirectory, "..", "compose.scenario.yaml");
 
+    private string BridgeConfigPath => Path.GetFullPath(Path.Combine(dataDirectory, "..", "bridge-config"));
+
     public HttpClient Http => _http ?? throw new InvalidOperationException("The host is not running.");
 
     /// <summary>Builds the stack's images; the scenarios then start them without building.</summary>
@@ -59,6 +61,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     {
         if (!File.Exists(OverridePath))
             await File.WriteAllTextAsync(OverridePath, await OverrideYamlAsync(ct), ct);
+        Directory.CreateDirectory(BridgeConfigPath);
 
         var up = await RunAsync(["up", "-d", "--no-build", "--wait"], ct);
         if (up.ExitCode != 0)
@@ -233,6 +236,8 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["MINIROCKBOT_IMAGE_TAG"] = ImageTag,
                 ["MINIROCKBOT_HOST_DATA"] = Path.GetFullPath(dataDirectory),
                 ["MINIROCKBOT_WORKSPACE"] = Path.GetFullPath(Path.Combine(dataDirectory, "workspace")),
+                // An empty settings directory: a scenario never reaches the user's own MCP servers.
+                ["MINIROCKBOT_BRIDGE_CONFIG"] = BridgeConfigPath,
             }, ct);
 
     private static async Task<(int ExitCode, string Output)> ComposeAsync(string root, string project, string[] args,

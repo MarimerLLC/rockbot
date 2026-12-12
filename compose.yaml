@@ -59,8 +59,13 @@ services:
       Bridge__Models__local__Provider: OpenAICompatible
       Bridge__Models__local__Endpoint: ${LOCAL_MODEL_ENDPOINT:-}
       Bridge__Models__local__ApiKey: ${LOCAL_MODEL_API_KEY:-}
+      # MCP servers and their keys: config/bridge.json (template: config/bridge.example.json).
+      # Read after the settings above, and reloaded when it changes.
+      Bridge__ConfigFile: /config/bridge.json
+      DOTNET_USE_POLLING_FILE_WATCHER: "true"
     volumes:
       - bridge-data:/data
+      - ${MINIROCKBOT_BRIDGE_CONFIG:-./config}:/config:ro
     # The only container with a route out.
     networks: [agent, egress]
     extra_hosts:

@@ -1,10 +1,21 @@
 using MiniRockBot.Bridge;
+using MiniRockBot.Bridge.Mcp;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// The user's own settings file (MCP servers and their keys), read last and reloaded on change, so
+// servers can be added and removed without a restart. compose.yaml mounts it from config/.
+if (builder.Configuration["Bridge:ConfigFile"] is { Length: > 0 } configFile)
+    builder.Configuration.AddJsonFile(Path.GetFullPath(configFile), optional: true, reloadOnChange: true);
 
 builder.Services.Configure<BridgeOptions>(builder.Configuration.GetSection("Bridge"));
 // No overall timeout: a model stream runs as long as the provider sends, and ends when the Host hangs up.
 builder.Services.AddHttpClient(ModelPassthrough.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<McpServerConnections>();
+builder.Services.AddSingleton<McpConnector>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<McpConnector>());
+builder.Services.AddSingleton<McpGateway>();
 
 var app = builder.Build();
 
@@ -16,8 +27,12 @@ foreach (var (alias, model) in app.Services.GetRequiredService<Microsoft.Extensi
         string.IsNullOrWhiteSpace(model.Endpoint) ? "(default)" : model.Endpoint, string.IsNullOrWhiteSpace(model.ApiKey) ? "no key" : "key set");
 }
 
+foreach (var (name, server) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Servers)
+    app.Logger.LogInformation("MCP server '{Name}': {Headers} header(s)", name, server.Headers.Count);
+
 app.MapGet("/health", () => Results.Ok());
 app.MapModelPassthrough();
+app.MapMcpEndpoints();
 app.Run();
 
 /// <summary>Entry point, visible to the integration tests.</summary>
