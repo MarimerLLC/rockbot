@@ -330,8 +330,9 @@ the Host is not contained; use it for debugging.
 
 ## Status
 
-Phases 1 (the kernel), 2 (the bridge) and 3 (operations: MCP tasks, questions and watches) are
-done: see the [scorecard](docs/scorecard.md). Phase 4 (A2A) is next; see [its plan](docs/phase-4-plan.md).
+Phases 1 (the kernel), 2 (the bridge), 3 (operations: MCP tasks, questions and watches) and 4
+(A2A, out and in) are done: see the [scorecard](docs/scorecard.md) and the
+[phase 4 plan](docs/phase-4-plan.md).
 Nothing here is ready for use.
 
 ## License

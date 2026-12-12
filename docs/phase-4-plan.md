@@ -1,6 +1,6 @@
 # Phase 4 plan: A2A
 
-**Status: plan, 2026-12-12.** Phase 4 of the design in RockBot's
+**Status: done, 2026-12-12** (all four stages; results in the [scorecard](scorecard.md)). Phase 4 of the design in RockBot's
 [design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md):
 A2A out and in. It builds on the operations ledger from [phase 3](phase-3-plan.md); an A2A task
 is one more kind of operation. Each stage below is one pull request.
@@ -140,6 +140,8 @@ Inbound tests call mini-RockBot with the SDK's client from the scenario runner.
 | 4.2 | Input requests: `a2a-input` events, continuing an operation with the agent's task id and `contextId` | 12 |
 | 4.3 | Inbound: the A2A listener, API-key callers, `a2a` sessions, the reply back to the caller, `a2a_reply` for input-required | 14 |
 | 4.4 | Scenarios for 12, 13 and 14 on `strong` and `local`; fan-out fixes if 13 fails; the scorecard; the regression set again | 12–14 |
+
+Item 13 passed on both models with nothing built for it, as planned.
 
 Each stage gets the same treatment as before: unit and end-to-end tests, a live check on both
 models, a code review, CI, squash-merge.

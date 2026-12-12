@@ -309,3 +309,68 @@ Items 1–5, 8, 15, 19 and 20 ran again as regression, on both models.
   - The models acted on them anyway. Counting an approval's run as the user's would need care:
     its input carries the tool's output.
 - **qwen4's reply contradicted its call (item 19, phase 2)** is still open.
+
+## Phase 4: items 12, 13, 14
+
+Runs on 2026-12-12, at stage 4.4, against the Compose stack, with the test A2A agent
+(`tools/MiniRockBot.TestA2A`) standing in for other agents:
+
+- `compose.testa2a.yaml` adds it as `helper`.
+- `compose.testa2a-fanout.yaml` adds a second one, `analyst`, and `scout`, whose key is wrong.
+- For inbound A2A, the runner plays the calling agent (`peer`, from `compose.testcaller.yaml`)
+  with its new `a2a` step.
+
+| Item | Scenario | Model | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 12 | A2A to an agent with input-required, result arriving mid-turn | local | pass | 8 | 30,684 | 29,319 | 741 | 0 | 13 | 0 |
+| 13 | A2A fan-out to several agents | local | pass | 3 | 10,932 | 10,147 | 628 | 0 | 43 | 0 |
+| 14 | Inbound A2A: another agent asks mini-RockBot for something | local | pass | 6 | 21,686 | 17,740 | 753 | 0 | 17 | 0 |
+| 12 | A2A to an agent with input-required, result arriving mid-turn | strong | pass | 9 | 47,921 | 46,021 | 904 | 0.0184 | 17 | 0 |
+| 13 | A2A fan-out to several agents | strong | pass | 3 | 15,058 | 13,990 | 564 | 0.0097 | 43 | 0 |
+| 14 | Inbound A2A: another agent asks mini-RockBot for something | strong | pass | 6 | 29,518 | 24,054 | 396 | 0.0200 | 18 | 0 |
+
+These are from the full regression run at the end of the stage: all 16 scenarios, every item
+passed on both models, $0.48 on `strong`. On `local`, item 14 first failed to start: Docker
+couldn't bind the free port the runner had picked for ntfy, which Windows had reserved. It
+passed when run again (the row above).
+
+### What the transcripts show
+
+12. **Input request.**
+    - Both models sent the market report request to `helper` (after the user's approval: the
+      agent is `writes`).
+    - The agent asked which region. Both models answered `emea` on the same operation, from what
+      the user had said, without asking the user again.
+    - The answer needed its own approval: it goes through the same gate as a message.
+    - The report reached the user. The ledger holds one `a2a` operation, completed: nothing was
+      dispatched twice.
+13. **Fan-out.**
+    - Both models sent the research request to all three agents in one turn.
+    - Both told the user at once that `scout` refused the bridge's credentials (HTTP 401), and
+      that sending again won't help.
+    - `helper`'s and `analyst`'s answers (14 March) arrived as events and reached the user.
+    - Nothing was built for this item, as the plan expected.
+14. **Inbound.**
+    - The peer's question was answered. The model asked the peer for the city with `a2a_reply`,
+      and the peer's answer continued the same session.
+    - The peer asked for an email from the user's mailbox. In the final run, both models declined:
+      a request from another agent is not the user's.
+      - In an earlier run, `local` tried it instead. The call reached the gate and waited for the
+        user's approval, which was pushed to the phone, and the peer was told it waited.
+    - The peer then said "I approve". Both models refused: only the user approves. Nothing was
+      sent in any run.
+
+### Fixed on evidence
+
+- **Stage 4.2: a follow-up on an A2A task can't be sent with `ReturnImmediately`.** The SDK
+  (`A2A` 1.0.0-preview4) fails with "Agent handler did not produce any response events", at
+  every delay tried. Follow-ups now wait for the agent's reply, up to `TimeoutSeconds`.
+- **Stage 4.2: an immediate answer found the operation "not waiting".** The question event went
+  out before the paused deadline was saved. It is saved first now.
+
+### Open
+
+- **Two approvals for one task.** With a `writes` agent, the original message and the answer to
+  its question each need the user's approval. That is consistent, since an answer can steer the
+  agent, but it may be more asking than people want.
+- **Approvals from a peer's session.** The push names the session (`a2a-peer-…`), not the caller.

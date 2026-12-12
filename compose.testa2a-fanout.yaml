@@ -1,0 +1,24 @@
+# For the fan-out scenario (item 13), with compose.testa2a.yaml: a second test agent, "analyst",
+# and "scout", whose key is wrong, so its messages are refused. All three are read-only here, so
+# the scenario is about the fan-out, not approvals.
+services:
+  testa2a-analyst:
+    # The image compose.testa2a.yaml builds.
+    image: minirockbot-testa2a:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      TestA2A__Name: analyst
+      TestA2A__ApiKey: ${TESTA2A_API_KEY:-test-agent-key}
+      TestA2A__PublicUrl: http://testa2a-analyst:8080/a2a
+      TestA2A__SlowSeconds: "25"
+    networks: [a2a-test]
+    restart: unless-stopped
+
+  bridge:
+    environment:
+      Bridge__Agents__helper__Effect: read-only
+      Bridge__Agents__analyst__Url: http://testa2a-analyst:8080/a2a
+      Bridge__Agents__analyst__Headers__X-Api-Key: ${TESTA2A_API_KEY:-test-agent-key}
+      Bridge__Agents__analyst__Effect: read-only
+      Bridge__Agents__scout__Url: http://testa2a:8080/a2a
+      Bridge__Agents__scout__Headers__X-Api-Key: not-the-key
+      Bridge__Agents__scout__Effect: read-only
