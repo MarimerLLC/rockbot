@@ -1,0 +1,148 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using MiniRockBot.Kernel;
+using MiniRockBot.Kernel.Tests;
+
+namespace MiniRockBot.Host.Tests;
+
+[TestClass]
+public sealed class AgUiEndpointTests
+{
+    private const string Token = "test-token";
+
+    private string _dataDirectory = null!;
+    private ScriptedChatClient _model = null!;
+    private WebApplicationFactory<Program> _factory = null!;
+
+    [TestInitialize]
+    public void Init()
+    {
+        _dataDirectory = Path.Combine(Path.GetTempPath(), "minirockbot-host-tests", Guid.NewGuid().ToString("N"));
+        _model = new ScriptedChatClient();
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Host:AccessToken", Token);
+            b.UseSetting("Kernel:DataDirectory", _dataDirectory);
+            b.UseSetting("Kernel:DefaultModel", "test");
+            b.ConfigureServices(s => s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000)])));
+        });
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        _factory.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try
+        {
+            Directory.Delete(_dataDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [TestMethod]
+    public async Task ARequestWithoutTheToken_IsRefused()
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-1", "hi"));
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ARun_StreamsTheTurnAsAgUiEvents()
+    {
+        _model.ReplyText("Hello", " there");
+        using var client = AuthorizedClient();
+
+        var events = await RunAsync(client, "thread-1", "hi");
+
+        CollectionAssert.AreEqual(
+            new[] { "RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED" },
+            events.Select(e => e["type"]!.GetValue<string>()).ToArray());
+        Assert.AreEqual("thread-1", events[0]["threadId"]!.GetValue<string>());
+        Assert.AreEqual("Hello there", string.Concat(events.Where(e => (string?)e["type"] == "TEXT_MESSAGE_CONTENT").Select(e => (string?)e["delta"])));
+    }
+
+    [TestMethod]
+    public async Task TheHistory_ListsTheThreadsMessages()
+    {
+        _model.ReplyText("Noted.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-2", "remember this");
+
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-2/messages");
+
+        Assert.IsNotNull(history);
+        Assert.HasCount(2, history);
+        Assert.AreEqual("user", (string?)history[0]!["role"]);
+        Assert.AreEqual("remember this", (string?)history[0]!["text"]);
+        Assert.AreEqual("Noted.", (string?)history[1]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task AnUnknownModelAlias_IsRefused()
+    {
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-3", "hi", model: "nope"));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "'nope'");
+    }
+
+    [TestMethod]
+    public async Task ARunWithNoUserMessage_IsRefused()
+    {
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-4", ""));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    private HttpClient AuthorizedClient()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        return client;
+    }
+
+    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text)
+    {
+        using var response = await client.PostAsync("/agui", Body(threadId, text));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+        return body.Split('\n')
+            .Where(l => l.StartsWith("data: ", StringComparison.Ordinal))
+            .Select(l => JsonNode.Parse(l["data: ".Length..])!)
+            .ToList();
+    }
+
+    private static StringContent Body(string threadId, string text, string? model = null)
+    {
+        var body = new JsonObject
+        {
+            ["threadId"] = threadId,
+            ["runId"] = Guid.NewGuid().ToString("N"),
+            ["messages"] = new JsonArray(new JsonObject { ["id"] = "m1", ["role"] = "user", ["content"] = text }),
+            ["tools"] = new JsonArray(),
+            ["context"] = new JsonArray(),
+            ["state"] = new JsonObject(),
+            ["forwardedProps"] = model is null ? new JsonObject() : new JsonObject { ["model"] = model },
+        };
+        return new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+    }
+}

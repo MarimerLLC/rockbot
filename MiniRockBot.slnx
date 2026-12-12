@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/MiniRockBot.Cli/MiniRockBot.Cli.csproj" />
+    <Project Path="src/MiniRockBot.Host/MiniRockBot.Host.csproj" />
+    <Project Path="src/MiniRockBot.Kernel/MiniRockBot.Kernel.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniRockBot.Host.Tests/MiniRockBot.Host.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Kernel.Tests/MiniRockBot.Kernel.Tests.csproj" />
+  </Folder>
+</Solution>

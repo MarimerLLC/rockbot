@@ -27,6 +27,28 @@ The design and its decisions live in the RockBot repository:
 
 This repository's own plans are in [docs/](docs/).
 
+## Running locally
+
+Secrets and endpoints go in user-secrets, never in `appsettings.json`:
+
+```bash
+cd src/MiniRockBot.Host
+dotnet user-secrets set "Host:AccessToken" "<any long random string>"
+dotnet user-secrets set "Models:strong:ApiKey" "<Claude API key>"            # native Anthropic
+dotnet user-secrets set "Models:local:Endpoint" "<OpenAI-compatible base URL>" # e.g. a local model server
+dotnet run --launch-profile http                                             # listens on 127.0.0.1:5295
+```
+
+Then chat with the CLI (`src/MiniRockBot.Cli`):
+
+```bash
+export MINIROCKBOT_TOKEN="<the access token>"
+dotnet run --project src/MiniRockBot.Cli -- --thread demo --model local      # REPL
+dotnet run --project src/MiniRockBot.Cli -- --thread demo -p "Hello"         # one message
+```
+
+`--output jsonl` prints the raw AG-UI events, one per line.
+
 ## Status
 
 Phase 1 (the kernel) is in progress. Nothing here is ready for use.
