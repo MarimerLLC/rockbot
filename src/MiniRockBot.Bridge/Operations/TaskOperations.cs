@@ -48,6 +48,12 @@ internal sealed partial class TaskOperations(
         /// <summary>The owner now: a handover moves it.</summary>
         public string? Session { get; set; } = op.Session;
 
+        /// <summary>Released when there is news to look at now, such as an answer just sent.</summary>
+        public SemaphoreSlim Wake { get; } = new(0);
+
+        /// <summary>An A2A input request was answered since it was asked: the next one is new.</summary>
+        public volatile bool Answered;
+
         /// <summary>False when it was being cancelled already.</summary>
         public bool Cancel(string reason, bool byOwner)
         {

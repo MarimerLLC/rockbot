@@ -60,6 +60,9 @@ public static class InputKinds
 
     /// <summary>From the bridge: a watched MCP resource changed (<c>watch</c>).</summary>
     public const string WatchChange = "watch-change";
+
+    /// <summary>From the bridge: an A2A agent the session sent a message to asks it for input.</summary>
+    public const string A2AInput = "a2a-input";
 }
 
 /// <summary>

@@ -16,7 +16,7 @@ public static class ApprovalEndpoints
     public const string HttpClientName = "bridge-approvals";
 
     /// <summary>Kinds of event the bridge may send.</summary>
-    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult, InputKinds.Question, InputKinds.Answer, InputKinds.WatchChange];
+    private static readonly HashSet<string> EventKinds = [InputKinds.ApprovalResult, InputKinds.OperationResult, InputKinds.Question, InputKinds.Answer, InputKinds.WatchChange, InputKinds.A2AInput];
 
     public sealed record BridgeEvent(string? Session, string? Kind, string? Text);
 

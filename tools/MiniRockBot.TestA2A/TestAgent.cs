@@ -17,10 +17,15 @@ public sealed class TestAgentOptions
 
     public double SlowSeconds { get; set; } = 3;
 
-    /// <summary>Counts what was started and cancelled, for tests.</summary>
+    /// <summary>A report asks a second question (which year) after the region.</summary>
+    public bool AskTwice { get; set; }
+
+    /// <summary>Counts what was started, cancelled and answered, for tests.</summary>
     public int Tasks;
 
     public int Cancelled;
+
+    public int Answers;
 
     public AgentCard Card(string url) => new()
     {
@@ -48,7 +53,12 @@ public sealed class TestAgent(TestAgentOptions options) : IAgentHandler
         var updater = new TaskUpdater(queue, context.TaskId, context.ContextId);
         if (context.IsContinuation)
         {
-            // The answer to "which region?".
+            // The answer to "which region?" (and, asked twice, "which year?").
+            if (Interlocked.Increment(ref options.Answers) == 1 && options.AskTwice)
+            {
+                await updater.RequireInputAsync(Say("Which year should it cover?"), null, ct);
+                return;
+            }
             await updater.CompleteAsync(Say($"Market report for {text.Trim()}: demand grew 12% this year; two new competitors entered."), null, ct);
             return;
         }

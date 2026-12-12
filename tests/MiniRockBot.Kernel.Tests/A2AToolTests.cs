@@ -11,10 +11,11 @@ public sealed class A2AToolTests
     private readonly FakeAgents _agents = new();
     private readonly InMemorySandbox _sandbox = new();
 
-    private static AIFunctionArguments Arguments(string? agent = null, string? message = null) => new(new Dictionary<string, object?>
+    private static AIFunctionArguments Arguments(string? agent = null, string? message = null, string? operation = null) => new(new Dictionary<string, object?>
     {
         ["agent"] = agent,
         ["message"] = message,
+        ["operation"] = operation,
     })
     {
         Context = new Dictionary<object, object?>
@@ -50,6 +51,25 @@ public sealed class A2AToolTests
         Assert.AreEqual("The answer is 42.", text);
         Assert.AreEqual(("helper", "send", "s1", "r1"), (_agents.LastServer, _agents.LastTool, _agents.LastSession, _agents.LastRun));
         Assert.AreEqual("six times seven?", _agents.LastArguments!.Value.GetProperty("message").GetString());
+    }
+
+    [TestMethod]
+    public async Task AnAnswer_NamesTheOperation_ItContinues()
+    {
+        _agents.Call = new McpCallResult(false, null, [new McpContent("text", "Sent to helper for operation op-1.")]);
+
+        await A2ATool.Create(_agents, _agents, _sandbox).InvokeAsync(Arguments("helper", "emea", "op-1"));
+
+        Assert.AreEqual("emea", _agents.LastArguments!.Value.GetProperty("message").GetString());
+        Assert.AreEqual("op-1", _agents.LastArguments!.Value.GetProperty("operation").GetString());
+    }
+
+    [TestMethod]
+    public async Task ANewMessage_NamesNoOperation()
+    {
+        await A2ATool.Create(_agents, _agents, _sandbox).InvokeAsync(Arguments("helper", "hello"));
+
+        Assert.IsFalse(_agents.LastArguments!.Value.TryGetProperty("operation", out _));
     }
 
     [TestMethod]

@@ -66,6 +66,12 @@ The model answers with `a2a_send` and the operation id; the bridge sends the fol
 agent's own task id and `contextId` (RockBot #923), never as a new task, so there is no repeated
 dispatch.
 
+As built (4.2): the deadline is paused from the question until an answer is sent, each question is
+asked once (across a restart too: the paused deadline records it), and a second question after an
+answer is asked as well. The follow-up waits for the agent's reply, up to `TimeoutSeconds`: the A2A
+SDK (1.0.0-preview4) refuses a follow-up with `ReturnImmediately` ("did not produce any response
+events"), though the agent goes on. `auth-required` fails the operation.
+
 The difference from MCP elicitation is deliberate. An MCP server's question is for the user
 (phase 3: only the user answers, with the credential policy). An A2A agent is a peer asking the
 agent that called it; the model answers what it knows and uses `ask_user` for what only the user

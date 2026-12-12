@@ -247,6 +247,12 @@ answers the call; one that takes a while runs as an operation, like an MCP task:
 follows it (`GetTask`, after a restart too), stops it at `TaskTimeoutMinutes` (default 60), and
 its answer reaches the session as an event. `TimeoutSeconds` (default 60) bounds each request.
 
+An agent can ask for input on its task. The session gets the agent's question as an event, and the
+model answers it with `a2a_send` and the operation id (`rb a2a send AGENT ANSWER --operation ID`):
+the answer continues the agent's own task, never a new one. The deadline is paused while the agent
+waits. The model answers what it knows and asks you, with `ask_user`, for what only you know. An
+agent that asks for authorization fails the operation: mini-rockbot can't sign in for it.
+
 To try it, add the test agent (`tools/MiniRockBot.TestA2A`) as `helper`: it answers at once,
 researches slowly ("research …"), fails ("fail …"), and asks for input ("report …").
 
