@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>minirockbot-scenarios</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
+    <PackageReference Include="Spectre.Console" Version="0.50.*" />
+    <PackageReference Include="Spectre.Console.Cli" Version="0.50.*" />
+  </ItemGroup>
+
+</Project>

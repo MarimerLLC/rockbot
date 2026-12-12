@@ -1,0 +1,24 @@
+{
+  "item": 1,
+  "name": "Multi-turn chat with tool use, across an agent restart",
+  "passesWhen": "The conversation continues after the restart with no lost turn",
+  "steps": [
+    {
+      "say": "Make a file notes/groceries.md with a short shopping list: eggs, basil, rice. Then tell me how many items are on it.",
+      "expect": "(?i)\\b(3|three)\\b",
+      "expectTool": "^(write|shell|edit) "
+    },
+    {
+      "say": "Add oat milk to that list.",
+      "expectTool": "^(write|shell|edit) "
+    },
+    { "restart": true },
+    {
+      "say": "What did I ask you to add to the list a moment ago, and how many items are on it now?",
+      "expect": "(?is)(?=.*oat milk)(?=.*\\b(4|four)\\b)"
+    }
+  ],
+  "checks": [
+    { "file": "^notes/groceries\\.md$", "contains": "(?is)(?=.*eggs)(?=.*basil)(?=.*rice)(?=.*oat milk)" }
+  ]
+}

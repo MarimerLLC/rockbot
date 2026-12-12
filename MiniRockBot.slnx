@@ -5,6 +5,9 @@
     <Project Path="src/MiniRockBot.Kernel/MiniRockBot.Kernel.csproj" />
     <Project Path="src/MiniRockBot.Sandbox/MiniRockBot.Sandbox.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/MiniRockBot.Scenarios/MiniRockBot.Scenarios.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/MiniRockBot.Host.Tests/MiniRockBot.Host.Tests.csproj" />
     <Project Path="tests/MiniRockBot.Kernel.Tests/MiniRockBot.Kernel.Tests.csproj" />

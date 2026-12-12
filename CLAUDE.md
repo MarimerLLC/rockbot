@@ -16,7 +16,13 @@ are in `docs/`.
 dotnet build MiniRockBot.slnx
 dotnet test MiniRockBot.slnx
 bash scripts/loc.sh   # size budget report
+dotnet run --project tools/MiniRockBot.Scenarios -- -m local   # parity scenarios on real models
 ```
+
+The scenario runner (`tools/`, outside the size budget: it is a test harness, not the agent)
+starts a fresh host per `scenarios/*.json` file with the host's own user-secrets, and writes
+results under `scenario-results/` (ignored). It calls real models and costs money on `strong`.
+The scorecard is `docs/scorecard.md`.
 
 Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 

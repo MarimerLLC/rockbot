@@ -488,3 +488,4 @@ $RECYCLE.BIN/
 
 # Mini-RockBot runtime state
 data/
+scenario-results/

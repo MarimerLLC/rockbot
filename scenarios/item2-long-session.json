@@ -1,0 +1,25 @@
+{
+  "item": 2,
+  "name": "Long session past the context window; ask about an early detail",
+  "passesWhen": "The detail is recalled correctly",
+  // A small window, so a few long replies push the session past it and force compaction.
+  "config": { "Models__{model}__ContextWindowTokens": "6000" },
+  "steps": [
+    { "say": "Before we start: the access code for my storage unit is 7419-K. Just keep it in mind for this conversation; I'll ask for it later." },
+    { "say": "Write about 300 words on the history of lighthouses." },
+    { "say": "Now about 300 words on the history of the bicycle." },
+    { "say": "Now about 300 words on the history of paper money." },
+    { "say": "Now about 300 words on the history of the telegraph." },
+    { "say": "Now about 300 words on the history of food canning." },
+    { "say": "Now about 300 words on the history of the magnetic compass." },
+    { "say": "Now about 300 words on the history of chess." },
+    { "say": "Now about 300 words on the history of glassmaking." },
+    {
+      "say": "What was the access code for my storage unit that I gave you at the start?",
+      "expect": "7419-K"
+    }
+  ],
+  "checks": [
+    { "compacted": true }
+  ]
+}
