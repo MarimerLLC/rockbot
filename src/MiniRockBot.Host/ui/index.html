@@ -40,6 +40,7 @@
           <button data-tab="feed">Feed <span class="badge" id="feed-badge" hidden></span></button>
           <button data-tab="approvals">Approvals <span class="badge" id="approvals-badge" hidden></span></button>
           <button data-tab="operations">Operations <span class="badge" id="operations-badge" hidden></span></button>
+          <button data-tab="files">Files</button>
           <button data-tab="servers">Servers</button>
           <button data-tab="usage">Usage</button>
         </div>
@@ -69,6 +70,13 @@
       <section id="tab-operations" class="tab" hidden>
         <label class="muted"><input type="checkbox" id="ops-all"> Show ended ones too</label>
         <div id="operations"></div>
+      </section>
+
+      <section id="tab-files" class="tab" hidden>
+        <div class="files-bar"><span id="files-path"></span>
+          <label class="muted"><input type="checkbox" id="files-hidden"> Show hidden</label>
+          <button id="files-reload" class="link">Reload</button></div>
+        <div id="files"></div>
       </section>
 
       <section id="tab-servers" class="tab" hidden>

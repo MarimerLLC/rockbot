@@ -174,7 +174,7 @@ $("logout").addEventListener("click", () => { store.del("token"); showLogin(); }
 
 // ---- Tabs and sidebar ---------------------------------------------------------------------
 
-const loaders = { feed: renderFeed, approvals: loadApprovals, operations: loadOperations, servers: loadServers, usage: loadUsage };
+const loaders = { feed: renderFeed, approvals: loadApprovals, operations: loadOperations, files: loadFiles, servers: loadServers, usage: loadUsage };
 
 function showTab(name) {
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === name);
@@ -539,6 +539,60 @@ function questionForm(op) {
     el("button", { class: "primary", onclick: e => send("accept", e.target) }, "Answer"),
     el("button", { onclick: e => send("decline", e.target) }, "Decline")), note);
 }
+
+// ---- Files --------------------------------------------------------------------------------
+
+// The workspace, a directory at a time; files download through the Host with the token.
+async function loadFiles(path = store.get("filesPath") || ".") {
+  const box = $("files");
+  const seq = state.filesSeq = (state.filesSeq || 0) + 1;
+  const parts = path === "." ? [] : path.split("/").filter(p => p && p !== ".");
+  const crumbs = [el("button", { class: "link", onclick: () => loadFiles(".") }, "workspace")];
+  parts.forEach((p, n) => crumbs.push(" / ", el("button", { class: "link", onclick: () => loadFiles(parts.slice(0, n + 1).join("/")) }, p)));
+  $("files-path").replaceChildren(...crumbs);
+  try {
+    const listing = await apiJson("/workspace/files?path=" + encodeURIComponent(path));
+    if (seq !== state.filesSeq) return; // a later click owns the view
+    if (store.get("filesPath") !== path) store.set("filesPath", path);
+    const hidden = $("files-hidden").checked;
+    const entries = listing.entries.filter(e => hidden || !e.name.startsWith("."))
+      .sort((a, b) => (b.directory - a.directory) || a.name.localeCompare(b.name));
+    const join = name => (parts.length ? parts.join("/") + "/" : "") + name;
+    const size = n => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
+    const rows = entries.map(e => el("tr", {},
+      el("td", {}, e.directory
+        ? el("button", { class: "link", onclick: () => loadFiles(join(e.name)) }, e.name + "/")
+        : e.name),
+      el("td", {}, size(e.size)),
+      el("td", {}, e.modified ? when(e.modified) : ""),
+      el("td", {}, e.directory ? "" : el("button", { onclick: ev => download(ev.target, join(e.name), e.name) }, "Download"))));
+    box.replaceChildren(rows.length
+      ? el("table", {}, el("tr", {}, el("th", {}, "Name"), el("th", {}, "Size"), el("th", {}, "Modified"), el("th", {}, "")), ...rows)
+      : el("p", { class: "muted" }, "Nothing here yet."));
+  } catch (error) {
+    if (seq !== state.filesSeq) return;
+    if (path !== ".") store.del("filesPath");
+    showError(box, error);
+  }
+}
+
+async function download(button, path, name) {
+  button.disabled = true;
+  try {
+    const response = await api("/workspace/download?path=" + encodeURIComponent(path));
+    if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+    const url = URL.createObjectURL(await response.blob());
+    const link = el("a", { href: url, download: name });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (error) { if (!(error instanceof Unauthorized)) alert(error.message || error); }
+  button.disabled = false;
+}
+
+$("files-hidden").addEventListener("change", () => loadFiles());
+$("files-reload").addEventListener("click", () => loadFiles());
 
 // ---- Servers ------------------------------------------------------------------------------
 

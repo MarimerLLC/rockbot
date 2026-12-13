@@ -70,6 +70,11 @@ table { border-collapse: collapse; margin-bottom: 16px; }
 th, td { border-bottom: 1px solid var(--line); padding: 4px 10px; text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 
+.files-bar { display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap; margin-bottom: 10px; }
+.files-bar #files-path button.link { font-weight: 600; }
+#files table { width: 100%; max-width: 900px; }
+#files td button.link { text-align: left; }
+
 .only-narrow { display: none; }
 @media (max-width: 800px) {
   .only-narrow { display: inline-block; }

@@ -35,6 +35,15 @@ internal class InMemorySandbox : ISandbox
         return Task.FromResult(Files.GetValueOrDefault(Normalize(path)));
     }
 
+    public Task<Stream?> OpenReadAsync(string path, CancellationToken ct)
+    {
+        Check();
+        var key = Normalize(path);
+        var bytes = Binaries.TryGetValue(key, out var binary) ? binary
+            : Files.TryGetValue(key, out var text) ? System.Text.Encoding.UTF8.GetBytes(text) : null;
+        return Task.FromResult<Stream?>(bytes is null ? null : new MemoryStream(bytes));
+    }
+
     public Task WriteFileAsync(string path, string content, CancellationToken ct)
     {
         Check();
@@ -61,11 +70,15 @@ internal class InMemorySandbox : ISandbox
     public Task<IReadOnlyList<WorkspaceEntry>> ListAsync(string path, CancellationToken ct)
     {
         Check();
-        var prefix = Normalize(path).TrimEnd('/') + "/";
-        IReadOnlyList<WorkspaceEntry> entries = Files.Keys
-            .Where(k => k.StartsWith(prefix, StringComparison.Ordinal))
-            .Select(k => k[prefix.Length..])
-            .Select(rest => rest.Contains('/') ? new WorkspaceEntry(rest[..rest.IndexOf('/')], true) : new WorkspaceEntry(rest, false))
+        var directory = Normalize(path).TrimEnd('/');
+        var prefix = directory is "" or "." ? "" : directory + "/";
+        var sizes = Files.ToDictionary(f => f.Key, f => (long)System.Text.Encoding.UTF8.GetByteCount(f.Value));
+        foreach (var (key, bytes) in Binaries)
+            sizes[key] = bytes.Length;
+        IReadOnlyList<WorkspaceEntry> entries = sizes
+            .Where(k => k.Key.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(k => (Name: k.Key[prefix.Length..], Size: k.Value))
+            .Select(f => f.Name.Contains('/') ? new WorkspaceEntry(f.Name[..f.Name.IndexOf('/')], true) : new WorkspaceEntry(f.Name, false, f.Size))
             .Distinct()
             .OrderBy(e => e.Name, StringComparer.Ordinal)
             .ToList();

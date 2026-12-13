@@ -9,8 +9,8 @@ namespace MiniRockBot.Kernel.Workspace;
 public sealed record ExecResult(
     int? ExitCode, bool TimedOut, string Stdout, string Stderr, string? StdoutPath, string? StderrPath);
 
-/// <summary>One directory entry in the workspace.</summary>
-public sealed record WorkspaceEntry(string Name, bool Directory);
+/// <summary>One directory entry in the workspace; <paramref name="Size"/> is null for a directory.</summary>
+public sealed record WorkspaceEntry(string Name, bool Directory, long? Size = null, DateTimeOffset? Modified = null);
 
 /// <summary>An operation the sandbox refused or could not do; the message is meant for the model.</summary>
 public sealed class SandboxException(string message) : Exception(message);
@@ -32,6 +32,9 @@ public interface ISandbox
 
     /// <summary>The file's text, or null when it does not exist.</summary>
     Task<string?> ReadFileAsync(string path, CancellationToken ct);
+
+    /// <summary>The file's bytes as stored, for a download, or null when it does not exist. The caller disposes it.</summary>
+    Task<Stream?> OpenReadAsync(string path, CancellationToken ct);
 
     /// <summary>Writes the file, creating its directories.</summary>
     Task WriteFileAsync(string path, string content, CancellationToken ct);
@@ -75,6 +78,19 @@ public sealed class SandboxClient(HttpClient http, SandboxConnection connection)
         return response.StatusCode == HttpStatusCode.NotFound ? null : await response.Content.ReadAsStringAsync(ct);
     }
 
+    public async Task<Stream?> OpenReadAsync(string path, CancellationToken ct)
+    {
+        using var request = Request(HttpMethod.Get, "files/raw?path=" + Uri.EscapeDataString(path));
+        var response = await SendAsync(request, ct, allowNotFound: true, HttpCompletionOption.ResponseHeadersRead);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            response.Dispose();
+            return null;
+        }
+        // Disposing the content stream releases the connection; the response holds nothing else.
+        return await response.Content.ReadAsStreamAsync(ct);
+    }
+
     public async Task WriteFileAsync(string path, string content, CancellationToken ct)
     {
         using var request = Request(HttpMethod.Put, "files?path=" + Uri.EscapeDataString(path));
@@ -114,12 +130,14 @@ public sealed class SandboxClient(HttpClient http, SandboxConnection connection)
         return request;
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct, bool allowNotFound = false)
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpRequestMessage request, CancellationToken ct, bool allowNotFound = false,
+        HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead)
     {
         HttpResponseMessage response;
         try
         {
-            response = await http.SendAsync(request, ct);
+            response = await http.SendAsync(request, completion, ct);
         }
         catch (HttpRequestException ex)
         {

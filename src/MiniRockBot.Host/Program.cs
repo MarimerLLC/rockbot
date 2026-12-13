@@ -116,6 +116,7 @@ app.MapAgUi();
 app.MapSignIn();
 app.MapApprovals();
 app.MapUsage();
+app.MapWorkspace();
 app.MapWebUi();
 app.Run();
 

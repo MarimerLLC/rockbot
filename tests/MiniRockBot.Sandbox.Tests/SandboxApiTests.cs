@@ -62,8 +62,35 @@ public sealed class SandboxApiTests
 
         Assert.AreEqual("héllo\n", await _client.GetStringAsync("/files?path=notes/a.md"));
         Assert.AreEqual("héllo\n", await File.ReadAllTextAsync(Path.Combine(_root, "notes", "a.md")));
-        var root = await _client.GetFromJsonAsync<List<ListEntry>>("/files/list?path=.");
-        CollectionAssert.AreEqual(new[] { new ListEntry("notes", true) }, root!.ToArray());
+        var root = (await _client.GetFromJsonAsync<List<ListEntry>>("/files/list?path=."))!;
+        Assert.AreEqual(("notes", true, (long?)null), (root.Single().Name, root.Single().Directory, root.Single().Size));
+        var notes = (await _client.GetFromJsonAsync<List<ListEntry>>("/files/list?path=notes"))!;
+        Assert.AreEqual(("a.md", false, (long?)7), (notes.Single().Name, notes.Single().Directory, notes.Single().Size));
+    }
+
+    [TestMethod]
+    public async Task ABinaryFile_DownloadsByteForByte()
+    {
+        var bytes = new byte[] { 0x25, 0x50, 0x44, 0x46, 0xFF, 0xFE, 0x00, 0x80 };
+        Directory.CreateDirectory(Path.Combine(_root, "out"));
+        await File.WriteAllBytesAsync(Path.Combine(_root, "out", "report.pdf"), bytes);
+
+        using var response = await _client.GetAsync("/files/raw?path=out/report.pdf");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual("application/octet-stream", response.Content.Headers.ContentType?.MediaType);
+        CollectionAssert.AreEqual(bytes, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [TestMethod]
+    [DataRow("../outside.txt", HttpStatusCode.BadRequest)]
+    [DataRow("", HttpStatusCode.BadRequest)]
+    [DataRow("nope.pdf", HttpStatusCode.NotFound)]
+    public async Task ADownloadOutsideTheWorkspaceOrMissing_IsRefused(string path, HttpStatusCode expected)
+    {
+        using var response = await _client.GetAsync("/files/raw?path=" + Uri.EscapeDataString(path));
+
+        Assert.AreEqual(expected, response.StatusCode);
     }
 
     [TestMethod]
@@ -162,9 +189,14 @@ public sealed class SandboxApiTests
         {
             using var get = await _client.GetAsync("/files?path=link/secret.txt");
             using var list = await _client.GetAsync("/files/list?path=link");
+            using var raw = await _client.GetAsync("/files/raw?path=link/secret.txt");
 
             Assert.AreEqual(HttpStatusCode.BadRequest, get.StatusCode);
             Assert.AreEqual(HttpStatusCode.BadRequest, list.StatusCode);
+            Assert.AreEqual(HttpStatusCode.BadRequest, raw.StatusCode);
+            // Listed by name only: its size and time would describe the target outside.
+            var link = (await _client.GetFromJsonAsync<List<ListEntry>>("/files/list?path=."))!.Single(e => e.Name == "link");
+            Assert.AreEqual((null, null), (link.Size, link.Modified));
         }
         finally
         {

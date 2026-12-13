@@ -56,6 +56,21 @@ app.MapGet("/files", async (string? path, CancellationToken ct) =>
     return Results.Text(await File.ReadAllTextAsync(full, ct), "text/plain; charset=utf-8");
 });
 
+// The file's bytes as stored, for a download (a PDF or a Word document the agent made).
+app.MapGet("/files/raw", (string? path) =>
+{
+    var full = WorkspacePath.Resolve(settings.Root, path);
+    if (full is null)
+        return Refused(path);
+    if (Directory.Exists(full))
+        return Results.Text($"'{path}' is a directory.", statusCode: 400);
+    if (!File.Exists(full))
+        return Results.Text($"'{path}' does not exist.", statusCode: 404);
+    if (new FileInfo(full).Length > SandboxSettings.MaxDownloadBytes)
+        return Results.Text($"'{path}' is larger than {SandboxSettings.MaxDownloadBytes:N0} bytes.", statusCode: 413);
+    return Results.File(full, "application/octet-stream");
+});
+
 app.MapPut("/files", async (string? path, HttpRequest request, CancellationToken ct) =>
 {
     var full = WorkspacePath.Resolve(settings.Root, path);
@@ -102,7 +117,10 @@ app.MapGet("/files/list", (string? path) =>
         return Results.Text($"'{path}' is not a directory.", statusCode: 404);
     var entries = new DirectoryInfo(full).EnumerateFileSystemInfos()
         .OrderBy(e => e.Name, StringComparer.Ordinal)
-        .Select(e => new ListEntry(e.Name, e is DirectoryInfo));
+        // A link's size and time would describe its target, which may be outside the workspace.
+        .Select(e => e.LinkTarget is not null
+            ? new ListEntry(e.Name, e is DirectoryInfo, null, null)
+            : new ListEntry(e.Name, e is DirectoryInfo, e is FileInfo f ? f.Length : null, e.LastWriteTimeUtc));
     return Results.Ok(entries);
 });
 
@@ -114,13 +132,15 @@ static IResult Refused(string? path) =>
 /// <summary>Entry point, visible to the tests.</summary>
 public partial class Program;
 
-/// <summary>One directory entry from <c>GET /files/list</c>.</summary>
-public sealed record ListEntry(string Name, bool Directory);
+/// <summary>One directory entry from <c>GET /files/list</c>; <paramref name="Size"/> is null for a directory.</summary>
+public sealed record ListEntry(string Name, bool Directory, long? Size, DateTime? Modified);
 
 /// <summary>Sandbox settings, from the <c>Sandbox</c> configuration section (env <c>Sandbox__Token</c> and so on).</summary>
 internal sealed class SandboxSettings
 {
     public const long MaxFileBytes = 8 * 1024 * 1024;
+
+    public const long MaxDownloadBytes = 64 * 1024 * 1024;
 
     public required string Root { get; init; }
 
