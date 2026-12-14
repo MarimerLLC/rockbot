@@ -12,6 +12,7 @@ namespace MiniRockBot.Sandbox.Tests;
 public sealed class SandboxApiTests
 {
     private const string Token = "sandbox-token";
+    private const string BridgeToken = "bridge-files-token";
 
     private string _root = null!;
     private WebApplicationFactory<Program> _factory = null!;
@@ -25,6 +26,7 @@ public sealed class SandboxApiTests
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
             b.UseSetting("Sandbox:Token", Token);
+            b.UseSetting("Sandbox:BridgeToken", BridgeToken);
             b.UseSetting("Sandbox:Root", _root);
         });
         _client = _factory.CreateClient();
@@ -80,6 +82,47 @@ public sealed class SandboxApiTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual("application/octet-stream", response.Content.Headers.ContentType?.MediaType);
         CollectionAssert.AreEqual(bytes, await response.Content.ReadAsByteArrayAsync());
+    }
+
+    [TestMethod]
+    public async Task TheBridgeToken_ReadsAnyFile_AndWritesUnderInboxOnly()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "report.txt"), "for onedrive");
+        using var bridge = _factory.CreateClient();
+        bridge.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", BridgeToken);
+
+        Assert.AreEqual("for onedrive", await bridge.GetStringAsync("/files/raw?path=report.txt"));
+        using var saved = await bridge.PutAsync("/files?path=inbox/abc/big.pdf", new ByteArrayContent([1, 2, 3]));
+        Assert.AreEqual(HttpStatusCode.NoContent, saved.StatusCode);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, await File.ReadAllBytesAsync(Path.Combine(_root, "inbox", "abc", "big.pdf")));
+
+        foreach (var refused in new[]
+        {
+            await bridge.PutAsync("/files?path=AGENTS.md", new StringContent("x")),
+            await bridge.PutAsync("/files?path=inbox/../AGENTS.md", new StringContent("x")),
+            await bridge.PutAsync("/files?path=inbox", new StringContent("x")),
+            await bridge.GetAsync("/files?path=report.txt"),
+            await bridge.GetAsync("/files/list?path=."),
+            await bridge.PostAsJsonAsync("/exec", new { command = "id" }),
+        })
+        {
+            using (refused)
+                Assert.AreEqual(HttpStatusCode.Forbidden, refused.StatusCode, refused.RequestMessage!.RequestUri!.ToString());
+        }
+        Assert.IsFalse(File.Exists(Path.Combine(_root, "AGENTS.md")));
+    }
+
+    [TestMethod]
+    public async Task AFileOverKestrelsDefaultLimit_IsWrittenAndRead()
+    {
+        var bytes = new byte[40 * 1024 * 1024];
+        Random.Shared.NextBytes(bytes);
+
+        using var put = await _client.PutAsync("/files?path=inbox/large.bin", new ByteArrayContent(bytes));
+        using var get = await _client.GetAsync("/files/raw?path=inbox/large.bin");
+
+        Assert.AreEqual(HttpStatusCode.NoContent, put.StatusCode);
+        CollectionAssert.AreEqual(bytes, await get.Content.ReadAsByteArrayAsync());
     }
 
     [TestMethod]

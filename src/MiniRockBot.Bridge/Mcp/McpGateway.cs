@@ -29,7 +29,7 @@ public sealed record McpCallRequest(string? Server, string? Tool, JsonElement? A
 /// <summary>Search and call across the connected servers: what the Host's tools reach.</summary>
 internal sealed class McpGateway(
     McpServerConnections connections, McpConnector connector, McpOAuth oauth, A2A.A2AAgents agents, ApprovalStore approvals, PushService push, Operations.TaskOperations operations,
-    IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
+    McpFiles files, IOptionsMonitor<BridgeOptions> options, TimeProvider time, ILogger<McpGateway> logger)
 {
     /// <summary>Why a server is not connected.</summary>
     private string NotConnectedReason(string name) =>
@@ -74,7 +74,7 @@ internal sealed class McpGateway(
         }).ToList();
 
         return new McpSearchResponse(servers, [.. tools.Select(t => new McpToolView(
-            t.Server.Name, t.Tool.Name, t.Tool.Title ?? t.Tool.Annotations?.Title, t.Tool.Description,
+            t.Server.Name, t.Tool.Name, t.Tool.Title ?? t.Tool.Annotations?.Title, t.Tool.Description + files.Note(SettingsOf(t.Server).Files, t.Tool.Name),
             ApprovalGate.Effect(t.Tool, SettingsOf(t.Server)), t.Tool.InputSchema))]);
     }
 
@@ -119,12 +119,17 @@ internal sealed class McpGateway(
         if (!approved && await GateAsync(name, toolName, effect, arguments, request, caller, $"{name}/{toolName} changes something ({effect})", ct) is { } waiting)
             return waiting;
 
+        // Workspace files go to the server now, after any approval, so they are read as they are when it runs.
+        var settings = SettingsOf(server);
+        if (settings.Files.Moves(toolName) && await files.PrepareAsync(name, settings, toolName, arguments, ct) is { } refused)
+            return refused;
+
         // A change this session makes itself isn't news to its watches.
         if (effect != ApprovalGate.ReadOnly)
             operations.NoteCall(request.Session, name, toolName);
         var first = await AttemptAsync(server, toolName, arguments, request, caller, ct);
         if (first.Response is { } answered)
-            return answered;
+            return await files.CompleteAsync(name, settings, toolName, answered, ct);
 
         // The connection failed under the call (lesson 3: any non-protocol exception). Reconnect,
         // unless someone already has or the server was removed meanwhile, with its current settings;
@@ -142,8 +147,9 @@ internal sealed class McpGateway(
         if (retryLease is null || ReferenceEquals(retryLease.Server.Client, server.Client))
             return Unavailable(name);
         var second = await AttemptAsync(retryLease.Server, toolName, arguments, request, caller, ct);
-        return second.Response ?? McpCallResponse.Fail("failed",
-            $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
+        return second.Response is { } retried
+            ? await files.CompleteAsync(name, settings, toolName, retried, ct)
+            : McpCallResponse.Fail("failed", $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
     }
 
     /// <summary>

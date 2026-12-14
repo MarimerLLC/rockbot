@@ -115,6 +115,47 @@ public sealed class BridgeOptions
 
     /// <summary>Most questions one call may ask; a server asking more is declined.</summary>
     public int MaxQuestionsPerCall { get; set; } = 3;
+
+    /// <summary>The sandbox's file API, for servers that move files (<see cref="McpServerSettings.Files"/>).</summary>
+    public WorkspaceSettings Workspace { get; set; } = new();
+}
+
+/// <summary>Where the bridge reads and saves workspace files, with a token that can do only that.</summary>
+public sealed class WorkspaceSettings
+{
+    /// <summary>The sandbox's URL (<c>http://sandbox:8080</c>).</summary>
+    public string? Url { get; set; }
+
+    /// <summary>The sandbox's <c>Sandbox:BridgeToken</c>: read any file, write under <c>inbox/</c>.</summary>
+    public string? Token { get; set; }
+}
+
+/// <summary>
+/// A server that moves files through its own <c>/attachments</c> endpoints, as MarimerLLC/onedrive-mcp
+/// and Adjutant do: the bridge sends workspace files to it and saves files from it in <c>inbox/</c>,
+/// so the bytes never pass through the model.
+/// </summary>
+public sealed class McpFileSettings
+{
+    /// <summary>The staging endpoint, relative to the server's URL: <c>POST</c> stages a file, <c>GET</c>/<c>DELETE {id}</c> fetch and drop one.</summary>
+    public string EndpointPath { get; set; } = "/attachments";
+
+    /// <summary>Files up to this size go inline as <c>base64Content</c>; larger ones are staged and sent as <c>attachmentId</c>.</summary>
+    public long InlineMaxBytes { get; set; } = 256 * 1024;
+
+    /// <summary>
+    /// Tool to the array argument whose items may name a workspace file as <c>{"path": "..."}</c>, such as
+    /// <c>upload_file</c> to <c>files</c>. The bridge reads the file when the call runs, after any approval.
+    /// </summary>
+    public Dictionary<string, string> Uploads { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Tool to the arguments set on every call to it, such as <c>download_file</c> to <c>{"mode": "stash"}</c>.
+    /// A result naming an <c>attachmentId</c> is fetched and saved under <c>inbox/</c>.
+    /// </summary>
+    public Dictionary<string, Dictionary<string, string>> Downloads { get; set; } = new(StringComparer.Ordinal);
+
+    internal bool Moves(string tool) => Uploads.ContainsKey(tool) || Downloads.ContainsKey(tool);
 }
 
 /// <summary>
@@ -208,6 +249,9 @@ public sealed class McpServerSettings
 
     /// <summary>The OAuth client, when the server's authorization server doesn't register one itself.</summary>
     public McpOAuthSettings OAuth { get; set; } = new();
+
+    /// <summary>How the server takes and gives files, when it does; see <see cref="McpFileSettings"/>.</summary>
+    public McpFileSettings Files { get; set; } = new();
 
     internal bool UsesOAuth => string.Equals(Auth?.Trim(), "oauth", StringComparison.OrdinalIgnoreCase);
 

@@ -40,6 +40,8 @@ services:
     image: minirockbot-sandbox:${MINIROCKBOT_IMAGE_TAG:-dev}
     environment:
       Sandbox__Token: ${MINIROCKBOT_SANDBOX_TOKEN:?set MINIROCKBOT_SANDBOX_TOKEN in .env}
+      # The bridge's: read workspace files for MCP servers, write theirs under inbox/. Optional.
+      Sandbox__BridgeToken: ${MINIROCKBOT_SANDBOX_BRIDGE_TOKEN:-}
       # For `rb`, model-written scripts' way to MCP servers: a token for search and call only.
       MINIROCKBOT_BRIDGE_URL: http://bridge:8080
       MINIROCKBOT_BRIDGE_TOKEN: ${MINIROCKBOT_BRIDGE_SANDBOX_TOKEN:?set MINIROCKBOT_BRIDGE_SANDBOX_TOKEN in .env}
@@ -72,6 +74,9 @@ services:
       Bridge__DataDirectory: /data
       # Where an approved call's outcome goes: the session that asked, through the Host.
       Bridge__HostUrl: http://host:8080
+      # Where files for MCP servers that stage them come from and go (Files in bridge.json).
+      Bridge__Workspace__Url: http://sandbox:8080
+      Bridge__Workspace__Token: ${MINIROCKBOT_SANDBOX_BRIDGE_TOKEN:-}
       DOTNET_USE_POLLING_FILE_WATCHER: "true"
     volumes:
       - bridge-data:/data

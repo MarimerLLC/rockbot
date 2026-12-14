@@ -12,6 +12,7 @@ var settings = app.Services.GetRequiredService<SandboxSettings>();
 Directory.CreateDirectory(settings.Root);
 
 var expected = Encoding.UTF8.GetBytes($"Bearer {settings.Token}");
+var expectedBridge = settings.BridgeToken is { Length: > 0 } bridgeToken ? Encoding.UTF8.GetBytes($"Bearer {bridgeToken}") : null;
 app.Use(async (context, next) =>
 {
     if (context.Request.Path == "/health")
@@ -20,12 +21,26 @@ app.Use(async (context, next) =>
         return;
     }
     var given = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
-    if (!CryptographicOperations.FixedTimeEquals(given, expected))
+    if (CryptographicOperations.FixedTimeEquals(given, expected))
     {
-        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await next(context);
         return;
     }
-    await next(context);
+    // The bridge moves files for MCP servers: it reads any workspace file and writes under inbox/ only.
+    if (expectedBridge is not null && CryptographicOperations.FixedTimeEquals(given, expectedBridge))
+    {
+        var request = context.Request;
+        var allowed = (HttpMethods.IsGet(request.Method) && request.Path == "/files/raw")
+            || (HttpMethods.IsPut(request.Method) && request.Path == "/files"
+                && WorkspacePath.Resolve(settings.Root, request.Query["path"]) is { } target
+                && target.StartsWith(Path.Combine(settings.Root, "inbox") + Path.DirectorySeparatorChar, StringComparison.Ordinal));
+        if (allowed)
+            await next(context);
+        else
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        return;
+    }
+    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
 });
 
 app.MapGet("/health", () => "ok");
@@ -78,6 +93,9 @@ app.MapPut("/files", async (string? path, HttpRequest request, CancellationToken
         return Refused(path);
     if (Directory.Exists(full))
         return Results.Text($"'{path}' is a directory.", statusCode: 400);
+    // Files the bridge saves from MCP servers can be large; Kestrel's default stops at about 28 MiB.
+    if (request.HttpContext.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+        limit.MaxRequestBodySize = SandboxSettings.MaxDownloadBytes;
     Directory.CreateDirectory(Path.GetDirectoryName(full)!);
     // The body's bytes as sent: UTF-8 text from write and edit, or binary such as an MCP image.
     // Written beside the file and moved into place, so an aborted upload leaves the old file whole.
@@ -140,11 +158,15 @@ internal sealed class SandboxSettings
 {
     public const long MaxFileBytes = 8 * 1024 * 1024;
 
-    public const long MaxDownloadBytes = 64 * 1024 * 1024;
+    /// <summary>Largest file read or written whole as bytes: the largest file OneDrive's server stages, with room to spare.</summary>
+    public const long MaxDownloadBytes = 300 * 1024 * 1024;
 
     public required string Root { get; init; }
 
     public required string Token { get; init; }
+
+    /// <summary>The bridge's token (<c>Sandbox:BridgeToken</c>): read any file, write under <c>inbox/</c>. Optional.</summary>
+    public string? BridgeToken { get; init; }
 
     public required string Shell { get; init; }
 
@@ -153,10 +175,14 @@ internal sealed class SandboxSettings
         var token = configuration["Sandbox:Token"];
         if (string.IsNullOrWhiteSpace(token))
             throw new InvalidOperationException("Sandbox:Token is not set.");
+        var bridgeToken = configuration["Sandbox:BridgeToken"];
+        if (bridgeToken == token)
+            throw new InvalidOperationException("Sandbox:BridgeToken must differ from Sandbox:Token.");
         return new SandboxSettings
         {
             Root = Path.GetFullPath(configuration["Sandbox:Root"] ?? "/work"),
             Token = token,
+            BridgeToken = string.IsNullOrWhiteSpace(bridgeToken) ? null : bridgeToken,
             Shell = configuration["Sandbox:Shell"] ?? "bash",
         };
     }

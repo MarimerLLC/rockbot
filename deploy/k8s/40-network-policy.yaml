@@ -2,6 +2,7 @@
 #
 #   clients (tailscale proxy) -> host -> bridge -> the world
 #                                host -> sandbox -> bridge (MCP search and call only)
+#                                          bridge -> sandbox (files for MCP servers only)
 #
 # Everything not allowed below is dropped, in and out, for every pod in the namespace.
 apiVersion: networking.k8s.io/v1
@@ -52,7 +53,8 @@ spec:
         - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox } }
       ports: [{ port: 8080, protocol: TCP }]
 ---
-# The sandbox: only the Host calls it, and it reaches only the bridge.
+# The sandbox: the Host calls it, and the bridge reads and saves files for MCP servers (its token
+# allows nothing else); it reaches only the bridge.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -64,6 +66,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
       ports: [{ port: 8080, protocol: TCP }]
   egress:
     - to:

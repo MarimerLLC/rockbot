@@ -29,7 +29,7 @@ internal static class McpResults
 {
     // Content mapping adapted from MarimerLLC/rockbot src/RockBot.Tools.Mcp/McpToolExecutor.cs
     // (MapContentBlocks) at dee954a. Binary is returned as data for the client to save, not
-    // described: the bridge never writes into the workspace. SDK 2.4.1's DecodedData replaces
+    // described; only files a server stages (McpFiles) are saved by the bridge. SDK 2.4.1's DecodedData replaces
     // RockBot's McpBinaryPayload (audit lesson 39: Data is base64 text, DecodedData the bytes).
     public static McpCallResponse Map(CallToolResult result)
     {

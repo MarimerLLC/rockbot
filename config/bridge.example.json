@@ -15,6 +15,15 @@
         "Auth": "oauth",
         "AllowedTools": [ "list_events", "get_event" ]
       },
+      "drive": {
+        "Url": "http://onedrive-mcp:8080/mcp",
+        "Headers": { "Authorization": "Bearer the server's key" },
+        "TimeoutSeconds": 600,
+        "Files": {
+          "Uploads": { "upload_file": "files" },
+          "Downloads": { "download_file": { "mode": "stash" } }
+        }
+      },
       "aggregator": {
         "Url": "https://aggregator.example.com/mcp",
         "TrustAnnotations": false,

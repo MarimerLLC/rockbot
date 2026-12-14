@@ -30,9 +30,11 @@ spec:
             - { name: Bridge__ConfigFile, value: /config/bridge.json }
             - { name: Bridge__DataDirectory, value: /data }
             - { name: Bridge__HostUrl, value: "http://host:8080" }
+            # Files for MCP servers that stage them (Files in bridge.json); token in the Secret.
+            - { name: Bridge__Workspace__Url, value: "http://sandbox:8080" }
             # A Secret volume changes by swapping a symlink; polling sees it.
             - { name: DOTNET_USE_POLLING_FILE_WATCHER, value: "true" }
-          # Bridge__HostToken, Bridge__SandboxToken, Bridge__Models__strong__ApiKey,
+          # Bridge__HostToken, Bridge__SandboxToken, Bridge__Workspace__Token, Bridge__Models__strong__ApiKey,
           # Bridge__Models__local__Endpoint and Bridge__Models__local__ApiKey.
           envFrom: [{ secretRef: { name: minirockbot-bridge } }]
           volumeMounts:

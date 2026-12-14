@@ -26,7 +26,8 @@ spec:
           env:
             - name: MINIROCKBOT_BRIDGE_URL
               value: http://bridge:8080
-          # Sandbox__Token and MINIROCKBOT_BRIDGE_TOKEN (the bridge's search-and-call token).
+          # Sandbox__Token, MINIROCKBOT_BRIDGE_TOKEN (the bridge's search-and-call token) and,
+          # optionally, Sandbox__BridgeToken (the bridge's: read files, write under inbox/).
           envFrom: [{ secretRef: { name: minirockbot-sandbox } }]
           volumeMounts: [{ name: workspace, mountPath: /work }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }

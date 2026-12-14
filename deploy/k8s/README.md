@@ -38,8 +38,8 @@ are environment variable names; the `minirockbot-*` token values are random stri
 | Secret | Keys |
 |---|---|
 | `minirockbot-host` | `Host__AccessToken` (your clients'), `Bridge__Token` (= bridge `Bridge__HostToken`), `Sandbox__Token` (= sandbox `Sandbox__Token`); optional `Kernel__DefaultModel`, `Kernel__HomeTimeZone`, `Host__OAuthRedirectUri` (`https://<the ingress host>/mcp-oauth/callback`) |
-| `minirockbot-sandbox` | `Sandbox__Token`, `MINIROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`) |
-| `minirockbot-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
+| `minirockbot-sandbox` | `Sandbox__Token`, `MINIROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
+| `minirockbot-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
 | `minirockbot-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |
 
 The bridge rereads `bridge.json` when the Secret changes. The kubelet takes a minute or two to
