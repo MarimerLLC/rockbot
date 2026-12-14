@@ -15,6 +15,9 @@ internal sealed record Approval(
     string? Session, string? Run, string Caller, DateTimeOffset Created, DateTimeOffset? Decided,
     string? Reason, string? ResultJson, bool Delivered);
 
+/// <summary>The user let one session call one tool without asking, until <paramref name="Expires"/>.</summary>
+internal sealed record Grant(string Id, string Server, string Tool, string Session, DateTimeOffset Created, DateTimeOffset Expires);
+
 /// <summary>A rule the bridge proposed after the user approved the same call several times.</summary>
 internal sealed record RuleProposal(string Key, string Server, string Tool, string RuleJson, int Count, DateTimeOffset Created);
 
@@ -54,6 +57,23 @@ internal sealed class ApprovalStore
             rule    TEXT NOT NULL,
             count   INTEGER NOT NULL,
             created TEXT NOT NULL
+        );
+        """,
+        // The user decides a proposal: accepted ones become rules the gate reads; neither is proposed again.
+        """
+        ALTER TABLE proposals ADD COLUMN status TEXT NOT NULL DEFAULT 'open';
+        CREATE TABLE rules (
+            id      TEXT PRIMARY KEY,
+            rule    TEXT NOT NULL,
+            created TEXT NOT NULL
+        );
+        CREATE TABLE grants (
+            id      TEXT PRIMARY KEY,
+            server  TEXT NOT NULL,
+            tool    TEXT NOT NULL,
+            session TEXT NOT NULL,
+            created TEXT NOT NULL,
+            expires TEXT NOT NULL
         );
         """,
     ];
@@ -123,11 +143,12 @@ internal sealed class ApprovalStore
     }
 
     /// <summary>Records how a running approval ended, to be delivered to its session.</summary>
-    public async Task FinishAsync(string id, string state, string resultJson, CancellationToken ct)
+    public async Task FinishAsync(string id, string state, string resultJson, string? note, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
-        await ExecuteAsync(connection, "UPDATE approvals SET state = $state, result = $result WHERE id = $id AND state = 'running';", ct,
-            ("$state", state), ("$result", resultJson), ("$id", id));
+        await ExecuteAsync(connection,
+            "UPDATE approvals SET state = $state, result = $result, reason = COALESCE($note, reason) WHERE id = $id AND state = 'running';", ct,
+            ("$state", state), ("$result", resultJson), ("$note", note), ("$id", id));
     }
 
     public async Task MarkDeliveredAsync(string id, CancellationToken ct)
@@ -175,17 +196,112 @@ internal sealed class ApprovalStore
             ("$count", proposal.Count), ("$created", proposal.Created.ToString("O"))) == 1;
     }
 
+    /// <summary>Proposals the user hasn't decided yet.</summary>
     public async Task<IReadOnlyList<RuleProposal>> ProposalsAsync(CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT key, server, tool, rule, count, created FROM proposals ORDER BY created DESC;";
+        command.CommandText = "SELECT key, server, tool, rule, count, created FROM proposals WHERE status = 'open' ORDER BY created DESC;";
         var result = new List<RuleProposal>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             result.Add(new RuleProposal(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
                 reader.GetInt32(4), DateTimeOffset.Parse(reader.GetString(5))));
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Ends an open proposal: <c>accepted</c> also stores its rule, under the proposal's key, in the
+    /// same transaction. False when it was not open (decided already, or no such proposal).
+    /// </summary>
+    public async Task<bool> DecideProposalAsync(string key, bool accept, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var tx = connection.BeginTransaction(deferred: false);
+        if (await ExecuteAsync(connection, "UPDATE proposals SET status = $status WHERE key = $key AND status = 'open';", ct, tx,
+                ("$status", accept ? "accepted" : "dismissed"), ("$key", key)) != 1)
+            return false;
+        if (accept)
+        {
+            await ExecuteAsync(connection, """
+                INSERT INTO rules (id, rule, created) SELECT key, rule, $now FROM proposals WHERE key = $key
+                ON CONFLICT(id) DO NOTHING;
+                """, ct, tx, ("$key", key), ("$now", now.ToString("O")));
+        }
+        await tx.CommitAsync(ct);
+        return true;
+    }
+
+    /// <summary>The rules the user accepted, oldest first: id, the rule as <c>Bridge:Autonomy</c> takes it, when.</summary>
+    public async Task<IReadOnlyList<(string Id, string RuleJson, DateTimeOffset Created)>> RulesAsync(CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, rule, created FROM rules ORDER BY created;";
+        var result = new List<(string, string, DateTimeOffset)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            result.Add((reader.GetString(0), reader.GetString(1), DateTimeOffset.Parse(reader.GetString(2))));
+        return result;
+    }
+
+    /// <summary>The accepted rules as the gate matches them; one that no longer parses is skipped.</summary>
+    public async Task<IReadOnlyList<AutonomyRule>> AcceptedRulesAsync(CancellationToken ct) =>
+        [.. (await RulesAsync(ct)).Select(r => Parse(r.RuleJson)).OfType<AutonomyRule>()];
+
+    private static AutonomyRule? Parse(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<AutonomyRule>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Removes an accepted rule or a grant; false when there was none. A removed rule is not proposed
+    /// again: the approvals behind it still count, so it would come back at the very next one.
+    /// </summary>
+    public async Task<bool> RemoveRuleAsync(string id, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        return await ExecuteAsync(connection, "DELETE FROM rules WHERE id = $id;", ct, ("$id", id)) == 1
+            || await ExecuteAsync(connection, "DELETE FROM grants WHERE id = $id;", ct, ("$id", id)) == 1;
+    }
+
+    /// <summary>Lets one session repeat one tool without asking until <paramref name="expires"/>; returns its id.</summary>
+    public async Task<string> AddGrantAsync(string server, string tool, string session, DateTimeOffset now, DateTimeOffset expires, CancellationToken ct)
+    {
+        var id = $"grant-{Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(4))}";
+        await using var connection = await OpenAsync(ct);
+        await ExecuteAsync(connection, """
+            INSERT INTO grants (id, server, tool, session, created, expires) VALUES ($id, $server, $tool, $session, $created, $expires);
+            DELETE FROM grants WHERE expires < $created;
+            """, ct,
+            ("$id", id), ("$server", server), ("$tool", tool), ("$session", session), ("$created", now.ToString("O")), ("$expires", expires.ToString("O")));
+        return id;
+    }
+
+    /// <summary>The grants still in force at <paramref name="now"/>, oldest first.</summary>
+    public async Task<IReadOnlyList<Grant>> GrantsAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        // Compared as instants, not as text: the stored offsets may differ.
+        command.CommandText = "SELECT id, server, tool, session, created, expires FROM grants ORDER BY created;";
+        var result = new List<Grant>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var grant = new Grant(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                DateTimeOffset.Parse(reader.GetString(4)), DateTimeOffset.Parse(reader.GetString(5)));
+            if (grant.Expires > now)
+                result.Add(grant);
         }
         return result;
     }

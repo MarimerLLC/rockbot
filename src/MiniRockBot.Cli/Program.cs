@@ -18,6 +18,7 @@ app.Configure(c =>
     c.AddCommand<ApprovalsCommand>("approvals").WithDescription("List the calls waiting for your approval, and proposed rules.");
     c.AddCommand<ApproveCommand>("approve").WithDescription("Approve a waiting call: it runs once, now.");
     c.AddCommand<RejectCommand>("reject").WithDescription("Reject a waiting call: it never runs.");
+    c.AddCommand<RuleCommand>("rule").WithDescription("Accept or dismiss a proposed rule, or remove one you accepted.");
     c.AddCommand<OperationsCommand>("ops").WithDescription("List calls running in the background, questions waiting for you, and watches.");
     c.AddCommand<CancelCommand>("cancel").WithDescription("Stop a call running in the background or a watch, or decline a question.");
     c.AddCommand<AnswerCommand>("answer").WithDescription("Answer a question an MCP server or the agent asks you.");

@@ -47,7 +47,7 @@ internal sealed class ApprovalsCommand : AsyncCommand<ApprovalsCommand.Settings>
             if (proposals.Count > 0)
             {
                 AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine("Proposed rules. Add one to [bold]Bridge:Autonomy[/] in config/bridge.json to let such calls run without asking:");
+                AnsiConsole.MarkupLine("Proposed rules. [bold]minirockbot rule accept <KEY>[/] lets such calls run without asking; [bold]minirockbot rule dismiss <KEY>[/] drops one:");
                 foreach (var p in proposals.OfType<JsonObject>())
                     ApprovalCalls.PrintProposal(p);
             }
@@ -63,6 +63,9 @@ internal sealed class ApproveCommand : AsyncCommand<ApproveCommand.Settings>
     {
         [CommandArgument(0, "<ID>"), Description("The approval's id (apr-…).")]
         public string Id { get; init; } = "";
+
+        [CommandOption("--repeat <MINUTES>"), Description("Also let this session make the same tool's calls without asking for this long (up to 240).")]
+        public double? Repeat { get; init; }
     }
 
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
@@ -72,7 +75,7 @@ internal sealed class ApproveCommand : AsyncCommand<ApproveCommand.Settings>
             return 2;
         return await ApprovalCalls.RunAsync(async () =>
         {
-            using var response = await http.PostAsync($"/approvals/{Uri.EscapeDataString(settings.Id)}/approve", null);
+            using var response = await http.PostAsJsonAsync($"/approvals/{Uri.EscapeDataString(settings.Id)}/approve", new { repeatMinutes = settings.Repeat });
             if (await ApprovalCalls.DecisionAsync(response) is not { } decision)
                 return 1;
             var approval = decision["approval"]!;
@@ -82,10 +85,17 @@ internal sealed class ApproveCommand : AsyncCommand<ApproveCommand.Settings>
                 AnsiConsole.MarkupLine($"[yellow]It failed ({Markup.Escape((string?)result!["error"] ?? "")}).[/]");
             foreach (var item in result?["content"]?.AsArray().OfType<JsonObject>() ?? [])
                 Console.WriteLine(ApprovalCalls.Short((string?)item["text"] ?? $"[{item["type"]}]", 2000));
+            if (decision["grant"] is JsonObject grant)
+            {
+                var also = decision["alsoApproved"]?.AsArray().Count ?? 0;
+                AnsiConsole.MarkupLine(Markup.Escape($"Until {DateTimeOffset.Parse((string)grant["expires"]!).ToLocalTime():HH:mm}, session {grant["session"]} " +
+                    $"makes such calls without asking ({grant["id"]}; minirockbot rule remove {grant["id"]} ends it).") +
+                    (also > 0 ? Markup.Escape($" {also} more waiting call(s) of it ran too.") : ""));
+            }
             if (decision["proposal"] is JsonObject proposal)
             {
                 AnsiConsole.WriteLine();
-                AnsiConsole.MarkupLine("You keep approving this call. To let it run without asking, add this rule to [bold]Bridge:Autonomy[/] in config/bridge.json:");
+                AnsiConsole.MarkupLine("You keep approving this call. To let it run without asking: [bold]minirockbot rule accept <KEY>[/]");
                 ApprovalCalls.PrintProposal(proposal);
             }
             return 0;
@@ -121,6 +131,47 @@ internal sealed class RejectCommand : AsyncCommand<RejectCommand.Settings>
     }
 }
 
+/// <summary>The user decides a rule: accept or dismiss a proposal, or remove a rule they accepted.</summary>
+internal sealed class RuleCommand : AsyncCommand<RuleCommand.Settings>
+{
+    public sealed class Settings : HostSettings
+    {
+        [CommandArgument(0, "<ACTION>"), Description("accept, dismiss or remove.")]
+        public string Action { get; init; } = "";
+
+        [CommandArgument(1, "<KEY>"), Description("The proposal's key (from minirockbot approvals), or the accepted rule's id.")]
+        public string Key { get; init; } = "";
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        if (settings.Action is not ("accept" or "dismiss" or "remove"))
+        {
+            AnsiConsole.MarkupLine("[red]The action is accept, dismiss or remove.[/]");
+            return 2;
+        }
+        using var http = settings.CreateClient();
+        if (http is null)
+            return 2;
+        return await ApprovalCalls.RunAsync(async () =>
+        {
+            var key = Uri.EscapeDataString(settings.Key);
+            using var response = settings.Action == "remove"
+                ? await http.DeleteAsync($"/approvals/rules/{key}")
+                : await http.PostAsJsonAsync($"/approvals/proposals/{key}/{settings.Action}", new { });
+            if (await ApprovalCalls.DecisionAsync(response) is null)
+                return 1;
+            AnsiConsole.MarkupLine(settings.Action switch
+            {
+                "accept" => "Accepted: such calls now run without asking.",
+                "dismiss" => "Dismissed: it won't be proposed again.",
+                _ => "Removed: such calls ask again. A removed rule is not proposed again; add it to Bridge:Autonomy to bring it back.",
+            });
+            return 0;
+        });
+    }
+}
+
 internal static class ApprovalCalls
 {
     public static async Task<int> RunAsync(Func<Task<int>> action)
@@ -150,7 +201,7 @@ internal static class ApprovalCalls
 
     public static void PrintProposal(JsonObject proposal)
     {
-        AnsiConsole.MarkupLine($"[grey]{Markup.Escape($"{proposal["server"]}/{proposal["tool"]}, approved {proposal["approvals"]} times:")}[/]");
+        AnsiConsole.MarkupLine($"[grey]{Markup.Escape($"{proposal["key"]}: {proposal["server"]}/{proposal["tool"]}, approved {proposal["approvals"]} times:")}[/]");
         Console.WriteLine(proposal["rule"]?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
     }
 

@@ -223,6 +223,34 @@ public sealed class ApprovalEndpointTests
         Assert.AreEqual("no", (string?)JsonNode.Parse(_sent[2].Body)!["reason"]);
     }
 
+    [TestMethod]
+    public async Task RuleDecisions_AndARepeatWindow_ArePassedOnToTheBridge()
+    {
+        using var user = Client(Token);
+
+        using var approve = await user.PostAsJsonAsync("/approvals/apr-1/approve", new { repeatMinutes = 30 });
+        using var accept = await user.PostAsJsonAsync("/approvals/proposals/k1/accept", new { });
+        using var dismiss = await user.PostAsJsonAsync("/approvals/proposals/k2/dismiss", new { });
+        using var other = await user.PostAsJsonAsync("/approvals/proposals/k3/delete", new { });
+        using var rules = await user.GetAsync("/approvals/rules");
+        using var remove = await user.DeleteAsync("/approvals/rules/grant-1");
+        using var nobody = Client(null);
+        using var anonymous = await nobody.PostAsJsonAsync("/approvals/proposals/k1/accept", new { });
+
+        Assert.IsTrue(new[] { approve, accept, dismiss, rules, remove }.All(r => r.StatusCode == HttpStatusCode.OK));
+        Assert.AreEqual(HttpStatusCode.NotFound, other.StatusCode, "only accept and dismiss");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        CollectionAssert.AreEqual(new[]
+        {
+            "http://bridge.test:8080/approvals/apr-1/approve",
+            "http://bridge.test:8080/approvals/proposals/k1/accept",
+            "http://bridge.test:8080/approvals/proposals/k2/dismiss",
+            "http://bridge.test:8080/approvals/rules",
+            "http://bridge.test:8080/approvals/rules/grant-1",
+        }, _sent.Select(s => s.Uri).ToArray());
+        Assert.AreEqual(30, (double?)JsonNode.Parse(_sent[0].Body)!["repeatMinutes"]);
+    }
+
     private sealed class Recorder(List<(string Uri, string? Authorization, string Body)> sent) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)

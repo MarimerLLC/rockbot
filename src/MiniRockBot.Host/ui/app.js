@@ -9,7 +9,7 @@ const store = {
   set: (k, v) => localStorage.setItem("minirockbot." + k, v),
   del: k => localStorage.removeItem("minirockbot." + k),
 };
-const state = { thread: null, threads: [], models: [], defaultModel: null, sending: false, feed: [], feedLast: 0, feedAbort: null };
+const state = { thread: null, threads: [], models: [], defaultModel: null, sending: false, feed: [], feedLast: 0, feedAbort: null, quietUntil: 0 };
 
 // ---- HTTP ---------------------------------------------------------------------------------
 
@@ -196,7 +196,11 @@ const titleOf = id => titles()[id] || id;
 
 async function loadThreads() {
   const data = await apiJson("/agui/threads");
+  const seen = state.threads.find(t => t.id === state.thread?.id)?.lastActivity;
   state.threads = data.threads;
+  // The open thread moved on without a notification (a run with nothing to say): show it.
+  const now = state.threads.find(t => t.id === state.thread?.id)?.lastActivity;
+  if (seen && now && seen !== now && Date.now() > state.quietUntil) followThread(state.thread.id);
   state.defaultModel = data.defaultModel;
   if (state.models.join() !== data.models.join()) {
     state.models = data.models;
@@ -236,23 +240,51 @@ async function openThread(thread) {
   $("composer").hidden = !writable;
   $("composer-note").hidden = writable;
   $("composer-note").textContent = writable ? "" : "This session's replies go to the feed; it takes no chat.";
+  $("messages").replaceChildren(el("p", { class: "muted" }, "Loading…"));
+  $("thread-approvals").replaceChildren();
+  await loadHistory(thread);
+  loadThreadApprovals();
+  if (writable) $("input").focus();
+}
+
+// An event the session took ("[Event: kind]" and its text): shown folded, not as the user's words.
+function historyItem(m) {
+  if (m.role !== "user") return rich(m.text);
+  const event = /^\[Event: ([^\]]+)\]\n?/.exec(m.text);
+  if (!event) return el("div", { class: "msg user" }, m.text);
+  const body = m.text.slice(event[0].length);
+  return el("details", { class: "event" }, el("summary", {}, `${event[1]}: ${short(body.split("\n")[0], 160)}`), el("pre", {}, short(body, 8000)));
+}
+
+async function loadHistory(thread) {
   const box = $("messages");
-  box.replaceChildren(el("p", { class: "muted" }, "Loading…"));
   try {
     let history = [];
     if (!thread.isNew) {
       const response = await api(`/agui/threads/${encodeURIComponent(thread.id)}/messages`);
       history = response.status === 404 ? [] : await response.json();
     }
-    // Another thread was opened while this one loaded.
-    if (state.thread !== thread) return;
-    box.replaceChildren(...history.map(m => m.role === "user" ? el("div", { class: "msg user" }, m.text) : rich(m.text)));
+    // Another thread was opened, or a message sent, while this one loaded.
+    if (state.thread !== thread || state.sending) return;
+    const stick = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+    const first = box.querySelector(".msg, details.event") === null;
+    box.replaceChildren(...history.map(historyItem));
     if (!history.length) box.append(el("p", { class: "muted" }, "No messages yet."));
-    const firstUser = history.find(m => m.role === "user");
+    const firstUser = history.find(m => m.role === "user" && !m.text.startsWith("[Event: "));
     if (firstUser) { setTitle(thread.id, firstUser.text); $("thread-name").textContent = titleOf(thread.id); }
-    box.scrollTop = box.scrollHeight;
+    if (first || stick) box.scrollTop = box.scrollHeight;
   } catch (error) { if (state.thread === thread) showError(box, error); }
-  if (writable) $("input").focus();
+}
+
+// The agent went on by itself (an approval's outcome, a background result): show it in the open chat.
+let historyReload = 0;
+function followThread(sessionId) {
+  if (!state.thread || state.thread.id !== sessionId) return;
+  clearTimeout(historyReload);
+  historyReload = setTimeout(() => {
+    const thread = state.thread;
+    if (thread?.id === sessionId && !state.sending) loadHistory(thread).then(loadThreadApprovals);
+  }, 300);
 }
 
 $("new-chat").addEventListener("click", () => {
@@ -340,6 +372,9 @@ $("composer").addEventListener("submit", async e => {
     $("send").disabled = false;
     // The Host closes the run just after its last event.
     setTimeout(() => loadThreads().catch(() => {}), 1500);
+    // Its own run is on screen already: the thread list's refresh below shouldn't reload it.
+    state.quietUntil = Date.now() + 3000;
+    if (state.thread === thread) loadThreadApprovals();
   }
 });
 
@@ -360,6 +395,7 @@ async function runFeed() {
         state.feed.unshift(data.value);
         if (state.feed.length > 300) state.feed.pop();
         onFeedItem();
+        followThread(data.value.sessionId);
       }
     } catch (error) {
       if (abort.signal.aborted || error instanceof Unauthorized) return;
@@ -399,49 +435,130 @@ function renderFeed() {
 
 // ---- Approvals ----------------------------------------------------------------------------
 
+const REPEAT_MINUTES = 30;
+
+// One waiting call. "Allow for a while" approves it, lets the session repeat the tool without
+// asking for REPEAT_MINUTES, and runs that session's other waiting calls of the tool: a run of
+// related calls (one slot after another, say) is decided once.
+function approvalCard(a, siblings = 1) {
+  const result = el("div");
+  const repeat = a.session && a.caller === "host";
+  return el("div", { class: "card", "data-approval": a.id },
+    el("h4", {}, `${a.server}/${a.tool}`),
+    el("div", { class: "muted" }, `${a.effect} · ${when(a.created)} · from ${a.caller}${a.session ? ", session " + a.session : ""} · ${a.id}`),
+    el("pre", {}, short(pretty(a.arguments ?? {}), 8000)),
+    el("div", { class: "actions" },
+      el("button", { class: "primary", onclick: e => decide(e.target, a.id, "approve", result) }, "Approve (runs once)"),
+      repeat ? el("button", { onclick: e => decide(e.target, a.id, "approve", result, REPEAT_MINUTES) },
+        siblings > 1 ? `Approve all ${siblings}, and allow ${a.tool} here for ${REPEAT_MINUTES} min` : `Approve, and allow ${a.tool} here for ${REPEAT_MINUTES} min`) : null,
+      el("button", { onclick: e => decide(e.target, a.id, "reject", result) }, "Reject")),
+    result);
+}
+
+const siblingsOf = (a, all) => all.filter(b => b.session && b.session === a.session && b.server === a.server && b.tool === a.tool && b.caller === a.caller).length;
+
 async function loadApprovals() {
   const box = $("approvals");
   try {
     const approvals = await apiJson("/approvals?state=pending");
     box.replaceChildren(approvals.length ? "" : el("p", { class: "muted" }, "Nothing is waiting for your approval."),
-      ...approvals.map(a => {
-        const result = el("div");
-        const card = el("div", { class: "card" },
-          el("h4", {}, `${a.server}/${a.tool}`),
-          el("div", { class: "muted" }, `${a.effect} · ${when(a.created)} · from ${a.caller}${a.session ? ", session " + a.session : ""} · ${a.id}`),
-          el("pre", {}, short(pretty(a.arguments ?? {}), 8000)),
-          el("div", { class: "actions" },
-            el("button", { class: "primary", onclick: e => decide(e.target, a.id, "approve", result) }, "Approve (runs once)"),
-            el("button", { onclick: e => decide(e.target, a.id, "reject", result) }, "Reject")),
-          result);
-        return card;
-      }));
-    const proposals = await apiJson("/approvals/proposals");
-    $("proposals").replaceChildren(...(proposals.length ? [el("h3", {}, "Proposed rules"),
-      el("p", { class: "muted" }, "Add one to Bridge:Autonomy in the bridge's config to let such calls run without asking.")] : []),
-      ...proposals.map(p => el("div", { class: "card" }, el("h4", {}, `${p.server}/${p.tool}, approved ${p.approvals} times`), el("pre", {}, pretty(p.rule)))));
+      ...approvals.map(a => approvalCard(a, siblingsOf(a, approvals))));
     setBadge("approvals-badge", approvals.length);
+    await loadRules();
   } catch (error) { showError(box, error); }
 }
 
-async function decide(button, id, action, result) {
+// Proposed rules (the user accepts or dismisses each) and the rules in force.
+async function loadRules() {
+  const [proposals, rules] = await Promise.all([apiJson("/approvals/proposals"), apiJson("/approvals/rules")]);
+  $("proposals").replaceChildren(...(proposals.length ? [el("h3", {}, "Proposed rules"),
+    el("p", { class: "muted" }, "You kept approving these calls. Accept a rule to let calls like them run without asking.")] : []),
+    ...proposals.map(p => {
+      const result = el("div");
+      return el("div", { class: "card" },
+        el("h4", {}, `${p.server}/${p.tool}, approved ${p.approvals} times`),
+        el("p", { class: "muted" }, ruleText(p.rule)),
+        el("pre", {}, pretty(p.rule)),
+        el("div", { class: "actions" },
+          el("button", { class: "primary", onclick: e => ruleAction(e.target, `/approvals/proposals/${encodeURIComponent(p.key)}/accept`, "POST", result) }, "Accept rule"),
+          el("button", { onclick: e => ruleAction(e.target, `/approvals/proposals/${encodeURIComponent(p.key)}/dismiss`, "POST", result) }, "Dismiss")),
+        result);
+    }));
+  $("rules").replaceChildren(...(rules.length ? [el("h3", {}, "Rules in force")] : []),
+    ...rules.map(r => {
+      const result = el("div");
+      const what = r.source === "grant" ? `for session ${r.session}, until ${when(r.expires)}` : r.source === "config" ? "from the bridge's config" : `accepted ${when(r.created)}`;
+      return el("div", { class: "card" },
+        el("h4", {}, `${r.rule.Server}/${r.rule.Tool}`),
+        el("p", { class: "muted" }, `${ruleText(r.rule)} · ${what}`),
+        r.id ? el("div", { class: "actions" },
+          el("button", { onclick: e => ruleAction(e.target, `/approvals/rules/${encodeURIComponent(r.id)}`, "DELETE", result) }, "Remove")) : null,
+        result);
+    }));
+}
+
+function ruleText(rule) {
+  const args = Object.entries(rule.Arguments || {});
+  return `${rule.Tool === "*" ? "Any tool" : rule.Tool} on ${rule.Server} runs without asking` +
+    (args.length ? ` when ${args.map(([k, v]) => `${k} is ${v}`).join(" and ")}.` : ", whatever its arguments.");
+}
+
+async function ruleAction(button, path, method, result) {
+  for (const b of button.parentElement.querySelectorAll("button")) b.disabled = true;
+  try {
+    await apiJson(path, { method, json: method === "POST" ? {} : undefined });
+    await loadRules();
+  } catch (error) {
+    result.replaceChildren(el("p", { class: "error" }, String(error.message || error)));
+    for (const b of button.parentElement.querySelectorAll("button")) b.disabled = false;
+  }
+}
+
+// Waiting calls of the open chat, under its messages, so the user decides where they were asked.
+async function loadThreadApprovals() {
+  const thread = state.thread, box = $("thread-approvals");
+  if (!thread || thread.isNew) { box.replaceChildren(); return; }
+  try {
+    const approvals = await apiJson("/approvals?state=pending");
+    if (state.thread !== thread) return;
+    const mine = approvals.filter(a => a.session === thread.id);
+    // Cards being decided stay as they are; the others, decided ones included, follow what is waiting now.
+    const busy = new Set([...box.querySelectorAll("[data-approval]")]
+      .filter(c => c.querySelector("button:disabled") && !c.dataset.decided).map(c => c.dataset.approval));
+    for (const card of box.querySelectorAll("[data-approval]")) if (!busy.has(card.dataset.approval)) card.remove();
+    box.append(...mine.filter(a => !busy.has(a.id)).map(a => approvalCard(a, siblingsOf(a, mine))));
+    setBadge("approvals-badge", approvals.length);
+  } catch { /* the Approvals tab shows the error */ }
+}
+
+async function decide(button, id, action, result, repeatMinutes) {
   let reason = null;
   if (action === "reject") {
     reason = prompt("Why? (optional, for the agent)");
     if (reason === null) return;
   }
   for (const b of button.parentElement.querySelectorAll("button")) b.disabled = true;
+  result.replaceChildren(el("p", { class: "muted" }, action === "reject" ? "Rejecting…" : "Approved; running the call…"));
   try {
-    const decision = await apiJson(`/approvals/${encodeURIComponent(id)}/${action}`, { method: "POST", json: action === "reject" ? { reason } : {} });
-    if (action === "reject") { result.replaceChildren(el("p", { class: "ok" }, "Rejected: it will not run.")); }
+    const decision = await apiJson(`/approvals/${encodeURIComponent(id)}/${action}`,
+      { method: "POST", json: action === "reject" ? { reason } : repeatMinutes ? { repeatMinutes } : {} });
+    if (action === "reject") { result.replaceChildren(el("p", { class: "ok" }, "Rejected: it will not run. The agent has been told.")); }
     else {
       const r = decision.approval?.result;
       const text = (r?.content || []).map(c => c.text ?? `[${c.type}]`).join("\n");
-      result.replaceChildren(el("p", { class: r?.isError ? "error" : "ok" }, r?.isError ? `It ran and failed: ${r.error || ""}` : "Approved: it ran once."),
-        text ? el("pre", {}, short(text, 4000)) : "",
-        decision.proposal ? el("p", { class: "muted" }, "You keep approving this call; see the proposed rule below.") : "");
+      const also = decision.alsoApproved?.length || 0;
+      result.replaceChildren(
+        el("p", { class: r?.isError ? "error" : "ok" }, (r?.isError ? `It ran and failed: ${r.error || ""}` : "Approved: it ran once.") + " The agent has been told and goes on."),
+        decision.grant ? el("p", { class: "muted" }, `This chat may call ${decision.approval.tool} without asking until ${when(decision.grant.expires)}` +
+          (also ? `; ${also} more waiting call(s) ran too.` : ".")) : "",
+        text ? el("details", {}, el("summary", {}, "Result"), el("pre", {}, short(text, 4000))) : "",
+        decision.proposal ? el("p", { class: "muted" }, "You keep approving this call: the Approvals tab proposes a rule you can accept.") : "");
     }
     refreshCounts();
+    button.closest("[data-approval]")?.setAttribute("data-decided", "1");
+    // Calls approved along with this one are decided too: their cards go.
+    for (const other of decision.alsoApproved || []) document.querySelectorAll(`[data-approval="${CSS.escape(other)}"]`).forEach(c => c.remove());
+    if (!$("tab-approvals").hidden) loadRules().catch(() => {});
   } catch (error) {
     result.replaceChildren(el("p", { class: "error" }, String(error.message || error)));
     for (const b of button.parentElement.querySelectorAll("button")) b.disabled = false;

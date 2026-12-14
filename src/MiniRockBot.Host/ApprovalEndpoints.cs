@@ -26,10 +26,18 @@ public static class ApprovalEndpoints
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, $"approvals{context.Request.QueryString}", null, context.RequestAborted, HttpClientName));
         app.MapGet("/approvals/proposals", (HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, "approvals/proposals", null, context.RequestAborted, HttpClientName));
+        // Rules: the user accepts a proposal or removes a rule they accepted. The access token's side only; no agent tool calls these.
+        app.MapPost("/approvals/proposals/{key}/{decision:regex(^(accept|dismiss)$)}", (string key, string decision, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/proposals/{Uri.EscapeDataString(key)}/{decision}", new { }, context.RequestAborted, HttpClientName));
+        app.MapGet("/approvals/rules", (HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, "approvals/rules", null, context.RequestAborted, HttpClientName));
+        app.MapDelete("/approvals/rules/{id}", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Delete, $"approvals/rules/{Uri.EscapeDataString(id)}", null, context.RequestAborted, HttpClientName));
         app.MapGet("/approvals/{id}", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, $"approvals/{Uri.EscapeDataString(id)}", null, context.RequestAborted, HttpClientName));
-        app.MapPost("/approvals/{id}/approve", (string id, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
-            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/approve", new { }, context.RequestAborted, HttpClientName));
+        app.MapPost("/approvals/{id}/approve", (string id, ApproveBody? body, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
+            SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/approve",
+                new { repeatMinutes = body?.RepeatMinutes }, context.RequestAborted, HttpClientName));
         app.MapPost("/approvals/{id}/reject", (string id, RejectBody? body, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/reject",
                 new { reason = body?.Reason }, context.RequestAborted, HttpClientName));
@@ -81,6 +89,8 @@ public static class ApprovalEndpoints
     }
 
     public sealed record RejectBody(string? Reason);
+
+    public sealed record ApproveBody(double? RepeatMinutes);
 
     public sealed record AnswerBody(string? Action, Dictionary<string, System.Text.Json.JsonElement>? Content);
 }

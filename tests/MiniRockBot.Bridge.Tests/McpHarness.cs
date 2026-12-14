@@ -158,6 +158,9 @@ internal sealed class HarnessTools(HarnessState state)
     public string SendNote([ToolDescription("The note.")] string text)
     {
         Interlocked.Increment(ref state.Sends);
+        // A call that fails on the server's side, for tests that need one.
+        if (text == "fail")
+            throw new InvalidOperationException("the note could not be sent");
         return $"sent {text}";
     }
 

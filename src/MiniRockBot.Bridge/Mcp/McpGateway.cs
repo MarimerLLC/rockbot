@@ -190,10 +190,20 @@ internal sealed class McpGateway(
     {
         if (effect == ApprovalGate.ReadOnly)
             return null;
-        if (ApprovalGate.Match(options.CurrentValue.Autonomy, name, toolName, arguments) is { } rule)
+        // The config's rules, then those the user accepted from proposals.
+        if (ApprovalGate.Match([.. options.CurrentValue.Autonomy, .. await approvals.AcceptedRulesAsync(ct)], name, toolName, arguments) is { } rule)
         {
             logger.LogInformation("{Server}/{Tool} ({Effect}) allowed by autonomy rule {Rule}",
                 name, toolName, effect, rule.Name ?? $"{rule.Server}/{rule.Tool}");
+            return null;
+        }
+        // Only the kernel's calls: it names the session itself, while a script may name any.
+        if (caller == TokenAuth.Host && !string.IsNullOrWhiteSpace(request.Session)
+            && (await approvals.GrantsAsync(time.GetUtcNow(), ct)).FirstOrDefault(g =>
+                g.Server == name && g.Tool == toolName && g.Session == request.Session) is { } grant)
+        {
+            logger.LogInformation("{Server}/{Tool} ({Effect}) allowed for session {Session} by the user's grant {Grant}",
+                name, toolName, effect, request.Session, grant.Id);
             return null;
         }
         var id = await approvals.RequestAsync(name, toolName, effect, arguments, request.Session, request.Run, caller, time.GetUtcNow(), ct);
@@ -202,7 +212,8 @@ internal sealed class McpGateway(
         _ = push.ApprovalAsync(id, name, toolName, effect, request.Session, ApprovalGate.Redact(arguments), CancellationToken.None);
         return McpCallResponse.Fail("waiting-for-approval",
             $"{what}, so it waits for the user's approval as {id}. " +
-            $"Tell the user: they approve it with `minirockbot approve {id}` or reject it with `minirockbot reject {id}`. " +
+            $"Tell the user: they approve or reject it in the web client (in this chat or the Approvals tab), " +
+            $"or with `minirockbot approve {id}` or `minirockbot reject {id}`. " +
             "Don't call it again. " +
             (string.IsNullOrWhiteSpace(request.Session)
                 ? "Its outcome stays with the approval (`minirockbot approvals`)."
