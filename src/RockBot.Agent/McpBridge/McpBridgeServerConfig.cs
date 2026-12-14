@@ -147,6 +147,16 @@ public sealed class McpBridgeServerConfig
     public bool WatchesResources => Subscriptions == true;
 
     /// <summary>
+    /// Watches the bridge sets itself: after a call to one of a rule's tools succeeds, the calling
+    /// session watches the resource the rule names, unless it already does, as if it had called
+    /// <c>mcp_watch_resource</c>. For what the user wants watched whether or not the model thinks
+    /// of it, such as a poll the agent organizes. Needs <see cref="Subscriptions"/>; instructions
+    /// for a change come from the user's standing watch rules (<c>mcp_set_watch_rule</c>).
+    /// Operator policy, like <see cref="Tasks"/>. See <c>design/mcp-bridge.md</c>, "Automatic watches".
+    /// </summary>
+    public List<McpAutoWatchRule>? AutoWatch { get; set; }
+
+    /// <summary>
     /// Show the agent a tool result's <c>structuredContent</c> alongside its content blocks
     /// (#870). On unless set to false: turn it off for a server whose text is already written
     /// for the model and whose structured content is a fuller record meant only for programs,
@@ -187,6 +197,7 @@ public sealed class McpBridgeServerConfig
         || Tasks is not null
         || TaskTimeoutMinutes is not null
         || Subscriptions is not null
+        || AutoWatch is { Count: > 0 }
         || StructuredContent is not null
         || !string.Equals(TransportMode?.Trim() ?? "auto", "auto", StringComparison.OrdinalIgnoreCase);
 
@@ -269,4 +280,18 @@ public sealed class McpBridgeServerConfig
         }
         return trimmed.TrimEnd('/').ToLowerInvariant();
     }
+}
+
+/// <summary>One of <see cref="McpBridgeServerConfig.AutoWatch"/>'s rules.</summary>
+public sealed class McpAutoWatchRule
+{
+    /// <summary>The server's tools whose success sets the watch.</summary>
+    public List<string> Tools { get; set; } = [];
+
+    /// <summary>
+    /// The resource to watch, with <c>{name}</c> filled from the call's result (its structured
+    /// content, then its text as JSON: the first property of that name) or else its arguments.
+    /// No watch is set when a placeholder can't be filled.
+    /// </summary>
+    public string? Uri { get; set; }
 }

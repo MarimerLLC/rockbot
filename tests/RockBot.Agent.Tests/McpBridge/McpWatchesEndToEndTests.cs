@@ -79,6 +79,68 @@ public class McpWatchesEndToEndTests
 
     [TestMethod]
     [Timeout(30_000, CooperativeCancellation = true)]
+    public async Task AnAutoWatchRule_WatchesWhatTheCallNamed_ForTheCallingSession_Once()
+    {
+        var store = new WatchableResources();
+        await using var harness = await BridgeHarness.StartAsync(
+            [EchoTool(), .. store.Tools()],
+            resources: store.Resources(),
+            configure: e =>
+            {
+                e.Subscriptions = true;
+                e.AutoWatch = [new McpAutoWatchRule { Tools = ["set_watch_resource"], Uri = WatchableResources.UriPrefix + "{name}" }];
+            },
+            configureBridge: o =>
+            {
+                o.WatchDebounceMs = 50;
+                o.WatchEchoSuppression = false;
+                o.SubscriptionReconnectMinMs = 10;
+                o.SubscriptionReconnectMaxMs = 200;
+                o.SubscriptionAckTimeoutSeconds = 10;
+            },
+            configureServer: store.Configure);
+
+        // A session that can't hear later (not a conversation or subagent) gets no watch.
+        var plain = await harness.InvokeAsync("set_watch_resource", """{"name":"poll","text":"v0"}""", sessionId: "schedule-1");
+        Assert.IsFalse(plain.IsError, plain.Content);
+        await Task.Delay(300);
+        Assert.IsFalse(File.Exists(harness.WatchLedgerPath) && Ledger(harness).Length > 0, "no watch for a session that can't hear later");
+
+        var created = await harness.InvokeAsync("set_watch_resource", """{"name":"poll","text":"v1"}""", sessionId: Session);
+        Assert.IsFalse(created.IsError, created.Content);
+        await WaitUntilAsync(() => File.Exists(harness.WatchLedgerPath) && Ledger(harness).Any(e => e.SessionId == Session && e.Uri == Poll),
+            "the automatic watch");
+        await WaitUntilAsync(() => store.OpenStreams == 1, "the stream");
+
+        // Again: the session already watches it.
+        await harness.InvokeAsync("set_watch_resource", """{"name":"poll","text":"v2"}""", sessionId: Session);
+        await Task.Delay(300);
+        Assert.AreEqual(1, Ledger(harness).Length);
+
+        store.Set("poll", "everyone voted");
+        var update = await harness.WaitForTaskResultAsync(r => r.Kind == McpTaskResult.KindResourceUpdated && r.Content == "everyone voted");
+        Assert.AreEqual(Session, update.SessionId);
+    }
+
+    [TestMethod]
+    public void FillAutoWatchUri_TakesTheResultFirst_ThenTheArguments_AndNeedsEveryPlaceholder()
+    {
+        var response = new ToolInvokeResponse
+        {
+            ToolCallId = "c", ToolName = "create_event",
+            Content = "Created.",
+            StructuredContent = JsonSerializer.SerializeToElement(new { @event = new { id = "e-1", shortCode = "KW C0" } }),
+        };
+        var arguments = new Dictionary<string, object?> { ["shortCode"] = "ignored", ["eventId"] = JsonSerializer.SerializeToElement("e-9") };
+        Assert.AreEqual("scheduler://events/KW%20C0/status", McpBridgeService.FillAutoWatchUri("scheduler://events/{shortCode}/status", response, arguments));
+        Assert.AreEqual("x://e-9", McpBridgeService.FillAutoWatchUri("x://{eventId}", new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = "ok" }, arguments));
+        Assert.IsNull(McpBridgeService.FillAutoWatchUri("x://{missing}", response, arguments));
+        var text = new ToolInvokeResponse { ToolCallId = "c", ToolName = "t", Content = """{"shortCode":"ABC"}""" };
+        Assert.AreEqual("s://ABC", McpBridgeService.FillAutoWatchUri("s://{shortCode}", text, arguments));
+    }
+
+    [TestMethod]
+    [Timeout(30_000, CooperativeCancellation = true)]
     public async Task AChange_ReachesTheWatchingSession_WithItsContent()
     {
         var store = new WatchableResources();

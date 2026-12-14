@@ -2795,6 +2795,8 @@ public sealed partial class McpBridgeService : IHostedService, IAsyncDisposable
                 elicitationScope?.Records ?? [], sw.ElapsedMilliseconds, ct);
 
             await PublishToTargetAsync(response, target, ct);
+            if (!response.IsError)
+                AutoWatchAfterCall(state, response);
         }
         catch (OperationCanceledException) when (state.Handback?.AbortReason is { } abortReason)
         {
