@@ -47,6 +47,7 @@ RockBot is one part of a family of projects that work together. Each runs as its
 |---|---|
 | [Adjutant](https://github.com/MarimerLLC/adjutant) | MCP server for email, calendar and contacts across multiple accounts: Microsoft 365, Outlook.com, Google Workspace, IMAP/SMTP, iCalendar feeds and JSON sources |
 | [Scheduler](https://github.com/MarimerLLC/scheduler) | Finds a meeting time across people and organizations without anyone sharing their calendar; an MCP server, web UI and email, where everyone votes on the organizer's proposed times |
+| [onedrive-mcp](https://github.com/MarimerLLC/onedrive-mcp) | MCP server for OneDrive across several Microsoft accounts (work/school and personal): browse, search, read, upload and share, with file bytes passed over MCP and HTTP instead of a shared disk |
 | [MCP Aggregator](https://github.com/MarimerLLC/mcp-aggregator) | Gateway that puts many MCP servers behind one endpoint, with lazy loading, dynamic registration and both MCP and REST interfaces |
 | [AgentRegistry](https://github.com/MarimerLLC/agentregistry) | Protocol-agnostic registry where agents (A2A, MCP, ACP) register and find each other, over HTTP or queues, including ephemeral agents |
 
