@@ -192,6 +192,17 @@ public sealed partial class KernelStore
         return (await GetSessionAsync(id, ct))!;
     }
 
+    /// <summary>Sets the model alias a session's next runs use; false when there is no such session.</summary>
+    public async Task<bool> SetSessionModelAsync(string id, string model, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE sessions SET model = $model WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        command.Parameters.AddWithValue("$model", model);
+        return await command.ExecuteNonQueryAsync(ct) > 0;
+    }
+
     /// <summary>Appends messages to a session, in order, in one transaction.</summary>
     public async Task AppendMessagesAsync(string sessionId, IEnumerable<ChatMessage> messages, CancellationToken ct = default)
     {

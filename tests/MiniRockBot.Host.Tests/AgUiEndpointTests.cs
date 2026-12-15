@@ -20,6 +20,7 @@ public sealed class AgUiEndpointTests
 
     private string _dataDirectory = null!;
     private ScriptedChatClient _model = null!;
+    private ScriptedChatClient _other = null!;
     private InMemorySandbox _sandbox = null!;
     private WebApplicationFactory<Program> _factory = null!;
 
@@ -28,6 +29,7 @@ public sealed class AgUiEndpointTests
     {
         _dataDirectory = Path.Combine(Path.GetTempPath(), "minirockbot-host-tests", Guid.NewGuid().ToString("N"));
         _model = new ScriptedChatClient();
+        _other = new ScriptedChatClient();
         _sandbox = new InMemorySandbox();
         _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
         {
@@ -38,7 +40,7 @@ public sealed class AgUiEndpointTests
             b.UseSetting("Sandbox:Token", "unused");
             b.ConfigureServices(s =>
             {
-                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000)]));
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000), new ModelEntry("other", _other, 100_000)]));
                 s.AddSingleton<ISandbox>(_sandbox);
             });
         });
@@ -108,6 +110,23 @@ public sealed class AgUiEndpointTests
 
         Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
         StringAssert.Contains(await response.Content.ReadAsStringAsync(), "'nope'");
+    }
+
+    [TestMethod]
+    public async Task AModelNamedForAnExistingThread_SwitchesItsNextRuns()
+    {
+        _model.ReplyText("From test.");
+        _other.ReplyText("From other.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-switch", "one");
+
+        var events = await RunAsync(client, "thread-switch", "two", model: "other");
+
+        Assert.HasCount(1, _model.Requests);
+        Assert.HasCount(1, _other.Requests);
+        Assert.AreEqual("From other.", string.Concat(events.Where(e => (string?)e["type"] == "TEXT_MESSAGE_CONTENT").Select(e => (string?)e["delta"])));
+        var session = await _factory.Services.GetRequiredService<MiniRockBot.Kernel.Store.KernelStore>().GetSessionAsync("thread-switch");
+        Assert.AreEqual("other", session!.Model);
     }
 
     [TestMethod]
@@ -198,9 +217,9 @@ public sealed class AgUiEndpointTests
         return client;
     }
 
-    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text)
+    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text, string? model = null)
     {
-        using var response = await client.PostAsync("/agui", Body(threadId, text));
+        using var response = await client.PostAsync("/agui", Body(threadId, text, model));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
 

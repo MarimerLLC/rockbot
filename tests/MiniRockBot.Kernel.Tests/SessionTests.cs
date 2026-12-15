@@ -120,6 +120,21 @@ public sealed class SessionTests
     }
 
     [TestMethod]
+    public async Task TheDailySpendCap_DoesNotStopAModelWithNoPrice()
+    {
+        var model = new ScriptedChatClient().ReplyText("Free.");
+        var options = new KernelOptions { HomeTimeZone = "UTC", MaxSpendPerDay = 0.01 };
+        using var fx = await new KernelFixture(model, options: options).InitAsync();
+        // A paid model already spent past the cap today.
+        await fx.Store.RecordUsageAsync(new UsageRecord("paid-run", "s0", "strong", 2_000, 0, 0, 0, 0.02));
+
+        await fx.RunAsync("go");
+
+        Assert.HasCount(1, model.Requests, "a free model still runs past the cap");
+        Assert.IsNull(fx.Events.OfType<RunFinished>().Single().StopReason);
+    }
+
+    [TestMethod]
     public async Task ALongSession_IsCompacted_AndThePromptCarriesTheSummaryAndTheHistoryPath()
     {
         var model = new ScriptedChatClient().ReplyText("SUMMARY: the user likes blue.").ReplyText("Blue.");

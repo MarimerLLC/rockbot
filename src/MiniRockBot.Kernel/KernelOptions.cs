@@ -15,7 +15,10 @@ public sealed class KernelOptions
     /// <summary>Most input plus output tokens in one run before the kernel ends it.</summary>
     public long MaxTokensPerRun { get; set; } = 2_000_000;
 
-    /// <summary>Most estimated model spend (USD) per day in the home time zone; no run starts a model call past it.</summary>
+    /// <summary>
+    /// Most estimated model spend (USD) per day in the home time zone; past it no run starts a call
+    /// to a priced model. Models with no price (local ones) cost nothing and are never stopped.
+    /// </summary>
     public double MaxSpendPerDay { get; set; } = 10;
 
     /// <summary>Compact a session when its prompt is estimated past this fraction of the model's context window.</summary>

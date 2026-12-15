@@ -201,7 +201,7 @@ public sealed class AgentLoop
         {
             if (iteration >= _options.MaxIterationsPerRun)
                 return (Said(), $"The run reached its limit of {_options.MaxIterationsPerRun} model calls.");
-            if (await CapReachedAsync(runId, ct) is { } cap)
+            if (await CapReachedAsync(runId, model, ct) is { } cap)
                 return (Said(), cap);
 
             var (session, history, messages) = await BuildAsync(sessionId, ct);
@@ -251,16 +251,22 @@ public sealed class AgentLoop
         }
     }
 
-    /// <summary>The reason to stop when a token or spend cap is reached; null otherwise.</summary>
-    private async Task<string?> CapReachedAsync(string runId, CancellationToken ct)
+    /// <summary>
+    /// The reason to stop when a token or spend cap is reached; null otherwise. The spend cap stops
+    /// only priced models: a model with no price (a local one) costs nothing, so a day spent on paid
+    /// models never blocks it.
+    /// </summary>
+    private async Task<string?> CapReachedAsync(string runId, ModelEntry model, CancellationToken ct)
     {
         if (await _store.GetRunTokensAsync(runId, ct) >= _options.MaxTokensPerRun)
             return $"The run reached its limit of {_options.MaxTokensPerRun:N0} tokens.";
 
+        if (model.Price is null)
+            return null;
         var local = TimeZoneInfo.ConvertTime(_time.GetUtcNow(), _homeZone);
         var midnight = new DateTimeOffset(local.Date, _homeZone.GetUtcOffset(local.Date));
         if (await _store.GetSpendSinceAsync(midnight, ct) >= _options.MaxSpendPerDay)
-            return $"Today's estimated model spend reached the daily limit of ${_options.MaxSpendPerDay:0.00}.";
+            return $"Today's estimated model spend reached the daily limit of ${_options.MaxSpendPerDay:0.00}. Models with no price, such as a local one, still run.";
         return null;
     }
 

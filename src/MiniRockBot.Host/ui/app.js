@@ -237,6 +237,7 @@ async function openThread(thread) {
   $("thread-name").textContent = titleOf(thread.id);
   $("thread-meta").textContent = `${thread.kind} · ${thread.model}`;
   const writable = thread.kind === "user";
+  if (writable && state.models.includes(thread.model)) $("model").value = thread.model;
   $("composer").hidden = !writable;
   $("composer-note").hidden = writable;
   $("composer-note").textContent = writable ? "" : "This session's replies go to the feed; it takes no chat.";
@@ -292,6 +293,16 @@ $("new-chat").addEventListener("click", () => {
   openThread({ id, kind: "user", model: $("model").value || state.defaultModel, isNew: true });
 });
 
+// The picker is the open chat's model: a change applies from its next message.
+$("model").addEventListener("change", () => {
+  const thread = state.thread;
+  if (thread?.kind !== "user") return;
+  thread.model = $("model").value;
+  for (const t of state.threads) if (t.id === thread.id) t.model = thread.model;
+  $("thread-meta").textContent = `${thread.kind} · ${thread.model}`;
+  renderThreads();
+});
+
 $("reload-thread").addEventListener("click", () => state.thread && openThread(state.thread));
 
 // ---- Chat ---------------------------------------------------------------------------------
@@ -320,7 +331,7 @@ $("composer").addEventListener("submit", async e => {
   const input = {
     threadId: thread.id, runId: crypto.randomUUID(), state: {}, tools: [], context: [],
     messages: [{ id: crypto.randomUUID(), role: "user", content: text }],
-    forwardedProps: thread.isNew ? { model: thread.model } : {},
+    forwardedProps: { model: thread.model },
   };
   const texts = new Map(), tools = new Map();
   try {

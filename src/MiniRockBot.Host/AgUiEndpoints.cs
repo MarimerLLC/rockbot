@@ -15,7 +15,7 @@ namespace MiniRockBot.Host;
 /// </summary>
 public static class AgUiEndpoints
 {
-    /// <summary>Key in <c>forwardedProps</c> that names the model alias for a new thread.</summary>
+    /// <summary>Key in <c>forwardedProps</c> that names the model alias: a new thread's, or the one an existing thread switches to.</summary>
     public const string ModelProperty = "model";
 
     private static readonly AGUIJsonSerializerContext Json = new(
@@ -55,17 +55,19 @@ public static class AgUiEndpoints
             return;
         }
 
-        // The alias applies when the thread is new; an existing thread keeps its model.
-        if (await store.GetSessionAsync(input.ThreadId, ct) is null)
+        // A new thread gets the alias (or the default); an existing thread switches to a named
+        // alias, which its next run uses (a run already working keeps its model to the end).
+        var existing = await store.GetSessionAsync(input.ThreadId, ct);
+        var alias = ModelAlias(input.ForwardedProperties) ?? existing?.Model ?? options.DefaultModel;
+        if (models.Find(alias) is null)
         {
-            var alias = ModelAlias(input.ForwardedProperties) ?? options.DefaultModel;
-            if (models.Find(alias) is null)
-            {
-                await RefuseAsync(context, $"No model is configured with the alias '{alias}'. Configured: {string.Join(", ", models.Aliases)}.");
-                return;
-            }
-            await store.GetOrCreateSessionAsync(input.ThreadId, "user", alias, ct: ct);
+            await RefuseAsync(context, $"No model is configured with the alias '{alias}'. Configured: {string.Join(", ", models.Aliases)}.");
+            return;
         }
+        if (existing is null)
+            await store.GetOrCreateSessionAsync(input.ThreadId, "user", alias, ct: ct);
+        else if (existing.Model != alias)
+            await store.SetSessionModelAsync(input.ThreadId, alias, ct);
 
         var response = context.Response;
         response.ContentType = "text/event-stream";
