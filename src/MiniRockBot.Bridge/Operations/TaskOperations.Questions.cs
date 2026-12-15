@@ -118,7 +118,13 @@ internal sealed partial class TaskOperations
         CancellationToken ct) =>
         InScopeAsync(server, tool, arguments, session, run, caller, ct,
             async token => await server.Client.CallToolAsync(tool, arguments, cancellationToken: token),
-            result => Task.FromResult(McpResults.Map(result)), McpResults.Map);
+            result => Task.FromResult(McpResults.Map(result)), result =>
+            {
+                // Answered after a question, in the background: the caller's AutoWatch saw only "waiting".
+                var finished = McpResults.Map(result);
+                AutoWatch(server.Name, tool, arguments, finished, session, run);
+                return finished;
+            });
 
     /// <summary>
     /// Runs a call where a question it asks can be tied to it. <paramref name="answered"/> maps an

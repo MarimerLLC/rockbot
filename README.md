@@ -267,6 +267,24 @@ set; a session may have `MaxWatchesPerSession` (10). `minirockbot ops` lists wat
 `minirockbot cancel ID` stops one (the session is told). The test MCP server serves documents
 at `fixture://watch/{name}`; `POST /fixture/watch/{name}` on it changes one as someone else would.
 
+A server's `AutoWatch` rules set watches the model doesn't have to think of: after a call to one
+of a rule's `Tools` succeeds, the calling session watches the rule's `Uri`, unless it watches it
+already. `{name}` in the URI is filled from the call's result (the first JSON property of that
+name) or its arguments, and the rule's `Instructions` count as yours. For a scheduler whose polls
+the agent organizes:
+
+```json
+"scheduler": {
+  "Url": "https://scheduler.example.com/mcp",
+  "AutoWatch": [ {
+    "Tools": [ "create_event", "propose_more_slots", "withdraw_slot" ],
+    "Uri": "scheduler://events/{shortCode}/status",
+    "Purpose": "a poll I organize",
+    "Instructions": "When everyone has responded, or someone required can't make any time, tell me the tally and recommend a time. Don't finalize without me."
+  } ]
+}
+```
+
 ### A2A agents
 
 The agent talks to other AI agents over [A2A](https://a2a-protocol.org) with its `a2a_send` tool

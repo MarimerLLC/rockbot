@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -339,6 +340,63 @@ public sealed class WatchTests
         _server.Watches.Set("poll", "votes: 9");
         await EventAsync(TaskOperations.WatchEventKind, "votes: 9");
         await Until(() => Task.FromResult(Changes("s1") == 1), "s1 hears of the other change");
+    }
+
+    [TestMethod]
+    public async Task AnAutoWatchRule_WatchesWhatTheCallNamed_ForTheCallingSession_WithTheUsersInstructions()
+    {
+        _config.Set("Bridge:Autonomy:0:Server", "notes");
+        _config.Set("Bridge:Autonomy:0:Tool", "set_watch_resource");
+        _config.Set("Bridge:WatchEchoGraceSeconds", "1");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:Tools:0", "set_watch_resource");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:Uri", "fixture://watch/{name}");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:Purpose", "a poll I organize");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:Instructions", "tell me when everyone has voted");
+        await StartBridgeAsync();
+
+        // No session: nobody to tell, so no watch.
+        await CallAsync(null, "votes: 0");
+        await Task.Delay(300);
+        Assert.AreEqual(0, _server.Watches.StreamsOpened);
+
+        await CallAsync("s1", "votes: 0 (created)");
+        await Until(async () => (await WatchAsync(new { session = "s1", action = "list" })).Text.Contains(Poll, StringComparison.Ordinal),
+            "s1 watches the poll");
+        var list = (await WatchAsync(new { session = "s1", action = "list" })).Text;
+        StringAssert.Contains(list, "at the user's request");
+        await Until(() => Task.FromResult(_server.Watches.OpenStreams > 0), "the stream is open");
+
+        // A second call doesn't set it again.
+        await CallAsync("s1", "votes: 0 (more slots)");
+        await Task.Delay(300);
+        Assert.AreEqual(1, Regex.Count((await WatchAsync(new { session = "s1", action = "list" })).Text, "op-"));
+
+        await Task.Delay(TimeSpan.FromSeconds(1.2));
+        _server.Watches.Set("poll", "votes: 3 (everyone)");
+        var change = await EventAsync(TaskOperations.WatchEventKind, "votes: 3 (everyone)");
+        Assert.AreEqual("s1", change.Session);
+        StringAssert.Contains(change.Text, "set at the user's request: \"tell me when everyone has voted\"");
+
+        async Task CallAsync(string? session, string text)
+        {
+            using var response = await _http.PostAsJsonAsync("/mcp/call",
+                new { server = "notes", tool = "set_watch_resource", arguments = new { name = "poll", text }, session, run = "r1" });
+            response.EnsureSuccessStatusCode();
+            Assert.IsFalse((await response.Content.ReadFromJsonAsync<McpCallResponse>())!.IsError);
+        }
+    }
+
+    [TestMethod]
+    public void Fill_TakesTheResultsJsonFirst_ThenTheArguments_AndNeedsEveryPlaceholder()
+    {
+        var result = new McpCallResponse(false, null, [new("text", "Created."), new("text", """{"event":{"id":"e-1","shortCode":"KW C0"}}""")]);
+        // As the gateway passes them: JSON values.
+        var arguments = System.Text.Json.JsonDocument.Parse("""{"shortCode":"ignored","eventId":"e-9"}""").RootElement
+            .EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value.Clone());
+        Assert.AreEqual("scheduler://events/KW%20C0/status", TaskOperations.Fill("scheduler://events/{shortCode}/status", arguments, result));
+        Assert.AreEqual("x://e-9", TaskOperations.Fill("x://{eventId}", arguments, new McpCallResponse(false, null, [new("text", "ok")])));
+        Assert.IsNull(TaskOperations.Fill("x://{missing}", arguments, result));
+        Assert.IsNull(TaskOperations.Fill(null, arguments, result));
     }
 
     [TestMethod]

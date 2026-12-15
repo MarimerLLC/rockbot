@@ -129,7 +129,10 @@ internal sealed class McpGateway(
             operations.NoteCall(request.Session, name, toolName);
         var first = await AttemptAsync(server, toolName, arguments, request, caller, ct);
         if (first.Response is { } answered)
+        {
+            operations.AutoWatch(name, toolName, arguments, answered, request.Session, request.Run);
             return await files.CompleteAsync(name, settings, toolName, answered, ct);
+        }
 
         // The connection failed under the call (lesson 3: any non-protocol exception). Reconnect,
         // unless someone already has or the server was removed meanwhile, with its current settings;
@@ -147,8 +150,10 @@ internal sealed class McpGateway(
         if (retryLease is null || ReferenceEquals(retryLease.Server.Client, server.Client))
             return Unavailable(name);
         var second = await AttemptAsync(retryLease.Server, toolName, arguments, request, caller, ct);
-        return second.Response is { } retried
-            ? await files.CompleteAsync(name, settings, toolName, retried, ct)
+        if (second.Response is { } retried)
+            operations.AutoWatch(name, toolName, arguments, retried, request.Session, request.Run);
+        return second.Response is not null
+            ? await files.CompleteAsync(name, settings, toolName, second.Response, ct)
             : McpCallResponse.Fail("failed", $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
     }
 
