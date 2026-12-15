@@ -636,6 +636,23 @@ the right skill (on 2026-11-20 it picked an agent-written one from a test sessio
 - **Listing.** `mcp_list_watches` lists the conversation's watches (with instructions, covering
   rules, and when each ends at the latest) and every standing rule.
 
+### Automatic watches
+
+A server's `autoWatch` rules in `mcp.json` set the watches the model forgets. After a call to one of a rule's `tools` succeeds, the calling session watches the rule's `uri` as if it had called `mcp_watch_resource`. Nothing happens if the session already watches that resource, or if it isn't a session that can be told later (a conversation or a subagent). `{name}` placeholders are filled from the result: its structured content first, then its text read as JSON (the first property with that name, depth first), and only then from the call's arguments. If any placeholder can't be filled, no watch is set. A call through an aggregator counts on the configured server it reached. The watch carries no instructions of its own. The user's standing watch rules supply them.
+
+This was added on evidence. On 2026-12-14 a scheduler poll the agent had just changed reached "everyone responded", and no conversation heard, because no model had ever called `mcp_watch_resource`. For a scheduler:
+
+```json
+"scheduler": {
+  "type": "http", "url": "https://scheduler.example.com/mcp", "subscriptions": true,
+  "autoWatch": [ { "tools": [ "create_event", "propose_more_slots", "withdraw_slot" ],
+                   "uri": "scheduler://events/{shortCode}/status" } ]
+}
+```
+
+To give the watches instructions, pair it with a standing rule:
+`mcp_set_watch_rule("scheduler", "scheduler://events/*", "...")`.
+
 ### Echoes of the session's own calls (#853)
 
 A change the watching session's own tool call made (the agent withdrawing a slot) would otherwise
