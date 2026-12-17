@@ -47,7 +47,7 @@ public sealed class PromptBuilder
                 """));
         }
         foreach (var stored in history)
-            messages.Add(stored.Message.Role == ChatRole.User ? Stamp(stored) : stored.Message);
+            messages.Add(stored.Message.Role == ChatRole.User ? Stamp(stored) : WithoutUnsignedReasoning(stored.Message));
 
         CloseInterruptedToolCalls(messages);
         return messages;
@@ -74,6 +74,23 @@ public sealed class PromptBuilder
 
             {skills}
             """;
+    }
+
+    /// <summary>
+    /// Reasoning a local model returned carries no signature. Anthropic refuses an unsigned thinking
+    /// block ("Invalid `signature`"), so a chat that switched models would fail on every turn. No
+    /// model needs its earlier reasoning back, so it is left out; signed reasoning stays. (Empty text is refused too.)
+    /// </summary>
+    private static ChatMessage WithoutUnsignedReasoning(ChatMessage message)
+    {
+        if (!message.Contents.Any(c => c is TextReasoningContent { ProtectedData: null }))
+            return message;
+        var kept = message.Contents.Where(c => c is not TextReasoningContent { ProtectedData: null }).ToList();
+        return new ChatMessage(message.Role, kept.Count > 0 ? kept : [new TextContent("…")])
+        {
+            AuthorName = message.AuthorName,
+            MessageId = message.MessageId,
+        };
     }
 
     private ChatMessage Stamp(StoredMessage stored)

@@ -37,6 +37,24 @@ public sealed class PromptBuilderTests
     }
 
     [TestMethod]
+    public void UnsignedReasoning_IsLeftOut_SoAnotherModelAcceptsTheHistory()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        var history = new[]
+        {
+            new StoredMessage(1, new ChatMessage(ChatRole.User, "hi"), false, at),
+            new StoredMessage(2, new ChatMessage(ChatRole.Assistant,
+                [new TextReasoningContent("local thoughts"), new TextReasoningContent("signed") { ProtectedData = "sig" }, new TextContent("hello")]), false, at),
+        };
+
+        var assistant = Builder().Build(Session, history, WorkspaceContext.Empty, at)[2];
+
+        Assert.AreEqual("signed", assistant.Contents.OfType<TextReasoningContent>().Single().Text);
+        Assert.AreEqual("hello", assistant.Text);
+        Assert.AreEqual(3, history[1].Message.Contents.Count, "the stored message is not changed");
+    }
+
+    [TestMethod]
     public void AToolCallWithNoResult_GetsOneThatSaysTheRunWasInterrupted()
     {
         var at = DateTimeOffset.UnixEpoch;
