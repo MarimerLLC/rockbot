@@ -9,8 +9,9 @@ with the same principles, built as a small kernel plus a credential-holding brid
 sandboxed shell. The design, decisions and parity checklist are in `docs/design/mini-rockbot.md`;
 read it before changing architecture. Plans are in `docs/`.
 
-RockBot v1 lives on the `rockbot-v1` branch (tag `v1-final`). Its NuGet packages, Helm chart and
-the rockbot.dev site are built from there; changes to v1 are PRs into `rockbot-v1`.
+RockBot v1 lives on the `rockbot-v1` branch (tag `v1-final`). Its NuGet packages (`release/v0.21.x`
+branches cut from it) and the rockbot.dev site come from there; changes to v1 are PRs into
+`rockbot-v1`.
 
 ## Build and test
 

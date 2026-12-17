@@ -7,8 +7,8 @@ the work v1's scaffolding does? It was developed in
 v1 on `main`. Names in the code still say MiniRockBot; a rename follows.
 
 **RockBot v1** lives on the [`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1)
-branch (tag `v1-final`). Its NuGet packages (`RockBot.*`), its Helm chart and the
-[rockbot.dev](https://rockbot.dev) site are built from that branch.
+branch (tag `v1-final`). Its NuGet packages (`RockBot.*`) are released from that branch, and
+the [rockbot.dev](https://rockbot.dev) site is built from its `docs/` folder.
 
 RockBot's principles, kept here:
 
