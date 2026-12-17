@@ -4,8 +4,8 @@
 #   docker compose -f compose.yaml -f compose.web.yaml up -d --build
 services:
   web:
-    build: { context: ., dockerfile: servers/MiniRockBot.Web/Dockerfile }
-    image: minirockbot-web:${MINIROCKBOT_IMAGE_TAG:-dev}
+    build: { context: ., dockerfile: servers/RockBot.Web/Dockerfile }
+    image: rockbot-web:${ROCKBOT_IMAGE_TAG:-dev}
     environment:
       Web__ApiKey: ${WEB_MCP_API_KEY:-local-web-key}
       Web__BraveApiKey: ${BRAVE_API_KEY:-}

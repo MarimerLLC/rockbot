@@ -1,10 +1,10 @@
-# RockBot v2 (Mini-RockBot)
+# RockBot v2
 
 This is RockBot v2. It began as Mini-RockBot, an experiment: can an agent be **at least as
 capable as RockBot v1**, keep its principles, and be far smaller, by letting a capable model do
 the work v1's scaffolding does? It was developed in
 [MarimerLLC/mini-rockbot](https://github.com/MarimerLLC/mini-rockbot) (now archived) and replaced
-v1 on `main`. Names in the code still say MiniRockBot; a rename follows.
+v1 on `main`.
 
 **RockBot v1** lives on the [`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1)
 branch (tag `v1-final`). Its NuGet packages (`RockBot.*`) are released from that branch, and
@@ -35,7 +35,7 @@ This repository's own plans are in [docs/](docs/).
 
 ## Running it
 
-Mini-RockBot runs as three containers with Docker Compose:
+RockBot runs as three containers with Docker Compose:
 
 | Container | Holds | Network |
 |---|---|---|
@@ -52,13 +52,13 @@ scripts/init-env.sh              # writes .env with fresh tokens (Git Bash on Wi
 docker compose up -d --build
 ```
 
-Then chat with the CLI (`src/MiniRockBot.Cli`), using `MINIROCKBOT_ACCESS_TOKEN` from `.env`:
+Then chat with the CLI (`src/RockBot.Cli`), using `ROCKBOT_ACCESS_TOKEN` from `.env`:
 
 ```bash
-export MINIROCKBOT_TOKEN="<MINIROCKBOT_ACCESS_TOKEN from .env>"
-dotnet run --project src/MiniRockBot.Cli -- --thread demo                    # REPL
-dotnet run --project src/MiniRockBot.Cli -- --thread demo -p "Hello"         # one message
-dotnet run --project src/MiniRockBot.Cli -- listen                           # notifications
+export ROCKBOT_TOKEN="<ROCKBOT_ACCESS_TOKEN from .env>"
+dotnet run --project src/RockBot.Cli -- --thread demo                    # REPL
+dotnet run --project src/RockBot.Cli -- --thread demo -p "Hello"         # one message
+dotnet run --project src/RockBot.Cli -- listen                           # notifications
 ```
 
 Or open the Host in a browser (`http://127.0.0.1:5295/` with Compose) and give it the same
@@ -67,12 +67,12 @@ read-only), follows the notification feed, and handles approvals, operations and
 MCP sign-ins and usage. Its Files tab browses the workspace and downloads files, such as Word
 documents and PDFs the agent made: the sandbox has pandoc and Python libraries for Word, Excel,
 PowerPoint and PDF baked in, since it has no internet to install them. The client is three
-files embedded in the Host (`src/MiniRockBot.Host/ui/`), plain JavaScript with no build step;
+files embedded in the Host (`src/RockBot.Host/ui/`), plain JavaScript with no build step;
 the token stays in the browser's local storage.
 
 `--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
-are Docker volumes (`minirockbot_workspace`, `minirockbot_host-data`); set
-`MINIROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and
+are Docker volumes (`rockbot_workspace`, `rockbot_host-data`); set
+`ROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and
 edit it. On Linux that directory must be writable by the containers' user (uid 1654), for
 example with `chown 1654 <dir>`.
 
@@ -109,13 +109,13 @@ rb mcp call mail read_inbox '{"limit": 5}'    # files it returns are saved under
 ```
 
 `rb` holds no server key either: the sandbox has a token of its own
-(`MINIROCKBOT_BRIDGE_SANDBOX_TOKEN`), which the bridge accepts for MCP search and call only.
+(`ROCKBOT_BRIDGE_SANDBOX_TOKEN`), which the bridge accepts for MCP search and call only.
 Calls are attributed to the session and run whose `shell` command started the script. A `.env`
 made before `rb` existed lacks that token; add it with any random value (`openssl rand -hex 32`).
 
 #### The web: search and read pages
 
-The agent has no route to the internet of its own. `servers/MiniRockBot.Web` is an MCP server
+The agent has no route to the internet of its own. `servers/RockBot.Web` is an MCP server
 for that: `web_search` (Brave Search) and `web_fetch`, which returns a whole page as Markdown
 (text files as they are, PDFs and images as files), reads GitHub issues and pull requests
 through the API, and retries pages that need JavaScript or hide behind a cookie banner in a
@@ -156,7 +156,7 @@ workspace, so they never pass through the model:
 - Large files are streamed, never held whole; the sandbox takes files up to 300 MiB.
 
 The bridge reaches the workspace through the sandbox's file API with a token of its own
-(`MINIROCKBOT_SANDBOX_BRIDGE_TOKEN`), which can read any workspace file and write under `inbox/`
+(`ROCKBOT_SANDBOX_BRIDGE_TOKEN`), which can read any workspace file and write under `inbox/`
 only: nothing else, and no commands. Without it, servers with `Files` work, but a call that
 needs to move a file fails and says why.
 
@@ -174,16 +174,16 @@ doesn't say which it wants.
 Then sign in, in a browser on the computer that runs the stack:
 
 ```bash
-minirockbot signin calendar     # opens the sign-in page, waits until the bridge is connected
-minirockbot signin              # lists the servers that use OAuth and where each stands
-minirockbot signout calendar    # deletes the bridge's tokens for it
+rockbot signin calendar     # opens the sign-in page, waits until the bridge is connected
+rockbot signin              # lists the servers that use OAuth and where each stands
+rockbot signout calendar    # deletes the bridge's tokens for it
 ```
 
 The browser comes back to the Host (`http://127.0.0.1:5295/mcp-oauth/callback` by default, the
 one Host address that takes no token), which hands the code to the bridge. The bridge keeps the
 tokens in its data volume, owner-only, and refreshes them; the Host and the model never see them.
 Until you sign in, the agent is told to ask you to. If the Host is reached at another address,
-set `MINIROCKBOT_OAUTH_REDIRECT_URI` in `.env`.
+set `ROCKBOT_OAUTH_REDIRECT_URI` in `.env`.
 
 #### Approvals
 
@@ -193,9 +193,9 @@ Read-only calls run. Any other call, from the agent or from a script through `rb
 when one of your autonomy rules allows it. Otherwise it gets an id, and the agent is told it waits:
 
 ```bash
-minirockbot approvals                   # what waits, and the rules the bridge proposes
-minirockbot approve apr-1a2b3c4d        # runs the call once, now
-minirockbot reject apr-1a2b3c4d --reason "not to that address"
+rockbot approvals                   # what waits, and the rules the bridge proposes
+rockbot approve apr-1a2b3c4d        # runs the call once, now
+rockbot reject apr-1a2b3c4d --reason "not to that address"
 ```
 
 The outcome goes to the session that made the call, as an event labelled as data. Approving runs
@@ -219,7 +219,7 @@ Per server, `ToolEffects` overrides what a tool says it does (`"read-only"`, `"w
 `"destructive"`). Set `"TrustAnnotations": false` for a server whose hints mean nothing, such as an
 aggregator relaying other servers' tools; then every tool waits unless `ToolEffects` says otherwise.
 
-To try it without a server of your own, add the test mailbox (`tools/MiniRockBot.TestMcp`):
+To try it without a server of your own, add the test mailbox (`tools/RockBot.TestMcp`):
 
 ```bash
 docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
@@ -235,8 +235,8 @@ Tools the server runs at once answer as usual. An operation that hasn't ended af
 survives a restart of the bridge is checked again; one its server forgets is reported lost.
 
 ```bash
-minirockbot ops               # what is running; --all for recent ones that ended
-minirockbot cancel op-1a2b3c4d
+rockbot ops               # what is running; --all for recent ones that ended
+rockbot cancel op-1a2b3c4d
 ```
 
 Scripts see and stop their own session's operations with `rb ops list` and `rb ops cancel ID`;
@@ -259,9 +259,9 @@ restarts first. The call's timeout doesn't count the time the question waits; a 
 answers in `QuestionHours` (default 24) lapses, and the server hears "cancel".
 
 ```bash
-minirockbot answer op-1a2b3c4d                 # shows the question and asks for each field
-minirockbot answer op-1a2b3c4d --set region=emea
-minirockbot answer op-1a2b3c4d --decline       # or: minirockbot cancel op-1a2b3c4d
+rockbot answer op-1a2b3c4d                 # shows the question and asks for each field
+rockbot answer op-1a2b3c4d --set region=emea
+rockbot answer op-1a2b3c4d --decline       # or: rockbot cancel op-1a2b3c4d
 ```
 
 Answers are checked against what the server asked for, with nothing converted; a question that
@@ -284,8 +284,8 @@ change the session made itself, by a call that changes something, isn't news to 
 A watch survives a restart of the bridge, and every time a stream opens again the bridge reads
 each watched resource, so a change missed meanwhile still arrives. A watch lasts `WatchDays`
 (default 14) and setting it again renews it, up to `WatchMaxDays` (90) from when it was first
-set; a session may have `MaxWatchesPerSession` (10). `minirockbot ops` lists watches and
-`minirockbot cancel ID` stops one (the session is told). The test MCP server serves documents
+set; a session may have `MaxWatchesPerSession` (10). `rockbot ops` lists watches and
+`rockbot cancel ID` stops one (the session is told). The test MCP server serves documents
 at `fixture://watch/{name}`; `POST /fixture/watch/{name}` on it changes one as someone else would.
 
 A server's `AutoWatch` rules set watches the model doesn't have to think of: after a call to one
@@ -331,27 +331,27 @@ An agent can ask for input on its task. The session gets the agent's question as
 model answers it with `a2a_send` and the operation id (`rb a2a send AGENT ANSWER --operation ID`):
 the answer continues the agent's own task, never a new one. The deadline is paused while the agent
 waits. The model answers what it knows and asks you, with `ask_user`, for what only you know. An
-agent that asks for authorization fails the operation: mini-rockbot can't sign in for it.
+agent that asks for authorization fails the operation: rockbot can't sign in for it.
 
-To try it, add the test agent (`tools/MiniRockBot.TestA2A`) as `helper`: it answers at once,
+To try it, add the test agent (`tools/RockBot.TestA2A`) as `helper`: it answers at once,
 researches slowly ("research …"), fails ("fail …"), and asks for input ("report …").
 
 ```bash
 docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
 ```
 
-### Other agents asking mini-rockbot
+### Other agents asking rockbot
 
-Other agents can ask mini-rockbot for something over A2A too. The bridge serves them on a listener
+Other agents can ask rockbot for something over A2A too. The bridge serves them on a listener
 of its own, which offers only the agent card (`/.well-known/agent-card.json`) and the A2A endpoint
-(`/a2a`); `compose.inbound.yaml` publishes it on `MINIROCKBOT_A2A_PORT` (default 5296, this
+(`/a2a`); `compose.inbound.yaml` publishes it on `ROCKBOT_A2A_PORT` (default 5296, this
 machine only). Each caller has a name and a key, which it presents as `X-Api-Key` or a bearer
 token; unknown callers are refused:
 
 ```json
 "Inbound": {
   "Callers": { "social": { "Key": "the key you gave it" } },
-  "PublicUrl": "https://minirockbot.example.com/a2a"
+  "PublicUrl": "https://rockbot.example.com/a2a"
 }
 ```
 
@@ -376,7 +376,7 @@ proposes, and what the agent sends with its `notify_user` tool. Set it up in
 `config/bridge.json`; the token is a credential, so it stays with the bridge:
 
 ```json
-"Push": { "Url": "https://ntfy.example.com", "Token": "tk_...", "Topic": "minirockbot", "ApprovalTopic": "minirockbot-approvals" }
+"Push": { "Url": "https://ntfy.example.com", "Token": "tk_...", "Topic": "rockbot", "ApprovalTopic": "rockbot-approvals" }
 ```
 
 Subscribe to the topics in the ntfy app. An approval's push names the call and the commands to
@@ -386,7 +386,7 @@ scripts in the sandbox can't push. To try it with a local ntfy server instead of
 
 ```bash
 docker compose -f compose.yaml -f compose.ntfy.yaml up -d --build
-curl -s "http://127.0.0.1:5298/minirockbot/json?poll=1&since=all"
+curl -s "http://127.0.0.1:5298/rockbot/json?poll=1&since=all"
 ```
 
 ### Usage
@@ -395,8 +395,8 @@ Every model call's tokens and estimated cost are recorded by the Host as it happ
 never depends on asking the model:
 
 ```bash
-minirockbot usage                      # last 24 hours, 7 and 30 days; by model; the newest runs
-minirockbot usage --days 30 --runs 50 --session cli
+rockbot usage                      # last 24 hours, 7 and 30 days; by model; the newest runs
+rockbot usage --days 30 --runs 50 --session cli
 ```
 
 `GET /usage` on the Host returns the same as JSON.

@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-RockBot v2 (still named Mini-RockBot in the code): an agent at least as capable as RockBot v1,
+RockBot v2 (formerly Mini-RockBot): an agent at least as capable as RockBot v1,
 with the same principles, built as a small kernel plus a credential-holding bridge plus a
 sandboxed shell. The design, decisions and parity checklist are in `docs/design/mini-rockbot.md`;
 read it before changing architecture. Plans are in `docs/`.
@@ -16,11 +16,11 @@ branches cut from it) and the rockbot.dev site come from there; changes to v1 ar
 ## Build and test
 
 ```bash
-dotnet build MiniRockBot.slnx
-dotnet test MiniRockBot.slnx
+dotnet build RockBot.slnx
+dotnet test RockBot.slnx
 bash scripts/loc.sh   # size budget report
 docker compose up -d --build   # run it (see README; .env from scripts/init-env.sh)
-dotnet run --project tools/MiniRockBot.Scenarios -- -m strong   # parity scenarios on real models
+dotnet run --project tools/RockBot.Scenarios -- -m strong   # parity scenarios on real models
 ```
 
 The scenario runner (`tools/`, outside the size budget: it is a test harness, not the agent)

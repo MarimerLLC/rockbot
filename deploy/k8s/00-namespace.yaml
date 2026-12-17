@@ -1,4 +1,4 @@
-# Mini-RockBot's own namespace: it shares no volume, Secret or OAuth grant with anything else.
+# RockBot's own namespace: it shares no volume, Secret or OAuth grant with anything else.
 apiVersion: v1
 kind: Namespace
 metadata:

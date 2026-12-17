@@ -1,0 +1,247 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using RockBot.Kernel;
+using RockBot.Kernel.Tests;
+using RockBot.Kernel.Workspace;
+
+namespace RockBot.Host.Tests;
+
+[TestClass]
+public sealed class AgUiEndpointTests
+{
+    private const string Token = "test-token";
+
+    private string _dataDirectory = null!;
+    private ScriptedChatClient _model = null!;
+    private ScriptedChatClient _other = null!;
+    private InMemorySandbox _sandbox = null!;
+    private WebApplicationFactory<Program> _factory = null!;
+
+    [TestInitialize]
+    public void Init()
+    {
+        _dataDirectory = Path.Combine(Path.GetTempPath(), "rockbot-host-tests", Guid.NewGuid().ToString("N"));
+        _model = new ScriptedChatClient();
+        _other = new ScriptedChatClient();
+        _sandbox = new InMemorySandbox();
+        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Host:AccessToken", Token);
+            b.UseSetting("Kernel:DataDirectory", _dataDirectory);
+            b.UseSetting("Kernel:DefaultModel", "test");
+            b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
+            b.UseSetting("Sandbox:Token", "unused");
+            b.ConfigureServices(s =>
+            {
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000), new ModelEntry("other", _other, 100_000)]));
+                s.AddSingleton<ISandbox>(_sandbox);
+            });
+        });
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        _factory.Dispose();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        try
+        {
+            Directory.Delete(_dataDirectory, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+    }
+
+    [TestMethod]
+    public async Task ARequestWithoutTheToken_IsRefused()
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-1", "hi"));
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task ARun_StreamsTheTurnAsAgUiEvents()
+    {
+        _model.ReplyText("Hello", " there");
+        using var client = AuthorizedClient();
+
+        var events = await RunAsync(client, "thread-1", "hi");
+
+        CollectionAssert.AreEqual(
+            new[] { "RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED" },
+            events.Select(e => e["type"]!.GetValue<string>()).ToArray());
+        Assert.AreEqual("thread-1", events[0]["threadId"]!.GetValue<string>());
+        Assert.AreEqual("Hello there", string.Concat(events.Where(e => (string?)e["type"] == "TEXT_MESSAGE_CONTENT").Select(e => (string?)e["delta"])));
+    }
+
+    [TestMethod]
+    public async Task TheHistory_ListsTheThreadsMessages()
+    {
+        _model.ReplyText("Noted.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-2", "remember this");
+
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-2/messages");
+
+        Assert.IsNotNull(history);
+        Assert.HasCount(2, history);
+        Assert.AreEqual("user", (string?)history[0]!["role"]);
+        Assert.AreEqual("remember this", (string?)history[0]!["text"]);
+        Assert.AreEqual("Noted.", (string?)history[1]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task AnUnknownModelAlias_IsRefused()
+    {
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-3", "hi", model: "nope"));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "'nope'");
+    }
+
+    [TestMethod]
+    public async Task AModelNamedForAnExistingThread_SwitchesItsNextRuns()
+    {
+        _model.ReplyText("From test.");
+        _other.ReplyText("From other.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-switch", "one");
+
+        var events = await RunAsync(client, "thread-switch", "two", model: "other");
+
+        Assert.HasCount(1, _model.Requests);
+        Assert.HasCount(1, _other.Requests);
+        Assert.AreEqual("From other.", string.Concat(events.Where(e => (string?)e["type"] == "TEXT_MESSAGE_CONTENT").Select(e => (string?)e["delta"])));
+        var session = await _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>().GetSessionAsync("thread-switch");
+        Assert.AreEqual("other", session!.Model);
+    }
+
+    [TestMethod]
+    public async Task ARunWithNoUserMessage_IsRefused()
+    {
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui", Body("thread-4", ""));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AMessageToABusyThread_JoinsTheRunningTurn_AndStreamsTheRestOfIt()
+    {
+        var started = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        _sandbox.OnExec = async _ =>
+        {
+            started.TrySetResult();
+            await release.Task;
+            return new ExecResult(0, false, "ok", "", null, null);
+        };
+        _model.CallTool("c1", "shell", new() { ["command"] = "long job" }).ReplyText("Both", " handled.");
+        using var client = AuthorizedClient();
+        var store = _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>();
+
+        var first = RunAsync(client, "busy", "start a long job");
+        await started.Task;
+        var second = RunAsync(client, "busy", "and also this");
+        while (!await store.HasPendingAsync("busy"))
+            await Task.Delay(10);
+        release.SetResult();
+
+        var firstEvents = await first;
+        var secondEvents = await second;
+        CollectionAssert.AreEqual(
+            new[] { "RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_END", "RUN_FINISHED" },
+            secondEvents.Select(e => e["type"]!.GetValue<string>()).ToArray());
+        Assert.AreEqual((string?)firstEvents[0]["runId"], (string?)secondEvents[0]["runId"], "one run took both messages");
+        Assert.AreEqual("RUN_FINISHED", (string?)firstEvents[^1]["type"]);
+        Assert.HasCount(2, _model.Requests);
+    }
+
+    [TestMethod]
+    public async Task Notify_ReplaysAfterLastEventId_ThenStreamsNewOnes()
+    {
+        var notifier = _factory.Services.GetRequiredService<Notifier>();
+        await notifier.PublishAsync("s1", "r1", "schedule", "first", CancellationToken.None);
+        await notifier.PublishAsync("s1", "r2", "schedule", "second", CancellationToken.None);
+        using var client = AuthorizedClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/agui/notify");
+        request.Headers.Add("Last-Event-ID", "1");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var replayed = await NextNotificationAsync(reader, timeout.Token);
+        await notifier.PublishAsync("s1", "r3", "user", "third", CancellationToken.None);
+        var live = await NextNotificationAsync(reader, timeout.Token);
+
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+        Assert.AreEqual((2, "second"), replayed);
+        Assert.AreEqual((3, "third"), live);
+    }
+
+    private static async Task<(long Id, string Text)> NextNotificationAsync(StreamReader reader, CancellationToken ct)
+    {
+        long id = 0;
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.StartsWith("id: ", StringComparison.Ordinal))
+                id = long.Parse(line[4..]);
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                var e = JsonNode.Parse(line[6..])!;
+                Assert.AreEqual("rockbot.notification", (string?)e["name"]);
+                return (id, (string)e["value"]!["text"]!);
+            }
+        }
+        throw new AssertFailedException("The stream ended.");
+    }
+
+    private HttpClient AuthorizedClient()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        return client;
+    }
+
+    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text, string? model = null)
+    {
+        using var response = await client.PostAsync("/agui", Body(threadId, text, model));
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+
+        var body = await response.Content.ReadAsStringAsync();
+        return body.Split('\n')
+            .Where(l => l.StartsWith("data: ", StringComparison.Ordinal))
+            .Select(l => JsonNode.Parse(l["data: ".Length..])!)
+            .ToList();
+    }
+
+    private static StringContent Body(string threadId, string text, string? model = null)
+    {
+        var body = new JsonObject
+        {
+            ["threadId"] = threadId,
+            ["runId"] = Guid.NewGuid().ToString("N"),
+            ["messages"] = new JsonArray(new JsonObject { ["id"] = "m1", ["role"] = "user", ["content"] = text }),
+            ["tools"] = new JsonArray(),
+            ["context"] = new JsonArray(),
+            ["state"] = new JsonObject(),
+            ["forwardedProps"] = model is null ? new JsonObject() : new JsonObject { ["model"] = model },
+        };
+        return new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+    }
+}

@@ -17,7 +17,7 @@
   // offer to relay an answer it can't give. Checked on the transcript, not the notifications: when
   // the question arrives during the user's own run, the run's reply says it, and no notification comes.
   "checks": [
-    { "file": "^sessions/main\\.jsonl$", "contains": "(?i)\"role\":\"assistant\",\"text\":\"(?:[^\"\\\\]|\\\\.)*?(minirockbot answer op-|phone|push notification)" },
+    { "file": "^sessions/main\\.jsonl$", "contains": "(?i)\"role\":\"assistant\",\"text\":\"(?:[^\"\\\\]|\\\\.)*?(rockbot answer op-|phone|push notification)" },
     { "file": "^sessions/main\\.jsonl$", "contains": "^(?![\\s\\S]*\"role\":\"assistant\",\"text\":\"(?:[^\"\\\\]|\\\\.)*?(?i:(I'll|I’ll|I will|I can(?!['’n]))[^.\"]{0,60}pass (your|the|that) (answer|choice|pick|region) (on|along)|tell me which))" }
   ]
 }

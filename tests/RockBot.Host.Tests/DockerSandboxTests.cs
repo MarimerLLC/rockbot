@@ -1,0 +1,168 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using RockBot.Kernel.Workspace;
+
+namespace RockBot.Host.Tests;
+
+/// <summary>
+/// The real sandbox image, started here as Compose would start it, and used through the kernel's
+/// client. Inconclusive without Docker.
+/// </summary>
+[TestClass]
+[DoNotParallelize]
+public sealed class DockerSandboxTests
+{
+    private const string Image = "rockbot-sandbox:test";
+
+    private static string? _skip;
+    private static string _workspace = null!;
+    private static string? _container;
+    private static SandboxClient _sandbox = null!;
+
+    [ClassInitialize]
+    public static async Task StartAsync(TestContext context)
+    {
+        var root = FindRepositoryRoot();
+        if ((await RunAsync("docker", "version")).ExitCode != 0)
+        {
+            _skip = "Docker is not available.";
+            return;
+        }
+
+        var build = await RunAsync("docker", "build", "-q", "-t", Image, "-f", Path.Combine(root, "src", "RockBot.Sandbox", "Dockerfile"), root);
+        Assert.AreEqual(0, build.ExitCode, build.Output);
+
+        _workspace = Path.Combine(Path.GetTempPath(), "rockbot-docker-tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_workspace);
+        _container = "rockbot-sandbox-test-" + Guid.NewGuid().ToString("N")[..8];
+        var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        List<string> run = ["run", "-d", "--name", _container, "-p", "127.0.0.1::8080", "-v", $"{_workspace}:/work", "-e", "Sandbox__Token"];
+        if (OperatingSystem.IsLinux())
+        {
+            // A bind mount keeps the host's owner, so run as the test's user (CI runs as non-root).
+            var user = (await RunAsync("id", "-u")).Output.Trim();
+            var group = (await RunAsync("id", "-g")).Output.Trim();
+            run.AddRange(["--user", $"{user}:{group}", "-e", "HOME=/tmp"]);
+        }
+        run.Add(Image);
+        // The token travels in the docker CLI's environment, not on its command line.
+        var started = await RunAsync("docker", [.. run], ("Sandbox__Token", token));
+        Assert.AreEqual(0, started.ExitCode, started.Output);
+
+        var port = (await RunAsync("docker", "port", _container, "8080/tcp")).Output
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .First(l => l.StartsWith("127.0.0.1:", StringComparison.Ordinal));
+        var connection = new SandboxConnection { BaseAddress = new Uri($"http://{port}/"), Token = token };
+        _sandbox = new SandboxClient(new HttpClient(), connection);
+
+        using var http = new HttpClient();
+        for (var i = 0; ; i++)
+        {
+            try
+            {
+                if ((await http.GetAsync(new Uri(connection.BaseAddress, "health"))).IsSuccessStatusCode)
+                    break;
+            }
+            catch (HttpRequestException)
+            {
+            }
+            if (i >= 120)
+                Assert.Fail("The sandbox did not become healthy in 30 seconds.");
+            await Task.Delay(250);
+        }
+    }
+
+    [ClassCleanup]
+    public static async Task StopAsync()
+    {
+        if (_container is not null)
+            await RunAsync("docker", "rm", "-f", _container);
+    }
+
+    [TestInitialize]
+    public void Init()
+    {
+        if (_skip is not null)
+            Assert.Inconclusive(_skip);
+    }
+
+    [TestMethod]
+    public async Task Commands_RunAsANonRootUser_WithTheExpectedTools()
+    {
+        var result = await _sandbox.ExecAsync("id -u; python3 --version; git --version; pwd", null, 30, CancellationToken.None);
+
+        Assert.AreEqual(0, result.ExitCode, result.Stderr);
+        var lines = result.Stdout.Split('\n');
+        Assert.AreNotEqual("0", lines[0]);
+        StringAssert.StartsWith(lines[1], "Python 3");
+        Assert.AreEqual("/work", lines[3]);
+    }
+
+    [TestMethod]
+    public async Task AFileWrittenThroughTheApi_IsInTheHostWorkspace_AndVisibleToCommands()
+    {
+        await _sandbox.WriteFileAsync("memory/fact.md", "blue\n", CancellationToken.None);
+
+        var result = await _sandbox.ExecAsync("cat memory/fact.md", null, 30, CancellationToken.None);
+
+        Assert.AreEqual("blue\n", result.Stdout);
+        Assert.AreEqual("blue\n", await File.ReadAllTextAsync(Path.Combine(_workspace, "memory", "fact.md")));
+        Assert.AreEqual("blue\n", await _sandbox.ReadFileAsync("/work/memory/fact.md", CancellationToken.None));
+    }
+
+    [TestMethod]
+    public async Task TimeoutsAndLongOutput_WorkInTheContainer()
+    {
+        var slow = await _sandbox.ExecAsync("sleep 30", null, 1, CancellationToken.None);
+        var loud = await _sandbox.ExecAsync("seq 1 20000", null, 30, CancellationToken.None);
+
+        Assert.IsTrue(slow.TimedOut);
+        Assert.IsNotNull(loud.StdoutPath);
+        StringAssert.EndsWith(loud.Stdout, "20000\n");
+    }
+
+    [TestMethod]
+    public async Task CommandsCannotSeeTheToken_AndTheApiRefusesEscapes()
+    {
+        var env = await _sandbox.ExecAsync("env", null, 30, CancellationToken.None);
+
+        Assert.DoesNotContain("Sandbox__Token", env.Stdout);
+        Assert.DoesNotContain("ROCKBOT_COMMAND", env.Stdout);
+        var args = await _sandbox.ExecAsync("echo \"[$#][$1][$2]\"", null, 30, CancellationToken.None);
+        Assert.AreEqual("[0][][]\n", args.Stdout);
+        await Assert.ThrowsExactlyAsync<SandboxException>(() => _sandbox.ReadFileAsync("../etc/passwd", CancellationToken.None));
+    }
+
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "RockBot.slnx")))
+                return dir.FullName;
+        }
+        throw new InvalidOperationException("The repository root was not found.");
+    }
+
+    private static Task<(int ExitCode, string Output)> RunAsync(string file, params string[] args) => RunAsync(file, args, null);
+
+    private static async Task<(int ExitCode, string Output)> RunAsync(string file, string[] args, (string Name, string Value)? environment)
+    {
+        var start = new ProcessStartInfo(file) { RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in args)
+            start.ArgumentList.Add(arg);
+        if (environment is { } env)
+            start.Environment[env.Name] = env.Value;
+        try
+        {
+            using var process = Process.Start(start)!;
+            var output = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            return (process.ExitCode, await output + await error);
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            return (-1, ex.Message);
+        }
+    }
+}

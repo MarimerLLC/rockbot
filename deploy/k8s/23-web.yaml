@@ -21,7 +21,7 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: web
-          image: minirockbot-web
+          image: rockbot-web
           ports: [{ name: http, containerPort: 8080 }]
           # Web__ApiKey (the bridge sends it as a Bearer token) and Web__BraveApiKey. Without the
           # Secret the server still fetches pages, but has no search and asks for no key.

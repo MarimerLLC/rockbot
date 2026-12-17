@@ -486,7 +486,7 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 
-# Mini-RockBot runtime state
+# RockBot runtime state
 data/
 scenario-results/
 

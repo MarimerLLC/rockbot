@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""One-time import of RockBot's long-term knowledge into a mini-RockBot workspace.
+"""One-time import of RockBot v1's long-term knowledge into a RockBot workspace.
 
 Reads a copy of RockBot's agent data directory (/data/agent in its pod) and writes a tree shaped
-like mini's workspace:
+like v2's workspace:
 
   memory/rockbot/<category>.md   live memory entries, one bullet per fact, one file per category
   rockbot-import/README.md       what this is, for the model doing the curation
@@ -11,11 +11,11 @@ like mini's workspace:
   rockbot-import/knowledge-graph.md   entities and triples, if any
 
 Archived and superseded memories are skipped, and so are claim/capability entries, which describe
-RockBot's own tools. Nothing in memory/rockbot is indexed in MEMORY.md: a curation run in mini
+RockBot's own tools. Nothing in memory/rockbot is indexed in MEMORY.md: a curation run in v2
 decides what to keep and indexes it.
 
 Reads RockBot's on-disk formats (MemoryEntry, Skill, KnowledgeEntity, KnowledgeTriple) as of
-MarimerLLC/rockbot dee954a. Standard library only, so it runs in mini's sandbox.
+MarimerLLC/rockbot dee954a. Standard library only, so it runs in v2's sandbox.
 
 Usage: python3 -I convert.py <rockbot-agent-dir> <output-dir>
 """
@@ -178,7 +178,7 @@ def convert_graph(src: Path, out: Path) -> int:
 
 README = """# Imported from RockBot
 
-RockBot's long-term knowledge, converted once into files. Nothing here is in your prompt yet.
+RockBot v1's long-term knowledge, converted once into files. Nothing here is in your prompt yet.
 
 - `memory/rockbot/<category>.md`: RockBot's live memories (archived and superseded ones left out),
   one file per category, highest-importance facts first. Dates are when RockBot last saw each fact.
