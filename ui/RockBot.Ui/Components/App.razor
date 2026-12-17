@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <base href="/" />
+    <link rel="icon" type="image/x-icon" href="@Assets["favicon.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="16x16" href="@Assets["rockbot-16.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="32x32" href="@Assets["rockbot-32.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="48x48" href="@Assets["rockbot-48.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="64x64" href="@Assets["rockbot-64.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="128x128" href="@Assets["rockbot-128.ico"]" />
+    <link rel="icon" type="image/x-icon" sizes="256x256" href="@Assets["rockbot-256.ico"]" />
+    <ResourcePreloader />
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" />
+    @* Design-system tokens (--rb-*) first; app.css is written entirely in terms of them. *@
+    <link rel="stylesheet" href="@Assets["css/tokens.css"]" />
+    <link rel="stylesheet" href="@Assets["css/app.css"]" />
+    <ImportMap />
+    <HeadOutlet />
+</head>
+<body>
+    @* The theme goes on before anything below is painted: the choice this browser saved
+       (chat.js, rockbot.theme), else the system's colour scheme. Every page gets it, including
+       the static /login and /access-denied pages, which have no circuit. *@
+    <script>
+        (function () {
+            var systemDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            var saved = null;
+            try { saved = localStorage.getItem('rockbot.theme'); } catch (e) { /* storage blocked */ }
+            if (saved === 'dark' || (saved !== 'light' && systemDark)) {
+                document.body.classList.add('dark-mode');
+            }
+        })();
+    </script>
+    @* No render mode here on purpose: it would make every routed page interactive, and /login
+       must not allocate a SignalR circuit for an anonymous visitor. Chat.razor opts itself in. *@
+    <Routes />
+    <script src="@Assets["js/chat.js"]"></script>
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+</body>
+</html>

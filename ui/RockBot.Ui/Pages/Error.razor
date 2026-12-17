@@ -1,0 +1,26 @@
+@page "/Error"
+@using System.Diagnostics
+@using Microsoft.AspNetCore.Authorization
+@attribute [AllowAnonymous]
+
+@* Where UseExceptionHandler sends a request that failed outside Development: static, no circuit. *@
+
+<PageTitle>RockBot: something went wrong</PageTitle>
+
+<div class="login-shell">
+    <div class="login-card">
+        <h1 class="h4">Something went wrong</h1>
+        <p class="login-lede">The page could not be shown. Try again in a moment.</p>
+        @if (!string.IsNullOrEmpty(RequestId))
+        {
+            <p class="text-muted small">Request id: <code>@RequestId</code></p>
+        }
+        <a href="/">Back to RockBot</a>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId => Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

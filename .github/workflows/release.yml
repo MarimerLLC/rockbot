@@ -1,6 +1,6 @@
 # Releases RockBot v2: push a branch named release/v<version> from main, where <version> is the
 # <Version> in Directory.Build.props (for example release/v1.0.0-preview.1). The workflow builds and
-# tests, pushes the four images to GHCR as ghcr.io/<owner>/rockbot-{host,bridge,sandbox,web}:<version>,
+# tests, pushes the five images to GHCR as ghcr.io/<owner>/rockbot-{host,bridge,sandbox,web,ui}:<version>,
 # and creates the GitHub release v<version>.
 #
 # RockBot v1 releases (NuGet packages) come from release/v0.21.x branches cut from rockbot-v1, which
@@ -69,6 +69,7 @@ jobs:
           build bridge src/RockBot.Bridge/Dockerfile
           build sandbox src/RockBot.Sandbox/Dockerfile
           build web servers/RockBot.Web/Dockerfile
+          build ui ui/RockBot.Ui/Dockerfile
 
       - name: Create the GitHub release
         env:
@@ -76,6 +77,6 @@ jobs:
           REGISTRY: ${{ steps.version.outputs.registry }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          notes="Images: \`$REGISTRY/rockbot-{host,bridge,sandbox,web}:$VERSION\`"
+          notes="Images: \`$REGISTRY/rockbot-{host,bridge,sandbox,web,ui}:$VERSION\`"
           gh release create "v$VERSION" --title "RockBot v$VERSION" --target "$GITHUB_SHA" \
             --generate-notes --notes "$notes" ${{ steps.version.outputs.prerelease }}

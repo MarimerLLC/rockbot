@@ -31,11 +31,15 @@ for c in host bridge sandbox; do
 done
 docker build --platform linux/amd64 -f servers/RockBot.Web/Dockerfile -t REGISTRY/rockbot-web:TAG .
 docker push REGISTRY/rockbot-web:TAG
+docker build --platform linux/amd64 -f ui/RockBot.Ui/Dockerfile -t REGISTRY/rockbot-ui:TAG .
+docker push REGISTRY/rockbot-ui:TAG
 ```
+
+Or use a release's images: `ghcr.io/marimerllc/rockbot-{host,bridge,sandbox,web,ui}:<version>`.
 
 ## 2. Secrets
 
-Create the namespace first (`kubectl apply -f 00-namespace.yaml`), then four Secrets, and a fifth for the web server. The keys
+Create the namespace first (`kubectl apply -f 00-namespace.yaml`), then four Secrets, a fifth for the web server and a sixth for the web UI. The keys
 are environment variable names; the `minirockbot-*` token values are random strings you make
 (for example `openssl rand -base64 32`), and each pair must match.
 
@@ -45,6 +49,7 @@ are environment variable names; the `minirockbot-*` token values are random stri
 | `minirockbot-sandbox` | `Sandbox__Token`, `ROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
 | `minirockbot-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
 | `minirockbot-web` (optional) | `Web__ApiKey` (a random string; the bridge sends it), `Web__BraveApiKey` (a [Brave Search API](https://brave.com/search/api/) key; without it there is no `web_search`) |
+| `minirockbot-ui` | `Host__AccessToken` (the same value as the Host's); optional `Auth__*` to require a Google sign-in |
 | `minirockbot-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |
 
 To give the agent the web server, add it to `bridge.json`:
@@ -68,11 +73,12 @@ images:
   - { name: rockbot-bridge, newName: REGISTRY/rockbot-bridge, newTag: TAG }
   - { name: rockbot-sandbox, newName: REGISTRY/rockbot-sandbox, newTag: TAG }
   - { name: rockbot-web, newName: REGISTRY/rockbot-web, newTag: TAG }
+  - { name: rockbot-ui, newName: REGISTRY/rockbot-ui, newTag: TAG }
 ```
 
 ```bash
 kubectl apply -k my-overlay
-kubectl rollout status -n minirockbot deploy/bridge deploy/sandbox deploy/host deploy/web
+kubectl rollout status -n minirockbot deploy/bridge deploy/sandbox deploy/host deploy/web deploy/ui
 ```
 
 To upgrade, push a new tag, change it in the overlay and apply again. The Deployments use the
