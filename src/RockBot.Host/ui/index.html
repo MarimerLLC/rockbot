@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>rockbot</title>
+  <title>RockBot</title>
+  <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/ui/app.css">
   <script src="/ui/app.js" defer></script>
 </head>
 <body>
   <div id="login" class="login" hidden>
     <form id="login-form">
-      <h1>rockbot</h1>
+      <h1><img class="brand-mark" src="/ui/rockbot-mark-64.png" srcset="/ui/rockbot-mark-64.png 1x, /ui/rockbot-mark-128.png 2x" width="48" height="48" alt=""> RockBot</h1>
       <p>Enter the Host's access token. It is kept in this browser only.</p>
       <input id="token" type="password" autocomplete="current-password" placeholder="Access token" required>
       <button type="submit">Sign in</button>
@@ -21,7 +22,7 @@
   <div id="app" class="app" hidden>
     <aside id="sidebar">
       <header>
-        <strong>rockbot</strong>
+        <strong><img class="brand-mark" src="/ui/rockbot-mark-64.png" srcset="/ui/rockbot-mark-64.png 1x, /ui/rockbot-mark-128.png 2x" width="24" height="24" alt=""> RockBot</strong>
         <button id="close-sidebar" class="icon only-narrow" title="Close">✕</button>
       </header>
       <div class="new-chat">
@@ -52,7 +53,7 @@
         <div id="messages" class="messages"></div>
         <div id="thread-approvals" class="thread-approvals"></div>
         <form id="composer" class="composer">
-          <textarea id="input" rows="2" placeholder="Message rockbot (Enter sends, Shift+Enter for a new line)"></textarea>
+          <textarea id="input" rows="2" placeholder="Message RockBot (Enter sends, Shift+Enter for a new line)"></textarea>
           <button type="submit" id="send">Send</button>
         </form>
         <p id="composer-note" class="muted note" hidden></p>

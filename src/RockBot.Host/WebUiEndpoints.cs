@@ -1,7 +1,7 @@
 namespace RockBot.Host;
 
 /// <summary>
-/// The browser client (<c>ui/</c>, embedded): a page, its script and its styles. They are served
+/// The browser client (<c>ui/</c>, embedded): a page, its script, its styles and RockBot's mark. They are served
 /// without the access token because they hold no data; every call they make asks for it.
 /// </summary>
 public static class WebUiEndpoints
@@ -11,6 +11,9 @@ public static class WebUiEndpoints
         ["/"] = ("ui/index.html", "text/html; charset=utf-8"),
         ["/ui/app.js"] = ("ui/app.js", "text/javascript; charset=utf-8"),
         ["/ui/app.css"] = ("ui/app.css", "text/css; charset=utf-8"),
+        ["/ui/rockbot-mark-64.png"] = ("ui/rockbot-mark-64.png", "image/png"),
+        ["/ui/rockbot-mark-128.png"] = ("ui/rockbot-mark-128.png", "image/png"),
+        ["/favicon.ico"] = ("ui/favicon.ico", "image/x-icon"),
     };
 
     /// <summary>The page loads nothing from elsewhere, and nothing may frame it.</summary>
