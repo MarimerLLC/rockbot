@@ -1,0 +1,13 @@
+# Lets other AI agents reach mini-rockbot over A2A: the bridge's inbound listener, which serves only
+# the agent card and the A2A endpoint, published on MINIROCKBOT_A2A_PORT (from this machine only).
+# Callers and their keys go in config/bridge.json (Inbound.Callers) or the environment; without
+# one, every request is refused. Behind a proxy, set Inbound.PublicUrl to the URL callers use.
+#
+#   docker compose -f compose.yaml -f compose.inbound.yaml up -d
+services:
+  bridge:
+    environment:
+      Bridge__Inbound__Port: "8081"
+      Bridge__Inbound__PublicUrl: http://localhost:${MINIROCKBOT_A2A_PORT:-5296}/a2a
+    ports:
+      - "127.0.0.1:${MINIROCKBOT_A2A_PORT:-5296}:8081"

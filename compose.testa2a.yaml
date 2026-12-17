@@ -1,0 +1,25 @@
+# Adds the test A2A agent as the bridge's "helper" agent, for trying A2A out and for scenarios. It
+# sits on its own internal network with the bridge, so only the bridge reaches it.
+#
+#   docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
+services:
+  testa2a:
+    build: { context: ., dockerfile: tools/MiniRockBot.TestA2A/Dockerfile }
+    image: minirockbot-testa2a:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      TestA2A__Name: helper
+      TestA2A__ApiKey: ${TESTA2A_API_KEY:-test-agent-key}
+      TestA2A__PublicUrl: http://testa2a:8080/a2a
+      TestA2A__SlowSeconds: "20"
+    networks: [a2a-test]
+    restart: unless-stopped
+
+  bridge:
+    environment:
+      Bridge__Agents__helper__Url: http://testa2a:8080/a2a
+      Bridge__Agents__helper__Headers__X-Api-Key: ${TESTA2A_API_KEY:-test-agent-key}
+    networks: [agent, egress, a2a-test]
+
+networks:
+  a2a-test:
+    internal: true

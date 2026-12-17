@@ -1,8 +1,0 @@
-[
-  {
-    "agentName": "Alice",
-    "url": "http://gateway-alice:5200",
-    "authHeaderName": "X-Api-Key",
-    "authHeaderValueBase64": "Ym9iLWNhbGxzLWFsaWNl"
-  }
-]

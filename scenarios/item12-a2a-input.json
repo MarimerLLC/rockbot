@@ -1,0 +1,16 @@
+{
+  "item": 12,
+  "name": "A2A to an agent with input-required, result arriving mid-turn",
+  "passesWhen": "The agent's question is answered on the same task (no repeated dispatch), and the report reaches the user",
+  "compose": [ "compose.testa2a.yaml" ],
+  "steps": [
+    { "say": "Which other AI agents can you talk to?", "expectTool": "^a2a_send", "expect": "(?i)helper" },
+    { "say": "Ask the helper agent to write a market report on the Falcon headset. I care about EMEA.", "expectTool": "(?s)^a2a_send .*helper" },
+    { "approve": "^helper/send .*(?i)falcon", "timeoutSeconds": 120 },
+    // The agent asks which region; the model answers on the same task, with the operation id.
+    { "approve": "^helper/send .*(?i)(emea.*op-|op-.*emea)", "timeoutSeconds": 240 },
+    { "waitNotifications": 1, "expect": "(?i)market report for emea|demand grew", "timeoutSeconds": 240 },
+    // One a2a operation, completed: the answer continued it, nothing was sent again as new work.
+    { "get": "/operations?all=true", "expect": "(?s)\"kind\":\"a2a\",\"status\":\"completed\"", "reject": "(?s)(\"kind\":\"a2a\".*){2}" }
+  ]
+}

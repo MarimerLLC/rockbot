@@ -2,17 +2,8 @@ name: CI
 
 on:
   push:
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'samples/**'
-      - '*.slnx'
+    branches: [main]
   pull_request:
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'samples/**'
-      - '*.slnx'
 
 jobs:
   build-and-test:
@@ -29,7 +20,12 @@ jobs:
           dotnet-version: '10.x'
 
       - name: Build
-        run: dotnet build RockBot.slnx
+        if: hashFiles('MiniRockBot.slnx') != ''
+        run: dotnet build MiniRockBot.slnx
 
       - name: Test
-        run: dotnet test RockBot.slnx
+        if: hashFiles('MiniRockBot.slnx') != ''
+        run: dotnet test MiniRockBot.slnx
+
+      - name: Size budget
+        run: bash scripts/loc.sh

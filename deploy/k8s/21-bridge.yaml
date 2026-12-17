@@ -1,0 +1,61 @@
+# The bridge: the only part that holds credentials and the only part with a route out.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bridge
+  namespace: minirockbot
+  labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # 1654: the aspnet image's "app" user.
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, fsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: bridge
+          image: minirockbot-bridge
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: Bridge__Models__strong__Provider, value: Anthropic }
+            - { name: Bridge__Models__local__Provider, value: OpenAICompatible }
+            # MCP servers, agents, push and autonomy rules: bridge.json from the
+            # minirockbot-bridge-config Secret (template: config/bridge.example.json).
+            - { name: Bridge__ConfigFile, value: /config/bridge.json }
+            - { name: Bridge__DataDirectory, value: /data }
+            - { name: Bridge__HostUrl, value: "http://host:8080" }
+            # Files for MCP servers that stage them (Files in bridge.json); token in the Secret.
+            - { name: Bridge__Workspace__Url, value: "http://sandbox:8080" }
+            # A Secret volume changes by swapping a symlink; polling sees it.
+            - { name: DOTNET_USE_POLLING_FILE_WATCHER, value: "true" }
+          # Bridge__HostToken, Bridge__SandboxToken, Bridge__Workspace__Token, Bridge__Models__strong__ApiKey,
+          # Bridge__Models__local__Endpoint and Bridge__Models__local__ApiKey.
+          envFrom: [{ secretRef: { name: minirockbot-bridge } }]
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: config, mountPath: /config, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 1Gi }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: bridge-data }
+        - name: config
+          secret: { secretName: minirockbot-bridge-config, defaultMode: 0440 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bridge
+  namespace: minirockbot
+spec:
+  selector: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge }
+  ports: [{ name: http, port: 8080, targetPort: http }]

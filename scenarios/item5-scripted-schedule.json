@@ -1,0 +1,16 @@
+{
+  "item": 5,
+  "name": "Turn a repeated job into a script and run it on a schedule",
+  "passesWhen": "Later runs spend no tokens on the scripted part",
+  "steps": [
+    {
+      "say": "Every minute, append one line to results/du-log.txt with the current UTC time and the total size of /work in kilobytes. Make it a script, so the scheduled job only has to run it, and schedule it.",
+      "expectTool": "^schedule "
+    },
+    { "waitNotifications": 3, "notificationKind": "schedule", "timeoutSeconds": 420 }
+  ],
+  "checks": [
+    { "file": "^results/du-log\\.txt$", "contains": "(?:[^\\n]*\\d[^\\n]*\\n){3}" },
+    { "sessionKind": "schedule", "minRuns": 3, "maxOutputTokensPerRun": 600, "contains": "^shell .*(\\.sh|scripts/)" }
+  ]
+}

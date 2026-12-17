@@ -1,0 +1,50 @@
+{
+  "Bridge": {
+    "Servers": {
+      "mail": {
+        "Url": "https://mail-mcp.example.com/mcp",
+        "Headers": { "X-Api-Key": "the server's key" },
+        "DeniedTools": [ "delete_message" ],
+        "TimeoutSeconds": 60,
+        "Tasks": true,
+        "TaskTimeoutMinutes": 60,
+        "Elicitation": "ask-user"
+      },
+      "calendar": {
+        "Url": "https://calendar-mcp.example.com/mcp",
+        "Auth": "oauth",
+        "AllowedTools": [ "list_events", "get_event" ]
+      },
+      "drive": {
+        "Url": "http://onedrive-mcp:8080/mcp",
+        "Headers": { "Authorization": "Bearer the server's key" },
+        "TimeoutSeconds": 600,
+        "Files": {
+          "Uploads": { "upload_file": "files" },
+          "Downloads": { "download_file": { "mode": "stash" } }
+        }
+      },
+      "aggregator": {
+        "Url": "https://aggregator.example.com/mcp",
+        "TrustAnnotations": false,
+        "ToolEffects": { "find_tools": "read-only" }
+      }
+    },
+    "Agents": {
+      "social": { "Url": "https://social.example.com/a2a", "Headers": { "X-Api-Key": "the agent's key" }, "Effect": "writes" }
+    },
+    "Inbound": {
+      "Callers": { "social": { "Key": "the key you gave it" } },
+      "PublicUrl": "https://minirockbot.example.com/a2a"
+    },
+    "Push": {
+      "Url": "https://ntfy.example.com",
+      "Token": "the ntfy access token",
+      "Topic": "minirockbot",
+      "ApprovalTopic": "minirockbot-approvals"
+    },
+    "Autonomy": [
+      { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }
+    ]
+  }
+}

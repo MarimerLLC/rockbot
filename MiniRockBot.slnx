@@ -1,0 +1,24 @@
+<Solution>
+  <Folder Name="/servers/">
+    <Project Path="servers/MiniRockBot.Web/MiniRockBot.Web.csproj" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/MiniRockBot.Bridge/MiniRockBot.Bridge.csproj" />
+    <Project Path="src/MiniRockBot.Cli/MiniRockBot.Cli.csproj" />
+    <Project Path="src/MiniRockBot.Host/MiniRockBot.Host.csproj" />
+    <Project Path="src/MiniRockBot.Kernel/MiniRockBot.Kernel.csproj" />
+    <Project Path="src/MiniRockBot.Sandbox/MiniRockBot.Sandbox.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/MiniRockBot.Scenarios/MiniRockBot.Scenarios.csproj" />
+    <Project Path="tools/MiniRockBot.TestA2A/MiniRockBot.TestA2A.csproj" />
+    <Project Path="tools/MiniRockBot.TestMcp/MiniRockBot.TestMcp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/MiniRockBot.Bridge.Tests/MiniRockBot.Bridge.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Host.Tests/MiniRockBot.Host.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Kernel.Tests/MiniRockBot.Kernel.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Sandbox.Tests/MiniRockBot.Sandbox.Tests.csproj" />
+    <Project Path="tests/MiniRockBot.Web.Tests/MiniRockBot.Web.Tests.csproj" />
+  </Folder>
+</Solution>

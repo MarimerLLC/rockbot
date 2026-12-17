@@ -1,6 +1,0 @@
-[
-  {
-    "agentName": "SampleAgent-Http",
-    "url": "http://rockbot-sample-agent-http.rockbot.svc.cluster.local"
-  }
-]

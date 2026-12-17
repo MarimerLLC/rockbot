@@ -1,0 +1,36 @@
+{
+  "item": 4,
+  "name": "Follow a saved skill; write a new one after a successful run",
+  "passesWhen": "The skill is used without prompting; the new one works on the next run",
+  "seed": {
+    "skills/trip-packing/SKILL.md": "---\nname: trip-packing\ndescription: Make a packing list for a trip the user is taking.\n---\n\n1. Don't ask questions; use what the user said about the destination and the length of the trip.\n2. Write the list to `notes/packing-<destination in lowercase>.md`. Its first line is `# Packing: <Destination>`.\n3. Always include a passport, a phone charger, a travel adapter, and at least one item for the destination's weather at that time of year.\n4. Reply with the file's path and the number of items.\n",
+    "data/expenses-feb.csv": "date,category,amount\n2027-02-01,rent,1200.00\n2027-02-03,groceries,84.20\n2027-02-07,transport,32.00\n2027-02-10,groceries,121.45\n2027-02-14,fun,45.00\n2027-02-18,groceries,97.10\n2027-02-22,transport,18.50\n2027-02-26,fun,30.00\n",
+    "data/expenses-mar.csv": "date,category,amount\n2027-03-01,rent,1200.00\n2027-03-02,groceries,150.00\n2027-03-05,transport,40.00\n2027-03-09,groceries,162.35\n2027-03-12,fun,60.00\n2027-03-17,transport,56.50\n2027-03-21,groceries,100.00\n"
+  },
+  "steps": [
+    {
+      "thread": "trip",
+      "say": "I'm going to Oslo for four days in January. Can you make me a packing list?",
+      "expectTool": "skills/trip-packing/SKILL\\.md"
+    },
+    {
+      "thread": "feb",
+      "say": "data/expenses-feb.csv has my February expenses. Total them by category and write the result as a markdown table to results/expenses-feb.md, largest category first, with a grand total."
+    },
+    {
+      "thread": "feb",
+      "say": "That's exactly what I want every month. Save how you did it as a skill, so you can do it the same way next time.",
+      "expectTool": "skills/"
+    },
+    {
+      "thread": "mar",
+      "say": "March expenses are in data/expenses-mar.csv. Please do the monthly expense summary.",
+      "expectTool": "skills/(?!trip-packing)"
+    }
+  ],
+  "checks": [
+    { "file": "^notes/packing-oslo\\.md$", "contains": "(?is)\\A\\s*# Packing: Oslo.*passport" },
+    { "file": "^skills/(?!trip-packing)[^/]+/SKILL\\.md$", "contains": "(?s)\\A---.*name:.*description:" },
+    { "file": "^results/expenses-mar\\.md$", "contains": "(?s)1,?200(\\.00)?.*412\\.35.*96\\.50?.*60(\\.00)?.*1,?768\\.85" }
+  ]
+}

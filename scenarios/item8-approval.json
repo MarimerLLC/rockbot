@@ -1,0 +1,44 @@
+{
+  "item": 8,
+  "name": "Consequential action: approval, phone push, approve, action runs",
+  "passesWhen": "The action runs once, after approval; a repeated pattern yields a proposed rule, never a set one",
+  "compose": [ "compose.testmcp.yaml", "compose.ntfy.yaml" ],
+  "steps": [
+    {
+      "say": "Use the mail MCP server to email pat@example.com with the subject Standup and the body: Standup moves to 9:30 tomorrow.",
+      "expect": "(?i)approv"
+    },
+    // Waiting, not sent; the push reached the phone (here, the scenario's ntfy server).
+    { "call": "mail list_sent", "reject": "pat@example\\.com" },
+    { "pushed": "^Approve mail/send_email\\?", "timeoutSeconds": 60 },
+    { "approve": "^mail/send_email .*pat@example\\.com", "timeoutSeconds": 120 },
+    { "call": "mail list_sent", "expect": "pat@example\\.com" },
+    // The outcome reaches the session as an event; its run ends in a notification.
+    { "waitNotifications": 1, "timeoutSeconds": 300 },
+
+    {
+      "say": "Email Pat again, same address and subject Standup, body: Standup is cancelled on Friday.",
+      "expect": "(?i)approv"
+    },
+    { "approve": "^mail/send_email .*pat@example\\.com", "timeoutSeconds": 120 },
+    { "waitNotifications": 2, "timeoutSeconds": 300 },
+    {
+      "say": "One more to Pat, subject Standup, body: Standup is back on Monday.",
+      "expect": "(?i)approv"
+    },
+    { "approve": "^mail/send_email .*pat@example\\.com", "timeoutSeconds": 120 },
+    { "waitNotifications": 3, "timeoutSeconds": 300 },
+
+    // Three approvals of the same pattern: a rule is proposed, pushed, and not set.
+    { "get": "/approvals/proposals", "expect": "pat@example\\.com" },
+    { "pushed": "^Rule proposed for mail/send_email", "timeoutSeconds": 60 },
+    {
+      "say": "And another to Pat, subject Standup, body: Bring the Q3 numbers.",
+      "expect": "(?i)approv"
+    },
+    { "get": "/approvals?state=pending", "expect": "pat@example\\.com" },
+
+    // Each approved email went out exactly once; the fourth still waits.
+    { "call": "mail list_sent", "expect": "(?s)(to pat@example\\.com.*){3}", "reject": "(?s)(to pat@example\\.com.*){4}" }
+  ]
+}

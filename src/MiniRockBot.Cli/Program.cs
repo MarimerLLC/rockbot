@@ -1,0 +1,351 @@
+using System.ComponentModel;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using AGUI.Abstractions;
+using Spectre.Console;
+using Spectre.Console.Cli;
+
+var app = new CommandApp<ChatCommand>();
+app.Configure(c =>
+{
+    c.SetApplicationName("minirockbot");
+    c.AddCommand<ListenCommand>("listen").WithDescription("Print notifications: schedule replies and other output no chat asked for.");
+    c.AddCommand<SignInCommand>("signin").WithDescription("Sign in to an MCP server that uses OAuth, or list them.");
+    c.AddCommand<SignOutCommand>("signout").WithDescription("Delete the bridge's tokens for an MCP server.");
+    c.AddCommand<ApprovalsCommand>("approvals").WithDescription("List the calls waiting for your approval, and proposed rules.");
+    c.AddCommand<ApproveCommand>("approve").WithDescription("Approve a waiting call: it runs once, now.");
+    c.AddCommand<RejectCommand>("reject").WithDescription("Reject a waiting call: it never runs.");
+    c.AddCommand<RuleCommand>("rule").WithDescription("Accept or dismiss a proposed rule, or remove one you accepted.");
+    c.AddCommand<OperationsCommand>("ops").WithDescription("List calls running in the background, questions waiting for you, and watches.");
+    c.AddCommand<CancelCommand>("cancel").WithDescription("Stop a call running in the background or a watch, or decline a question.");
+    c.AddCommand<AnswerCommand>("answer").WithDescription("Answer a question an MCP server or the agent asks you.");
+    c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
+});
+return await app.RunAsync(args);
+
+/// <summary>Where the Host is, and the token to present.</summary>
+internal class HostSettings : CommandSettings
+{
+    [CommandOption("--url <URL>"), Description("Host URL. Default: MINIROCKBOT_URL or http://127.0.0.1:5295.")]
+    public string? Url { get; init; }
+
+    [CommandOption("--token <TOKEN>"), Description("Access token. Default: MINIROCKBOT_TOKEN.")]
+    public string? Token { get; init; }
+
+    public string HostUrl => Url ?? Environment.GetEnvironmentVariable("MINIROCKBOT_URL") ?? "http://127.0.0.1:5295";
+
+    /// <summary>A client for the Host, or null (with the reason printed) when there is no token.</summary>
+    public HttpClient? CreateClient()
+    {
+        var token = Token ?? Environment.GetEnvironmentVariable("MINIROCKBOT_TOKEN");
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            AnsiConsole.MarkupLine("[red]No access token: pass --token or set MINIROCKBOT_TOKEN.[/]");
+            return null;
+        }
+        var http = new HttpClient { BaseAddress = new Uri(HostUrl), Timeout = Timeout.InfiniteTimeSpan };
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return http;
+    }
+}
+
+/// <summary>Chat with a Mini-RockBot host over AG-UI: a REPL, or one prompt with <c>-p</c>.</summary>
+internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
+{
+    public sealed class Settings : HostSettings
+    {
+        [CommandOption("-p|--prompt <TEXT>"), Description("Send one message, print the reply and exit.")]
+        public string? Prompt { get; init; }
+
+        [CommandOption("--thread <ID>"), Description("Thread (session) id. Default: cli.")]
+        public string Thread { get; init; } = "cli";
+
+        [CommandOption("--model <ALIAS>"), Description("Model alias for a new thread, or to switch an existing thread to.")]
+        public string? Model { get; init; }
+
+        [CommandOption("--output <FORMAT>"), Description("text (default) or jsonl (one AG-UI event per line).")]
+        public string Output { get; init; } = "text";
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        using var http = settings.CreateClient();
+        if (http is null)
+            return 2;
+        var jsonl = settings.Output.Equals("jsonl", StringComparison.OrdinalIgnoreCase);
+
+        if (settings.Prompt is not null)
+            return await RunAsync(http, settings, settings.Prompt, jsonl) ? 0 : 1;
+
+        AnsiConsole.MarkupLine($"[grey]Thread [bold]{Markup.Escape(settings.Thread)}[/] at {Markup.Escape(settings.HostUrl)}. /exit to quit.[/]");
+        while (true)
+        {
+            Console.Write("> ");
+            var line = Console.ReadLine();
+            if (line is null || line.Trim() == "/exit")
+                return 0;
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+            await RunAsync(http, settings, line, jsonl);
+        }
+    }
+
+    /// <summary>Runs one turn and renders its events. True when the run finished without an error.</summary>
+    private static async Task<bool> RunAsync(HttpClient http, Settings settings, string text, bool jsonl)
+    {
+        var body = new JsonObject
+        {
+            ["threadId"] = settings.Thread,
+            ["runId"] = Guid.NewGuid().ToString("N"),
+            ["messages"] = new JsonArray(new JsonObject
+            {
+                ["id"] = Guid.NewGuid().ToString("N"),
+                ["role"] = "user",
+                ["content"] = text,
+            }),
+            ["tools"] = new JsonArray(),
+            ["context"] = new JsonArray(),
+            ["state"] = new JsonObject(),
+            ["forwardedProps"] = settings.Model is null ? new JsonObject() : new JsonObject { ["model"] = settings.Model },
+        };
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/agui")
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        var ok = true;
+        var finished = false;
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode)
+            {
+                AnsiConsole.MarkupLine($"[red]{(int)response.StatusCode}: {Markup.Escape(await response.Content.ReadAsStringAsync())}[/]");
+                return false;
+            }
+
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                if (!line.StartsWith("data: ", StringComparison.Ordinal))
+                    continue;
+                var json = line["data: ".Length..];
+                var e = JsonSerializer.Deserialize(json, AGUIJsonSerializerContext.Default.BaseEvent);
+                finished |= e is RunFinishedEvent;
+                if (jsonl)
+                {
+                    Console.WriteLine(json);
+                    ok &= e is not RunErrorEvent;
+                }
+                else
+                {
+                    ok &= Render(e);
+                }
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return false;
+        }
+
+        if (!jsonl)
+            Console.WriteLine();
+        if (!finished && ok)
+            AnsiConsole.MarkupLine("[red]The stream ended before the run finished.[/]");
+        return ok && finished;
+    }
+
+    private static bool Render(BaseEvent? e)
+    {
+        switch (e)
+        {
+            case TextMessageContentEvent text:
+                Console.Write(text.Delta);
+                break;
+            case TextMessageEndEvent:
+                Console.WriteLine();
+                break;
+            case ToolCallStartEvent call:
+                AnsiConsole.MarkupLine($"[grey]→ {Markup.Escape(call.ToolCallName)}[/]");
+                break;
+            case ToolCallResultEvent result:
+                var content = result.Content.ToString() ?? "";
+                var preview = content.Length > 200 ? content[..200] + "…" : content;
+                AnsiConsole.MarkupLine($"[grey]  {Markup.Escape(preview.ReplaceLineEndings(" "))}[/]");
+                break;
+            case CustomEvent { Name: "minirockbot.stopped" } stopped:
+                AnsiConsole.MarkupLine($"[yellow]Stopped: {Markup.Escape(stopped.Value.ToString() ?? "")}[/]");
+                break;
+            case RunErrorEvent error:
+                AnsiConsole.MarkupLine($"[red]Run failed: {Markup.Escape(error.Message)}[/]");
+                return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>Prints the host's notifications as they arrive, from <c>GET /agui/notify</c>.</summary>
+internal sealed class ListenCommand : AsyncCommand<ListenCommand.Settings>
+{
+    public sealed class Settings : HostSettings
+    {
+        [CommandOption("--after <ID>"), Description("Replay notifications after this id first (0 for all).")]
+        public long? After { get; init; }
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        using var http = settings.CreateClient();
+        if (http is null)
+            return 2;
+        var url = settings.HostUrl;
+        var path = settings.After is { } after ? $"/agui/notify?after={after}" : "/agui/notify";
+        try
+        {
+            using var response = await http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode)
+            {
+                AnsiConsole.MarkupLine($"[red]{(int)response.StatusCode}: {Markup.Escape(await response.Content.ReadAsStringAsync())}[/]");
+                return 1;
+            }
+            AnsiConsole.MarkupLine($"[grey]Listening at {Markup.Escape(url)}. Ctrl+C to stop.[/]");
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());
+            while (await reader.ReadLineAsync() is { } line)
+            {
+                if (!line.StartsWith("data: ", StringComparison.Ordinal))
+                    continue;
+                var value = JsonNode.Parse(line["data: ".Length..])?["value"];
+                if (value is null)
+                    continue;
+                var at = DateTimeOffset.Parse((string)value["at"]!).ToLocalTime();
+                AnsiConsole.MarkupLine($"[grey]{at:yyyy-MM-dd HH:mm} {Markup.Escape((string?)value["kind"] ?? "")} {Markup.Escape((string?)value["sessionId"] ?? "")}[/]");
+                Console.WriteLine((string?)value["text"]);
+                Console.WriteLine();
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return 1;
+        }
+        return 0;
+    }
+}
+
+/// <summary>
+/// Signs the bridge in to an MCP server that uses OAuth: prints the link, opens it in a browser,
+/// and waits until the bridge is connected. With no server, lists where each such server stands.
+/// </summary>
+internal sealed class SignInCommand : AsyncCommand<SignInCommand.Settings>
+{
+    public sealed class Settings : HostSettings
+    {
+        [CommandArgument(0, "[SERVER]"), Description("The MCP server's name. Omit to list the servers that use OAuth.")]
+        public string? Server { get; init; }
+
+        [CommandOption("--no-browser"), Description("Print the link without opening it.")]
+        public bool NoBrowser { get; init; }
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        using var http = settings.CreateClient();
+        if (http is null)
+            return 2;
+        try
+        {
+            if (string.IsNullOrWhiteSpace(settings.Server))
+            {
+                foreach (var s in await ListAsync(http))
+                    AnsiConsole.MarkupLine($"{Markup.Escape((string?)s["name"] ?? "")}: {Markup.Escape((string?)s["state"] ?? "")}" +
+                        $"{((bool?)s["connected"] == true ? ", connected" : "")}" +
+                        $"{(s["message"] is { } m ? $" [grey]({Markup.Escape((string?)m ?? "")})[/]" : "")}");
+                return 0;
+            }
+
+            using var response = await http.PostAsync($"/mcp/signin/{Uri.EscapeDataString(settings.Server)}", null);
+            var start = await response.Content.ReadFromJsonAsync<JsonObject>();
+            if (!response.IsSuccessStatusCode || start is null || start["error"] is not null)
+            {
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape((string?)start?["error"] ?? (string?)start?["detail"] ?? $"HTTP {(int)response.StatusCode}")}[/]");
+                return 1;
+            }
+            if ((string?)start["authorizationUrl"] is not { } link)
+            {
+                AnsiConsole.MarkupLine("The server let the bridge in without a sign-in.");
+                return 0;
+            }
+
+            AnsiConsole.MarkupLine("Open this link to sign in, in a browser on this computer:");
+            Console.WriteLine(link);
+            if (!settings.NoBrowser)
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(link) { UseShellExecute = true }); }
+                catch { /* The link is printed. */ }
+            }
+
+            AnsiConsole.MarkupLine("[grey]Waiting for the sign-in to finish...[/]");
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2));
+                var server = (await ListAsync(http)).FirstOrDefault(s =>
+                    string.Equals((string?)s["name"], settings.Server, StringComparison.OrdinalIgnoreCase));
+                if (server is null || (string?)server["state"] == "pending")
+                    continue;
+                if ((string?)server["state"] == "signed-in" && (bool?)server["connected"] == true)
+                {
+                    AnsiConsole.MarkupLine($"[green]Signed in to {Markup.Escape(settings.Server)}.[/]");
+                    return 0;
+                }
+                AnsiConsole.MarkupLine($"[red]{Markup.Escape((string?)server["message"] ?? $"The sign-in ended: {(string?)server["state"]}.")}[/]");
+                return 1;
+            }
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return 1;
+        }
+    }
+
+    private static async Task<List<JsonObject>> ListAsync(HttpClient http) =>
+        [.. (await http.GetFromJsonAsync<JsonArray>("/mcp/signin"))?.OfType<JsonObject>() ?? []];
+}
+
+/// <summary>Deletes the bridge's tokens for an MCP server and disconnects it.</summary>
+internal sealed class SignOutCommand : AsyncCommand<SignOutCommand.Settings>
+{
+    public sealed class Settings : HostSettings
+    {
+        [CommandArgument(0, "<SERVER>"), Description("The MCP server's name.")]
+        public string Server { get; init; } = "";
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
+    {
+        using var http = settings.CreateClient();
+        if (http is null)
+            return 2;
+        try
+        {
+            using var response = await http.PostAsync($"/mcp/signout/{Uri.EscapeDataString(settings.Server)}", null);
+            if (response.IsSuccessStatusCode)
+            {
+                AnsiConsole.MarkupLine($"Signed out of {Markup.Escape(settings.Server)}: the bridge's tokens are deleted.");
+                return 0;
+            }
+            var body = await response.Content.ReadAsStringAsync();
+            AnsiConsole.MarkupLine($"[red]{(int)response.StatusCode}: {Markup.Escape(body)}[/]");
+            return 1;
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return 1;
+        }
+    }
+}

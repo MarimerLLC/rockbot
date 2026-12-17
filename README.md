@@ -1,665 +1,421 @@
-# RockBot
+# Mini-RockBot
 
-An event-driven autonomous agent framework.
+An experiment: can an agent be **at least as capable as [RockBot](https://github.com/MarimerLLC/rockbot)**,
+keep its principles, and be far smaller, by letting a capable model do the work RockBot's
+scaffolding does today?
 
-<img width="153" height="153" alt="RockBot logo" src="docs/assets/images/rockbot-s.png" />
+RockBot's principles, kept here:
 
----
+- The model never holds a credential. A bridge holds every key and is the only way out to MCP
+  servers and A2A agents.
+- MCP and A2A are the integration surfaces, in both directions, including callbacks
+  (watches, long-running tasks, questions).
+- Safety boundaries are code, not prompts: the approval gate, budgets, the sandbox.
 
-## What is RockBot?
+What changes: a small kernel (durable inbox, per-session serializer, one model loop), a sandboxed
+shell with a workspace of files, and about ten tools. Memory, skills and saved pipelines are
+files the model reads and writes.
 
-RockBot is a framework for building **multi-agent AI systems** where agents communicate exclusively through a message bus. There is no shared memory, no direct method calls between agents, and no LLM-generated code running in-process with the host.
+## Design
 
-Agents built using the RockBot framework SDK are designed with the principle of least priviledge: an agent should not have access to any secrets other than LLM keys. All other secrets should be in MCP servers or other isolated services.
+The design and its decisions live in the RockBot repository:
 
-Each agent is an isolated process that reacts to messages, invokes tools, calls LLMs, delegates work to other agents, and emits responses — all via a topic-based pub/sub message bus backed by RabbitMQ (or an in-process bus for local development).
+- [design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md):
+  the proposal, architecture, risks, parity checklist and decisions
+- [design/mini-rockbot-bridge-audit.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot-bridge-audit.md):
+  phase 0, the MCP bridge audit
 
-You can get an overview via this [RockBot web presentation](https://marimerllc.github.io/rockbot-presentation/).
+This repository's own plans are in [docs/](docs/).
 
-## Community
+## Running it
 
-* [Discord server](https://discord.gg/eQjxWG6KYN)
+Mini-RockBot runs as three containers with Docker Compose:
 
-## RockBot ecosystem
-
-RockBot is one part of a family of projects that work together. Each runs as its own service, and each holds only the secrets it needs.
-
-### Agents in this repo
-
-| Project | What it is |
-|---|---|
-| [`RockBot.Agent`](src/RockBot.Agent) | The primary RockBot agent: chat, memory, skills, schedules, subagents and the dream service |
-| [`RockBot.ResearchAgent`](src/RockBot.ResearchAgent) | Research agent served as an MCP server with one `research` tool: scoped, multi-source research with a source log |
-| [`RockBot.AdvisorCouncil`](src/RockBot.AdvisorCouncil) | Advisor council served as an MCP server with one `advise` tool: several advisor personas deliberate on a decision |
-| [`RockBot.SampleAgent`](src/RockBot.SampleAgent) / [`RockBot.SampleAgent.Http`](src/RockBot.SampleAgent.Http) | Minimal A2A agents, over the message bus and over HTTP, to start your own agent from |
-
-### MCP servers in this repo
-
-| Project | What it is |
-|---|---|
-| [`McpServer.Introspection`](src/McpServer.Introspection) | Agent self-inspection: its name, configured LLM and decision models, LLM pricing, Copilot quota, memory audit and tier-routing stats |
-| [`McpServer.TodoApp`](src/McpServer.TodoApp) | Persistent to-do list with due dates and recurrence |
-| [`McpServer.OpenRouter`](src/McpServer.OpenRouter) | Read-only OpenRouter account, credit, model and usage data |
-
-### Related projects
-
-| Project | What it is |
-|---|---|
-| [Adjutant](https://github.com/MarimerLLC/adjutant) | MCP server for email, calendar and contacts across multiple accounts: Microsoft 365, Outlook.com, Google Workspace, IMAP/SMTP, iCalendar feeds and JSON sources |
-| [Scheduler](https://github.com/MarimerLLC/scheduler) | Finds a meeting time across people and organizations without anyone sharing their calendar; an MCP server, web UI and email, where everyone votes on the organizer's proposed times |
-| [onedrive-mcp](https://github.com/MarimerLLC/onedrive-mcp) | MCP server for OneDrive across several Microsoft accounts (work/school and personal): browse, search, read, upload and share, with file bytes passed over MCP and HTTP instead of a shared disk |
-| [MCP Aggregator](https://github.com/MarimerLLC/mcp-aggregator) | Gateway that puts many MCP servers behind one endpoint, with lazy loading, dynamic registration and both MCP and REST interfaces |
-| [AgentRegistry](https://github.com/MarimerLLC/agentregistry) | Protocol-agnostic registry where agents (A2A, MCP, ACP) register and find each other, over HTTP or queues, including ephemeral agents |
-
-## RockBot Implementation
-
-### Core components
-
-| Project | Purpose |
-|---|---|
-| `RockBot.Messaging.Abstractions` | Transport-agnostic contracts (`IMessagePublisher`, `IMessageSubscriber`, `MessageEnvelope`) |
-| `RockBot.Messaging.RabbitMQ` | RabbitMQ provider with topic exchanges and dead-letter queues |
-| `RockBot.Messaging.InProcess` | In-memory bus for local development and testing |
-| `RockBot.Host` | Agent host runtime — handler pipeline, profile loading, system prompt composition, dream service |
-| `RockBot.Llm` | LLM integration via `Microsoft.Extensions.AI` — three-tier routing, per-model behavior overrides, keyword-based tier selection |
-| `RockBot.Memory` | Three-tier memory system — conversation (ephemeral), long-term (persistent), and working (session context) |
-| `RockBot.Skills` | Learned skill storage, BM25 recall, usage tracking, and dream-based optimization |
-| `RockBot.Tools` | Tool registry, invocation dispatch, and tool-guide discovery |
-| `RockBot.Tools.Mcp` | MCP (Model Context Protocol) server proxy — discovery, inspection, and invocation |
-| `RockBot.Tools.Web` | Web search (Brave API) and web browsing with GitHub API routing and auto-chunking |
-| `RockBot.Tools.Scheduling` | Schedule execution with configurable result presentation |
-| `RockBot.Scripts.Remote` | Agent-side script delegation over the message bus |
-| `RockBot.Scripts.Manager` | Trusted sidecar that creates ephemeral Kubernetes pods for script execution |
-| `RockBot.Scripts.Container` | Kubernetes container runner — isolated Python pods with resource limits |
-| `RockBot.Scripts.Local` | Local Python script runner for development (no Kubernetes needed) |
-| `RockBot.Subagent` | In-process subagent spawning — isolated LLM loops, progress reporting, and long-term memory data handoff |
-| `RockBot.A2A` | Agent-to-agent task delegation over the message bus |
-| `RockBot.A2A.Gateway` | A2A v1 HTTP gateway — bridges external JSON-RPC clients to the RabbitMQ agent bus with API key auth, SSE streaming, and push notifications |
-| `RockBot.ServiceSearch` | Unified BM25 keyword search across A2A agents and MCP servers (`search_known_services`) |
-| `RockBot.UserProxy.Blazor` | Blazor Server chat UI with markdown rendering, conversation replay, and feedback signals |
-| `RockBot.UserProxy.Cli` | Console chat interface using Spectre.Console; one-shot mode for scripts, with turn events as AG-UI JSON lines ([`docs/cli.md`](docs/cli.md)) |
-| `RockBot.UserProxy.AgUi` | AG-UI proxy: the agent over HTTP POST and server-sent events, for WASM, mobile and third-party clients ([`docs/agui.md`](docs/agui.md)) |
-| `RockBot.UserProxy.AgUi.Events` | Maps a turn's bus traffic to AG-UI events; shared by the CLI and the AG-UI proxy |
-| `samples/RockBot.AgUi.WasmClient` | Sample: a small Blazor WebAssembly client for the AG-UI proxy, with its transport library and a broker-free dev host ([README](samples/RockBot.AgUi.WasmClient/README.md)) |
-| `McpServer.OpenRouter` | Standalone MCP server exposing OpenRouter account and usage information |
-| `McpServer.TodoApp` | Standalone MCP server providing a persistent to-do list with recurrence support |
-| `ClaudeCodeProxy` | OpenAI-compatible proxy for the Anthropic Messages API — enables use of a Claude Code Max subscription as the agent LLM |
-| `RockBot.Telemetry` | OpenTelemetry integration (OTLP gRPC export) |
-| `RockBot.Agent` | Unified host application — orchestrates all of the above as hosted services |
-
----
-
-## Why RockBot?
-
-Most AI agent frameworks run LLM-generated code in the same process as the host application. This creates serious security and coupling problems:
-
-- **LLM code can access the host directly** — file system, network, secrets, everything
-- **Swapping LLM providers or tool backends** requires invasive changes throughout the codebase
-- **One runaway agent** can crash or compromise the entire system
-- **Scaling individual components** is impractical when everything runs together
-
-RockBot is built around four foundational design goals:
-
-### Separation of concerns
-
-Every responsibility in the system has a clear owner with a well-defined boundary. Agents handle reasoning. The message bus handles routing. Tool bridges handle execution. LLM providers handle inference. None of these cross into each other's domain — they communicate only through typed messages. This makes each layer independently testable, replaceable, and understandable.
-
-### Isolation of execution
-
-LLM-generated code never runs in the same process as the host. Agents run in **separate processes** with no shared memory. Scripts execute in **ephemeral Kubernetes containers** that are discarded immediately after use. A compromised or runaway agent cannot access the host, read its secrets, or affect other agents. Failure is contained by design.
-
-### Principle of least privilege
-
-Each component knows only what it needs to do its job. Agents receive only the messages addressed to them. Tool bridges expose only the tools they are explicitly configured to serve. Scripts run in containers with no network access, no persistent storage, and no credentials. No component accumulates capabilities or context beyond its immediate task.
-
-### Cloud-native by design
-
-RockBot assumes it will run in a distributed, containerized environment. Agents are **stateless** — state lives in messages or external stores, never in process memory. Components **scale independently** — add more LLM workers without touching tool bridges, or scale script runners without restarting agents. The message bus provides **back-pressure, dead-letter queues, and durability** so the system degrades gracefully under load. Configuration flows in from the environment, secrets from Kubernetes Secrets, and observability out through OpenTelemetry.
-
-The result is a swarm of agents that coordinate through messages, where the failure or compromise of any single component cannot cascade system-wide.
-
----
-
-## Key features
-
-### Memory (three tiers)
-
-- **Conversation memory** — sliding window of recent turns per session (default 50), auto-cleaned after idle timeout. Ephemeral and in-process.
-- **Long-term memory** — persistent file-based store organized by category. The framework automatically surfaces relevant entries each turn via BM25 keyword search against the user's message (delta injection — only unseen entries are added). Optionally enhanced with **hybrid vector search** (BM25 + cosine similarity) when a text embedding model is configured — see [Embedding configuration](#embedding-optional--hybrid-vector-search) below.
-- **Working memory** — fast session-scoped cache for intermediate results. Tools can save and retrieve data during a conversation without polluting long-term storage. Also supports hybrid vector search when embedding is configured.
-
-### Skills
-
-Skills are reusable knowledge documents the agent learns through experience and saves for future sessions. The system includes:
-
-- **Automatic recall** — BM25 search runs every turn to surface relevant skills as the conversation evolves.
-- **See-also cross-references** — when a skill is recalled, its `seeAlso` references are also surfaced, enabling serendipitous discovery of related skills the agent didn't know to look for.
-- **Skill index** — a summary of all skills is injected at session start so the agent knows what it has.
-- **Usage tracking** — invocation counts and last-used timestamps enable pruning of stale skills.
-- **Dream-based optimization** — a background dream pass periodically consolidates related skills, prunes unused ones, and refines content based on accumulated experience.
-- **Prefix cluster detection** — skills sharing a name prefix (e.g. `mcp/email`, `mcp/calendar`) are detected during consolidation; the dream cycle can create abstract parent guide skills (`mcp/guide`) that describe when to use each sibling.
-- **Structural staleness** — sparse skills (very short content, not recently improved) are flagged in consolidation and included in the optimization pass proactively, not only after failures.
-
-### Tool guides
-
-Each tool subsystem (MCP, web, scripts, scheduling, memory, skills, service search) registers a `IToolSkillProvider` that exposes a usage guide. The agent can call `list_tool_guides` and `get_tool_guide` to learn how to use a capability it hasn't encountered before, then save a skill so future sessions skip the learning step.
-
-### Service search
-
-`search_known_services` provides a single BM25 keyword search across **all** known services — both A2A agents and MCP servers — so the agent can identify the right backend for a task without making separate `list_known_agents` and `mcp_list_services` calls.
-
-- **Unified index** — reads live from the in-memory `AgentDirectory` and `McpServerIndex` singletons; no separate cache or sync needed.
-- **Typed results** — each result includes `type: "a2a" | "mcp"`, which determines the next tool to use (`invoke_agent` vs. `mcp_invoke_tool`), plus an LLM-generated summary and top skill/tool names as a scouting report.
-- **Normalized relevance scores** — Okapi BM25 scores normalized to [0, 1] so the agent can distinguish a slam-dunk match from a weak one.
-- **Auto-injected hints** — the top 2 BM25 matches are injected into the system prompt each turn so the agent often already knows which service to use before calling the tool explicitly.
-
-### MCP bridge
-
-The agent hosts an embedded MCP bridge that connects to configured MCP servers at startup via SSE transport. Tools from all connected servers are registered and callable through `mcp_invoke_tool`. The agent can also discover, inspect, register, and unregister MCP servers at runtime.
-
-### Web tools
-
-- **Web search** — Brave Search API integration for real-time information retrieval.
-- **Web browse** — fetches and converts web pages to markdown. Includes a specialized GitHub API provider that routes GitHub URLs through the REST API for cleaner results.
-- **Auto-chunking** — large web pages are automatically split and saved into working memory so the agent can reference them across turns.
-
-### Script execution
-
-- **Remote (production)** — the agent publishes a `script.invoke` message to RabbitMQ. The Scripts Manager (a trusted sidecar with Kubernetes API access) creates an ephemeral Python 3.12-slim pod in the isolated `rockbot-scripts` namespace, runs the script, and returns the result. Pods have resource limits (500m CPU, 256Mi RAM by default), no network access, and are deleted immediately after use.
-- **Local (development)** — runs Python scripts directly on the local machine, no Kubernetes required.
-
-### Background subagents
-
-The agent can spawn isolated in-process subagents to handle long-running or complex tasks without blocking the primary conversation or exhausting its tool-call iteration limit.
-
-- **spawn_subagent** — launches a subagent with its own LLM tool loop, scoped working memory, and cancellation token. Returns a `task_id` immediately.
-- **Progress reporting** — the subagent calls `report_progress` periodically; each update is delivered to the primary session as a synthetic user turn so the agent can relay it naturally.
-- **Result delivery** — on completion, a `SubagentResultMessage` is published to the primary session and incorporated into the conversation.
-- **Data handoff** — the primary agent and subagent share the same long-term memory store. Structured data is exchanged using the category convention `subagent-whiteboards/{task_id}`, which is automatically cleaned up by the result handler after the primary agent processes the result.
-- **Concurrency limits** — configurable maximum concurrent subagents (default 3) with graceful rejection when the limit is reached.
-
-### Schedules
-
-The agent can schedule tasks for future execution. Results are delivered back through the message bus, with configurable presentation modes per model (summarize vs. verbatim output).
-
-### Dream service
-
-A background hosted service that runs periodically (configurable interval) to autonomously refine the agent's knowledge:
-
-- **Memory consolidation** — finds duplicates, merges related entries, refines categories.
-- **Anti-pattern mining** — scans Correction feedback for failure patterns and writes `anti-patterns/{domain}` memory entries (e.g. "Don't use X for Y — use Z instead"). These surface via BM25 alongside regular memories as actionable constraints.
-- **Skill consolidation** — merges overlapping skills, prunes stale ones, populates `seeAlso` cross-references, and detects prefix clusters to propose abstract parent guide skills.
-- **Skill optimization** — improves skills involved in poor sessions; also proactively expands structurally sparse skills (very short content) even without failure signals.
-- **Skill gap detection** — scans conversation logs for recurring request patterns and creates new skills; uses cross-session term frequency as a stronger signal for patterns the agent hasn't formalized yet.
-- **Implicit preference learning** — extracts durable user preferences from conversation patterns.
-
-### Three-tier LLM routing
-
-Prompts are routed to one of three model tiers based on estimated complexity, so simple questions use a cheap fast model while complex research uses a powerful one:
-
-- **Low** — short factual questions ("what is X?", "define Y"). Routed to the fastest/cheapest configured model.
-- **Balanced** — moderate-complexity requests. The default fallback; used when Low or High aren't explicitly configured.
-- **High** — deep analysis, research synthesis, dream consolidation. Routed to the most capable model.
-
-Each tier can use a different LLM **provider** — mix and match within the same agent:
-
-- **OpenAI-compatible** (default) — any endpoint with API key: OpenRouter, Azure OpenAI, local Ollama, etc. Per-token billing.
-- **GitHub Copilot SDK** (`Provider=Copilot`) — uses a GitHub Copilot license via the CLI subprocess. Per-request billing. Set `GITHUB_TOKEN` with `copilot` scope.
-- **Anthropic** (`Provider=Anthropic`) — the Claude API through the official Anthropic SDK. Needs `ApiKey` and `ModelId`; `Endpoint` is optional. Use this rather than pointing the OpenAI-compatible provider at Anthropic's compatibility endpoint, which cannot cache prompts. Prompt caching is on by default; `LLM:Anthropic:CacheTtl` (`5m` default, or `1h`), `LLM:Anthropic:PromptCaching` (`false` to turn it off) and `LLM:Anthropic:DefaultMaxOutputTokens` (default 16000) apply to every Anthropic tier. A tier's `ReasoningEffort` is sent as Claude's effort level (`minimal` maps to `low`; `xhigh` and `max` are accepted; `none` is not, because current Claude models can't turn thinking off). Temperature and other sampling settings are dropped, since current Claude models reject them. The provider also works with OpenRouter's Anthropic-compatible Messages API, which keeps prompt caching: set `Endpoint` to `https://openrouter.ai/api/v1`, `ApiKey` to the OpenRouter key and `ModelId` to OpenRouter's slug (e.g. `anthropic/claude-haiku-5.5`). For an OpenRouter endpoint the key is sent as `Authorization: Bearer`, since OpenRouter treats `x-api-key` as a direct Anthropic credential. Every other endpoint gets `x-api-key`.
-
-An OpenAI-compatible tier or fallback entry can also set `Verbosity` (`low`, `medium` or `high`) to send the GPT-5 family's `verbosity` parameter — the provider's own answer-length dial. Unset sends nothing (GPT-5 defaults to `medium`).
-
-Set a global default provider (`LLM:Provider`) and override per tier (`LLM:Low:Provider`, `LLM:Balanced:Provider`, `LLM:High:Provider`). For example: Low on Copilot, Balanced on Azure Foundry, High on OpenRouter.
-
-**OpenRouter app attribution.** OpenRouter identifies the calling app from two self-reported headers, and reports activity as "unknown" without them. `LLM:AppName` (default `rockbot`) sets `X-Title`, the display name; `LLM:AppUrl` (default `https://rockbot.dev`) sets `HTTP-Referer`, which is the key OpenRouter *groups* activity by — keep it stable, since changing it starts a fresh app with no history. Give each deployment sharing an OpenRouter account its own `LLM:AppName` to keep their spend separable. The headers are sent to OpenRouter endpoints only; every other OpenAI-compatible endpoint sees an unchanged request.
-
-Tier selection uses `KeywordTierSelector` — a lightweight keyword + prompt-length heuristic with no external calls. The thresholds and keyword lists are hot-reloadable from `tier-selector.json` on the PVC without a pod restart. A background dream pass (`TierRoutingReviewPass`) periodically reviews routing decisions logged in `tier-routing-log.jsonl` and rewrites `tier-selector.json` if it detects systematic mis-routing.
-
-### Model-specific behaviors
-
-Per-model behavior overrides are loaded from `model-behaviors/{model-prefix}/` and can include:
-
-- **Additional system prompt** — model-specific guardrails appended to every request. It follows the model that serves the request, so fallback models and the Low/High tiers get their own.
-- **Pre-tool-loop prompt** — constraints injected before tool-calling iterations.
-- **Hallucination nudges** — detects when a model claims to have called a tool without actually doing so.
-- **Tool iteration limits** — tuned per model based on convergence characteristics.
-
-### Agent identity
-
-The agent's personality and behavior are defined by markdown documents on the data volume:
-
-- **soul.md** — core identity, values, and personality (stable, authored by prompt engineers).
-- **directives.md** — deployment-specific operational instructions.
-- **style.md** — optional voice and tone polish.
-- **memory-rules.md** — rules governing when and how memories are formed.
-- **dream.md / skill-dream.md / skill-optimize.md** — prompts guiding the background dream service.
-- **session-evaluator.md** — criteria for evaluating conversation quality.
-
----
-
-## Deployment
-
-### Quick start with Docker Desktop
-
-Want to try RockBot without setting up Kubernetes? The [Docker Desktop getting started guide](docs/getting-started-docker-desktop.md) gets you chatting with the agent in minutes using just Docker Compose, an LLM API key, and a Brave Search key.
-
-After that, use the [Getting started with RockBot](docs/getting-started-rockbot.md) guide to customize the agent's identity, memory behavior, MCP integrations, and schedules.
-
-### Prerequisites
-
-- [.NET 10 SDK](https://dotnet.microsoft.com/download) — for local development and building
-- [Docker](https://www.docker.com/) — for building container images
-- Kubernetes cluster with [Helm](https://helm.sh/) — for production deployment
-- [RabbitMQ](https://www.rabbitmq.com/) running in or accessible from the cluster
-- [Longhorn](https://longhorn.io/) (or another `ReadWriteOnce` storage class) — for the agent data PVC
-- [Tailscale Kubernetes Operator](https://tailscale.com/kb/1236/kubernetes-operator) *(optional)* — for exposing the Blazor UI on your tailnet
-
----
-
-### Build and test locally
-
-```bash
-# Build
-dotnet build RockBot.slnx
-
-# Unit tests only (no external dependencies)
-dotnet test RockBot.slnx
-
-# Unit tests + RabbitMQ integration tests
-ROCKBOT_RABBITMQ_HOST=localhost dotnet test RockBot.slnx
-```
-
----
-
-### Container images
-
-Five images are published to Docker Hub and must be built from the repo root:
-
-| Image | Dockerfile | Purpose |
+| Container | Holds | Network |
 |---|---|---|
-| `rockylhotka/rockbot-agent` | `deploy/Dockerfile.agent` | Agent host (RockBot.Agent) |
-| `rockylhotka/rockbot-blazor` | `src/RockBot.UserProxy.Blazor/Dockerfile` | Blazor chat UI |
-| `rockylhotka/rockbot-agui` | `src/RockBot.UserProxy.AgUi/Dockerfile` | AG-UI proxy *(optional)* |
-| `rockylhotka/rockbot-scripts-manager` | `Dockerfile.scripts-manager` | Trusted script execution sidecar |
-| `rockylhotka/rockbot-openrouter-mcp` | `src/McpServer.OpenRouter/Dockerfile` | OpenRouter MCP server *(optional)* |
+| `host` | The agent: kernel, model loop, AG-UI channel. **No credentials**, no Docker access | Reaches the bridge and the sandbox; its port is published on 127.0.0.1 for your clients |
+| `sandbox` | The model's shell and the workspace (`/work`). No credentials | Internal only: no route to the internet |
+| `bridge` | **Every key**: model provider keys, MCP server keys and OAuth tokens | The only container with a route out |
+
+The Host reaches the model provider through the bridge, which adds the key, so a bug in the agent
+cannot leak one. Only random tokens, scoped to each pair of containers, cross between them.
 
 ```bash
-# Build all from the repo root
-docker build -f deploy/Dockerfile.agent         -t rockylhotka/rockbot-agent:latest .
-docker build -f src/RockBot.UserProxy.Blazor/Dockerfile -t rockylhotka/rockbot-blazor:latest .
-docker build -f src/RockBot.UserProxy.AgUi/Dockerfile -t rockylhotka/rockbot-agui:latest .
-docker build -f Dockerfile.scripts-manager     -t rockylhotka/rockbot-scripts-manager:latest .
-docker build -f src/McpServer.OpenRouter/Dockerfile -t rockylhotka/rockbot-openrouter-mcp:latest .
-
-# Push
-docker push rockylhotka/rockbot-agent:latest
-docker push rockylhotka/rockbot-blazor:latest
-docker push rockylhotka/rockbot-agui:latest
-docker push rockylhotka/rockbot-scripts-manager:latest
-docker push rockylhotka/rockbot-openrouter-mcp:latest
+scripts/init-env.sh              # writes .env with fresh tokens (Git Bash on Windows)
+# edit .env: set ANTHROPIC_API_KEY, or LOCAL_MODEL_ENDPOINT for an OpenAI-compatible server
+docker compose up -d --build
 ```
 
----
-
-### Kubernetes deployment (Helm)
-
-The Helm chart at `deploy/helm/rockbot` deploys the full stack into two namespaces:
-
-| Namespace | Contents |
-|---|---|
-| `rockbot` | Agent, Blazor UI, AG-UI proxy *(optional)*, Scripts Manager, Introspection MCP, TodoApp MCP, OpenRouter MCP *(optional)*, ConfigMap, Secret |
-| `rockbot-scripts` | Ephemeral Python execution pods (created on demand) |
-
-The Introspection MCP server is enabled by default and ships as part of the standard agent install — it provides the tools the agent uses to rename itself, report which LLM and decision models it is configured with, look up LLM pricing, and read Copilot quota. To disable it, set `introspectionMcp.enabled: false` in your values file.
-
-#### 1. Create your values file
+Then chat with the CLI (`src/MiniRockBot.Cli`), using `MINIROCKBOT_ACCESS_TOKEN` from `.env`:
 
 ```bash
-cp deploy/values.personal.example.yaml deploy/values.personal.yaml
+export MINIROCKBOT_TOKEN="<MINIROCKBOT_ACCESS_TOKEN from .env>"
+dotnet run --project src/MiniRockBot.Cli -- --thread demo                    # REPL
+dotnet run --project src/MiniRockBot.Cli -- --thread demo -p "Hello"         # one message
+dotnet run --project src/MiniRockBot.Cli -- listen                           # notifications
 ```
 
-Edit `deploy/values.personal.yaml` — it is gitignored and must never be committed:
+Or open the Host in a browser (`http://127.0.0.1:5295/` with Compose) and give it the same
+token. The web client chats (with the tool calls shown), lists threads (schedule sessions
+read-only), follows the notification feed, and handles approvals, operations and questions,
+MCP sign-ins and usage. Its Files tab browses the workspace and downloads files, such as Word
+documents and PDFs the agent made: the sandbox has pandoc and Python libraries for Word, Excel,
+PowerPoint and PDF baked in, since it has no internet to install them. The client is three
+files embedded in the Host (`src/MiniRockBot.Host/ui/`), plain JavaScript with no build step;
+the token stays in the browser's local storage.
 
-```yaml
-rabbitmq:
-  hostName: "rabbitmq-svc.rabbitmq.svc.cluster.local"
-  userName: "rockbot"
+`--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
+are Docker volumes (`minirockbot_workspace`, `minirockbot_host-data`); set
+`MINIROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and
+edit it. On Linux that directory must be writable by the containers' user (uid 1654), for
+example with `chown 1654 <dir>`.
 
-secrets:
-  create: true
-  llm:
-    # Global provider: "" = OpenAI-compatible (default), "Copilot" = GitHub Copilot SDK, "Anthropic" = Claude API
-    # Each tier can override with its own provider field.
-    # provider: "Copilot"
-    # gitHubToken: "<github-token-with-copilot-scope>"
+### MCP servers
 
-    # Balanced tier — REQUIRED. Used for moderate-complexity user messages and patrol tasks.
-    balanced:
-      endpoint: "https://openrouter.ai/api/v1"
-      apiKey: "<your-openrouter-api-key>"
-      modelId: "anthropic/claude-haiku-4.5"
+The agent reaches MCP servers only through the bridge, with the `mcp_search` and `mcp_call`
+tools; it never sees a server's URL or key. List your servers in `config/bridge.json` (copy
+`config/bridge.example.json`; the file is ignored by Git and mounted into the bridge only):
 
-    # Low tier — OPTIONAL. Fast/cheap model for simple factual questions.
-    # Falls back to balanced when not configured.
-    # low:
-    #   endpoint: "https://openrouter.ai/api/v1"
-    #   apiKey: "<your-openrouter-api-key>"
-    #   modelId: "google/gemini-flash-1.5-8b"
-
-    # High tier — OPTIONAL. Powerful model for dream consolidation and research.
-    # Falls back to balanced when not configured.
-    # high:
-    #   endpoint: "https://openrouter.ai/api/v1"
-    #   apiKey: "<your-openrouter-api-key>"
-    #   modelId: "anthropic/claude-opus-4-6"
-
-  # Embedding — OPTIONAL. Enables hybrid BM25 + vector search for memory, skills,
-  # and working memory. Falls back to BM25-only when not configured.
-  # embedding:
-  #   endpoint: "http://ollama.default.svc.cluster.local:11434"
-  #   model: "nomic-embed-text"
-  #   apiKey: ""   # optional for Ollama; required for cloud providers
-
-  webTools:
-    apiKey: "<your-brave-search-api-key>"
-  rabbitmq:
-    password: "<your-rabbitmq-password>"
-  # openRouter:
-  #   apiKey: "<your-openrouter-management-api-key>"
-
-blazor:
-  tailscale:
-    hostname: "rockbot"   # exposes the UI at http://rockbot on your tailnet
-    # tags: ["tag:rockbot"]  # optional — give this endpoint its own tailnet ACL
-                             # identity so access rules can single it out
-
-# Optional — enable the OpenRouter MCP server
-# openrouterMcp:
-#   enabled: true
-
-# Optional — configure OpenTelemetry export
-# telemetry:
-#   enabled: true
-#   otlpEndpoint: "http://alloy.monitoring.svc.cluster.local:4317"
-
-# Recommended — set your local IANA timezone so the agent uses your time, not UTC
-# agent:
-#   timezone: "America/Chicago"
+```json
+{
+  "Bridge": {
+    "Servers": {
+      "mail": {
+        "Url": "https://mail-mcp.example.com/mcp",
+        "Headers": { "X-Api-Key": "the server's key" },
+        "DeniedTools": [ "delete_message" ]
+      }
+    }
+  }
+}
 ```
 
-#### 2. Install or upgrade
+Each server takes `Url`, `TransportMode` (`auto`, `sse` or `streamable-http`), `Headers`,
+`AllowedTools`, `DeniedTools` and `TimeoutSeconds` (default 60). The bridge picks up changes to
+the file without a restart, retries servers that are down every minute, and notices when a
+server's tools change.
+
+Scripts the agent writes reach the same servers from the sandbox with `rb`:
 
 ```bash
-helm upgrade --install rockbot deploy/helm/rockbot \
-  -f deploy/values.personal.yaml \
-  --create-namespace
+rb mcp search "unread mail"
+rb mcp call mail read_inbox '{"limit": 5}'    # files it returns are saved under inbox/
 ```
 
-The chart is also published to GHCR as an OCI artifact on every change to
-`deploy/helm/rockbot/**`, so GitOps tooling can consume it without vendoring a copy:
+`rb` holds no server key either: the sandbox has a token of its own
+(`MINIROCKBOT_BRIDGE_SANDBOX_TOKEN`), which the bridge accepts for MCP search and call only.
+Calls are attributed to the session and run whose `shell` command started the script. A `.env`
+made before `rb` existed lacks that token; add it with any random value (`openssl rand -hex 32`).
+
+#### The web: search and read pages
+
+The agent has no route to the internet of its own. `servers/MiniRockBot.Web` is an MCP server
+for that: `web_search` (Brave Search) and `web_fetch`, which returns a whole page as Markdown
+(text files as they are, PDFs and images as files), reads GitHub issues and pull requests
+through the API, and retries pages that need JavaScript or hide behind a cookie banner in a
+headless Chromium. It browses anonymously, reaches only public addresses, and says so when a
+page asks for a sign-in. A long page is cut and saved under `.out/` like any long result, so
+the agent can grep it.
 
 ```bash
-helm upgrade --install rockbot oci://ghcr.io/marimerllc/rockbot \
-  --version 0.10.19 \
-  -f deploy/values.personal.yaml \
-  --create-namespace
+# BRAVE_API_KEY in .env for web_search; web_fetch needs no key
+docker compose -f compose.yaml -f compose.web.yaml up -d --build
 ```
 
-Published versions are treated as immutable — the workflow skips a version that already
-exists rather than replacing it, since consumers pin an exact version. Bump `version:` in
-`Chart.yaml` to publish a change.
+#### Servers that take and give files
 
-**Upgrading from chart 0.16.16 or earlier: one-time stale-key check.** Older charts rendered
-`rockbot-secrets` with `stringData:`, which `helm upgrade` can't prune. A key that stopped
-rendering (an optional value removed, a `balancedModels` entry shifting slot) stayed in the live
-secret, and the agent kept reading it (#709). The chart now uses `data:`, so later upgrades prune
-on their own. But the first upgrade to it can't remove keys that only `stringData` ever wrote.
-After that upgrade, compare key names once:
+Some servers move files through their own staging endpoint (`POST /attachments`, then
+`GET`/`DELETE /attachments/{id}`), as [OneDrive MCP](https://github.com/MarimerLLC/onedrive-mcp)
+and Adjutant do. Give such a server `Files`, and the bridge moves the bytes between it and the
+workspace, so they never pass through the model:
+
+```json
+"drive": {
+  "Url": "http://onedrive-mcp:8080/mcp",
+  "Headers": { "Authorization": "Bearer the server's key" },
+  "Files": {
+    "Uploads": { "upload_file": "files" },
+    "Downloads": { "download_file": { "mode": "stash" } }
+  }
+}
+```
+
+- **Uploads**: an item of the named array argument may be `{"path": "results/q4.pdf"}`, a
+  workspace path. When the call runs (after the user approves it, if it needs approval), the
+  bridge reads the file and sends it inline as `base64Content` up to `InlineMaxBytes` (256 KiB),
+  or stages it on the server and sends its `attachmentId`.
+- **Downloads**: the bridge sets the given arguments on every call to the tool. A result that
+  names an `attachmentId` is fetched, saved as `inbox/<id>/<name>`, and dropped from the server;
+  the result says where (`savedTo`).
+- Large files are streamed, never held whole; the sandbox takes files up to 300 MiB.
+
+The bridge reaches the workspace through the sandbox's file API with a token of its own
+(`MINIROCKBOT_SANDBOX_BRIDGE_TOKEN`), which can read any workspace file and write under `inbox/`
+only: nothing else, and no commands. Without it, servers with `Files` work, but a call that
+needs to move a file fails and says why.
+
+#### Servers that need you to sign in (OAuth)
+
+For a server that uses OAuth, set `"Auth": "oauth"` and no `Authorization` header. The bridge
+registers itself with the server's authorization server unless you give `OAuth.ClientId` (and
+`OAuth.ClientSecret` for a confidential client); `OAuth.Scopes` are asked for when the server
+doesn't say which it wants.
+
+```json
+"calendar": { "Url": "https://calendar-mcp.example.com/mcp", "Auth": "oauth", "AllowedTools": [ "list_events" ] }
+```
+
+Then sign in, in a browser on the computer that runs the stack:
 
 ```bash
-NS=rockbot   # the chart's `namespace` value
-comm -23 \
-  <(kubectl get secret rockbot-secrets -n $NS \
-      -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' | sort) \
-  <(helm template rockbot deploy/helm/rockbot -f deploy/values.personal.yaml \
-      -s templates/secret.yaml | grep -oE '^  [A-Za-z0-9_]+:' | tr -d ' :' | sort)
+minirockbot signin calendar     # opens the sign-in page, waits until the bridge is connected
+minirockbot signin              # lists the servers that use OAuth and where each stands
+minirockbot signout calendar    # deletes the bridge's tokens for it
 ```
 
-Every key it prints is one the chart no longer renders. Usually that's a leftover, but keep any
-key you added to the secret by hand on purpose; helm never prunes those. Better, move such keys
-into `secrets.extra` in your values (an MCP server's API key, say), so the chart renders them and
-a reinstall keeps them. Remove the leftovers with
-`kubectl patch secret rockbot-secrets -n $NS --type=json -p '[{"op":"remove","path":"/data/<KEY>"}]'`,
-then restart the agent.
+The browser comes back to the Host (`http://127.0.0.1:5295/mcp-oauth/callback` by default, the
+one Host address that takes no token), which hands the code to the bridge. The bridge keeps the
+tokens in its data volume, owner-only, and refreshes them; the Host and the model never see them.
+Until you sign in, the agent is told to ask you to. If the Host is reached at another address,
+set `MINIROCKBOT_OAUTH_REDIRECT_URI` in `.env`.
 
-#### 3. Restart pods to pick up new images
+#### Approvals
 
-After pushing updated images (all tagged `latest`):
+A call that changes something waits for you. The bridge reads what each tool does from its
+`readOnlyHint` and `destructiveHint` (no hints means destructive, as the MCP spec says).
+Read-only calls run. Any other call, from the agent or from a script through `rb`, runs only
+when one of your autonomy rules allows it. Otherwise it gets an id, and the agent is told it waits:
 
 ```bash
-kubectl rollout restart deployment/rockbot-agent \
-                          deployment/rockbot-blazor \
-                          deployment/rockbot-scripts-manager \
-  -n rockbot
+minirockbot approvals                   # what waits, and the rules the bridge proposes
+minirockbot approve apr-1a2b3c4d        # runs the call once, now
+minirockbot reject apr-1a2b3c4d --reason "not to that address"
 ```
 
----
+The outcome goes to the session that made the call, as an event labelled as data. Approving runs
+the call exactly once: a second approval is refused. If the bridge stops while an approved call
+runs, the session is told it may or may not have run, and the call is never run again. Approvals
+nobody decides expire after `ApprovalDays` (default 7).
 
-### What Helm deploys
+Autonomy rules are yours: the agent can't add or change one. Each names a server, a tool (or
+`*`) and, optionally, patterns its arguments must match (`*` and `?`, ignoring case):
 
-#### Agent (`rockbot-agent`)
-
-- Runs `RockBot.Agent` as a single replica with `strategy: Recreate` — only one agent may run at a time.
-- Mounts a 10 Gi Longhorn PVC at `/data/agent` containing soul, directives, memory, skills, and `mcp.json`.
-- An **init container** seeds the PVC with default agent files from the image on first start (existing files are never overwritten). Per-model behavior prompts are also seeded per-file so customizations survive upgrades.
-- Runs with a dedicated ServiceAccount (`rockbot-agent`) that has **no Kubernetes API permissions** (`automountServiceAccountToken: false`). Script execution is delegated to the Scripts Manager via RabbitMQ — the agent never touches the Kubernetes API directly.
-
-#### Scripts Manager (`rockbot-scripts-manager`)
-
-- Runs `RockBot.Scripts.Manager` as the **trusted sidecar** for script execution.
-- Has its own ServiceAccount (`rockbot-scripts-manager`) with `automountServiceAccountToken: true`.
-- Bound via a cross-namespace `RoleBinding` to the `rockbot-script-runner` Role in the `rockbot-scripts` namespace.
-
-**RBAC — least privilege:**
-
-| Resource | Verbs | Why |
-|---|---|---|
-| `pods` | `create`, `get`, `list`, `watch`, `delete` | Spin up and clean up ephemeral script containers |
-| `pods/log`, `pods/status` | `get` | Stream script output back to the agent |
-
-The agent has *no* pod permissions. A compromised agent cannot create or access Kubernetes pods.
-
-#### Blazor UI (`rockbot-blazor`)
-
-- Runs `RockBot.UserProxy.Blazor` on port 8080 with liveness and readiness probes.
-- Exposed on your Tailscale network via the Tailscale Kubernetes Operator using the hostname set in `blazor.tailscale.hostname`.
-- Receives only the RabbitMQ credentials it needs — not the full agent ConfigMap.
-- Supports markdown rendering, conversation history replay on reconnect, input history, multiline input (Shift+Enter), and implicit feedback signals.
-
-#### AG-UI proxy (`rockbot-agui`) *(optional)*
-
-- Deployed when `agui.enabled: true` in your values file. See [`docs/agui.md`](docs/agui.md).
-- Runs `RockBot.UserProxy.AgUi` on port 8080: `POST /agui` runs a turn and streams it back as AG-UI events; REST endpoints cover attachments, saved responses, MCP sign-in and the rest.
-- Mounts the shared volume read-only, to serve reply attachments.
-- Exposed on your Tailscale network using the hostname set in `agui.tailscale.hostname` (`rockbot-agui` by default).
-- Two ways to gate it, as for the Blazor UI: the network (the default: no sign-in, so keep it on the tailnet) or app auth (`agui.auth.enabled`: an OIDC bearer token from an account on the allowlist, with `agui.cors.allowedOrigins` for browser apps). The chart refuses to render a public ingress for it without `agui.auth.enabled`, unless `agui.ingress.allowUnauthenticated: true`.
-- Receives only the RabbitMQ credentials it needs, and has no volume.
-
-#### OpenRouter MCP (`rockbot-openrouter-mcp`) *(optional)*
-
-- Deployed when `openrouterMcp.enabled: true` in your values file.
-- Exposes read-only tools for querying OpenRouter account credits, available models, API keys, and generation logs.
-- Connected to the agent automatically via `mcp.json`.
-
-#### Todo MCP (`mcp-todo`) *(optional)*
-
-- Deployed when `todoappMcp.enabled: true` in your values file.
-- Provides the agent with a persistent to-do list (add, list, update, complete, delete) with due-date filtering and recurrence support (daily, weekly, monthly, quarterly, yearly).
-- Data stored in JSON files on a Longhorn PVC mounted at `/data`.
-
-#### Claude Code Proxy (`claude-code-proxy`) *(optional)*
-
-- OpenAI-compatible proxy that lets the agent use the Anthropic Messages API — including via a **Claude Code Max subscription** — with no changes to the agent code.
-- Handles full tool calling and automatic OAuth token refresh via the `claude` CLI.
-- See [`src/ClaudeCodeProxy/README.md`](src/ClaudeCodeProxy/README.md) for setup instructions, the ToS disclaimer, and links to Anthropic's February 2026 clarification that personal use is permitted.
-
-#### Scripts namespace (`rockbot-scripts`)
-
-- Created and owned by the Helm chart.
-- Ephemeral Python pods are launched here by the Scripts Manager and deleted immediately after the script completes.
-- The agent namespace (`rockbot`) has no permissions in this namespace.
-
----
-
-### Agent data volume
-
-The agent PVC holds all persistent state:
-
-```
-/data/agent/
-├── soul.md               # Core identity and values
-├── directives.md         # Behavioral rules and constraints
-├── style.md              # Tone and communication style
-├── memory-rules.md       # Rules governing memory formation
-├── dream.md              # Memory consolidation prompts
-├── skill-dream.md        # Skill acquisition prompts
-├── skill-optimize.md     # Skill consolidation and pruning prompts
-├── session-evaluator.md  # Conversation quality evaluation criteria
-├── mcp.json              # MCP server connections
-├── model-behaviors/      # Per-model prompt overrides
-│   └── deepseek/         # (e.g. additional-system-prompt.md, pre-tool-loop-prompt.md)
-├── memory/               # Long-term memory entries (organized by category)
-└── skills/               # Learned skills (JSON documents)
+```json
+"Autonomy": [
+  { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }
+]
 ```
 
-To replace the default files with your own after first deployment:
+When you approve the same call three times in 30 days (`ProposalThreshold`), the bridge proposes
+the rule that would have allowed them. It never adds the rule itself.
+
+Per server, `ToolEffects` overrides what a tool says it does (`"read-only"`, `"writes"` or
+`"destructive"`). Set `"TrustAnnotations": false` for a server whose hints mean nothing, such as an
+aggregator relaying other servers' tools; then every tool waits unless `ToolEffects` says otherwise.
+
+To try it without a server of your own, add the test mailbox (`tools/MiniRockBot.TestMcp`):
 
 ```bash
-# Find the agent pod
-kubectl get pods -n rockbot -l app=rockbot-agent
-
-# Copy your local agent directory to the PVC
-kubectl cp src/RockBot.Agent/agent/ <pod-name>:/data/agent/ -n rockbot
-
-# Copy a custom mcp.json
-kubectl cp src/RockBot.Agent/mcp.json <pod-name>:/data/agent/mcp.json -n rockbot
+docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
 ```
 
----
+#### Operations: slow tools in the background
 
-### MCP tool configuration
+A server whose tools can run as tasks (the MCP Tasks extension) gets `"Tasks": true`. Then a
+call to a slow tool starts on the server and returns at once with an operation id (`op-…`); the
+bridge checks on it and sends the result to the session that called, as an event, when it ends.
+Tools the server runs at once answer as usual. An operation that hasn't ended after
+`TaskTimeoutMinutes` (default 60) is cancelled on the server and reported timed out; one that
+survives a restart of the bridge is checked again; one its server forgets is reported lost.
 
-Edit `/data/agent/mcp.json` on the PVC (or copy it in as shown above) to configure MCP server connections. The embedded MCP bridge discovers and registers available tools automatically on startup. Servers can also be registered and unregistered at runtime through the agent's `mcp_register_server` and `mcp_unregister_server` tools.
-
----
-
-### Embedding (optional — hybrid vector search)
-
-By default the agent uses BM25 keyword search for memory, skills, and working memory recall. You can optionally configure a text embedding model to enable **hybrid search** (BM25 + cosine similarity), which improves recall for semantically similar but lexically different content.
-
-Any OpenAI-compatible embedding endpoint works — OpenAI, Ollama, Azure OpenAI, etc. When not configured, the agent falls back to BM25-only search with no loss of functionality.
-
-**Helm (`values.personal.yaml`):**
-
-```yaml
-secrets:
-  embedding:
-    endpoint: "http://ollama.default.svc.cluster.local:11434"
-    model: "nomic-embed-text"
-    apiKey: ""   # optional for Ollama; required for cloud providers
+```bash
+minirockbot ops               # what is running; --all for recent ones that ended
+minirockbot cancel op-1a2b3c4d
 ```
 
-**Docker Compose / environment variables:**
+Scripts see and stop their own session's operations with `rb ops list` and `rb ops cancel ID`;
+`rb mcp call` exits 5 when a call went to the background. ("Own session" is the session the
+script names, as for every `rb` call: it keeps scripts to their own work, but the sandbox has one
+token, so it is not a wall between sessions.) When a background run ends, the
+operations it started pass to the session that started the run. An ending (or any other event
+from the bridge) for a session the Host no longer has goes to the `operations` session, whose
+replies reach your notification feed, so nothing is dropped. The test MCP server's
+`research` tool runs as a task, so `compose.testmcp.yaml` shows it.
 
-```env
-Embedding__Endpoint=http://ollama:11434
-Embedding__Model=nomic-embed-text
-Embedding__ApiKey=              # optional for Ollama
+#### Questions: only you answer them
+
+A server may ask you something during a call (MCP elicitation), if its settings say
+`"Elicitation": "ask-user"`; without that the bridge doesn't tell the server it can ask. The
+question goes to your phone (when push is set up) and to the session, as a question operation;
+the agent is told what is asked but can't answer it. A task's question survives a restart of the
+bridge; a plain call that asks one waits in the background and is reported lost if the bridge
+restarts first. The call's timeout doesn't count the time the question waits; a question nobody
+answers in `QuestionHours` (default 24) lapses, and the server hears "cancel".
+
+```bash
+minirockbot answer op-1a2b3c4d                 # shows the question and asks for each field
+minirockbot answer op-1a2b3c4d --set region=emea
+minirockbot answer op-1a2b3c4d --decline       # or: minirockbot cancel op-1a2b3c4d
 ```
 
-The agent logs confirm the configuration on startup:
+Answers are checked against what the server asked for, with nothing converted; a question that
+asks for something like a password or a key is declined without reaching you; a link a server
+asks you to open goes to you only, never to the agent. The agent asks its own questions with
+`ask_user` from runs nobody is watching (a schedule, a background run); you answer those the same
+way, with `--text`, and your reply comes back to the session that asked. The test server's
+`market_report` tool asks which region the report should cover.
 
+#### Watches: told when something changes
+
+The agent's `watch` tool asks to be told when an MCP resource changes, on a server that offers
+resource subscriptions (`subscriptions/listen`, protocol 2026-07-28). The bridge keeps one stream
+open to each such server and reads a resource again when the server says it changed; if its
+content differs from what the session last got, the session gets an event with the new content
+and the instructions the watch was set with. The event says whose those are: set at your request
+(in a conversation with you, or a background run started from one) or the agent's own note. A
+change the session made itself, by a call that changes something, isn't news to it.
+
+A watch survives a restart of the bridge, and every time a stream opens again the bridge reads
+each watched resource, so a change missed meanwhile still arrives. A watch lasts `WatchDays`
+(default 14) and setting it again renews it, up to `WatchMaxDays` (90) from when it was first
+set; a session may have `MaxWatchesPerSession` (10). `minirockbot ops` lists watches and
+`minirockbot cancel ID` stops one (the session is told). The test MCP server serves documents
+at `fixture://watch/{name}`; `POST /fixture/watch/{name}` on it changes one as someone else would.
+
+A server's `AutoWatch` rules set watches the model doesn't have to think of: after a call to one
+of a rule's `Tools` succeeds, the calling session watches the rule's `Uri`, unless it watches it
+already. `{name}` in the URI is filled from the call's result (the first JSON property of that
+name) or its arguments, and the rule's `Instructions` count as yours. For a scheduler whose polls
+the agent organizes:
+
+```json
+"scheduler": {
+  "Url": "https://scheduler.example.com/mcp",
+  "AutoWatch": [ {
+    "Tools": [ "create_event", "propose_more_slots", "withdraw_slot" ],
+    "Uri": "scheduler://events/{shortCode}/status",
+    "Purpose": "a poll I organize",
+    "Instructions": "When everyone has responded, or someone required can't make any time, tell me the tally and recommend a time. Don't finalize without me."
+  } ]
+}
 ```
-Embedding model configured: nomic-embed-text @ http://ollama:11434
+
+### A2A agents
+
+The agent talks to other AI agents over [A2A](https://a2a-protocol.org) with its `a2a_send` tool
+(scripts: `rb a2a list` and `rb a2a send AGENT MESSAGE`), again only through the bridge, which
+holds their keys. List them in `config/bridge.json` beside the servers:
+
+```json
+"Agents": {
+  "social": { "Url": "https://social.example.com/a2a", "Headers": { "X-Api-Key": "the agent's key" }, "Effect": "writes" }
+}
 ```
 
-Or when not configured:
+`Url` is the agent's JSON-RPC endpoint: messages and keys go only there, and the agent card is read
+from that URL's origin (`/.well-known/agent-card.json`). `Effect` says whether a message needs your
+approval, as for MCP tools: `writes` (the default) and `destructive` ask, `read-only` doesn't. An
+agent can act on what it is told and the bridge can't see inside a message, so the default asks.
+Autonomy rules name the agent as `Server` and `send` as `Tool`. An agent that answers at once
+answers the call; one that takes a while runs as an operation, like an MCP task: the bridge
+follows it (`GetTask`, after a restart too), stops it at `TaskTimeoutMinutes` (default 60), and
+its answer reaches the session as an event. `TimeoutSeconds` (default 60) bounds each request.
 
+An agent can ask for input on its task. The session gets the agent's question as an event, and the
+model answers it with `a2a_send` and the operation id (`rb a2a send AGENT ANSWER --operation ID`):
+the answer continues the agent's own task, never a new one. The deadline is paused while the agent
+waits. The model answers what it knows and asks you, with `ask_user`, for what only you know. An
+agent that asks for authorization fails the operation: mini-rockbot can't sign in for it.
+
+To try it, add the test agent (`tools/MiniRockBot.TestA2A`) as `helper`: it answers at once,
+researches slowly ("research …"), fails ("fail …"), and asks for input ("report …").
+
+```bash
+docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
 ```
-No embedding config found — using BM25-only search.
-Set Embedding:Endpoint and Embedding:Model to enable hybrid vector search.
+
+### Other agents asking mini-rockbot
+
+Other agents can ask mini-rockbot for something over A2A too. The bridge serves them on a listener
+of its own, which offers only the agent card (`/.well-known/agent-card.json`) and the A2A endpoint
+(`/a2a`); `compose.inbound.yaml` publishes it on `MINIROCKBOT_A2A_PORT` (default 5296, this
+machine only). Each caller has a name and a key, which it presents as `X-Api-Key` or a bearer
+token; unknown callers are refused:
+
+```json
+"Inbound": {
+  "Callers": { "social": { "Key": "the key you gave it" } },
+  "PublicUrl": "https://minirockbot.example.com/a2a"
+}
 ```
 
----
+A caller's conversation (its `contextId`) is a session of its own, of kind `a2a`; its message is
+labelled as that agent's words, not yours, so it is never your instruction or approval, and
+anything consequential it leads to waits for your approval as usual. What only reads doesn't wait:
+a caller can have the agent look in its memory, workspace or read-only tools and answer from them,
+so add only callers you trust with what the agent can read. The run's reply is the
+answer to the caller's task. The model can ask the caller for something first (`a2a_reply`); the
+caller's answer continues the same session. A task waits up to `ReplyTimeoutMinutes` (default 30)
+for its answer, and the open ones are lost if the bridge restarts. A reply that comes after the
+caller stopped waiting goes to your feed instead.
 
-### Telemetry (optional)
-
-Set the following in your `values.personal.yaml` to enable OpenTelemetry export:
-
-```yaml
-telemetry:
-  enabled: true
-  otlpEndpoint: "http://alloy.monitoring.svc.cluster.local:4317"
-  serviceName: rockbot
+```bash
+docker compose -f compose.yaml -f compose.inbound.yaml up -d
 ```
 
-Logs stream to stdout and are picked up automatically by Promtail or any standard log collector. Filter in Grafana with `{namespace="rockbot"}`.
+### Push notifications
 
----
+The bridge pushes to your phone through [ntfy](https://ntfy.sh): an approval waiting, a rule it
+proposes, and what the agent sends with its `notify_user` tool. Set it up in
+`config/bridge.json`; the token is a credential, so it stays with the bridge:
 
-## Subsystem documentation
+```json
+"Push": { "Url": "https://ntfy.example.com", "Token": "tk_...", "Topic": "minirockbot", "ApprovalTopic": "minirockbot-approvals" }
+```
 
-Deep-dive documentation for individual subsystems lives in [`docs/`](docs/):
+Subscribe to the topics in the ntfy app. An approval's push names the call and the commands to
+decide it; its arguments are left out unless you set `"IncludeArguments": true`, since the push
+server sees what it carries. `notify_user` is limited to `NotifyPerHour` (default 20), and
+scripts in the sandbox can't push. To try it with a local ntfy server instead of your own:
 
-| Document | Contents |
-|---|---|
-| [`docs/getting-started-docker-desktop.md`](docs/getting-started-docker-desktop.md) | Quick start with Docker Compose — run the agent locally without Kubernetes |
-| [`docs/skills.md`](docs/skills.md) | Skills data model, BM25 recall, see-also, dream consolidation, prefix clusters, optimization, gap detection |
-| [`docs/memory.md`](docs/memory.md) | Three-tier memory architecture, long-term storage, anti-patterns, working memory, dream passes |
-| [`docs/dream-service.md`](docs/dream-service.md) | Dream cycle passes, scheduling, directive files, LLM response contracts, configuration |
-| [`docs/blazor-ui.md`](docs/blazor-ui.md) | Blazor chat UI architecture, UserProxyService, feedback, history replay, deployment |
-| [`docs/cli.md`](docs/cli.md) | `rockbot` CLI subcommands, one-shot mode, `--output jsonl` (turn events as AG-UI JSON lines), exit codes |
-| [`docs/agui.md`](docs/agui.md) | AG-UI proxy: `POST /agui` runs, the notify stream, MCP questions, attachments, saved responses, MCP sign-in, app auth (bearer tokens), CORS, configuration, Helm values |
-| [`docs/messaging.md`](docs/messaging.md) | MessageEnvelope, publisher/subscriber interfaces, RabbitMQ provider, topics, trust levels, trace propagation |
-| [`docs/agent-host.md`](docs/agent-host.md) | AgentHostBuilder, pipeline, identity, profile, conversation memory, session evaluation, LLM client, data volume layout |
-| [`docs/tools.md`](docs/tools.md) | Tool execution model, IToolRegistry, MCP bridge, service search, web search/browse, REST, scheduling, script execution, OpenRouter MCP |
-| [`docs/subagents.md`](docs/subagents.md) | Background subagent spawning, data handoff via memory convention, progress/result flow, configuration |
+```bash
+docker compose -f compose.yaml -f compose.ntfy.yaml up -d --build
+curl -s "http://127.0.0.1:5298/minirockbot/json?poll=1&since=all"
+```
 
----
+### Usage
 
-## Contributing
+Every model call's tokens and estimated cost are recorded by the Host as it happens, so usage
+never depends on asking the model:
 
-Contributions are welcome. Please open an issue before starting significant work so we can discuss the approach.
+```bash
+minirockbot usage                      # last 24 hours, 7 and 30 days; by model; the newest runs
+minirockbot usage --days 30 --runs 50 --session cli
+```
 
-### Getting started
+`GET /usage` on the Host returns the same as JSON.
 
-1. Fork the repository and create a branch from `main`
-2. Make your changes with tests covering new behavior
-3. Ensure all tests pass: `dotnet test RockBot.slnx`
-4. Open a pull request with a clear description of what changed and why
+### Running the Host from an IDE
 
-### Guidelines
+`compose.debug.yaml` starts only the bridge and the sandbox, on 127.0.0.1:5296 and :5297, which
+the Host's `appsettings.json` points at. Give the Host the tokens from `.env` with user-secrets
+(`Host:AccessToken`, `Bridge:Token`, `Sandbox:Token`) and run it with `dotnet run`. In this setup
+the Host is not contained; use it for debugging.
 
-- **Keep it simple.** Avoid over-engineering. Add only what the current task requires.
-- **Async-first.** All I/O must be `Task`-based — no blocking calls.
-- **Nullable reference types are enabled.** Respect null-safety throughout.
-- **Use Rocks for mocking**, not Moq.
-- **Integration tests** should return `Assert.Inconclusive` when RabbitMQ is unavailable, not fail.
-- **Console apps** use `Spectre.Console` for argument parsing and output.
-- **Configuration** goes through the standard .NET configuration stack — no custom mechanisms.
+### Running it on Kubernetes
 
-### Code of conduct
+`deploy/k8s/` has the same three containers as Deployments in their own namespace, with a
+NetworkPolicy in place of Compose's internal network (here the Host gets no route out either) and
+a tailscale Ingress for the Host. See [deploy/k8s/README.md](deploy/k8s/README.md).
 
-This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to uphold it.
+## Status
 
----
-
-## Acknowledgements
-
-RockBot is inspired by [OpenClaw](https://openclaw.ai/) and [NanoBot](https://github.com/HKUDS/nanobot), both of which explored multi-agent coordination and tool-augmented LLM systems. RockBot builds on those ideas with a stronger emphasis on process isolation, least-privilege execution, and cloud-native deployment.
-
----
+Phases 1 (the kernel), 2 (the bridge), 3 (operations: MCP tasks, questions and watches) and 4
+(A2A, out and in) are done: see the [scorecard](docs/scorecard.md) and the
+[phase 4 plan](docs/phase-4-plan.md). Phase 5 (side by side with RockBot, read-only on real
+accounts) is under way: [phase 5 plan](docs/phase-5-plan.md).
+Nothing here is ready for use.
 
 ## License
 
-[MIT](LICENSE)
+MIT. See [LICENSE](LICENSE).

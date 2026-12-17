@@ -1,8 +1,0 @@
-[
-  {
-    "agentName": "Bob",
-    "url": "http://gateway-bob:5200",
-    "authHeaderName": "X-Api-Key",
-    "authHeaderValueBase64": "YWxpY2UtY2FsbHMtYm9i"
-  }
-]
