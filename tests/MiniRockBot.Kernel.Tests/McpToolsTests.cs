@@ -126,6 +126,46 @@ public sealed class McpToolsTests
     }
 
     [TestMethod]
+    public async Task Search_MarksServersThatPublishResources()
+    {
+        _bridge.Search = new McpSearchResult([new McpServerInfo("foragent", true, null, null, 3, null, null, Resources: true)], []);
+
+        var text = await McpTools.SearchAsync(_bridge, _sandbox, "", null, CancellationToken.None);
+
+        StringAssert.Contains(text, "- foragent: connected, 3 tools, resources (mcp_read)");
+    }
+
+    [TestMethod]
+    public async Task Read_PassesTheUri_AndSavesBinariesLikeACall()
+    {
+        _bridge.Call = new McpCallResult(false, null,
+        [
+            new McpContent("text", "[resource foragent://credentials]\nbluesky-rocky"),
+            new McpContent("resource", MimeType: "application/pdf", Data: Convert.ToBase64String(Encoding.ASCII.GetBytes("%PDF")), Uri: "docs://q3.pdf"),
+        ]);
+
+        var text = await McpTools.ReadAsync(_bridge, _sandbox, "foragent", "foragent://credentials", CancellationToken.None);
+
+        Assert.AreEqual(("foragent", "foragent://credentials"), (_bridge.LastServer, _bridge.LastUri));
+        StringAssert.Contains(text, "bluesky-rocky");
+        StringAssert.Contains(text, "saved to inbox/foragent-read-");
+        Assert.IsTrue(_sandbox.Binaries.Keys.Any(k => k.StartsWith("inbox/foragent-read-") && k.EndsWith(".pdf")));
+    }
+
+    [TestMethod]
+    public async Task Prompt_PassesTheNameAndArguments()
+    {
+        _bridge.Call = new McpCallResult(false, null, [new McpContent("text", "[user]\nReview this code.")]);
+        var arguments = JsonDocument.Parse("""{"language":"C#"}""").RootElement;
+
+        var text = await McpTools.PromptAsync(_bridge, _sandbox, "coder", "review", arguments, CancellationToken.None);
+
+        Assert.AreEqual(("coder", "review"), (_bridge.LastServer, _bridge.LastTool));
+        Assert.AreEqual("C#", _bridge.LastArguments!.Value.GetProperty("language").GetString());
+        StringAssert.Contains(text, "Review this code.");
+    }
+
+    [TestMethod]
     public void Slug_KeepsFileNamesSafe()
     {
         Assert.AreEqual("mail-server", McpTools.Slug("Mail Server"));
@@ -148,6 +188,20 @@ public sealed class McpToolsTests
         public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct)
         {
             (LastServer, LastTool, LastSession, LastRun, LastArguments) = (server, tool, session, run, arguments);
+            return Task.FromResult(Call);
+        }
+
+        public string? LastUri;
+
+        public Task<McpCallResult> ReadAsync(string server, string? uri, CancellationToken ct)
+        {
+            (LastServer, LastUri) = (server, uri);
+            return Task.FromResult(Call);
+        }
+
+        public Task<McpCallResult> PromptAsync(string server, string? name, JsonElement? arguments, CancellationToken ct)
+        {
+            (LastServer, LastTool, LastArguments) = (server, name, arguments);
             return Task.FromResult(Call);
         }
     }

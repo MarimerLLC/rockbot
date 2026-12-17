@@ -10,7 +10,7 @@ public sealed class BridgeOptions
     public string? HostToken { get; set; }
 
     /// <summary>
-    /// The token <c>rb</c> presents from the sandbox: MCP search and call only, through the same
+    /// The token <c>rb</c> presents from the sandbox: MCP search, call, read and prompt only, through the same
     /// path and the same approval gate as the Host's. Optional; without it the sandbox has no bridge.
     /// </summary>
     public string? SandboxToken { get; set; }

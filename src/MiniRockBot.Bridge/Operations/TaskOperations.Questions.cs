@@ -241,6 +241,11 @@ internal sealed partial class TaskOperations
             await EndAsync(running, OperationStatus.TimedOut,
                 $"it didn't finish within its timeout of {seconds} seconds (time waiting for the user not counted)");
         }
+        catch (UrlElicitationRequiredException ex)
+        {
+            var host = running.Op.Caller == TokenAuth.Host ? running.Op.Session : null;
+            await EndAsync(running, OperationStatus.Completed, null, await urlSteps.RequiredAsync(running.Op.Server, running.Op.Tool, host, ex, CancellationToken.None));
+        }
         catch (McpProtocolException ex)
         {
             await EndAsync(running, OperationStatus.Failed, ex.Message);

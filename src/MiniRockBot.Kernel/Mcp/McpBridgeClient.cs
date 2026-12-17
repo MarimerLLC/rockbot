@@ -7,7 +7,8 @@ namespace MiniRockBot.Kernel.Mcp;
 // The bridge's MCP contract (src/MiniRockBot.Bridge/Mcp/McpGateway.cs), as the kernel reads it.
 
 public sealed record McpServerInfo(
-    string Name, bool Connected, string? Title, string? Version, int ToolCount, string? Error, string? Instructions);
+    string Name, bool Connected, string? Title, string? Version, int ToolCount, string? Error, string? Instructions, bool Resources = false,
+    bool Prompts = false);
 
 public sealed record McpToolInfo(string Server, string Name, string? Title, string? Description, string Effect, JsonElement InputSchema);
 
@@ -25,6 +26,12 @@ public interface IMcpBridge
 
     /// <summary>A call that changes something may come back waiting for approval; its outcome then reaches <paramref name="session"/> as an event.</summary>
     Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct);
+
+    /// <summary>Reads a resource the server publishes, or, with no <paramref name="uri"/>, lists them.</summary>
+    Task<McpCallResult> ReadAsync(string server, string? uri, CancellationToken ct);
+
+    /// <summary>Gets a prompt the server offers, or, with no <paramref name="name"/>, lists them.</summary>
+    Task<McpCallResult> PromptAsync(string server, string? name, JsonElement? arguments, CancellationToken ct);
 }
 
 /// <summary>
@@ -119,6 +126,12 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
 
     public Task<McpCallResult> CallAsync(string server, string tool, JsonElement? arguments, string session, string? run, CancellationToken ct) =>
         PostAsync<McpCallResult>("mcp/call", new { server, tool, arguments, session, run }, ct);
+
+    public Task<McpCallResult> ReadAsync(string server, string? uri, CancellationToken ct) =>
+        PostAsync<McpCallResult>("mcp/read", new { server, uri }, ct);
+
+    public Task<McpCallResult> PromptAsync(string server, string? name, JsonElement? arguments, CancellationToken ct) =>
+        PostAsync<McpCallResult>("mcp/prompt", new { server, name, arguments }, ct);
 
     private static async Task<string> DetailAsync(HttpResponseMessage response, CancellationToken ct)
     {

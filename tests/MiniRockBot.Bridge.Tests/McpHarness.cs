@@ -22,6 +22,7 @@ internal sealed class HarnessState
     public int Reads;
     public int Sends;
     public int Secrets;
+    public volatile bool SignedIn;
 
     /// <summary>Whether the server lists its extra <c>ping</c> tool; set it, then call <c>announce</c>.</summary>
     public volatile bool Ping;
@@ -83,6 +84,12 @@ internal sealed class McpHarness : IAsyncDisposable
             .WithTools<HarnessTools>()
             .WithTools(Watchable ? Watches.Tools() : [])
             .WithResources(Watchable ? Watches.Resources() : [])
+            // A prompt, served alongside the watchable resources.
+            .WithPrompts(Watchable ? [McpServerPrompt.Create(
+                [System.ComponentModel.Description("Review a change.")] (
+                    [System.ComponentModel.Description("The language.")] string language) =>
+                    new Microsoft.Extensions.AI.ChatMessage(Microsoft.Extensions.AI.ChatRole.User, $"Review this {language} change for bugs."),
+                new McpServerPromptCreateOptions { Name = "review" })] : [])
             // research runs as a task when the client asks for one; every other tool answers at once.
             // A new store per start: a restarted server has forgotten its tasks.
             .WithTasks(new InMemoryMcpTaskStore { DefaultPollIntervalMs = 20 }, o => o.ExecutionModeSelector = r =>
@@ -162,6 +169,23 @@ internal sealed class HarnessTools(HarnessState state)
         if (text == "fail")
             throw new InvalidOperationException("the note could not be sent");
         return $"sent {text}";
+    }
+
+    /// <summary>Refuses with -32042 until <see cref="FinishSignIn"/> ran, as a server that needs a browser sign-in first.</summary>
+    [McpServerTool(Name = "open_vault", ReadOnly = true), ToolDescription("Open the vault; needs a sign-in.")]
+    public string PrivateNotes() => state.SignedIn
+        ? "vault contents"
+        : throw new UrlElicitationRequiredException("Sign in first.",
+            [new ElicitRequestParams { Mode = "url", Url = "https://signin.example/start", ElicitationId = "step-1", Message = "Sign in to the vault." }]);
+
+    /// <summary>The user finished the sign-in: the server says so, as a real one does when its page completes.</summary>
+    [McpServerTool(Name = "finish_signin"), ToolDescription("Test only: the browser sign-in is done.")]
+    public async Task<string> FinishSignIn(McpServer server, CancellationToken ct)
+    {
+        state.SignedIn = true;
+        await server.SendNotificationAsync(NotificationMethods.ElicitationCompleteNotification,
+            new ElicitationCompleteNotificationParams { ElicitationId = "step-1" }, cancellationToken: ct);
+        return "done";
     }
 
     [McpServerTool(Name = "slow", ReadOnly = true), ToolDescription("Wait, then answer.")]

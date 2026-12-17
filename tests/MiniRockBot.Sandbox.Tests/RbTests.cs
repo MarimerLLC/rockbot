@@ -116,6 +116,29 @@ public sealed class RbTests
     }
 
     [TestMethod]
+    public async Task Read_And_Prompt_SendTheirTargets_AndPrintTheText()
+    {
+        _callReply = new JsonObject
+        {
+            ["isError"] = false,
+            ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = "bluesky-rocky" }),
+        };
+
+        var (read, readOut, _) = await RbAsync(["mcp", "read", "foragent", "foragent://credentials"]);
+        var (prompt, promptOut, _) = await RbAsync(["mcp", "prompt", "coder", "review", """{"language":"C#"}"""]);
+
+        Assert.AreEqual((0, 0), (read, prompt));
+        StringAssert.Contains(readOut, "bluesky-rocky");
+        StringAssert.Contains(promptOut, "bluesky-rocky");
+        var sent = _requests.ToList();
+        Assert.AreEqual("read", sent[0].Path);
+        Assert.AreEqual("foragent://credentials", (string?)sent[0].Body["uri"]);
+        Assert.AreEqual("prompt", sent[1].Path);
+        Assert.AreEqual("review", (string?)sent[1].Body["name"]);
+        Assert.AreEqual("C#", (string?)sent[1].Body["arguments"]!["language"]);
+    }
+
+    [TestMethod]
     public async Task Call_StartedInTheBackground_PrintsTheOperation_AndExits5()
     {
         _callReply = new JsonObject

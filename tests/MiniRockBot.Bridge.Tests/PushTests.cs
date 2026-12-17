@@ -223,7 +223,7 @@ public sealed class PushTests
     }
 
     /// <summary>An ntfy server's JSON publish endpoint.</summary>
-    private sealed class FakeNtfy : IAsyncDisposable
+    internal sealed class FakeNtfy : IAsyncDisposable
     {
         private WebApplication? _app;
         private readonly ConcurrentQueue<Published> _received = new();

@@ -118,7 +118,7 @@ public sealed class McpGatewayTests
         Assert.AreEqual("Harness instructions: notes are short.", server.Instructions);
 
         var listed = await SearchAsync("", "notes");
-        Assert.HasCount(9, listed.Tools, "every tool but the denied one");
+        Assert.HasCount(11, listed.Tools, "every tool but the denied one");
         Assert.IsEmpty((await SearchAsync("secret")).Tools);
     }
 

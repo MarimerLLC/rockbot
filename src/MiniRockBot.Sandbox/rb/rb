@@ -3,6 +3,8 @@
 
   rb mcp search [QUERY ...] [--server NAME] [--json]
   rb mcp call SERVER TOOL [ARGUMENTS_JSON | -] [--json]
+  rb mcp read SERVER [URI] [--json]
+  rb mcp prompt SERVER [NAME [ARGUMENTS_JSON]] [--json]
   rb a2a list [--json]
   rb a2a send AGENT MESSAGE|- [--operation ID] [--json]
   rb ops list [--all] [--json]
@@ -13,14 +15,16 @@ workspace and their paths printed. ARGUMENTS_JSON is a JSON object; `-` reads it
 A slow tool may run in the background as an operation: `call` prints its id and exits 5, and the
 result goes to the session as an event. `a2a send` sends a message to another AI agent and prints
 its answer, with the same exit codes as `call` (an agent that takes a while answers as an event).
-`--operation` answers the agent's input request on that operation. `ops` lists this session's
+`--operation` answers the agent's input request on that operation. `read` prints a resource a server
+publishes (files are saved like `call`'s), or, without a URI, the server's list of resources.
+`prompt` prints a prompt a server offers, filled in with its arguments, or, without a NAME, the list. `ops` lists this session's
 operations, or stops one.
 
 Exit codes: 0 done; 1 the tool or the bridge reported an error (printed to stderr); 2 bad usage;
 3 waiting for the user's approval (the id is printed; the result goes to the session);
 4 the bridge could not be reached; 5 started in the background (the operation id is printed).
 
-The bridge holds every credential. rb has a token for search, call and this session's operations
+The bridge holds every credential. rb has a token for search, call, read, prompt and this session's operations
 only, and says which session and run it works for (MINIROCKBOT_SESSION and MINIROCKBOT_RUN, set by
 the shell tool).
 """
@@ -135,6 +139,49 @@ def call(args):
     return 0
 
 
+def read(args):
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if len(args) not in (1, 2):
+        fail(2, "usage: rb mcp read SERVER [URI] [--json]")
+    server = args[0]
+    return show(server, "read", bridge("/mcp/read", {"server": server, "uri": args[1] if len(args) == 2 else None}), as_json)
+
+
+def prompt(args):
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if len(args) not in (1, 2, 3):
+        fail(2, "usage: rb mcp prompt SERVER [NAME [ARGUMENTS_JSON]] [--json]")
+    arguments = None
+    if len(args) == 3:
+        try:
+            arguments = json.loads(args[2])
+        except json.JSONDecodeError as e:
+            fail(2, f"rb: the arguments are not JSON: {e}")
+        if not isinstance(arguments, dict):
+            fail(2, "rb: the arguments must be a JSON object.")
+    server = args[0]
+    name = args[1] if len(args) >= 2 else None
+    return show(server, "prompt", bridge("/mcp/prompt", {"server": server, "name": name, "arguments": arguments}), as_json)
+
+
+def show(server, what, result, as_json):
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        for n, item in enumerate(result.get("content") or []):
+            if item.get("data"):
+                print(f"saved {save(server, what, n, item)}")
+            elif item.get("text") is not None:
+                print(item["text"])
+    if result.get("isError"):
+        if not as_json:
+            print(f"rb: {what} from {server} failed ({result.get('error')})", file=sys.stderr)
+        return 1
+    return 0
+
+
 def a2a(args):
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
@@ -213,9 +260,9 @@ def main(argv):
         return ops(argv[1:])
     if len(argv) >= 1 and argv[0] == "a2a":
         return a2a(argv[1:])
-    if len(argv) < 2 or argv[0] != "mcp" or argv[1] not in ("search", "call"):
+    if len(argv) < 2 or argv[0] != "mcp" or argv[1] not in ("search", "call", "read", "prompt"):
         fail(2, __doc__.strip())
-    return search(argv[2:]) if argv[1] == "search" else call(argv[2:])
+    return {"search": search, "call": call, "read": read, "prompt": prompt}[argv[1]](argv[2:])
 
 
 if __name__ == "__main__":

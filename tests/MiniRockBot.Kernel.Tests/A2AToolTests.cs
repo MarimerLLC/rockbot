@@ -100,5 +100,9 @@ public sealed class A2AToolTests
             (LastServer, LastTool, LastSession, LastRun, LastArguments) = (server, tool, session, run, arguments);
             return Task.FromResult(Call);
         }
+
+        public Task<McpCallResult> ReadAsync(string server, string? uri, CancellationToken ct) => Task.FromResult(Call);
+
+        public Task<McpCallResult> PromptAsync(string server, string? name, JsonElement? arguments, CancellationToken ct) => Task.FromResult(Call);
     }
 }

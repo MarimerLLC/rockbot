@@ -14,6 +14,7 @@ internal sealed class McpConnector(
     McpServerConnections connections,
     McpOAuth oauth,
     Operations.TaskOperations operations,
+    McpUrlSteps urlSteps,
     IOptionsMonitor<BridgeOptions> options,
     ILoggerFactory loggerFactory,
     TimeProvider time) : BackgroundService
@@ -333,6 +334,8 @@ internal sealed class McpConnector(
                 // A watch's listen stream: its acknowledgement and its updates (TaskOperations.Watches.cs).
                 new(NotificationMethods.SubscriptionsAcknowledgedNotification, (n, _) => operations.OnListenNotificationAsync(name, n)),
                 new(NotificationMethods.ResourceUpdatedNotification, (n, _) => operations.OnListenNotificationAsync(name, n)),
+                // A browser step the server asked the user for (-32042) is done.
+                new(NotificationMethods.ElicitationCompleteNotification, (n, _) => urlSteps.OnCompleteAsync(name, n)),
             ],
         },
     };

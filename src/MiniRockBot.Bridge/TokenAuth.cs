@@ -8,7 +8,7 @@ namespace MiniRockBot.Bridge;
 /// The bridge's callers present tokens, never keys. The Host's model clients send theirs where a
 /// provider key would go (<c>x-api-key</c> for Anthropic, a bearer token for OpenAI-compatible),
 /// so they need no change to talk to the bridge. <c>rb</c> in the sandbox has its own token, good
-/// for MCP search and call only.
+/// for MCP search, call, read and prompt only.
 /// </summary>
 public static class TokenAuth
 {

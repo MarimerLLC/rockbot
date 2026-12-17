@@ -49,6 +49,28 @@ public static class McpTools
             // Item 10 (local): told the tool asks the user for a region, qwen4 asked first and didn't call it.
             "A tool that asks the user something during the call asks them itself: call it without asking first, since an answer given to you can't reach it. " +
             "A long result is cut and saved whole under .out/; images and other files are saved under inbox/."),
+
+        AIFunctionFactory.Create(
+            async (
+                [Description("The server's name, from mcp_search.")] string server,
+                [Description("The resource's URI. Leave it out to list the server's resources.")] string? uri = null,
+                CancellationToken ct = default) =>
+                await ReadAsync(bridge, sandbox, server, uri, ct),
+            "mcp_read",
+            "Read data an MCP server publishes as a resource (mcp_search marks those servers), such as a list of " +
+            "stored credentials or a document. Without a uri, lists the server's resources. Reading changes nothing. " +
+            "A long result is cut and saved whole under .out/; files are saved under inbox/."),
+
+        AIFunctionFactory.Create(
+            async (
+                [Description("The server's name, from mcp_search.")] string server,
+                [Description("The prompt's name. Leave it out to list the server's prompts and their arguments.")] string? name = null,
+                [Description("The prompt's arguments: a JSON object of strings.")] JsonElement? arguments = null,
+                CancellationToken ct = default) =>
+                await PromptAsync(bridge, sandbox, server, name, arguments, ct),
+            "mcp_prompt",
+            "Get a prompt an MCP server offers (mcp_search marks those servers): ready-made instructions or messages " +
+            "for a task, filled in with its arguments. Without a name, lists the server's prompts. Changes nothing."),
     ];
 
     internal static async Task<string> SearchAsync(IMcpBridge bridge, ISandbox sandbox, string query, string? server, CancellationToken ct)
@@ -64,7 +86,7 @@ public static class McpTools
         {
             var about = string.Join(' ', new[] { s.Title, s.Version }.Where(v => !string.IsNullOrWhiteSpace(v)));
             text.AppendLine(s.Connected
-                ? $"- {s.Name}: connected, {s.ToolCount} tools{(about.Length > 0 ? $" ({about})" : "")}"
+                ? $"- {s.Name}: connected, {s.ToolCount} tools{(s.Resources ? ", resources (mcp_read)" : "")}{(s.Prompts ? ", prompts (mcp_prompt)" : "")}{(about.Length > 0 ? $" ({about})" : "")}"
                 : $"- {s.Name}: not connected ({s.Error})");
         }
 
@@ -110,6 +132,19 @@ public static class McpTools
         var result = await bridge.CallAsync(server, tool, args, session, run, ct);
         if (result.Error == "waiting-for-approval")
             return string.Join("\n", result.Content.Select(c => c.Text)).Trim();
+        return await RenderAsync(sandbox, server, tool, result, ct);
+    }
+
+    internal static async Task<string> ReadAsync(IMcpBridge bridge, ISandbox sandbox, string server, string? uri, CancellationToken ct) =>
+        await RenderAsync(sandbox, server, string.IsNullOrWhiteSpace(uri) ? "resources" : "read", await bridge.ReadAsync(server, uri, ct), ct);
+
+    internal static async Task<string> PromptAsync(
+        IMcpBridge bridge, ISandbox sandbox, string server, string? name, JsonElement? arguments, CancellationToken ct) =>
+        await RenderAsync(sandbox, server, string.IsNullOrWhiteSpace(name) ? "prompts" : name, await bridge.PromptAsync(server, name, arguments, ct), ct);
+
+    /// <summary>A result as the model sees it: text inline, binaries and long text in workspace files.</summary>
+    private static async Task<string> RenderAsync(ISandbox sandbox, string server, string tool, McpCallResult result, CancellationToken ct)
+    {
         var id = Guid.NewGuid().ToString("N")[..8];
         var text = new StringBuilder();
         if (result.IsError)

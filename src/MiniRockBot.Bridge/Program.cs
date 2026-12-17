@@ -21,6 +21,7 @@ builder.Services.AddSingleton<McpConnector>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<McpConnector>());
 builder.Services.AddSingleton<McpGateway>();
 builder.Services.AddSingleton<McpFiles>();
+builder.Services.AddSingleton<McpUrlSteps>();
 // No overall timeout: a large file takes as long as it takes, and the caller's request bounds it.
 builder.Services.AddHttpClient(McpFiles.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
 builder.Services.AddSingleton<MiniRockBot.Bridge.A2A.A2AAgents>();
