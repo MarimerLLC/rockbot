@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "introspection": {
-      "type": "sse",
-      "url": "http://mcp-introspection/"
-    }
-  }
-}

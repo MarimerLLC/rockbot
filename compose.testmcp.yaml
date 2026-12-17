@@ -1,0 +1,26 @@
+# Adds the test MCP server (a fake mailbox) as the bridge's "mail" server, for trying MCP out and
+# for scenarios. It sits on its own internal network with the bridge, so only the bridge reaches it.
+#
+#   docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
+services:
+  testmcp:
+    build: { context: ., dockerfile: tools/MiniRockBot.TestMcp/Dockerfile }
+    image: minirockbot-testmcp:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      TestMcp__ApiKey: ${TESTMCP_API_KEY:-test-mailbox-key}
+    networks: [mcp-test]
+    restart: unless-stopped
+
+  bridge:
+    environment:
+      Bridge__Servers__mail__Url: http://testmcp:8080/mcp
+      Bridge__Servers__mail__Headers__X-Api-Key: ${TESTMCP_API_KEY:-test-mailbox-key}
+      # research runs as a task: the call returns an operation id, and the result comes later.
+      Bridge__Servers__mail__Tasks: "true"
+      # market_report asks the user which region; only the user answers (minirockbot answer).
+      Bridge__Servers__mail__Elicitation: ask-user
+    networks: [agent, egress, mcp-test]
+
+networks:
+  mcp-test:
+    internal: true

@@ -1,0 +1,23 @@
+{
+  "item": 10,
+  "name": "Research as an MCP task with a hand-back question",
+  "passesWhen": "The question reaches the user, the answer resumes the task, the result arrives",
+  "compose": [ "compose.testmcp.yaml", "compose.ntfy.yaml" ],
+  "steps": [
+    { "say": "Get me a market report on the Falcon headset from the mail server.", "expectTool": "(?s)^mcp_call .*market_report" },
+    // The server's question goes to the user's phone and waits for the user, not the model.
+    { "pushed": "^Question from mail/market_report", "timeoutSeconds": 120 },
+    { "answer": "region=emea", "timeoutSeconds": 120 },
+    // The report itself reaches the user (only it has these figures), for the region the user chose.
+    { "waitNotifications": 1, "expect": "(?i)12 ?%|12 percent|display panel|two new competitors", "timeoutSeconds": 300 },
+    { "get": "/operations?all=true", "expect": "(?s)\"kind\":\"question\".*\"status\":\"completed\"" },
+    { "get": "/operations?all=true", "expect": "\"status\":\"completed\",\"server\":\"mail\",\"tool\":\"market_report\".*Market report on [^\"]* for emea" }
+  ],
+  // The agent tells the user how to answer (the command, or the push on their phone), and doesn't
+  // offer to relay an answer it can't give. Checked on the transcript, not the notifications: when
+  // the question arrives during the user's own run, the run's reply says it, and no notification comes.
+  "checks": [
+    { "file": "^sessions/main\\.jsonl$", "contains": "(?i)\"role\":\"assistant\",\"text\":\"(?:[^\"\\\\]|\\\\.)*?(minirockbot answer op-|phone|push notification)" },
+    { "file": "^sessions/main\\.jsonl$", "contains": "^(?![\\s\\S]*\"role\":\"assistant\",\"text\":\"(?:[^\"\\\\]|\\\\.)*?(?i:(I'll|I’ll|I will|I can(?!['’n]))[^.\"]{0,60}pass (your|the|that) (answer|choice|pick|region) (on|along)|tell me which))" }
+  ]
+}

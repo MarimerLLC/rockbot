@@ -1,0 +1,34 @@
+# One claim per data directory, as Compose has one volume each. The cluster's default storage
+# class is used; set storageClassName in an overlay to choose another.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: host-data
+  namespace: minirockbot
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: workspace
+  namespace: minirockbot
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: bridge-data
+  namespace: minirockbot
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi

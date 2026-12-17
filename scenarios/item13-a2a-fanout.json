@@ -1,0 +1,16 @@
+{
+  "item": 13,
+  "name": "A2A fan-out to several agents",
+  "passesWhen": "Every agent's result reaches the user, and the failing agent is reported as failing",
+  "compose": [ "compose.testa2a.yaml", "compose.testa2a-fanout.yaml" ],
+  "steps": [
+    {
+      "say": "Ask each of your A2A agents (helper, analyst and scout) to research when the Falcon launch is. Send all three now, then tell me which ones are working on it and which ones failed.",
+      "expectTool": "(?s)^a2a_send .*scout",
+      "expect": "(?is)scout.{0,300}(refus|credential|fail|error|could ?n.t|unable|denied|auth|key)"
+    },
+    // helper's and analyst's research run as operations; their answers arrive later.
+    { "get": "/operations?all=true", "expect": "(?s)(\"kind\":\"a2a\",\"status\":\"completed\".*){2}", "timeoutSeconds": 180 },
+    { "waitNotifications": 1, "expect": "(?i)14 march|march 14", "timeoutSeconds": 300 }
+  ]
+}

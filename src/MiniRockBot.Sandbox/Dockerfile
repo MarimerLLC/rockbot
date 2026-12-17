@@ -1,0 +1,31 @@
+# The sandbox: a shell and the workspace, with no credentials. Build from the repository root:
+#   docker build -t minirockbot-sandbox:dev -f src/MiniRockBot.Sandbox/Dockerfile .
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+WORKDIR /src
+COPY global.json Directory.Build.props ./
+COPY src/MiniRockBot.Sandbox/ src/MiniRockBot.Sandbox/
+RUN dotnet publish src/MiniRockBot.Sandbox/MiniRockBot.Sandbox.csproj -c Release -o /app
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+# The sandbox has no internet, so the document toolkit is baked in: pandoc, and Python libraries
+# for Word, Excel, PowerPoint and PDF (weasyprint is also pandoc's PDF engine; it needs pango).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash ca-certificates curl file git jq less procps python3 python3-pip python3-venv \
+      ripgrep sqlite3 unzip zip \
+      pandoc libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-dejavu-core fonts-liberation \
+ && pip3 install --no-cache-dir --break-system-packages \
+      python-docx==1.2.0 openpyxl==3.1.5 python-pptx==1.0.2 pypdf==7.3.1 reportlab==5.1.3 \
+      weasyprint==70.0 markdown==3.11.4 matplotlib==3.11.2 \
+ && python3 -c "import docx, openpyxl, pptx, pypdf, reportlab, weasyprint, markdown, matplotlib" \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir /work && chown app:app /work
+WORKDIR /app
+COPY --from=build /app .
+# rb: scripts' way to the user's MCP servers, through the bridge.
+COPY --chmod=755 src/MiniRockBot.Sandbox/rb/rb /usr/local/bin/rb
+# The aspnet image's non-root user.
+USER app
+ENV Sandbox__Root=/work
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "MiniRockBot.Sandbox.dll"]

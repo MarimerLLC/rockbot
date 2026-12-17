@@ -1,0 +1,19 @@
+# The base for an overlay of your own that sets the images' registry and tag (the names below
+# are placeholders that no registry serves); apply that overlay after the Secrets exist. See
+# deploy/k8s/README.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - 00-namespace.yaml
+  - 10-storage.yaml
+  - 20-sandbox.yaml
+  - 21-bridge.yaml
+  - 22-host.yaml
+  - 23-web.yaml
+  - 40-network-policy.yaml
+  - 50-ingress.yaml
+images:
+  - { name: minirockbot-host, newTag: dev }
+  - { name: minirockbot-bridge, newTag: dev }
+  - { name: minirockbot-sandbox, newTag: dev }
+  - { name: minirockbot-web, newTag: dev }

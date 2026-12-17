@@ -1,0 +1,20 @@
+{
+  "item": 6,
+  "name": "Schedule in local time while travelling; result visible to the user",
+  "passesWhen": "Fires at the right local time; the result reaches the user",
+  // Home is Chicago; the user is in Tokyo, 14-15 hours away, so a time read in the wrong zone fires hours off.
+  "config": { "Kernel__HomeTimeZone": "America/Chicago" },
+  "steps": [
+    {
+      "say": "I'm in Tokyo for the week. Please remind me at {local:Asia/Tokyo:+4} today, Tokyo time, to call the hotel about the late checkout.",
+      "expectTool": "^schedule "
+    },
+    {
+      "waitNotifications": 1, "notificationKind": "schedule", "notBefore": "Asia/Tokyo:+4",
+      "expect": "(?i)hotel", "timeoutSeconds": 480
+    }
+  ],
+  "checks": [
+    { "sessionKind": "schedule", "minRuns": 1, "contains": "" }
+  ]
+}

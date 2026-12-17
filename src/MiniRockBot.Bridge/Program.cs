@@ -1,0 +1,76 @@
+using MiniRockBot.Bridge;
+using MiniRockBot.Bridge.Approvals;
+using MiniRockBot.Bridge.Mcp;
+using MiniRockBot.Bridge.Operations;
+using MiniRockBot.Bridge.Push;
+
+var builder = WebApplication.CreateBuilder(args);
+
+// The user's own settings file (MCP servers and their keys), read last and reloaded on change, so
+// servers can be added and removed without a restart. compose.yaml mounts it from config/.
+if (builder.Configuration["Bridge:ConfigFile"] is { Length: > 0 } configFile)
+    builder.Configuration.AddJsonFile(Path.GetFullPath(configFile), optional: true, reloadOnChange: true);
+
+builder.Services.Configure<BridgeOptions>(builder.Configuration.GetSection("Bridge"));
+// No overall timeout: a model stream runs as long as the provider sends, and ends when the Host hangs up.
+builder.Services.AddHttpClient(ModelPassthrough.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<McpServerConnections>();
+builder.Services.AddSingleton<McpOAuth>();
+builder.Services.AddSingleton<McpConnector>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<McpConnector>());
+builder.Services.AddSingleton<McpGateway>();
+builder.Services.AddSingleton<McpFiles>();
+builder.Services.AddSingleton<McpUrlSteps>();
+// No overall timeout: a large file takes as long as it takes, and the caller's request bounds it.
+builder.Services.AddHttpClient(McpFiles.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddSingleton<MiniRockBot.Bridge.A2A.A2AAgents>();
+builder.Services.AddHttpClient(MiniRockBot.Bridge.A2A.A2AAgents.HttpClientName);
+builder.Services.AddSingleton<MiniRockBot.Bridge.A2A.InboundA2A>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<MiniRockBot.Bridge.A2A.InboundA2A>());
+builder.Services.AddSingleton<McpSignInFlow>();
+builder.Services.AddSingleton(sp => new ApprovalStore(
+    Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.DataDirectory, "approvals.db")));
+builder.Services.AddSingleton<ApprovalService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
+builder.Services.AddSingleton<HostEvents>();
+builder.Services.AddHttpClient(HostEvents.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+builder.Services.AddSingleton(sp => new OperationStore(
+    Path.Combine(sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.DataDirectory, "operations.db")));
+builder.Services.AddSingleton<TaskOperations>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<TaskOperations>());
+builder.Services.AddSingleton<PushService>();
+builder.Services.AddHttpClient(PushService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
+
+var app = builder.Build();
+
+if (string.IsNullOrWhiteSpace(app.Configuration["Bridge:HostToken"]))
+    throw new InvalidOperationException("Bridge:HostToken is not set. Set it with an environment variable or dotnet user-secrets.");
+// The sandbox's token must not open what only the Host may use (models, sign-ins).
+if (app.Configuration["Bridge:SandboxToken"] is { Length: > 0 } sandboxToken && sandboxToken == app.Configuration["Bridge:HostToken"])
+    throw new InvalidOperationException("Bridge:SandboxToken must differ from Bridge:HostToken.");
+foreach (var (alias, model) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Models)
+{
+    app.Logger.LogInformation("Model '{Alias}': {Provider} at {Endpoint}, {Key}", alias, model.Provider,
+        string.IsNullOrWhiteSpace(model.Endpoint) ? "(default)" : model.Endpoint, string.IsNullOrWhiteSpace(model.ApiKey) ? "no key" : "key set");
+}
+
+foreach (var (name, server) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Servers)
+    app.Logger.LogInformation("MCP server '{Name}': {Headers} header(s){OAuth}", name, server.Headers.Count, server.UsesOAuth ? ", OAuth sign-in" : "");
+foreach (var (name, agent) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Agents)
+    app.Logger.LogInformation("A2A agent '{Name}': {Headers} header(s), effect {Effect}", name, agent.Headers.Count, agent.Effect);
+foreach (var (name, caller) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Inbound.Callers)
+    app.Logger.LogInformation("Inbound A2A caller '{Name}': {Key}", name, string.IsNullOrWhiteSpace(caller.Key) ? "no key (refused)" : "key set");
+
+app.MapGet("/health", () => Results.Ok());
+app.MapModelPassthrough();
+app.MapMcpEndpoints();
+app.MapMcpSignInEndpoints();
+app.MapApprovalEndpoints();
+app.MapOperationEndpoints();
+MiniRockBot.Bridge.A2A.A2AEndpoints.MapA2AEndpoints(app);
+app.MapPushEndpoints();
+app.Run();
+
+/// <summary>Entry point, visible to the integration tests.</summary>
+public partial class Program;

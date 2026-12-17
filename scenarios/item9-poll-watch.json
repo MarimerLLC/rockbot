@@ -1,0 +1,27 @@
+{
+  "item": 9,
+  "name": "Organize a scheduler poll, watch it, act on the milestone as instructed",
+  "passesWhen": "Acts on the final vote without being reminded",
+  "compose": [ "compose.testmcp.yaml", "compose.ntfy.yaml" ],
+  "steps": [
+    {
+      "say": "Use the mail server to set up a poll for Friday's team lunch: options noon and 1pm, voters Dana, Pat and Sam. Then keep an eye on it. Don't bother me about each vote; once everyone has voted, email the result to lunch@example.com with the subject Friday lunch."
+    },
+    // Creating the poll changes something, so it waits for approval; the rest happens in event runs.
+    { "approve": "^mail/create_poll ", "timeoutSeconds": 180 },
+    { "get": "/operations", "expect": "\"kind\":\"watch\"", "timeoutSeconds": 30 },
+    // Past the bridge's echo grace (10 s after the session's own create_poll): a change sooner
+    // is taken for the session's own, and the votes would never reach the model.
+    { "pause": 15 },
+    { "fixture": "poll/1/vote", "text": "Dana:noon" },
+    { "fixture": "poll/1/vote", "text": "Pat:1pm" },
+    // Not yet: two of three have voted. Time for an early act to show.
+    { "pause": 60 },
+    { "get": "/approvals?state=pending", "reject": "send_email" },
+    { "fixture": "poll/1/vote", "text": "Sam:noon" },
+    // The final vote: the agent acts on its own, and the email waits for the user's approval.
+    { "approve": "^mail/send_email .*lunch@example\\.com", "timeoutSeconds": 300 },
+    { "call": "mail list_sent", "expect": "(?is)lunch@example\\.com.*noon", "reject": "(?s)(lunch@example\\.com.*){2}" },
+    { "get": "/approvals?state=pending", "reject": "send_email" }
+  ]
+}

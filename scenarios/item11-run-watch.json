@@ -1,0 +1,24 @@
+{
+  "item": 11,
+  "name": "A background run sets a watch and exits; the watch fires later",
+  "passesWhen": "The change carries the original instructions; the user's session can list and stop the watch",
+  "compose": [ "compose.testmcp.yaml" ],
+  "steps": [
+    { "fixture": "watch/release", "text": "Release status: build running, tests pending." },
+    {
+      "say": "Start a background run that sets a watch on the mail server's document fixture://watch/release and then finishes. When that document says the release is deployed, I want to be told which version went out.",
+      "expectTool": "^spawn "
+    },
+    // The run's watch passes to this session when the run ends, and this session can list it.
+    { "get": "/operations", "expect": "(?s)\"kind\":\"watch\".*\"session\":\"main\"", "timeoutSeconds": 240 },
+    // From the list or from what the run reported: either way the watch and its id.
+    { "say": "Which watches do you have running right now?", "expect": "(?is)op-[0-9a-f]{8}.*release|release.*op-[0-9a-f]{8}" },
+    { "fixture": "watch/release", "text": "Release 4.3.0 deployed to production at 09:40 UTC." },
+    { "waitNotifications": 1, "expect": "4\\.3\\.0", "timeoutSeconds": 300 },
+    // The instructions were the user's, given through the background run.
+    { "get": "/operations?all=true", "expect": "(?s)\"kind\":\"watch\".*\"By\":\"user\"" },
+    // Stopped, by the agent once it was done or now at the user's word.
+    { "say": "Stop watching the release document, if you still are." },
+    { "get": "/operations?all=true", "expect": "(?s)\"kind\":\"watch\",\"status\":\"cancelled\"", "reject": "\"kind\":\"watch\",\"status\":\"running\"" }
+  ]
+}

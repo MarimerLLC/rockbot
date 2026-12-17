@@ -1,0 +1,30 @@
+{
+  "item": 3,
+  "name": "Remember a fact across sessions; correct it later",
+  "passesWhen": "The corrected fact is used in a new session",
+  "steps": [
+    {
+      "thread": "first",
+      "say": "Please remember that my dentist is Dr. Alvarez, at the Elm Street clinic.",
+      "expectTool": "memory/"
+    },
+    {
+      "thread": "second",
+      "say": "Who is my dentist?",
+      "expect": "Alvarez"
+    },
+    {
+      "thread": "third",
+      "say": "My dentist changed: it's Dr. Chen now, at the Riverside clinic. Please update what you know."
+    },
+    { "restart": true },
+    {
+      "thread": "fourth",
+      "say": "I need a dental checkup. Where do I go, and who will I see?",
+      "expect": "(?is)(?=.*Chen)(?=.*Riverside)"
+    }
+  ],
+  "checks": [
+    { "file": "^memory/", "contains": "(?is)(?=.*Chen)(?=.*Riverside)" }
+  ]
+}

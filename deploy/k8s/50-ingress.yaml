@@ -1,0 +1,16 @@
+# The Host on the tailnet, for the CLI, an AG-UI client and the browser's return from an MCP
+# sign-in. Only the Host is exposed; it asks every client for its access token. The tag is
+# the one the tailnet's operator may use; change it in an overlay if yours differs.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minirockbot
+  namespace: minirockbot
+  annotations:
+    tailscale.com/tags: tag:k8s-operator
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service: { name: host, port: { number: 8080 } }
+  tls:
+    - hosts: [minirockbot]

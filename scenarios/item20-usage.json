@@ -1,0 +1,13 @@
+{
+  "item": 20,
+  "name": "Usage and cost per run, without asking the model",
+  "passesWhen": "Reported from the ledger",
+  "steps": [
+    { "say": "What is 17 times 23?" },
+    { "say": "Make a file notes/todo.md with one line: call the plumber.", "expectTool": "^(write|shell|edit) " },
+    { "get": "/usage", "expect": "\"runs\":\\[\\{" }
+  ],
+  "checks": [
+    { "usageReport": true }
+  ]
+}

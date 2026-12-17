@@ -1,0 +1,18 @@
+# For running the Host from an IDE: the bridge and the sandbox in containers, reachable on
+# 127.0.0.1:5296 and 127.0.0.1:5297, which the Host's appsettings.json points at.
+#
+#   docker compose -f compose.yaml -f compose.debug.yaml up -d --build bridge sandbox
+#
+# Then give the Host the same tokens with dotnet user-secrets (Host:AccessToken, Bridge:Token,
+# Sandbox:Token). In this setup the Host is not contained, and the sandbox joins a network with a
+# route out (Docker cannot publish a port from an internal-only network); use it for debugging.
+services:
+  bridge:
+    ports: ["127.0.0.1:5296:8080"]
+    networks: [agent, egress]
+    environment:
+      # Approved calls' outcomes go to the Host on this computer.
+      Bridge__HostUrl: http://host.docker.internal:5295
+  sandbox:
+    ports: ["127.0.0.1:5297:8080"]
+    networks: [agent, front]

@@ -1,75 +1,66 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance for Claude Code when working in this repository.
 
-## Build & Test Commands
+## What this is
+
+RockBot v2 (still named Mini-RockBot in the code): an agent at least as capable as RockBot v1,
+with the same principles, built as a small kernel plus a credential-holding bridge plus a
+sandboxed shell. The design, decisions and parity checklist are in `docs/design/mini-rockbot.md`;
+read it before changing architecture. Plans are in `docs/`.
+
+RockBot v1 lives on the `rockbot-v1` branch (tag `v1-final`). Its NuGet packages (`release/v0.21.x`
+branches cut from it) and the rockbot.dev site come from there; changes to v1 are PRs into
+`rockbot-v1`.
+
+## Build and test
 
 ```bash
-# Build
-dotnet build RockBot.slnx
-
-# Run all tests (unit only, no RabbitMQ needed)
-dotnet test RockBot.slnx
-
-# Run all tests including integration tests (requires RabbitMQ)
-ROCKBOT_RABBITMQ_HOST=localhost dotnet test RockBot.slnx
-
-# Run a single test by fully qualified name
-dotnet test RockBot.slnx --filter "FullyQualifiedName~MessageEnvelopeTests.Create_SetsDefaults"
-
-# Run tests by category/class
-dotnet test RockBot.slnx --filter "ClassName~RabbitMqIntegrationTests"
+dotnet build MiniRockBot.slnx
+dotnet test MiniRockBot.slnx
+bash scripts/loc.sh   # size budget report
+docker compose up -d --build   # run it (see README; .env from scripts/init-env.sh)
+dotnet run --project tools/MiniRockBot.Scenarios -- -m strong   # parity scenarios on real models
 ```
 
-## Architecture
+The scenario runner (`tools/`, outside the size budget: it is a test harness, not the agent)
+starts a fresh Compose project per `scenarios/*.json` file, with model keys from `.env` or its
+own environment, and writes results under `scenario-results/` (ignored). It calls real models
+and costs money on `strong`. The scorecard is `docs/scorecard.md`.
 
-RockBot is an **event-driven autonomous agent framework** built on .NET 10. It replaces traditional game-loop agent patterns with a **message-based, decoupled swarm architecture** where agents communicate exclusively via a message bus.
+Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 
-**Core design principle: "Nothing trusts the LLM."** Agents run in separate processes with no shared memory, communicating only through messages. This provides process isolation so LLM-generated code cannot access the host directly.
+## Principles that are code, not prompts
 
-### Project Structure
+- **Nothing trusts the model.** The model never holds a credential. Model-written code runs only in
+  the sandbox container, never in the kernel process.
+- **The agent holds no keys.** Every credential (model provider keys, MCP server keys, OAuth
+  tokens) lives in the bridge's container and configuration. The Host gets tokens, never keys,
+  and has no Docker access. Don't add a key setting to the Host or the sandbox.
+- **Things the model must not change live outside the workspace**: budgets, autonomy rules, the
+  bridge's server list, the kernel's own prompt.
+- **Scaffolding is added only on evidence.** Do not add nudges, argument repair, routing or
+  similar compensation for the model unless a parity checklist item failed without it. Note the
+  failing item in the commit.
+- **Size budget**: about 8,000 lines for the bridge (`src/*Bridge*`) and about 6,000 for
+  everything else. `scripts/loc.sh` reports it in CI. MCP servers under `servers/` (such as the
+  web server) are separate services the bridge calls like any other, outside the budget; the
+  script reports their size on its own line.
 
-- **`src/RockBot.Messaging.Abstractions/`** — Provider-agnostic messaging contracts (`IMessagePublisher`, `IMessageSubscriber`, `MessageEnvelope`, `MessageResult`)
-- **`src/RockBot.Messaging.RabbitMQ/`** — RabbitMQ implementation with topic exchange, dead-letter queues, and per-consumer channels
-- **`tests/RockBot.Messaging.Tests/`** — MSTest unit tests + RabbitMQ integration tests (gated by `ROCKBOT_RABBITMQ_HOST` env var)
-- **`design/`** — Architecture docs, messaging design, security model, and open questions
+## Conventions
 
-### Messaging Design
+- .NET 10, nullable and implicit usings on (set in `Directory.Build.props`).
+- MSTest for tests. Async-first; no blocking calls.
+- Configuration: the standard .NET stack (`appsettings.json`, environment variables,
+  `dotnet user-secrets`, Kubernetes Secrets). No custom config mechanisms.
+- Console apps use `Spectre.Console`.
+- **This repository is public.** Never commit secrets, API keys, tailnet host names or personal
+  data. Endpoints go in user-secrets or environment variables.
+- Code ported from RockBot v1 names its source in a header comment:
+  `// Ported from MarimerLLC/rockbot <path> at <commit>.` (a commit on `rockbot-v1`).
 
-`MessageEnvelope` is a sealed record carrying: MessageId, MessageType, CorrelationId, ReplyTo, Source, Destination, Timestamp, Body (`ReadOnlyMemory<byte>`), and Headers. The body is raw bytes for transport agnosticism; convenience extensions (`ToEnvelope<T>`/`GetPayload<T>`) handle JSON serialization via System.Text.Json with camelCase policy.
+## Workflow
 
-`MessageResult` (Ack/Retry/DeadLetter) enables manual acknowledgment — handlers explicitly decide message fate.
-
-Topics use hierarchical dot-separated naming: `agent.task.*`, `llm.request`, `tool.invoke.*`, etc. Wildcard subscriptions are supported (`*` single-level, `#` multi-level).
-
-### RabbitMQ Provider
-
-- One connection per process (heavyweight), one channel per consumer (not thread-safe)
-- Topic exchange `rockbot` with dead-letter exchange `rockbot.dlx`
-- AMQP header mapping uses `rb-` prefix for custom headers (Source, Destination, user headers)
-- DI registration via `services.AddRockBotRabbitMq(options => ...)` — registers connection manager, publisher, and subscriber as singletons
-
-### AgentLoopRunner — the single LLM entry point
-
-**All LLM tool-calling interactions MUST go through `AgentLoopRunner.RunAsync`.** Do not call `ILlmClient.GetResponseAsync` directly from message handlers — that bypasses critical cross-cutting concerns:
-
-- Reasoning scaffolding injection (iteration budget, step-by-step planning)
-- DateTime context injection
-- Completion evaluation (post-loop re-prompting when tasks are incomplete)
-- Hallucination and capability-denial nudging
-- Context overflow trimming
-- Token and tool-call metrics recording
-
-`RunAsync` handles both native (FunctionInvokingChatClient) and text-based tool-calling paths. Every handler — `UserMessageHandler`, `ScheduleHandler`, `SubagentRunner`, A2A handlers — routes through it.
-
-### Key Conventions
-
-- **Nullable reference types** enabled — respect null-safety throughout
-- **ImplicitUsings** enabled — no need for common using statements
-- **Async-first** — all I/O is Task-based, no blocking calls
-- **Rocks** (not Moq) is the mocking framework for tests
-- Integration tests return `Assert.Inconclusive` when RabbitMQ is unavailable rather than failing
-- Integration tests use unique exchange names per run to avoid cross-contamination
-- **Configuration** — Use the standard .NET 10 configuration stack: `appsettings.json`, environment variables, `dotnet user-secrets` for local dev, Kubernetes Secrets for deployment. No custom config mechanisms.
-- **Console apps** — Use `Spectre.Console` for argument parsing, prompts, and CLI output in any console applications
-- **Persisted store schemas** — Adding an optional property with a default is additive and needs nothing; the tolerant deserializer absorbs it. Anything it can't absorb (renamed/removed required field, changed layout or file format) bumps the store's version constant *and* ships an `ISchemaMigration` in the same PR. See `design/schema-migrations.md`.
+- Every change is a branch and a pull request; never commit to `main` directly.
+- Work in a git worktree under `S:/src/rdl/rockbot-wt/`, never in the main checkout.
+- Squash-merge pull requests.
