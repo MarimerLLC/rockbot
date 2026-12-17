@@ -7,6 +7,7 @@
     <Project Path="src/RockBot.Cli/RockBot.Cli.csproj" />
     <Project Path="src/RockBot.Host/RockBot.Host.csproj" />
     <Project Path="src/RockBot.Kernel/RockBot.Kernel.csproj" />
+    <Project Path="src/RockBot.Llm.Anthropic/RockBot.Llm.Anthropic.csproj" />
     <Project Path="src/RockBot.Sandbox/RockBot.Sandbox.csproj" />
   </Folder>
   <Folder Name="/tools/">
@@ -18,6 +19,7 @@
     <Project Path="tests/RockBot.Bridge.Tests/RockBot.Bridge.Tests.csproj" />
     <Project Path="tests/RockBot.Host.Tests/RockBot.Host.Tests.csproj" />
     <Project Path="tests/RockBot.Kernel.Tests/RockBot.Kernel.Tests.csproj" />
+    <Project Path="tests/RockBot.Llm.Anthropic.Tests/RockBot.Llm.Anthropic.Tests.csproj" />
     <Project Path="tests/RockBot.Sandbox.Tests/RockBot.Sandbox.Tests.csproj" />
     <Project Path="tests/RockBot.Web.Tests/RockBot.Web.Tests.csproj" />
   </Folder>

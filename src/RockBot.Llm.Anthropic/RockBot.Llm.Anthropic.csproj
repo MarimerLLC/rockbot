@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The native Anthropic (Claude API) chat client the Host uses, with prompt caching. Ported
+       from RockBot v1, where it was the RockBot.Llm.Anthropic NuGet package. -->
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RockBot.Llm.Anthropic.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="12.55.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.*" />
+    <!-- Errors are rethrown as ClientResultException, like the OpenAI SDK's. -->
+    <PackageReference Include="System.ClientModel" Version="1.16.0" />
+  </ItemGroup>
+
+</Project>
