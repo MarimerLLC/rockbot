@@ -130,6 +130,11 @@ PowerPoint and PDF baked in, since it has no internet to install them. The clien
 files embedded in the Host (`src/RockBot.Host/ui/`), plain JavaScript with no build step;
 the token stays in the browser's local storage.
 
+The new web UI (`ui/RockBot.Ui`, Blazor Server, with v1's look) runs as the `ui` service at
+`http://127.0.0.1:5290/`. It holds the Host's token itself, so the browser never sees it, and
+asks for no sign-in unless you turn on `Auth__*`. It is being ported in stages
+([web UI plan](docs/web-ui-plan.md)); so far it shows the threads and their history.
+
 `--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
 are Docker volumes (`rockbot_workspace`, `rockbot_host-data`); set
 `ROCKBOT_WORKSPACE` in `.env` to a directory to keep the workspace where you can read and

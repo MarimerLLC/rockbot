@@ -14,3 +14,19 @@ spec:
     service: { name: host, port: { number: 8080 } }
   tls:
     - hosts: [minirockbot]
+---
+# The web UI on the tailnet. With sign-in off (the default) the tailnet is its only gate, as
+# for v1's Blazor UI; turn on Auth__* in the minirockbot-ui Secret to require a Google sign-in.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: minirockbot-ui
+  namespace: minirockbot
+  annotations:
+    tailscale.com/tags: tag:k8s-operator
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service: { name: ui, port: { number: 8080 } }
+  tls:
+    - hosts: [minirockbot-ui]

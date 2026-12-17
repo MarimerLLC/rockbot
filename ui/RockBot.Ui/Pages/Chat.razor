@@ -1,0 +1,150 @@
+@page "/"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.AspNetCore.Authorization
+@using RockBot.Ui.Auth
+@inject HostClient Host
+@inject IJSRuntime JS
+
+@* Markup and classes follow v1's Chat.razor (MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Pages/Chat.razor
+   at ff6c5cc) so its app.css applies; the state behind it is v2's threads. *@
+
+<PageTitle>RockBot</PageTitle>
+
+<div class="chat-container d-flex flex-column">
+    <header class="chat-header">
+        <h1 class="chat-title">
+            <img class="brand-mark" src="@Assets["images/rockbot-mark-64.png"]"
+                 srcset="@Assets["images/rockbot-mark-64.png"] 1x, @Assets["images/rockbot-mark-128.png"] 2x"
+                 width="30" height="30" alt="" />
+            <span class="chat-title-text">RockBot</span>
+        </h1>
+        <div class="status-row">
+            <label class="visually-hidden" for="thread-picker">Conversation</label>
+            <select id="thread-picker" class="form-select form-select-sm thread-picker" value="@_threadId"
+                    @onchange="e => SelectThreadAsync(e.Value?.ToString())">
+                @if (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId))
+                {
+                    <option value="@_threadId">@_threadId</option>
+                }
+                @if (_threads is not null)
+                {
+                    @foreach (var thread in _threads.Threads)
+                    {
+                        <option value="@thread.Id">@ThreadLabel(thread)</option>
+                    }
+                }
+            </select>
+            <button type="button" class="icon-btn" @onclick="RefreshAsync" title="Refresh" aria-label="Refresh">
+                <RbIcon Name="refresh-cw" Size="15" />
+            </button>
+            <button type="button" class="icon-btn" @onclick="ToggleDarkModeAsync"
+                    title="Toggle dark/light mode" aria-label="@(_dark ? "Switch to light mode" : "Switch to dark mode")">
+                @(_dark ? "☀️" : "🌙")
+            </button>
+            @* A form POST, guarded by antiforgery; shown only to a signed-in user (with Auth:Enabled=false
+               the default policy lets everyone in and there is no logout endpoint). *@
+            <AuthorizeView>
+                <Authorized>
+                    @if (context.User.Identity?.IsAuthenticated == true)
+                    {
+                        <form method="post" action="/auth/logout" class="d-inline">
+                            <AntiforgeryToken />
+                            <button type="submit" class="icon-btn text-btn"
+                                    title="@($"Sign out {UserAllowlist.GetEmail(context.User)}")" aria-label="Sign out">
+                                <span class="label-wide">Sign out</span>
+                                <RbIcon Name="log-out" Size="14" Class="label-narrow" />
+                            </button>
+                        </form>
+                    }
+                </Authorized>
+            </AuthorizeView>
+        </div>
+    </header>
+
+    <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
+        @if (_error is not null)
+        {
+            <div class="message-wrapper agent-message">
+                <CategoryAvatar />
+                <div class="message-bubble error-message"><div class="message-content">@_error</div></div>
+            </div>
+        }
+        else if (_messages is null)
+        {
+            <p class="text-muted p-3">Loading…</p>
+        }
+        else if (_messages.Count == 0)
+        {
+            <p class="text-muted p-3">No messages in this conversation yet.</p>
+        }
+        else
+        {
+            @foreach (var message in _messages)
+            {
+                var fromUser = message.Role == "user";
+                <div class="message-wrapper @(fromUser ? "user-message" : "agent-message")" @key="message.Seq">
+                    @if (!fromUser)
+                    {
+                        <CategoryAvatar Kind="agent" />
+                    }
+                    <div class="message-bubble">
+                        <div class="message-content">@((MarkupString)SafeMarkdownRenderer.RenderSafe(message.Text))</div>
+                        <div class="message-time">@message.At.ToLocalTime().ToString("MMM d, h:mm tt")</div>
+                    </div>
+                </div>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    private const string DefaultThread = "main";
+    private ThreadList? _threads;
+    private IReadOnlyList<HistoryMessage>? _messages;
+    private string _threadId = DefaultThread;
+    private string? _error;
+    private bool _dark;
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        _dark = await JS.InvokeAsync<bool>("chatHelpers.isDarkMode");
+        StateHasChanged();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            _error = null;
+            _threads = await Host.GetThreadsAsync();
+            _messages = await Host.GetHistoryAsync(_threadId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            _error = $"Can't reach RockBot's Host: {ex.Message}";
+        }
+    }
+
+    private async Task SelectThreadAsync(string? threadId)
+    {
+        if (string.IsNullOrWhiteSpace(threadId) || threadId == _threadId)
+            return;
+        _threadId = threadId;
+        _messages = null;
+        await RefreshAsync();
+    }
+
+    private async Task ToggleDarkModeAsync()
+    {
+        _dark = !_dark;
+        await JS.InvokeVoidAsync("chatHelpers.setDarkMode", _dark);
+    }
+
+    private static string ThreadLabel(ThreadInfo thread) =>
+        (thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
+}

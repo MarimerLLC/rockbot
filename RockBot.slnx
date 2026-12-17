@@ -2,6 +2,9 @@
   <Folder Name="/servers/">
     <Project Path="servers/RockBot.Web/RockBot.Web.csproj" />
   </Folder>
+  <Folder Name="/ui/">
+    <Project Path="ui/RockBot.Ui/RockBot.Ui.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/RockBot.Bridge/RockBot.Bridge.csproj" />
     <Project Path="src/RockBot.Cli/RockBot.Cli.csproj" />
@@ -21,6 +24,7 @@
     <Project Path="tests/RockBot.Kernel.Tests/RockBot.Kernel.Tests.csproj" />
     <Project Path="tests/RockBot.Llm.Anthropic.Tests/RockBot.Llm.Anthropic.Tests.csproj" />
     <Project Path="tests/RockBot.Sandbox.Tests/RockBot.Sandbox.Tests.csproj" />
+    <Project Path="tests/RockBot.Ui.Tests/RockBot.Ui.Tests.csproj" />
     <Project Path="tests/RockBot.Web.Tests/RockBot.Web.Tests.csproj" />
   </Folder>
 </Solution>

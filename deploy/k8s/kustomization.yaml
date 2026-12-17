@@ -10,6 +10,7 @@ resources:
   - 21-bridge.yaml
   - 22-host.yaml
   - 23-web.yaml
+  - 24-ui.yaml
   - 40-network-policy.yaml
   - 50-ingress.yaml
 images:
@@ -17,3 +18,4 @@ images:
   - { name: rockbot-bridge, newTag: dev }
   - { name: rockbot-sandbox, newTag: dev }
   - { name: rockbot-web, newTag: dev }
+  - { name: rockbot-ui, newTag: dev }

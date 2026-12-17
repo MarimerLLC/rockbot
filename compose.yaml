@@ -35,6 +35,22 @@ services:
       bridge: { condition: service_started }
     restart: unless-stopped
 
+  # The web UI. It holds the Host's access token, so your browser never sees it; with sign-in off
+  # (the default) anyone who reaches its port uses RockBot, so it listens on this machine only.
+  ui:
+    build: { context: ., dockerfile: ui/RockBot.Ui/Dockerfile }
+    image: rockbot-ui:${ROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      Host__Url: http://host:8080
+      Host__AccessToken: ${ROCKBOT_ACCESS_TOKEN:?set ROCKBOT_ACCESS_TOKEN in .env}
+    volumes:
+      - ui-data:/data
+    ports:
+      - "127.0.0.1:${ROCKBOT_UI_PORT:-5290}:8080"
+    networks: [front]
+    depends_on: [host]
+    restart: unless-stopped
+
   sandbox:
     build: { context: ., dockerfile: src/RockBot.Sandbox/Dockerfile }
     image: rockbot-sandbox:${ROCKBOT_IMAGE_TAG:-dev}
@@ -98,3 +114,4 @@ volumes:
   host-data: {}
   workspace: {}
   bridge-data: {}
+  ui-data: {}

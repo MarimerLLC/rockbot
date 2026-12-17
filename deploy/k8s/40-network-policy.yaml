@@ -1,6 +1,7 @@
 # Who may talk to whom. Compose gets this from its networks; here the cluster enforces it.
 #
 #   clients (tailscale proxy) -> host -> bridge -> the world
+#   browsers (tailscale proxy) -> ui -> host
 #                                host -> sandbox -> bridge (MCP search and call only)
 #                                          bridge -> sandbox (files for MCP servers only)
 #                                          bridge -> web -> the public internet
@@ -47,6 +48,7 @@ spec:
       ports: [{ port: 8080, protocol: TCP }]
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui } }
       ports: [{ port: 8080, protocol: TCP }]
   egress:
     - to:
@@ -115,3 +117,21 @@ spec:
         - ipBlock:
             cidr: ::/0
             except: ["fc00::/7", "fe80::/10", "64:ff9b::/96", "2002::/16"]
+---
+# The web UI: browsers reach it through the tailscale ingress; it reaches only the Host.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ui
+  namespace: minirockbot
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tailscale } }
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
+      ports: [{ port: 8080, protocol: TCP }]
