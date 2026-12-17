@@ -13,7 +13,7 @@ resources:
   - 40-network-policy.yaml
   - 50-ingress.yaml
 images:
-  - { name: minirockbot-host, newTag: dev }
-  - { name: minirockbot-bridge, newTag: dev }
-  - { name: minirockbot-sandbox, newTag: dev }
-  - { name: minirockbot-web, newTag: dev }
+  - { name: rockbot-host, newTag: dev }
+  - { name: rockbot-bridge, newTag: dev }
+  - { name: rockbot-sandbox, newTag: dev }
+  - { name: rockbot-web, newTag: dev }

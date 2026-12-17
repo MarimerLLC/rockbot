@@ -1,4 +1,4 @@
-# Running mini-RockBot on Kubernetes
+# Running RockBot on Kubernetes
 
 The same three containers as `compose.yaml`, plus the web MCP server, in their own namespace
 (`minirockbot`):
@@ -26,11 +26,11 @@ Build from the repository root and push to a registry the cluster can pull from:
 ```bash
 for c in host bridge sandbox; do
   C=$(echo ${c:0:1} | tr a-z A-Z)${c:1}
-  docker build --platform linux/amd64 -f src/MiniRockBot.$C/Dockerfile -t REGISTRY/minirockbot-$c:TAG .
-  docker push REGISTRY/minirockbot-$c:TAG
+  docker build --platform linux/amd64 -f src/RockBot.$C/Dockerfile -t REGISTRY/rockbot-$c:TAG .
+  docker push REGISTRY/rockbot-$c:TAG
 done
-docker build --platform linux/amd64 -f servers/MiniRockBot.Web/Dockerfile -t REGISTRY/minirockbot-web:TAG .
-docker push REGISTRY/minirockbot-web:TAG
+docker build --platform linux/amd64 -f servers/RockBot.Web/Dockerfile -t REGISTRY/rockbot-web:TAG .
+docker push REGISTRY/rockbot-web:TAG
 ```
 
 ## 2. Secrets
@@ -42,7 +42,7 @@ are environment variable names; the `minirockbot-*` token values are random stri
 | Secret | Keys |
 |---|---|
 | `minirockbot-host` | `Host__AccessToken` (your clients'), `Bridge__Token` (= bridge `Bridge__HostToken`), `Sandbox__Token` (= sandbox `Sandbox__Token`); optional `Kernel__DefaultModel`, `Kernel__HomeTimeZone`, `Host__OAuthRedirectUri` (`https://<the ingress host>/mcp-oauth/callback`) |
-| `minirockbot-sandbox` | `Sandbox__Token`, `MINIROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
+| `minirockbot-sandbox` | `Sandbox__Token`, `ROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
 | `minirockbot-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
 | `minirockbot-web` (optional) | `Web__ApiKey` (a random string; the bridge sends it), `Web__BraveApiKey` (a [Brave Search API](https://brave.com/search/api/) key; without it there is no `web_search`) |
 | `minirockbot-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |
@@ -64,10 +64,10 @@ Point the images at your registry in an overlay of your own, outside the reposit
 # my-overlay/kustomization.yaml
 resources: [<path to>/deploy/k8s]
 images:
-  - { name: minirockbot-host, newName: REGISTRY/minirockbot-host, newTag: TAG }
-  - { name: minirockbot-bridge, newName: REGISTRY/minirockbot-bridge, newTag: TAG }
-  - { name: minirockbot-sandbox, newName: REGISTRY/minirockbot-sandbox, newTag: TAG }
-  - { name: minirockbot-web, newName: REGISTRY/minirockbot-web, newTag: TAG }
+  - { name: rockbot-host, newName: REGISTRY/rockbot-host, newTag: TAG }
+  - { name: rockbot-bridge, newName: REGISTRY/rockbot-bridge, newTag: TAG }
+  - { name: rockbot-sandbox, newName: REGISTRY/rockbot-sandbox, newTag: TAG }
+  - { name: rockbot-web, newName: REGISTRY/rockbot-web, newTag: TAG }
 ```
 
 ```bash
@@ -89,6 +89,6 @@ kubectl exec -n minirockbot deploy/sandbox -- rb mcp search
 kubectl logs -n minirockbot deploy/bridge | grep 'Connected to MCP server'
 ```
 
-Then use the CLI against the Ingress's address (`MINIROCKBOT_URL`, `MINIROCKBOT_TOKEN`), or
-`kubectl port-forward -n minirockbot svc/host 5295:8080`. `minirockbot signin <server>` opens
+Then use the CLI against the Ingress's address (`ROCKBOT_URL`, `ROCKBOT_TOKEN`), or
+`kubectl port-forward -n minirockbot svc/host 5295:8080`. `rockbot signin <server>` opens
 the server's sign-in; the browser returns to `Host__OAuthRedirectUri`.

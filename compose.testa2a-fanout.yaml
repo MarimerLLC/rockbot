@@ -4,7 +4,7 @@
 services:
   testa2a-analyst:
     # The image compose.testa2a.yaml builds.
-    image: minirockbot-testa2a:${MINIROCKBOT_IMAGE_TAG:-dev}
+    image: rockbot-testa2a:${ROCKBOT_IMAGE_TAG:-dev}
     environment:
       TestA2A__Name: analyst
       TestA2A__ApiKey: ${TESTA2A_API_KEY:-test-agent-key}

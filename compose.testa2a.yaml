@@ -4,8 +4,8 @@
 #   docker compose -f compose.yaml -f compose.testa2a.yaml up -d --build
 services:
   testa2a:
-    build: { context: ., dockerfile: tools/MiniRockBot.TestA2A/Dockerfile }
-    image: minirockbot-testa2a:${MINIROCKBOT_IMAGE_TAG:-dev}
+    build: { context: ., dockerfile: tools/RockBot.TestA2A/Dockerfile }
+    image: rockbot-testa2a:${ROCKBOT_IMAGE_TAG:-dev}
     environment:
       TestA2A__Name: helper
       TestA2A__ApiKey: ${TESTA2A_API_KEY:-test-agent-key}

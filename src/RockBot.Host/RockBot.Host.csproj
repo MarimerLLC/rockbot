@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <UserSecretsId>mini-rockbot-host</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="AGUI.Abstractions" Version="1.0.1" />
+    <PackageReference Include="RockBot.Llm.Anthropic" Version="0.21.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.*" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RockBot.Kernel\RockBot.Kernel.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The browser client, served by WebUiEndpoints. -->
+    <Content Remove="ui\**" />
+    <None Remove="ui\**" />
+    <EmbeddedResource Include="ui\**" LogicalName="ui/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="RockBot.Host.Tests" />
+  </ItemGroup>
+
+</Project>

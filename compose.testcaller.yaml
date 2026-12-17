@@ -3,4 +3,4 @@
 services:
   bridge:
     environment:
-      Bridge__Inbound__Callers__peer__Key: ${MINIROCKBOT_A2A_PEER_KEY:-}
+      Bridge__Inbound__Callers__peer__Key: ${ROCKBOT_A2A_PEER_KEY:-}

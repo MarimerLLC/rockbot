@@ -20,7 +20,7 @@ spec:
       securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, fsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: bridge
-          image: minirockbot-bridge
+          image: rockbot-bridge
           ports: [{ name: http, containerPort: 8080 }]
           env:
             - { name: Bridge__Models__strong__Provider, value: Anthropic }

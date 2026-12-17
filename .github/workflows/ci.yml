@@ -20,12 +20,12 @@ jobs:
           dotnet-version: '10.x'
 
       - name: Build
-        if: hashFiles('MiniRockBot.slnx') != ''
-        run: dotnet build MiniRockBot.slnx
+        if: hashFiles('RockBot.slnx') != ''
+        run: dotnet build RockBot.slnx
 
       - name: Test
-        if: hashFiles('MiniRockBot.slnx') != ''
-        run: dotnet test MiniRockBot.slnx
+        if: hashFiles('RockBot.slnx') != ''
+        run: dotnet test RockBot.slnx
 
       - name: Size budget
         run: bash scripts/loc.sh

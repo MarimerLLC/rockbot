@@ -4,8 +4,8 @@
 #   docker compose -f compose.yaml -f compose.testmcp.yaml up -d --build
 services:
   testmcp:
-    build: { context: ., dockerfile: tools/MiniRockBot.TestMcp/Dockerfile }
-    image: minirockbot-testmcp:${MINIROCKBOT_IMAGE_TAG:-dev}
+    build: { context: ., dockerfile: tools/RockBot.TestMcp/Dockerfile }
+    image: rockbot-testmcp:${ROCKBOT_IMAGE_TAG:-dev}
     environment:
       TestMcp__ApiKey: ${TESTMCP_API_KEY:-test-mailbox-key}
     networks: [mcp-test]
@@ -17,7 +17,7 @@ services:
       Bridge__Servers__mail__Headers__X-Api-Key: ${TESTMCP_API_KEY:-test-mailbox-key}
       # research runs as a task: the call returns an operation id, and the result comes later.
       Bridge__Servers__mail__Tasks: "true"
-      # market_report asks the user which region; only the user answers (minirockbot answer).
+      # market_report asks the user which region; only the user answers (rockbot answer).
       Bridge__Servers__mail__Elicitation: ask-user
     networks: [agent, egress, mcp-test]
 

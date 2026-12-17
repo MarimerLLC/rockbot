@@ -35,13 +35,13 @@
     },
     "Inbound": {
       "Callers": { "social": { "Key": "the key you gave it" } },
-      "PublicUrl": "https://minirockbot.example.com/a2a"
+      "PublicUrl": "https://rockbot.example.com/a2a"
     },
     "Push": {
       "Url": "https://ntfy.example.com",
       "Token": "the ntfy access token",
-      "Topic": "minirockbot",
-      "ApprovalTopic": "minirockbot-approvals"
+      "Topic": "rockbot",
+      "ApprovalTopic": "rockbot-approvals"
     },
     "Autonomy": [
       { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }

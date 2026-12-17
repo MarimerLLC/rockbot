@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>rockbot-scenarios</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="A2A" Version="1.0.0-preview4" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
+    <PackageReference Include="Spectre.Console" Version="0.50.*" />
+    <PackageReference Include="Spectre.Console.Cli" Version="0.50.*" />
+  </ItemGroup>
+
+</Project>
