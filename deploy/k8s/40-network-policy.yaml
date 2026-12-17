@@ -3,6 +3,7 @@
 #   clients (tailscale proxy) -> host -> bridge -> the world
 #                                host -> sandbox -> bridge (MCP search and call only)
 #                                          bridge -> sandbox (files for MCP servers only)
+#                                          bridge -> web -> the public internet
 #
 # Everything not allowed below is dropped, in and out, for every pod in the namespace.
 apiVersion: networking.k8s.io/v1
@@ -91,3 +92,26 @@ spec:
       ports: [{ port: 8080, protocol: TCP }]
   egress:
     - {}
+---
+# The web server: called by the bridge only; reaches DNS and the public internet, never the
+# cluster, the node's networks or a metadata service (the server checks addresses too).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web
+  namespace: minirockbot
+spec:
+  podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: web } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: bridge } }
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        - ipBlock:
+            cidr: ::/0
+            except: ["fc00::/7", "fe80::/10", "64:ff9b::/96", "2002::/16"]

@@ -1,0 +1,26 @@
+# Adds the web MCP server (web_search, web_fetch, with a headless Chromium) as the bridge's "web"
+# server. Only the bridge reaches it; it reaches the internet. Set BRAVE_API_KEY in .env for search.
+#
+#   docker compose -f compose.yaml -f compose.web.yaml up -d --build
+services:
+  web:
+    build: { context: ., dockerfile: servers/MiniRockBot.Web/Dockerfile }
+    image: minirockbot-web:${MINIROCKBOT_IMAGE_TAG:-dev}
+    environment:
+      Web__ApiKey: ${WEB_MCP_API_KEY:-local-web-key}
+      Web__BraveApiKey: ${BRAVE_API_KEY:-}
+    shm_size: 256m
+    # Its own way out, so it shares no network with anything but the bridge.
+    networks: [web, web-egress]
+    restart: unless-stopped
+
+  bridge:
+    environment:
+      Bridge__Servers__web__Url: http://web:8080/mcp
+      Bridge__Servers__web__Headers__Authorization: Bearer ${WEB_MCP_API_KEY:-local-web-key}
+    networks: [agent, egress, web]
+
+networks:
+  web:
+    internal: true
+  web-egress: {}

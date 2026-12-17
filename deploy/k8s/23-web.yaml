@@ -1,0 +1,51 @@
+# The web MCP server (web_search, web_fetch, with a headless Chromium): one of the bridge's MCP
+# servers. It holds only its own Brave key, reaches only public addresses, and only the bridge
+# reaches it. Add it to bridge.json as "web" (see README).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: minirockbot
+  labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: web }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: web }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: web }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # 1654: the aspnet image's "app" user.
+      securityContext: { runAsNonRoot: true, runAsUser: 1654, runAsGroup: 1654, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: web
+          image: minirockbot-web
+          ports: [{ name: http, containerPort: 8080 }]
+          # Web__ApiKey (the bridge sends it as a Bearer token) and Web__BraveApiKey. Without the
+          # Secret the server still fetches pages, but has no search and asks for no key.
+          envFrom: [{ secretRef: { name: minirockbot-web, optional: true } }]
+          volumeMounts:
+            - { name: shm, mountPath: /dev/shm }
+            - { name: tmp, mountPath: /tmp }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1536Mi }
+      volumes:
+        # Chromium wants more shared memory than a container's default 64 MB.
+        - name: shm
+          emptyDir: { medium: Memory, sizeLimit: 256Mi }
+        - name: tmp
+          emptyDir: { sizeLimit: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: minirockbot
+spec:
+  selector: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: web }
+  ports: [{ name: http, port: 8080, targetPort: http }]

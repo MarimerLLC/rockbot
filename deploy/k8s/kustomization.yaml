@@ -9,9 +9,11 @@ resources:
   - 20-sandbox.yaml
   - 21-bridge.yaml
   - 22-host.yaml
+  - 23-web.yaml
   - 40-network-policy.yaml
   - 50-ingress.yaml
 images:
   - { name: minirockbot-host, newTag: dev }
   - { name: minirockbot-bridge, newTag: dev }
   - { name: minirockbot-sandbox, newTag: dev }
+  - { name: minirockbot-web, newTag: dev }

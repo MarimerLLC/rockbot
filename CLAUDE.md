@@ -40,7 +40,9 @@ Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
   similar compensation for the model unless a parity checklist item failed without it. Note the
   failing item in the commit.
 - **Size budget**: about 8,000 lines for the bridge (`src/*Bridge*`) and about 6,000 for
-  everything else. `scripts/loc.sh` reports it in CI.
+  everything else. `scripts/loc.sh` reports it in CI. MCP servers under `servers/` (such as the
+  web server) are separate services the bridge calls like any other, outside the budget; the
+  script reports their size on its own line.
 
 ## Conventions
 
