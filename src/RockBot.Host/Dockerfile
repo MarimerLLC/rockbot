@@ -5,6 +5,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props ./
 COPY src/RockBot.Kernel/ src/RockBot.Kernel/
+COPY src/RockBot.Llm.Anthropic/ src/RockBot.Llm.Anthropic/
 COPY src/RockBot.Host/ src/RockBot.Host/
 RUN dotnet publish src/RockBot.Host/RockBot.Host.csproj -c Release -o /app
 

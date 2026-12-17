@@ -6,7 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="AGUI.Abstractions" Version="1.0.1" />
-    <PackageReference Include="RockBot.Llm.Anthropic" Version="0.21.0" />
+    <ProjectReference Include="..\RockBot.Llm.Anthropic\RockBot.Llm.Anthropic.csproj" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.*" />
   </ItemGroup>
 
