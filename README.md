@@ -1,26 +1,86 @@
-# RockBot v2
+# RockBot
 
-This is RockBot v2. It began as Mini-RockBot, an experiment: can an agent be **at least as
-capable as RockBot v1**, keep its principles, and be far smaller, by letting a capable model do
-the work v1's scaffolding does? It was developed in
+An autonomous, cloud-native personal agent.
+
+<img width="153" height="153" alt="RockBot logo" src="docs/assets/images/rockbot-s.png" />
+
+---
+
+## What is RockBot?
+
+RockBot is a personal AI agent that works for you around the clock: it chats with you, reads
+and acts on your email, calendar, files and other services through MCP servers, works with
+other agents over A2A, runs scheduled tasks, watches for changes, and asks before it does
+anything that matters.
+
+It is built so that a capable model can do real work without being trusted with your secrets:
+
+- **The model never holds a credential.** A bridge holds every key (model providers, MCP
+  servers, OAuth tokens) and is the only way out to MCP servers and A2A agents.
+- **Model-written code runs only in a sandbox,** a separate container with a workspace of files
+  and no network of its own.
+- **MCP and A2A are the integration surfaces,** in both directions, including callbacks:
+  resource watches, long-running tasks and questions for the user.
+- **Safety boundaries are code, not prompts:** the approval gate, budgets and the sandbox.
+
+The agent itself is small: a kernel (durable inbox, a serializer per session, one model loop), a
+sandboxed shell, and about ten tools. Memory, skills and saved pipelines are files the model
+reads and writes. It runs as a handful of containers with Docker Compose or on Kubernetes, and
+works with frontier models (Anthropic) and self-hosted ones (any OpenAI-compatible endpoint).
+
+You can get an overview via this [RockBot web presentation](https://marimerllc.github.io/rockbot-presentation/).
+
+### RockBot v2
+
+This is RockBot v2. It began as Mini-RockBot, an experiment in whether an agent could be **at
+least as capable as RockBot v1**, keep its principles, and be far smaller by letting a capable
+model do the work v1's scaffolding did. It was developed in
 [MarimerLLC/mini-rockbot](https://github.com/MarimerLLC/mini-rockbot) (now archived) and replaced
 v1 on `main`.
 
-**RockBot v1** lives on the [`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1)
-branch (tag `v1-final`). Its NuGet packages (`RockBot.*`) are released from that branch, and
-the [rockbot.dev](https://rockbot.dev) site is built from its `docs/` folder.
+**RockBot v1**, the event-driven agent framework on a RabbitMQ message bus, lives on the
+[`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1) branch (tag `v1-final`).
+Its NuGet packages (`RockBot.*`) are released from that branch, and the
+[rockbot.dev](https://rockbot.dev) site is built from its `docs/` folder.
 
-RockBot's principles, kept here:
+## Community
 
-- The model never holds a credential. A bridge holds every key and is the only way out to MCP
-  servers and A2A agents.
-- MCP and A2A are the integration surfaces, in both directions, including callbacks
-  (watches, long-running tasks, questions).
-- Safety boundaries are code, not prompts: the approval gate, budgets, the sandbox.
+* [Discord server](https://discord.gg/eQjxWG6KYN)
 
-What changes: a small kernel (durable inbox, per-session serializer, one model loop), a sandboxed
-shell with a workspace of files, and about ten tools. Memory, skills and saved pipelines are
-files the model reads and writes.
+## RockBot ecosystem
+
+RockBot is one part of a family of projects that work together. Each runs as its own service, and
+each holds only the secrets it needs.
+
+### In this repo
+
+| Project | What it is |
+|---|---|
+| [`RockBot.Host`](src/RockBot.Host) and [`RockBot.Kernel`](src/RockBot.Kernel) | The agent: AG-UI channel, sessions, the model loop, schedules, spawned runs and the notification feed |
+| [`RockBot.Bridge`](src/RockBot.Bridge) | Holds every credential: model passthrough, MCP and A2A connections (out and in), OAuth sign-in, the approval gate, operations, watches and push |
+| [`RockBot.Sandbox`](src/RockBot.Sandbox) | The container where model-written commands run, with the workspace and the `rb` helper |
+| [`RockBot.Web`](servers/RockBot.Web) | MCP server for anonymous web search and fetch, with a headless browser |
+| [`RockBot.Cli`](src/RockBot.Cli) | The `rockbot` command line: chat, notifications, approvals, operations and sign-in |
+
+### RockBot v1 agents and MCP servers (on the `rockbot-v1` branch)
+
+| Project | What it is |
+|---|---|
+| [`RockBot.ResearchAgent`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1/src/RockBot.ResearchAgent) | Research agent served as an MCP server with one `research` tool: scoped, multi-source research with a source log |
+| [`RockBot.AdvisorCouncil`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1/src/RockBot.AdvisorCouncil) | Advisor council served as an MCP server with one `advise` tool: several advisor personas deliberate on a decision |
+| [`McpServer.TodoApp`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1/src/McpServer.TodoApp) | Persistent to-do list with due dates and recurrence |
+| [`McpServer.OpenRouter`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1/src/McpServer.OpenRouter) | Read-only OpenRouter account, credit, model and usage data |
+
+### Related projects
+
+| Project | What it is |
+|---|---|
+| [Adjutant](https://github.com/MarimerLLC/adjutant) | MCP server for email, calendar and contacts across multiple accounts: Microsoft 365, Outlook.com, Google Workspace, IMAP/SMTP, iCalendar feeds and JSON sources |
+| [Scheduler](https://github.com/MarimerLLC/scheduler) | Finds a meeting time across people and organizations without anyone sharing their calendar; an MCP server, web UI and email, where everyone votes on the organizer's proposed times |
+| [onedrive-mcp](https://github.com/MarimerLLC/onedrive-mcp) | MCP server for OneDrive across several Microsoft accounts (work/school and personal): browse, search, read, upload and share, with file bytes passed over MCP and HTTP instead of a shared disk |
+| [Foragent](https://github.com/MarimerLLC/foragent) | Browser agent for signed-in, interactive web tasks, with credentials kept on its side |
+| [MCP Aggregator](https://github.com/MarimerLLC/mcp-aggregator) | Gateway that puts many MCP servers behind one endpoint, with lazy loading, dynamic registration and both MCP and REST interfaces |
+| [AgentRegistry](https://github.com/MarimerLLC/agentregistry) | Protocol-agnostic registry where agents (A2A, MCP, ACP) register and find each other, over HTTP or queues, including ephemeral agents |
 
 ## Design
 

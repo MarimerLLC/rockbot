@@ -59,6 +59,8 @@ public sealed class WebUiEndpointTests
     [DataRow("/", "text/html")]
     [DataRow("/ui/app.js", "text/javascript")]
     [DataRow("/ui/app.css", "text/css")]
+    [DataRow("/ui/rockbot-mark-64.png", "image/png")]
+    [DataRow("/favicon.ico", "image/x-icon")]
     public async Task ClientFiles_AreServedWithoutTheToken_WithAStrictPolicy(string path, string type)
     {
         using var client = _factory.CreateClient();

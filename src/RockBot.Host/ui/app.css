@@ -89,3 +89,5 @@ th:first-child, td:first-child { text-align: left; }
   .tab { padding: 10px 12px; }
   .messages, .composer, .thread-title { padding-left: 12px; padding-right: 12px; }
 }
+
+.brand-mark { vertical-align: middle; margin-right: 0.35em; }
