@@ -118,7 +118,8 @@ spec:
             cidr: ::/0
             except: ["fc00::/7", "fe80::/10", "64:ff9b::/96", "2002::/16"]
 ---
-# The web UI: browsers reach it through the tailscale ingress; it reaches only the Host.
+# The web UI: browsers reach it through the tailscale ingress; it reaches the Host, and HTTPS on
+# the public internet only for Google sign-in (Auth__*), which swaps the code for tokens there.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -135,3 +136,11 @@ spec:
     - to:
         - podSelector: { matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host } }
       ports: [{ port: 8080, protocol: TCP }]
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+        - ipBlock:
+            cidr: ::/0
+            except: ["fc00::/7", "fe80::/10", "64:ff9b::/96", "2002::/16"]
+      ports: [{ port: 443, protocol: TCP }]

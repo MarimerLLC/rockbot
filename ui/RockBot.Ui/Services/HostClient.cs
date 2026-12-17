@@ -37,7 +37,8 @@ public sealed class HostClient(HttpClient http)
     {
         http.BaseAddress = new Uri(options.Url.TrimEnd('/') + "/");
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.AccessToken);
-        http.Timeout = Timeout.InfiniteTimeSpan; // streams stay open; callers pass their own tokens
+        // Plain calls (lists, history) only; the run and feed streams get a client of their own.
+        http.Timeout = TimeSpan.FromSeconds(30);
     }
 
     public async Task<ThreadList> GetThreadsAsync(CancellationToken ct = default) =>

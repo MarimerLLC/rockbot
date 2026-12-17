@@ -1,5 +1,5 @@
-// Shape ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Program.cs at ff6c5cc; the
-// RabbitMQ user proxy is replaced by HostClient.
+// Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Program.cs at ff6c5cc.
+// The RabbitMQ user proxy is replaced by HostClient.
 using RockBot.Ui.Auth;
 using RockBot.Ui.Components;
 using RockBot.Ui.Services;

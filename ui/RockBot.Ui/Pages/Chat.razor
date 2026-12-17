@@ -1,3 +1,4 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Pages/Chat.razor at ff6c5cc. *@
 @page "/"
 @rendermode InteractiveServer
 @attribute [Authorize]
@@ -6,8 +7,7 @@
 @inject HostClient Host
 @inject IJSRuntime JS
 
-@* Markup and classes follow v1's Chat.razor (MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Pages/Chat.razor
-   at ff6c5cc) so its app.css applies; the state behind it is v2's threads. *@
+@* The markup and classes follow v1's so its app.css applies; the state behind it is v2's threads. *@
 
 <PageTitle>RockBot</PageTitle>
 
@@ -90,7 +90,7 @@
                     }
                     <div class="message-bubble">
                         <div class="message-content">@((MarkupString)SafeMarkdownRenderer.RenderSafe(message.Text))</div>
-                        <div class="message-time">@message.At.ToLocalTime().ToString("MMM d, h:mm tt")</div>
+                        <div class="message-time">@TimeZoneInfo.ConvertTime(message.At, _displayZone).ToString("MMM d, h:mm tt")</div>
                     </div>
                 </div>
             }
@@ -105,6 +105,8 @@
     private string _threadId = DefaultThread;
     private string? _error;
     private bool _dark;
+    // The browser's zone (the server's is not the user's); UTC until the first render reports it.
+    private TimeZoneInfo _displayZone = TimeZoneInfo.Utc;
 
     protected override async Task OnInitializedAsync() => await RefreshAsync();
 
@@ -113,6 +115,9 @@
         if (!firstRender)
             return;
         _dark = await JS.InvokeAsync<bool>("chatHelpers.isDarkMode");
+        var zone = await JS.InvokeAsync<string?>("chatHelpers.getBrowserTimezone");
+        if (!string.IsNullOrEmpty(zone) && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found))
+            _displayZone = found;
         StateHasChanged();
     }
 
@@ -124,7 +129,8 @@
             _threads = await Host.GetThreadsAsync();
             _messages = await Host.GetHistoryAsync(_threadId);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException
+                                   or System.Text.Json.JsonException or NotSupportedException)
         {
             _error = $"Can't reach RockBot's Host: {ex.Message}";
         }

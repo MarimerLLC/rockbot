@@ -20,6 +20,7 @@ public sealed class ChatPageTests
     private string _hostUrl = "";
     private readonly ConcurrentQueue<string?> _authorizations = new();
     private WebApplicationFactory<Program> _ui = null!;
+    private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
 
     [TestInitialize]
     public async Task Init()
@@ -32,7 +33,7 @@ public sealed class ChatPageTests
             _authorizations.Enqueue(context.Request.Headers.Authorization.ToString());
             await next();
         });
-        _host.MapGet("/agui/threads", () => Results.Json(new
+        _host.MapGet("/agui/threads", () => _brokenThreads is { } type ? Results.Text("<html>not json", type) : Results.Json(new
         {
             defaultModel = "strong",
             models = new[] { "strong", "local" },
@@ -80,6 +81,20 @@ public sealed class ChatPageTests
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
         Assert.IsGreaterThanOrEqualTo(2, _authorizations.Count);
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
+    }
+
+    [TestMethod]
+    [DataRow("application/json")]
+    [DataRow("text/html")]
+    public async Task AnAnswerThatIsNotAThreadList_ShowsTheError_NotA500(string type)
+    {
+        _brokenThreads = type;
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
+        StringAssert.Contains(html, "Can&#x27;t reach RockBot&#x27;s Host");
     }
 
     [TestMethod]
