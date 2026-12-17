@@ -1,8 +1,14 @@
-# Mini-RockBot
+# RockBot v2 (Mini-RockBot)
 
-An experiment: can an agent be **at least as capable as [RockBot](https://github.com/MarimerLLC/rockbot)**,
-keep its principles, and be far smaller, by letting a capable model do the work RockBot's
-scaffolding does today?
+This is RockBot v2. It began as Mini-RockBot, an experiment: can an agent be **at least as
+capable as RockBot v1**, keep its principles, and be far smaller, by letting a capable model do
+the work v1's scaffolding does? It was developed in
+[MarimerLLC/mini-rockbot](https://github.com/MarimerLLC/mini-rockbot) (now archived) and replaced
+v1 on `main`. Names in the code still say MiniRockBot; a rename follows.
+
+**RockBot v1** lives on the [`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1)
+branch (tag `v1-final`). Its NuGet packages (`RockBot.*`), its Helm chart and the
+[rockbot.dev](https://rockbot.dev) site are built from that branch.
 
 RockBot's principles, kept here:
 
@@ -18,11 +24,11 @@ files the model reads and writes.
 
 ## Design
 
-The design and its decisions live in the RockBot repository:
+The design and its decisions, written before the work started:
 
-- [design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md):
+- [design/mini-rockbot.md](docs/design/mini-rockbot.md):
   the proposal, architecture, risks, parity checklist and decisions
-- [design/mini-rockbot-bridge-audit.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot-bridge-audit.md):
+- [design/mini-rockbot-bridge-audit.md](docs/design/mini-rockbot-bridge-audit.md):
   phase 0, the MCP bridge audit
 
 This repository's own plans are in [docs/](docs/).

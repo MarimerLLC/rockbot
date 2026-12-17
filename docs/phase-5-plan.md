@@ -1,7 +1,7 @@
 # Phase 5 plan: side by side with RockBot
 
 **Status: 5.1 and 5.2 done 2026-12-12 (results in the [scorecard](scorecard.md)); 5.3 runs from 2026-12-14.** Phase 5 of the design in RockBot's
-[design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md):
+[design/mini-rockbot.md](design/mini-rockbot.md):
 mini-RockBot beside RockBot, against the same MCP servers, read-only tools first, the full
 checklist and a scorecard. Phases 1–4 ran against test servers and test agents only; this phase
 uses real accounts, so nearly every step needs Rocky.

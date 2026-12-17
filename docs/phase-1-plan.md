@@ -1,7 +1,7 @@
 # Phase 1 plan: the kernel
 
 **Status: plan, 2026-12-11.** Phase 1 of the design in RockBot's
-[design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md).
+[design/mini-rockbot.md](design/mini-rockbot.md).
 Each stage below is one pull request.
 
 ## Goal

@@ -1,7 +1,7 @@
 # Phase 4 plan: A2A
 
 **Status: done, 2026-12-12** (all four stages; results in the [scorecard](scorecard.md)). Phase 4 of the design in RockBot's
-[design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md):
+[design/mini-rockbot.md](design/mini-rockbot.md):
 A2A out and in. It builds on the operations ledger from [phase 3](phase-3-plan.md); an A2A task
 is one more kind of operation. Each stage below is one pull request.
 

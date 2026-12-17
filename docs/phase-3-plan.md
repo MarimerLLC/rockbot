@@ -1,10 +1,10 @@
 # Phase 3 plan: operations
 
 **Status: plan, 2026-12-12.** Phase 3 of the design in RockBot's
-[design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md),
-using RockBot's [long-running operations](https://github.com/MarimerLLC/rockbot/blob/main/design/long-running-operations.md)
+[design/mini-rockbot.md](design/mini-rockbot.md),
+using RockBot's [long-running operations](https://github.com/MarimerLLC/rockbot/blob/rockbot-v1/design/long-running-operations.md)
 design for the record and the
-[phase 0 bridge audit](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot-bridge-audit.md)
+[phase 0 bridge audit](design/mini-rockbot-bridge-audit.md)
 as the porting guide. Each stage below is one pull request.
 
 ## Goal

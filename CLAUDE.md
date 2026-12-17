@@ -4,11 +4,13 @@ Guidance for Claude Code when working in this repository.
 
 ## What this is
 
-Mini-RockBot is an experiment: an agent at least as capable as RockBot
-(https://github.com/MarimerLLC/rockbot), with the same principles, built as a small kernel plus a
-credential-holding bridge plus a sandboxed shell. The design, decisions and parity checklist are in
-RockBot's `design/mini-rockbot.md`; read it before changing architecture. Plans for this repository
-are in `docs/`.
+RockBot v2 (still named Mini-RockBot in the code): an agent at least as capable as RockBot v1,
+with the same principles, built as a small kernel plus a credential-holding bridge plus a
+sandboxed shell. The design, decisions and parity checklist are in `docs/design/mini-rockbot.md`;
+read it before changing architecture. Plans are in `docs/`.
+
+RockBot v1 lives on the `rockbot-v1` branch (tag `v1-final`). Its NuGet packages, Helm chart and
+the rockbot.dev site are built from there; changes to v1 are PRs into `rockbot-v1`.
 
 ## Build and test
 
@@ -53,11 +55,11 @@ Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 - Console apps use `Spectre.Console`.
 - **This repository is public.** Never commit secrets, API keys, tailnet host names or personal
   data. Endpoints go in user-secrets or environment variables.
-- Code ported from RockBot names its source in a header comment:
-  `// Ported from MarimerLLC/rockbot <path> at <commit>.`
+- Code ported from RockBot v1 names its source in a header comment:
+  `// Ported from MarimerLLC/rockbot <path> at <commit>.` (a commit on `rockbot-v1`).
 
 ## Workflow
 
 - Every change is a branch and a pull request; never commit to `main` directly.
-- Work in a git worktree under `S:/src/rdl/mini-rockbot-wt/`, never in the main checkout.
+- Work in a git worktree under `S:/src/rdl/rockbot-wt/`, never in the main checkout.
 - Squash-merge pull requests.

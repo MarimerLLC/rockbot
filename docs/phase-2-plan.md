@@ -1,8 +1,8 @@
 # Phase 2 plan: the bridge
 
 **Status: done, 2026-12-12** (planned 2026-12-11; results in [the scorecard](scorecard.md)). Phase 2 of the design in RockBot's
-[design/mini-rockbot.md](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot.md),
-with the [phase 0 bridge audit](https://github.com/MarimerLLC/rockbot/blob/main/design/mini-rockbot-bridge-audit.md)
+[design/mini-rockbot.md](design/mini-rockbot.md),
+with the [phase 0 bridge audit](design/mini-rockbot-bridge-audit.md)
 as the porting guide. Each stage below is one pull request.
 
 ## Goal
