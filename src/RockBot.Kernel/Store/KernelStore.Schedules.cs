@@ -46,13 +46,6 @@ public sealed partial class KernelStore
         await tx.CommitAsync(ct);
     }
 
-    /// <summary>The enabled schedules due at <paramref name="now"/>, soonest first.</summary>
-    public async Task<IReadOnlyList<ScheduleInfo>> GetDueSchedulesAsync(DateTimeOffset now, CancellationToken ct = default)
-    {
-        await using var connection = await OpenAsync(ct);
-        await using var command = DueCommand(connection, now, null);
-        return await ReadSchedulesAsync(command, ct);
-    }
 
     /// <summary>Fires skipped by a gate since <paramref name="since"/>.</summary>
     public async Task<long> GetSkippedFiresAsync(DateTimeOffset since, CancellationToken ct = default)
@@ -71,13 +64,17 @@ public sealed partial class KernelStore
     }
 
     /// <summary>Disables a schedule. False when there is no enabled schedule with that id.</summary>
-    public async Task<bool> CancelScheduleAsync(string id, CancellationToken ct = default)
+    public Task<bool> CancelScheduleAsync(string id, CancellationToken ct = default) => UpdateScheduleAsync(id, "enabled = 0", ct);
+
+    /// <summary>Sets or clears (null) a schedule's gate and resets its skips. False when there is no enabled schedule with that id.</summary>
+    public Task<bool> SetScheduleGateAsync(string id, string? gate, int maxSkips, CancellationToken ct = default) =>
+        UpdateScheduleAsync(id, "gate = $gate, max_skips = $max, skips = 0", ct, ("$gate", (object?)gate ?? DBNull.Value), ("$max", maxSkips));
+
+    private async Task<bool> UpdateScheduleAsync(string id, string set, CancellationToken ct, params (string, object)[] parameters)
     {
         await using var connection = await OpenAsync(ct);
-        await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE schedules SET enabled = 0 WHERE id = $id AND enabled = 1;";
-        command.Parameters.AddWithValue("$id", id);
-        return await command.ExecuteNonQueryAsync(ct) > 0;
+        return Convert.ToInt64(await Scalar(connection, $"UPDATE schedules SET {set} WHERE id = $id AND enabled = 1; SELECT changes();",
+            ct, null, [("$id", id), .. parameters])) > 0;
     }
 
     /// <summary>
@@ -95,8 +92,16 @@ public sealed partial class KernelStore
         await using var connection = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
         IReadOnlyList<ScheduleInfo> due;
-        await using (var command = DueCommand(connection, now, tx))
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = tx;
+            command.CommandText = $"""
+                SELECT {ScheduleColumns} FROM schedules
+                WHERE enabled = 1 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
+                """;
+            command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
             due = await ReadSchedulesAsync(command, ct);
+        }
 
         var disabled = new List<(string Id, string Error)>();
         foreach (var schedule in due)
@@ -178,17 +183,6 @@ public sealed partial class KernelStore
 
     private const string ScheduleColumns = "id, session_id, cron, time_zone, prompt, next_fire, enabled, gate, max_skips, skips";
 
-    private static SqliteCommand DueCommand(SqliteConnection connection, DateTimeOffset now, SqliteTransaction? tx)
-    {
-        var command = connection.CreateCommand();
-        command.Transaction = tx;
-        command.CommandText = $"""
-            SELECT {ScheduleColumns} FROM schedules
-            WHERE enabled = 1 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
-            """;
-        command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
-        return command;
-    }
 
     private static async Task<IReadOnlyList<ScheduleInfo>> ReadSchedulesAsync(SqliteCommand command, CancellationToken ct)
     {

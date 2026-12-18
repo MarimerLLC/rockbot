@@ -30,9 +30,8 @@ public sealed class Scheduler(KernelStore store, SessionRunner runner, ILogger<S
         var now = _time.GetUtcNow();
         // Gates run before the fire's transaction, never inside it: a gate may take minutes.
         var gated = new Dictionary<string, string?>();
-        foreach (var s in await store.GetDueSchedulesAsync(now, ct))
-            if (s.Gate is not null)
-                gated[s.Id] = await GateAsync(s, ct);
+        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && s.Gate is not null && s.NextFire <= now))
+            gated[s.Id] = await GateAsync(s, ct);
         var (sessions, disabled) = await store.FireDueSchedulesAsync(now, s => s.Cron is null ? null : NextFire(s.Cron, s.TimeZone, now), gated, ct);
         foreach (var (id, error) in disabled)
             logger.LogError("Schedule {ScheduleId} was disabled: its next fire time could not be computed: {Error}", id, error);

@@ -144,6 +144,7 @@ public sealed class BackgroundTests
     [DataRow("""{"action":"create","prompt":"x"}""", "either cron or at")]
     [DataRow("""{"action":"create","prompt":"x","cron":"0 8 * * *","time_zone":"Mars/Olympus"}""", "Unknown time zone")]
     [DataRow("""{"action":"cancel","id":"schedule-nope"}""", "no active schedule")]
+    [DataRow("""{"action":"gate","id":"schedule-nope","gate":"true"}""", "no active schedule")]
     [DataRow("""{"action":"pause"}""", "Unknown action")]
     public async Task BadScheduleArguments_AreReportedToTheModel(string json, string expected)
     {
@@ -244,6 +245,27 @@ public sealed class BackgroundTests
         await fx.RunAsync("set it up");
 
         StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Last().Result, ", gate `python3 gate.py` (skipped 0 in a row, max 3): Check.");
+    }
+
+    [TestMethod]
+    public async Task AGateCanBeSetOnAnExistingSchedule_ResettingItsSkips_AndCleared()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "gate", ["id"] = "schedule-e", ["gate"] = "sh gate.sh", ["max_skips"] = 0 })
+            .CallTool("c2", "schedule", new() { ["action"] = "list" })
+            .CallTool("c3", "schedule", new() { ["action"] = "gate", ["id"] = "schedule-e" })
+            .ReplyText("Done.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-e", "schedule-e", "*/30 * * * *", "UTC", "Check.", Morning, true, "old.sh"), "test", null);
+        await fx.Store.FireDueSchedulesAsync(Morning, _ => Morning.AddMinutes(30), new Dictionary<string, string?> { ["schedule-e"] = null });
+
+        await fx.RunAsync("gate it");
+
+        var results = fx.Events.OfType<ToolCallFinished>().Select(e => e.Result).ToList();
+        StringAssert.Contains(results[0], "Set the gate of schedule-e.");
+        StringAssert.Contains(results[1], ", gate `sh gate.sh` (skipped 0 in a row, max none): Check.");
+        StringAssert.Contains(results[2], "Removed the gate of schedule-e.");
+        Assert.IsNull((await fx.Store.ListSchedulesAsync()).Single().Gate);
     }
 
     [TestMethod]
