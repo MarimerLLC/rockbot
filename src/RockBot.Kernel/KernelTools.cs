@@ -42,30 +42,35 @@ public static partial class KernelTools
             AIFunctionFactory.Create(
                 async (
                     AIFunctionArguments arguments,
-                    [Description("create, list or cancel.")] string action,
+                    [Description("create, list, gate (set, change or clear the gate of an existing schedule) or cancel.")] string action,
                     [Description("create: what to do each time it fires. It starts with no other context, so say everything it needs.")] string? prompt = null,
                     [Description("create: a 5-field cron expression, for a repeating schedule.")] string? cron = null,
                     [Description("create: a date and time to fire once, e.g. 2026-12-24T09:00.")] string? at = null,
                     [Description("create: IANA time zone for cron and at. Default: the user's home time zone.")] string? time_zone = null,
                     [Description("create: model alias. Default: this session's model.")] string? model = null,
-                    [Description("cancel: the schedule's id.")] string? id = null,
+                    [Description("create or gate, optional: a shell command run in the workspace before each fire; gate without it clears it. Exit 0: the model runs, with its output. Exit 10: nothing new, the model is not called.")] string? gate = null,
+                    [Description("create or gate: with a gate, how many fires in a row it may skip before one runs anyway (0: no limit). Default: 6.")] int max_skips = 6,
+                    [Description("gate or cancel: the schedule's id.")] string? id = null,
                     CancellationToken ct = default) => action switch
                 {
-                    "create" => await CreateAsync(store, models, options, time, ToolSet.SessionOf(arguments), prompt, cron, at, time_zone, model, ct),
+                    "create" => await CreateAsync(store, models, options, time, ToolSet.SessionOf(arguments), prompt, cron, at, time_zone, model, gate, max_skips, ct),
                     "list" => await ListAsync(store, ct),
+                    "gate" => await store.SetScheduleGateAsync(id ?? "", string.IsNullOrWhiteSpace(gate) ? null : gate, max_skips, ct)
+                        ? string.IsNullOrWhiteSpace(gate) ? $"Removed the gate of {id}." : $"Set the gate of {id}."
+                        : throw new InvalidOperationException($"There is no active schedule '{id}'."),
                     "cancel" => await store.CancelScheduleAsync(id ?? "", ct)
                         ? $"Cancelled {id}."
                         : throw new InvalidOperationException($"There is no active schedule '{id}'."),
-                    _ => throw new InvalidOperationException($"Unknown action '{action}': use create, list or cancel."),
+                    _ => throw new InvalidOperationException($"Unknown action '{action}': use create, list, gate or cancel."),
                 },
                 "schedule",
-                "Create, list or cancel schedules. Each schedule fires its prompt into its own persistent session; its replies go to the user's notification feed, not their phone (that takes notify_user)."),
+                "Create, list, gate or cancel schedules. Each schedule fires its prompt into its own persistent session; its replies go to the user's notification feed, not their phone (that takes notify_user)."),
         ];
     }
 
     private static async Task<string> CreateAsync(
         KernelStore store, IModelCatalog models, KernelOptions options, TimeProvider time, SessionInfo caller,
-        string? prompt, string? cron, string? at, string? timeZone, string? model, CancellationToken ct)
+        string? prompt, string? cron, string? at, string? timeZone, string? model, string? gate, int maxSkips, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             throw new InvalidOperationException("create needs a prompt.");
@@ -99,7 +104,7 @@ public static partial class KernelTools
         }
 
         var id = $"schedule-{Guid.NewGuid().ToString("N")[..8]}";
-        await store.CreateScheduleAsync(new ScheduleInfo(id, id, cron, zoneId, prompt, next, true), alias, caller.Id, ct);
+        await store.CreateScheduleAsync(new ScheduleInfo(id, id, cron, zoneId, prompt, next, true, string.IsNullOrWhiteSpace(gate) ? null : gate, maxSkips), alias, caller.Id, ct);
         return $"Created {id}; it next fires {Local(next.Value, zone)}.";
     }
 
@@ -115,7 +120,8 @@ public static partial class KernelTools
             var when = s.Cron is null ? "once" : $"cron '{s.Cron}'";
             var state = !s.Enabled ? "ended or cancelled" : s.NextFire is { } next ? $"next {Local(next, zone)}" : "ended";
             var prompt = s.Prompt.Length > 120 ? s.Prompt[..120] + "…" : s.Prompt;
-            text.AppendLine($"- {s.Id}: {when}, {state}: {prompt.ReplaceLineEndings(" ")}");
+            var gated = s.Gate is null ? "" : $", gate `{s.Gate}` (skipped {s.Skips} in a row, max {(s.MaxSkips > 0 ? s.MaxSkips.ToString() : "none")})";
+            text.AppendLine($"- {s.Id}: {when}, {state}{gated}: {prompt.ReplaceLineEndings(" ")}");
         }
         return text.ToString().TrimEnd();
     }

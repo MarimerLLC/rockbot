@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using RockBot.Kernel.Store;
+using RockBot.Kernel.Workspace;
 
 namespace RockBot.Kernel.Tests;
 
@@ -143,6 +144,7 @@ public sealed class BackgroundTests
     [DataRow("""{"action":"create","prompt":"x"}""", "either cron or at")]
     [DataRow("""{"action":"create","prompt":"x","cron":"0 8 * * *","time_zone":"Mars/Olympus"}""", "Unknown time zone")]
     [DataRow("""{"action":"cancel","id":"schedule-nope"}""", "no active schedule")]
+    [DataRow("""{"action":"gate","id":"schedule-nope","gate":"true"}""", "no active schedule")]
     [DataRow("""{"action":"pause"}""", "Unknown action")]
     public async Task BadScheduleArguments_AreReportedToTheModel(string json, string expected)
     {
@@ -186,6 +188,84 @@ public sealed class BackgroundTests
         Assert.IsTrue(schedules["schedule-good"].Enabled);
         // Fired: its input waits, or the woken session has already taken it.
         Assert.IsTrue(await fx.Store.HasPendingAsync("schedule-good") || (await fx.Store.GetMessagesAsync("schedule-good")).Count > 0);
+    }
+
+    [TestMethod]
+    public async Task AGateThatFindsNothing_SkipsTheModel_AndOneThatPasses_GivesItItsOutput()
+    {
+        var time = new ManualTime(Morning);
+        using var fx = await new KernelFixture(time: time).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-g", "schedule-g", "*/30 * * * *", "UTC", "Check mail.", Morning, true, "python3 gate.py"), "test", null);
+
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(Scheduler.SkipExitCode, false, "", "", null, null));
+        Assert.AreEqual(0, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        var skipped = (await fx.Store.ListSchedulesAsync()).Single();
+        Assert.AreEqual((1, Morning.AddMinutes(30)), (skipped.Skips, skipped.NextFire));
+        Assert.IsFalse(await fx.Store.HasPendingAsync("schedule-g"));
+        Assert.AreEqual(1, await fx.Store.GetSkippedFiresAsync(Morning.AddDays(-1)));
+        Assert.AreEqual("python3 gate.py", fx.Sandbox.Commands.Single());
+        Assert.AreEqual("schedule-g", fx.Sandbox.Environments.Single()!["ROCKBOT_SESSION"]);
+
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(0, false, "2 new messages\n", "", null, null));
+        time.Now = Morning.AddMinutes(30);
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        await fx.Runner.IdleAsync("schedule-g");
+
+        Assert.AreEqual(0, (await fx.Store.ListSchedulesAsync()).Single().Skips);
+        var input = (await fx.Store.GetMessagesAsync("schedule-g")).First().Message.Text;
+        StringAssert.Contains(input, "Check mail.\n\n[The gate passed. Its output:\n2 new messages]");
+    }
+
+    [TestMethod]
+    [DataRow(Scheduler.SkipExitCode, false, "it has skipped 1 fires in a row, the most allowed")]
+    [DataRow(1, false, "The gate `gate.sh` failed (it exited 1: boom)")]
+    [DataRow(null, true, "failed (it timed out after 120 s)")]
+    public async Task AGateAtItsSkipLimitOrFailing_StillRunsTheModel_AndSaysWhy(int? exitCode, bool timedOut, string expected)
+    {
+        using var fx = await new KernelFixture(time: new ManualTime(Morning)).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-g", "schedule-g", "*/30 * * * *", "UTC", "x", Morning, true, "gate.sh", MaxSkips: 1, Skips: 0), "test", null);
+        await fx.Store.FireDueSchedulesAsync(Morning, _ => Morning, new Dictionary<string, string?> { ["schedule-g"] = null });
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(exitCode, timedOut, "", "boom\n", null, null));
+
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        await fx.Runner.IdleAsync("schedule-g");
+
+        StringAssert.Contains((await fx.Store.GetMessagesAsync("schedule-g")).First().Message.Text, expected);
+    }
+
+    [TestMethod]
+    public async Task AGateIsSetOnCreate_AndListed()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "create", ["cron"] = "*/30 * * * *", ["prompt"] = "Check.", ["gate"] = "python3 gate.py", ["max_skips"] = 3 })
+            .CallTool("c2", "schedule", new() { ["action"] = "list" })
+            .ReplyText("Listed.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+
+        await fx.RunAsync("set it up");
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Last().Result, ", gate `python3 gate.py` (skipped 0 in a row, max 3): Check.");
+    }
+
+    [TestMethod]
+    public async Task AGateCanBeSetOnAnExistingSchedule_ResettingItsSkips_AndCleared()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "gate", ["id"] = "schedule-e", ["gate"] = "sh gate.sh", ["max_skips"] = 0 })
+            .CallTool("c2", "schedule", new() { ["action"] = "list" })
+            .CallTool("c3", "schedule", new() { ["action"] = "gate", ["id"] = "schedule-e" })
+            .ReplyText("Done.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-e", "schedule-e", "*/30 * * * *", "UTC", "Check.", Morning, true, "old.sh"), "test", null);
+        await fx.Store.FireDueSchedulesAsync(Morning, _ => Morning.AddMinutes(30), new Dictionary<string, string?> { ["schedule-e"] = null });
+
+        await fx.RunAsync("gate it");
+
+        var results = fx.Events.OfType<ToolCallFinished>().Select(e => e.Result).ToList();
+        StringAssert.Contains(results[0], "Set the gate of schedule-e.");
+        StringAssert.Contains(results[1], ", gate `sh gate.sh` (skipped 0 in a row, max none): Check.");
+        StringAssert.Contains(results[2], "Removed the gate of schedule-e.");
+        Assert.IsNull((await fx.Store.ListSchedulesAsync()).Single().Gate);
     }
 
     [TestMethod]

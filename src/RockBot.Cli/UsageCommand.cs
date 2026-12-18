@@ -33,9 +33,9 @@ internal sealed class UsageCommand : AsyncCommand<UsageCommand.Settings>
             if (report is null)
                 return 1;
 
-            var periods = new Table().Border(TableBorder.Simple).AddColumns("Period", "Calls", "Input", "Cached", "Output", "Cost (USD)");
+            var periods = new Table().Border(TableBorder.Simple).AddColumns("Period", "Calls", "Input", "Cached", "Output", "Cost (USD)", "Skipped fires");
             foreach (var p in report["periods"]!.AsArray().OfType<JsonObject>())
-                periods.AddRow([Markup.Escape((string?)p["name"] ?? ""), .. Totals(p["total"]!)]);
+                periods.AddRow([Markup.Escape((string?)p["name"] ?? ""), .. Totals(p["total"]!), N(p["skippedFires"])]);
             AnsiConsole.Write(periods);
 
             var models = new Table().Border(TableBorder.Simple).AddColumns($"Model ({settings.Days}d)", "Calls", "Input", "Cached", "Output", "Cost (USD)");
