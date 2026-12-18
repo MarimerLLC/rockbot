@@ -203,6 +203,54 @@ public static class SafeMarkdownRenderer
         // ── Misc ──────────────────────────────────────────────────────────
         s.AllowDataAttributes = false;
 
+        // ── Workspace files (v2) ──────────────────────────────────────────
+        // A relative URL, or one under /work/, names a file in the agent's workspace: point it at
+        // the UI's own /workspace/raw, which fetches the bytes from the Host. That is how an image
+        // or a page the agent made shows up in the chat.
+        s.FilterUrl += (_, e) =>
+        {
+            if (e.SanitizedUrl is { } url && WorkspacePathOf(url) is { } path)
+                e.SanitizedUrl = WorkspaceRawUrl(path);
+        };
+
         return s;
     }
+
+    /// <summary>The UI address that serves a workspace file.</summary>
+    public static string WorkspaceRawUrl(string path) => "/workspace/raw?path=" + Uri.EscapeDataString(path);
+
+    /// <summary>
+    /// The workspace path a URL in agent output names, or null when it names something else: a
+    /// URL with a scheme, a fragment, or an absolute path outside <c>/work/</c>.
+    /// </summary>
+    public static string? WorkspacePathOf(string url)
+    {
+        if (url.Length == 0 || url[0] == '#' || url.StartsWith("//", StringComparison.Ordinal)
+            || url.StartsWith("/workspace/raw?", StringComparison.Ordinal))
+            return null;
+        if (url[0] == '/' && !url.StartsWith("/work/", StringComparison.Ordinal))
+            return null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && absolute.Scheme != Uri.UriSchemeFile)
+            return null;
+        var path = url.Split('#', 2)[0].Split('?', 2)[0];
+        if (path.Length == 0)
+            return null;
+        try
+        {
+            return Uri.UnescapeDataString(path);
+        }
+        catch (UriFormatException)
+        {
+            return path;
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PageLink = new(
+        "href=\"/workspace/raw\\?path=([^\"&#]+\\.html?)\"",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The workspace web pages (.html) that rendered HTML links to, for previews under the message.</summary>
+    public static IReadOnlyList<string> LinkedPages(string html) =>
+        PageLink.Matches(html).Select(m => Uri.UnescapeDataString(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value)))
+            .Distinct(StringComparer.Ordinal).ToList();
 }

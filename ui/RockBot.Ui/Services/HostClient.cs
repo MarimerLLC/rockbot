@@ -1,4 +1,7 @@
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.Json;
 using System.Net.Http.Json;
 
 namespace RockBot.Ui.Services;
@@ -23,7 +26,7 @@ public sealed record HistoryMessage(long Seq, string Role, string Text, DateTime
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
 /// server: the browser talks only to the UI.
 /// </summary>
-public sealed class HostClient(HttpClient http)
+public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory)
 {
     public static void Validate(HostConnectionOptions options)
     {
@@ -53,5 +56,142 @@ public sealed class HostClient(HttpClient http)
             return [];
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<HistoryMessage>>(ct) ?? [];
+    }
+
+    /// <summary>
+    /// Sends a message to a thread and yields the AG-UI events of the run that takes it, as JSON
+    /// objects (the <c>type</c> property names the event). <paramref name="model"/> is the alias
+    /// the thread uses from this message on. Throws <see cref="HostRefusedException"/> when the
+    /// Host refuses the message.
+    /// </summary>
+    public async IAsyncEnumerable<JsonElement> RunAsync(
+        string threadId, string text, string? model, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var input = new
+        {
+            threadId,
+            runId = Guid.NewGuid().ToString("N"),
+            state = new { },
+            tools = Array.Empty<object>(),
+            context = Array.Empty<object>(),
+            messages = new[] { new { id = Guid.NewGuid().ToString("N"), role = "user", content = text } },
+            forwardedProps = model is null ? (object)new { } : new { model },
+        };
+        using var request = new HttpRequestMessage(HttpMethod.Post, "agui") { Content = JsonContent.Create(input) };
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        // A run can wait in the thread's inbox behind another one, and then takes as long as it
+        // takes: no client timeout, only the caller's token.
+        var streams = streamFactory.CreateClient(StreamClientName);
+        using var response = await streams.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct));
+
+        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        await foreach (var data in ServerSentEvents.ReadDataAsync(body, ct))
+        {
+            JsonElement e;
+            try
+            {
+                e = JsonDocument.Parse(data).RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+            yield return e;
+        }
+    }
+
+    /// <summary>Opens a workspace file's bytes, or returns null when it doesn't exist or the path is refused.</summary>
+    public async Task<Stream?> OpenWorkspaceFileAsync(string path, CancellationToken ct = default)
+    {
+        var streams = streamFactory.CreateClient(StreamClientName);
+        var response = await streams.GetAsync($"workspace/download?path={Uri.EscapeDataString(path)}",
+            HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            response.Dispose();
+            return null;
+        }
+        return new ResponseStream(await response.Content.ReadAsStreamAsync(ct), response);
+    }
+
+    /// <summary>The name of the client for streams and downloads: the same address and token, no timeout.</summary>
+    public const string StreamClientName = "host-streams";
+
+    private readonly IHttpClientFactory streamFactory = streamFactory;
+
+    private static async Task<string> ErrorOfAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
+        try
+        {
+            if (JsonDocument.Parse(body).RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
+                return error.GetString()!;
+        }
+        catch (JsonException)
+        {
+        }
+        return $"The Host answered {(int)response.StatusCode}.";
+    }
+
+    /// <summary>A response body that disposes its response with it.</summary>
+    private sealed class ResponseStream(Stream inner, HttpResponseMessage response) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) => inner.ReadAsync(buffer, ct);
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => inner.ReadAsync(buffer, offset, count, ct);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                inner.Dispose();
+                response.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}
+
+/// <summary>The Host refused a request; the message is its reason.</summary>
+public sealed class HostRefusedException(string message) : Exception(message);
+
+/// <summary>Reads the <c>data:</c> payloads of a server-sent event stream.</summary>
+public static class ServerSentEvents
+{
+    public static async IAsyncEnumerable<string> ReadDataAsync(Stream body, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        using var reader = new StreamReader(body);
+        var data = new StringBuilder();
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.Length == 0)
+            {
+                if (data.Length > 0)
+                {
+                    yield return data.ToString();
+                    data.Clear();
+                }
+                continue;
+            }
+            if (line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                if (data.Length > 0)
+                    data.Append('\n');
+                data.Append(line.AsSpan(line.StartsWith("data: ", StringComparison.Ordinal) ? 6 : 5));
+            }
+        }
+        if (data.Length > 0)
+            yield return data.ToString();
     }
 }
