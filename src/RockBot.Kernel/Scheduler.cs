@@ -10,7 +10,8 @@ namespace RockBot.Kernel;
 /// fire time in one transaction, then wakes the session. Fires missed while the host was down
 /// happen once, at start, not once per missed time. A gated schedule runs its gate first (#971).
 /// </summary>
-public sealed class Scheduler(KernelStore store, SessionRunner runner, ILogger<Scheduler> logger, TimeProvider? time = null, ISandbox? sandbox = null)
+public sealed class Scheduler(
+    KernelStore store, SessionRunner runner, ILogger<Scheduler> logger, TimeProvider? time = null, ISandbox? sandbox = null, UserLocation? location = null)
 
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(15);
@@ -21,18 +22,46 @@ public sealed class Scheduler(KernelStore store, SessionRunner runner, ILogger<S
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     /// <summary>The first fire of <paramref name="cron"/> after <paramref name="after"/>, in its time zone.</summary>
-    public static DateTimeOffset? NextFire(string cron, string timeZone, DateTimeOffset after) =>
-        CronExpression.Parse(cron).GetNextOccurrence(after, TimeZoneInfo.FindSystemTimeZoneById(timeZone));
+    public static DateTimeOffset? NextFire(string cron, TimeZoneInfo zone, DateTimeOffset after) =>
+        CronExpression.Parse(cron).GetNextOccurrence(after, zone);
+
+    private string? _zone;
+
+    /// <summary>The zone a schedule's stored zone means now: <c>local</c> follows the user (#973).</summary>
+    private TimeZoneInfo ZoneOf(string zone) =>
+        location?.ZoneOf(zone) ?? TimeZoneInfo.FindSystemTimeZoneById(zone == UserLocation.Local ? "UTC" : zone);
+
+    /// <summary>
+    /// When the user's zone changes, each repeating <c>local</c> schedule's next fire moves to the new zone.
+    /// A one-shot <c>local</c> schedule keeps the time it was given in the zone of its creation.
+    /// </summary>
+    private async Task FollowUserAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var zone = location?.Zone;
+        if (zone is null || zone.Id == _zone)
+            return;
+        _zone = zone.Id;
+        // Also at start, for a move while the Host was down; a fire already due still fires once, as it would have.
+        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && s.Cron is not null && s.TimeZone == UserLocation.Local && s.NextFire > now))
+        {
+            if (NextFire(s.Cron!, zone, now) is { } next && next != s.NextFire)
+            {
+                await store.SetNextFireAsync(s.Id, next, ct);
+                logger.LogInformation("Schedule {ScheduleId} follows the user to {Zone}: next fire {Next:O}", s.Id, zone.Id, next);
+            }
+        }
+    }
 
     /// <summary>Fires what is due now and returns how many sessions it woke.</summary>
     public async Task<int> FireDueAsync(CancellationToken ct)
     {
         var now = _time.GetUtcNow();
+        await FollowUserAsync(now, ct);
         // Gates run before the fire's transaction, never inside it: a gate may take minutes.
         var gated = new Dictionary<string, string?>();
         foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && s.Gate is not null && s.NextFire <= now))
             gated[s.Id] = await GateAsync(s, ct);
-        var (sessions, disabled) = await store.FireDueSchedulesAsync(now, s => s.Cron is null ? null : NextFire(s.Cron, s.TimeZone, now), gated, ct);
+        var (sessions, disabled) = await store.FireDueSchedulesAsync(now, s => s.Cron is null ? null : NextFire(s.Cron, ZoneOf(s.TimeZone), now), gated, ct);
         foreach (var (id, error) in disabled)
             logger.LogError("Schedule {ScheduleId} was disabled: its next fire time could not be computed: {Error}", id, error);
         foreach (var sessionId in sessions)

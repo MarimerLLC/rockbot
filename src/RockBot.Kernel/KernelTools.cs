@@ -13,9 +13,11 @@ public static partial class KernelTools
 {
     /// <param name="runner">Resolved on first use: the runner depends on the loop, which holds these tools.</param>
     public static IEnumerable<AIFunction> Create(
-        KernelStore store, IModelCatalog models, Func<SessionRunner> runner, KernelOptions options, TimeProvider? time = null)
+        KernelStore store, IModelCatalog models, Func<SessionRunner> runner, KernelOptions options, TimeProvider? time = null,
+        UserLocation? location = null)
     {
         time ??= TimeProvider.System;
+        location ??= new UserLocation(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserLocation>.Instance);
         return
         [
             AIFunctionFactory.Create(
@@ -46,15 +48,15 @@ public static partial class KernelTools
                     [Description("create: what to do each time it fires. It starts with no other context, so say everything it needs.")] string? prompt = null,
                     [Description("create: a 5-field cron expression, for a repeating schedule.")] string? cron = null,
                     [Description("create: a date and time to fire once, e.g. 2026-12-24T09:00.")] string? at = null,
-                    [Description("create: IANA time zone for cron and at. Default: the user's home time zone.")] string? time_zone = null,
+                    [Description("create: IANA time zone for cron and at, or local: follow the user's current zone, from their phone's location (a repeating schedule moves when they travel). Default: the user's home time zone.")] string? time_zone = null,
                     [Description("create: model alias. Default: this session's model.")] string? model = null,
                     [Description("create or gate, optional: a shell command run in the workspace before each fire; gate without it clears it. Exit 0: the model runs, with its output. Exit 10: nothing new, the model is not called.")] string? gate = null,
                     [Description("create or gate: with a gate, how many fires in a row it may skip before one runs anyway (0: no limit). Default: 6.")] int max_skips = 6,
                     [Description("gate or cancel: the schedule's id.")] string? id = null,
                     CancellationToken ct = default) => action switch
                 {
-                    "create" => await CreateAsync(store, models, options, time, ToolSet.SessionOf(arguments), prompt, cron, at, time_zone, model, gate, max_skips, ct),
-                    "list" => await ListAsync(store, ct),
+                    "create" => await CreateAsync(store, models, location, time, ToolSet.SessionOf(arguments), prompt, cron, at, time_zone, model, gate, max_skips, ct),
+                    "list" => await ListAsync(store, location, ct),
                     "gate" => await store.SetScheduleGateAsync(id ?? "", string.IsNullOrWhiteSpace(gate) ? null : gate, max_skips, ct)
                         ? string.IsNullOrWhiteSpace(gate) ? $"Removed the gate of {id}." : $"Set the gate of {id}."
                         : throw new InvalidOperationException($"There is no active schedule '{id}'."),
@@ -69,16 +71,19 @@ public static partial class KernelTools
     }
 
     private static async Task<string> CreateAsync(
-        KernelStore store, IModelCatalog models, KernelOptions options, TimeProvider time, SessionInfo caller,
+        KernelStore store, IModelCatalog models, UserLocation location, TimeProvider time, SessionInfo caller,
         string? prompt, string? cron, string? at, string? timeZone, string? model, string? gate, int maxSkips, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(prompt))
             throw new InvalidOperationException("create needs a prompt.");
         if ((cron is null) == (at is null))
             throw new InvalidOperationException("create needs either cron or at, not both.");
-        var zoneId = timeZone ?? options.HomeTimeZone;
-        if (!TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone))
+        var zoneId = string.IsNullOrWhiteSpace(timeZone) ? location.Home.Id : timeZone.Trim();
+        if (zoneId.Equals(UserLocation.Local, StringComparison.OrdinalIgnoreCase))
+            zoneId = UserLocation.Local;
+        else if (!TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out _))
             throw new InvalidOperationException($"Unknown time zone '{zoneId}'.");
+        var zone = location.ZoneOf(zoneId);
         var alias = CheckModel(models, model ?? caller.Model);
 
         var now = time.GetUtcNow();
@@ -87,7 +92,7 @@ public static partial class KernelTools
         {
             try
             {
-                next = Scheduler.NextFire(cron, zoneId, now);
+                next = Scheduler.NextFire(cron, zone, now);
             }
             catch (CronFormatException ex)
             {
@@ -108,7 +113,7 @@ public static partial class KernelTools
         return $"Created {id}; it next fires {Local(next.Value, zone)}.";
     }
 
-    private static async Task<string> ListAsync(KernelStore store, CancellationToken ct)
+    private static async Task<string> ListAsync(KernelStore store, UserLocation location, CancellationToken ct)
     {
         var schedules = await store.ListSchedulesAsync(ct);
         if (schedules.Count == 0)
@@ -116,8 +121,8 @@ public static partial class KernelTools
         var text = new StringBuilder();
         foreach (var s in schedules)
         {
-            var zone = TimeZoneInfo.FindSystemTimeZoneById(s.TimeZone);
-            var when = s.Cron is null ? "once" : $"cron '{s.Cron}'";
+            var zone = location.ZoneOf(s.TimeZone);
+            var when = (s.Cron is null ? "once" : $"cron '{s.Cron}'") + (s.TimeZone == UserLocation.Local ? " in the user's local time" : "");
             var state = !s.Enabled ? "ended or cancelled" : s.NextFire is { } next ? $"next {Local(next, zone)}" : "ended";
             var prompt = s.Prompt.Length > 120 ? s.Prompt[..120] + "…" : s.Prompt;
             var gated = s.Gate is null ? "" : $", gate `{s.Gate}` (skipped {s.Skips} in a row, max {(s.MaxSkips > 0 ? s.MaxSkips.ToString() : "none")})";

@@ -43,6 +43,7 @@
       "Topic": "rockbot",
       "ApprovalTopic": "rockbot-approvals"
     },
+    "Location": { "BaseUrl": "http://owntracks-recorder:8083", "User": "alice", "Device": "phone" },
     "Autonomy": [
       { "Name": "team mail", "Server": "mail", "Tool": "send_email", "Arguments": { "to": "*@example.com" } }
     ]

@@ -9,6 +9,12 @@ public sealed class KernelOptions
     /// <summary>The user's home time zone (IANA id), used to stamp messages and in the prompt.</summary>
     public string HomeTimeZone { get; set; } = "UTC";
 
+    /// <summary>How often to ask the bridge where the user is, when it has a location source.</summary>
+    public double LocationPollMinutes { get; set; } = 5;
+
+    /// <summary>A fix older than this no longer counts; the user's zone is home again.</summary>
+    public double LocationMaxAgeHours { get; set; } = 72;
+
     /// <summary>Most model calls in one run before the kernel ends it.</summary>
     public int MaxIterationsPerRun { get; set; } = 50;
 
