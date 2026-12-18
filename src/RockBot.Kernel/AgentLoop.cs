@@ -202,6 +202,8 @@ public sealed class AgentLoop
         var chatOptions = _tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. _tools.Functions] };
         var said = new List<string>();
         string? Said() => said.Count == 0 ? null : string.Join("\n\n", said);
+        // The attachment bytes a run has loaded, so each is read from the database once per run.
+        var looked = new Dictionary<long, StoredAttachment>();
 
         for (var iteration = 0; ; iteration++)
         {
@@ -210,16 +212,18 @@ public sealed class AgentLoop
             if (await CapReachedAsync(runId, model, ct) is { } cap)
                 return (Said(), cap);
 
-            var (session, history, messages) = await BuildAsync(sessionId, ct);
-            if (_compactor.IsDue(model, messages) && await TryCompactAsync(session, runId, model, history, messages[0], metrics, ct))
-                (_, _, messages) = await BuildAsync(sessionId, ct);
+            var (session, history, messages) = await BuildAsync(sessionId, model, looked, ct);
+            var estimated = await _compactor.EstimateAsync(messages, ct);
+            if (_compactor.IsDue(model, messages, estimated)
+                && await TryCompactAsync(session, runId, model, history, messages[0], metrics, ct))
+                (_, _, messages) = await BuildAsync(sessionId, model, looked, ct);
 
             ChatResponse response;
             using (var call = KernelDiagnostics.StartModelCall(model))
             {
                 var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
-                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, Compactor.Estimate(messages));
+                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, estimated);
             }
             await _store.AppendMessagesAsync(sessionId, response.Messages, ct);
             await _mirror.SyncAsync(sessionId, ct);
@@ -237,14 +241,83 @@ public sealed class AgentLoop
         }
     }
 
-    private async Task<(SessionInfo Session, IReadOnlyList<StoredMessage> History, List<ChatMessage> Messages)> BuildAsync(
-        string sessionId, CancellationToken ct)
+    internal async Task<(SessionInfo Session, IReadOnlyList<StoredMessage> History, List<ChatMessage> Messages)> BuildAsync(
+        string sessionId, ModelEntry model, Dictionary<long, StoredAttachment> looked, CancellationToken ct)
     {
         var session = (await _store.GetSessionAsync(sessionId, ct))!;
         var history = await _store.GetMessagesAsync(sessionId, ct: ct);
         var workspace = await _workspace.LoadAsync(ct);
-        return (session, history, _prompts.Build(session, history, workspace, _time.GetUtcNow()));
+        var messages = _prompts.Build(session, history, workspace, _time.GetUtcNow());
+        await AttachAsync(sessionId, model, messages, looked, ct);
+        return (session, history, messages);
     }
+
+    /// <summary>
+    /// Puts the files a tool result saved back into the prompt, from their stored bytes. The message
+    /// built here is new, so the stored history keeps its text and the ids only; a model that has
+    /// taken the session's place and cannot be shown one is told what was there instead. The bytes
+    /// come from <paramref name="looked"/>, the run's cache, so each is read once per run.
+    /// </summary>
+    internal async Task AttachAsync(
+        string sessionId, ModelEntry model, List<ChatMessage> messages, Dictionary<long, StoredAttachment> looked, CancellationToken ct)
+    {
+        var ids = messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>().SelectMany(ToolResult.AttachmentIds).ToList();
+        if (ids.Count == 0)
+            return;
+
+        var missing = ids.Where(id => !looked.ContainsKey(id)).Distinct().ToList();
+        if (missing.Count > 0)
+            foreach (var attachment in await _store.LoadAttachmentsAsync(missing, withData: true, ct))
+                looked[attachment.Id] = attachment;
+
+        for (var i = 0; i < messages.Count; i++)
+        {
+            var message = messages[i];
+            var contents = new List<AIContent>();
+            var any = false;
+            foreach (var content in message.Contents)
+            {
+                if (content is not FunctionResultContent result || ToolResult.AttachmentIds(result) is not { Count: > 0 } attached)
+                {
+                    contents.Add(content);
+                    continue;
+                }
+
+                any = true;
+                // The text the model read then, and the file itself now, or what stands in for it.
+                var parts = new List<AIContent> { new TextContent(ToolResult.TextOf(result)) };
+                var shown = false;
+                foreach (var id in attached)
+                {
+                    if (!looked.TryGetValue(id, out var attachment))
+                        continue;
+                    if (FileMedia.CanTake(model, attachment.MediaType))
+                    {
+                        parts.Add(new DataContent(attachment.Data ?? [], attachment.MediaType));
+                        shown = true;
+                    }
+                    else
+                        parts.Add(new TextContent(Replaced(attachment.MediaType)));
+                }
+
+                // A model shown no file gets the texts as one string, not a list a text-only API
+                // would serialize as JSON; the ids stay with it, for the token estimate.
+                contents.Add(shown
+                    ? new FunctionResultContent(result.CallId, parts)
+                    : new FunctionResultContent(result.CallId, string.Join(" ", parts.OfType<TextContent>().Select(t => t.Text))));
+                contents[^1].AdditionalProperties = result.AdditionalProperties;
+            }
+
+            if (any)
+                messages[i] = new ChatMessage(message.Role, contents) { AuthorName = message.AuthorName, MessageId = message.MessageId };
+        }
+    }
+
+    /// <summary>What stands in place of a file the current model cannot be shown.</summary>
+    private static string Replaced(string mediaType) =>
+        mediaType == FileMedia.PdfMediaType
+            ? "(A PDF was shown here to an earlier model; the current model can't read it.)"
+            : "(An image was shown here to an earlier model; the current model can't see it.)";
 
     /// <summary>Compacts, or logs why it could not: a failed summary leaves the prompt as it was.</summary>
     private async Task<bool> TryCompactAsync(
@@ -347,6 +420,7 @@ public sealed class AgentLoop
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var ok = false;
         string result;
+        IReadOnlyList<ToolAttachment>? handed = null;
         var function = _tools.Find(call.Name);
         if (function is null)
         {
@@ -357,11 +431,13 @@ public sealed class AgentLoop
             try
             {
                 var session = (await _store.GetSessionAsync(sessionId, ct))!;
+                var attachments = new List<ToolAttachment>();
                 var arguments = new AIFunctionArguments(call.Arguments)
                 {
                     Context = new Dictionary<object, object?>
                     {
                         [ToolSet.SessionKey] = session, [ToolSet.RunKey] = runId, [ToolSet.InputsKey] = kinds.ToArray(),
+                        [ToolSet.AttachmentsKey] = attachments,
                     },
                 };
                 var value = await function.InvokeAsync(arguments, ct);
@@ -372,6 +448,7 @@ public sealed class AgentLoop
                     JsonElement { ValueKind: JsonValueKind.String } e => e.GetString() ?? "",
                     _ => JsonSerializer.Serialize(value, AIJsonUtilities.DefaultOptions),
                 };
+                handed = attachments.Count > 0 ? attachments : null;
                 ok = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -387,6 +464,16 @@ public sealed class AgentLoop
 
         KernelDiagnostics.ToolCalled(metrics, activity, call.Name, ok, started);
         await emit(new ToolCallFinished(sessionId, runId, call.CallId, result));
-        return new FunctionResultContent(call.CallId, result);
+
+        var content = new FunctionResultContent(call.CallId, result);
+        if (handed is null)
+            return content;
+
+        // The bytes stay in the database, not in the history: the prompt takes them back from the ids.
+        var ids = new List<long>();
+        foreach (var attachment in handed)
+            ids.Add(await _store.SaveAttachmentAsync(sessionId, attachment, ct));
+        content.AdditionalProperties = new() { [ToolResult.AttachmentsKey] = ids };
+        return content;
     }
 }

@@ -112,6 +112,16 @@ public sealed partial class KernelStore
         CREATE TABLE schedule_skips (schedule_id TEXT NOT NULL, at TEXT NOT NULL);
         CREATE INDEX schedule_skips_at ON schedule_skips (at);
         """,
+        """
+        CREATE TABLE attachments (
+            id               INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id       TEXT NOT NULL REFERENCES sessions(id),
+            media_type       TEXT NOT NULL,
+            bytes            BLOB NOT NULL,
+            estimated_tokens INTEGER NOT NULL,
+            created_at       TEXT NOT NULL
+        );
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";

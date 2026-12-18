@@ -41,7 +41,7 @@ builder.Services.AddSingleton<ISandbox>(sp =>
 builder.Services.AddSingleton<WorkspaceContextLoader>();
 builder.Services.AddSingleton(sp => new ToolSet(
 [
-    .. WorkspaceTools.Create(sp.GetRequiredService<ISandbox>()),
+    .. WorkspaceTools.Create(sp.GetRequiredService<ISandbox>(), sp.GetRequiredService<IModelCatalog>()),
     .. KernelTools.Create(
         sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
         sp.GetRequiredService<KernelOptions>(), location: sp.GetRequiredService<UserLocation>()),

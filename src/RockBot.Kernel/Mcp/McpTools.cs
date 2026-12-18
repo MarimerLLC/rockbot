@@ -162,9 +162,11 @@ public static class McpTools
             var bytes = Convert.FromBase64String(item.Data);
             var path = $"inbox/{Slug(server)}-{Slug(tool)}-{id}{(++files > 1 ? $"-{files}" : "")}{Extension(item)}";
             await sandbox.WriteBytesAsync(path, bytes, ct);
+            // An image or a PDF is worth more read than described, when the model can see it.
             text.AppendLine(
                 $"[{item.Type}{(item.MimeType is null ? "" : $" {item.MimeType}")}{(item.Uri is null ? "" : $" {item.Uri}")}, " +
-                $"{bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes, saved to {path}]");
+                $"{bytes.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes, saved to {path}" +
+                $"{(FileMedia.IsImageOrPdf(path) ? "; read it to look at it" : "")}]");
         }
 
         var whole = text.ToString().TrimEnd();

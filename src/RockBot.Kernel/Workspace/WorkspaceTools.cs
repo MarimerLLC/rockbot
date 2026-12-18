@@ -24,7 +24,7 @@ public static class WorkspaceTools
         return values.Count == 0 ? null : values;
     }
 
-    public static IEnumerable<AIFunction> Create(ISandbox sandbox)
+    public static IEnumerable<AIFunction> Create(ISandbox sandbox, IModelCatalog? models = null)
     {
         // A step's tool calls run in parallel; one writer at a time keeps an edit's read-replace-write whole.
         var writes = new SemaphoreSlim(1, 1);
@@ -46,13 +46,15 @@ public static class WorkspaceTools
 
         AIFunctionFactory.Create(
             async (
+                AIFunctionArguments context,
                 [Description("File path, relative to /work.")] string path,
                 [Description("First line to read, from 1. Default 1.")] int offset = 1,
                 [Description("Most lines to read. Default 2000.")] int limit = DefaultReadLines,
                 CancellationToken ct = default) =>
-                Read(path, await sandbox.ReadFileAsync(path, ct) ?? throw new SandboxException($"'{path}' does not exist."), offset, limit),
+                await ReadAsync(context, sandbox, models, path, offset, limit, ct),
             "read",
-            "Read a text file in the workspace. Returns numbered lines."),
+            "Read a file in the workspace. Text comes back as numbered lines; an image or PDF comes back " +
+            "for you to look at, when the current model can see it."),
 
         AIFunctionFactory.Create(
             async (
@@ -96,6 +98,112 @@ public static class WorkspaceTools
             "edit",
             "Replace one exact piece of text in a workspace file."),
     ];
+    }
+
+    /// <summary>
+    /// A file as the model gets it: numbered lines for text, and for an image or a PDF the file
+    /// itself, when the session's model can be shown it.
+    /// </summary>
+    private static async Task<string> ReadAsync(
+        AIFunctionArguments context, ISandbox sandbox, IModelCatalog? models, string path, int offset, int limit, CancellationToken ct)
+    {
+        var kind = FileMedia.Kind(await HeadAsync(sandbox, path, ct));
+        if (kind is null)
+            return Read(path, await sandbox.ReadFileAsync(path, ct) ?? throw new SandboxException($"'{path}' does not exist."), offset, limit);
+
+        var pdf = kind == "pdf";
+        var mediaType = FileMedia.MediaType(kind);
+        var session = ToolSet.TrySessionOf(context);
+        var model = session is null ? null : models?.Find(session.Model);
+        if (!FileMedia.CanTake(model, mediaType))
+            // A model that cannot be shown it is told so without the file loaded: what it is, how
+            // big it is, and what to switch to. A PDF's page count is not read either.
+            return FileMedia.CannotSee(path, kind, await SizeAsync(sandbox, path, ct), null, session?.Model ?? "?");
+
+        var cap = pdf ? FileMedia.MaxPdfBytes : FileMedia.MaxImageBytes;
+        var bytes = await ReadCappedAsync(sandbox, path, cap, ct);
+        if (bytes is null)
+            return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct), cap);
+
+        var lines = new List<string> { $"{(kind == "pdf" ? "pdf" : "image")} {path}", FileMedia.Label(kind) };
+        int? pages = null;
+        if (FileMedia.Dimensions(kind, bytes) is { } size)
+        {
+            if (size.Width > FileMedia.MaxImageSide || size.Height > FileMedia.MaxImageSide)
+                return FileMedia.TooBig(path, kind, $"{size.Width}x{size.Height}");
+            lines.Add($"{size.Width}x{size.Height}");
+        }
+        else if (pdf)
+        {
+            pages = await PageCountAsync(sandbox, path, bytes, ct);
+            if (pages > FileMedia.MaxPdfPages)
+                return FileMedia.TooBig(path, kind, $"{pages} pages");
+            lines.Add($"{pages.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} pages");
+        }
+        lines.Add(FileMedia.Size(bytes.Length));
+        lines.Add("attached");
+        ToolSet.Attach(context, [new ToolAttachment(mediaType, bytes, FileMedia.Estimate(mediaType, bytes, pages), path)]);
+        return $"[{string.Join(", ", lines)}]";
+    }
+
+    /// <summary>
+    /// The PDF's page count: pypdf in the sandbox, which reads pages an object stream hides from a
+    /// byte scan; the scan over the file's bytes when the sandbox cannot answer (no pypdf, a bad
+    /// file, a failed command).
+    /// </summary>
+    private static async Task<int> PageCountAsync(ISandbox sandbox, string path, byte[] bytes, CancellationToken ct)
+    {
+        var result = await sandbox.ExecAsync(
+            $"python3 -c 'import sys,pypdf; print(len(pypdf.PdfReader(sys.argv[1]).pages))' {Quoted(path)}", null, 30, ct);
+        return result.ExitCode == 0 && int.TryParse(result.Stdout.Trim(), out var pages) ? pages : FileMedia.PageCount(bytes);
+    }
+
+    /// <summary>The path as one bash word: single quotes around it, any quote inside closed, escaped and reopened.</summary>
+    private static string Quoted(string path) => "'" + path.Replace("'", "'\\''") + "'";
+
+    /// <summary>The file's first bytes, or nothing at all when it does not exist; a huge file stops here.</summary>
+    private static async Task<byte[]> HeadAsync(ISandbox sandbox, string path, CancellationToken ct)
+    {
+        await using var stream = await sandbox.OpenReadAsync(path, ct)
+            ?? throw new SandboxException($"'{path}' does not exist.");
+        var head = new byte[FileMedia.HeadBytes];
+        var read = 0;
+        while (read < head.Length)
+        {
+            var got = await stream.ReadAsync(head.AsMemory(read), ct);
+            if (got == 0)
+                break;
+            read += got;
+        }
+        return head.AsSpan(0, read).ToArray();
+    }
+
+    /// <summary>
+    /// The file's bytes for sending, or null when it is over <paramref name="cap"/>: the stream stops
+    /// at the cap, so an enormous file is read only far enough to know it is.
+    /// </summary>
+    private static async Task<byte[]?> ReadCappedAsync(ISandbox sandbox, string path, int cap, CancellationToken ct)
+    {
+        await using var stream = await sandbox.OpenReadAsync(path, ct)
+            ?? throw new SandboxException($"'{path}' does not exist.");
+        var chunk = new byte[Math.Min(cap + 1, 64 * 1024)];
+        var bytes = new MemoryStream();
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            bytes.Write(chunk, 0, read);
+            if (bytes.Length > cap)
+                return null;
+        }
+        return bytes.ToArray();
+    }
+
+    /// <summary>The file's size as the workspace lists it, for a file too large to send.</summary>
+    private static async Task<long> SizeAsync(ISandbox sandbox, string path, CancellationToken ct)
+    {
+        var split = path.LastIndexOf('/');
+        var entries = await sandbox.ListAsync(split < 0 ? "." : path[..split], ct);
+        return entries.FirstOrDefault(e => e.Name == (split < 0 ? path : path[(split + 1)..]))?.Size ?? 0;
     }
 
     internal static string Shell(ExecResult result, int timeoutSeconds)

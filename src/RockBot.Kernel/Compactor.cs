@@ -31,15 +31,40 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     /// <summary>A rough token count: characters over three, which errs high for prose and code.</summary>
     public static int Estimate(IEnumerable<ChatMessage> messages) => messages.Sum(Estimate);
 
+    /// <summary>
+    /// The same count for a prompt whose tool results carry attachments: each one costs what it is
+    /// worth (an image its pixels, a PDF its pages), not the length of its base64.
+    /// </summary>
+    public async Task<int> EstimateAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
+    {
+        var looked = await LoadAsync(messages, ct);
+        return messages.Sum(m => Estimate(m) + AttachmentTokens(m, looked));
+    }
+
     public static int Estimate(ChatMessage message) => message.Contents.Sum(c => TextOf(c).Length) / 3 + 4;
+
+    /// <summary>What a message's attachments cost, by what each is stored as worth.</summary>
+    private static int AttachmentTokens(ChatMessage message, IReadOnlyDictionary<long, StoredAttachment> looked) =>
+        message.Contents.OfType<FunctionResultContent>()
+            .SelectMany(ToolResult.AttachmentIds)
+            .Where(id => looked.ContainsKey(id))
+            .Distinct()
+            .Sum(id => looked[id].EstimatedTokens);
+
+    /// <summary>The attachments these messages' results refer to, without their bytes.</summary>
+    private async Task<Dictionary<long, StoredAttachment>> LoadAsync(IEnumerable<ChatMessage> messages, CancellationToken ct) =>
+        (await store.LoadAttachmentsAsync(messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .SelectMany(ToolResult.AttachmentIds), ct: ct))
+            .ToDictionary(a => a.Id);
 
     /// <summary>
     /// True when the prompt is past the threshold and compaction can help: the fixed part (the
     /// system message, <paramref name="prompt"/>[0]) leaves room for history under the threshold.
+    /// <paramref name="tokens"/> is the estimate to use when it is known already, attachments counted.
     /// </summary>
-    public bool IsDue(ModelEntry model, IReadOnlyList<ChatMessage> prompt)
+    public bool IsDue(ModelEntry model, IReadOnlyList<ChatMessage> prompt, int? tokens = null)
     {
-        var total = Estimate(prompt);
+        var total = tokens ?? Estimate(prompt);
         if (total <= Threshold(model))
             return false;
         if (Room(model, Estimate(prompt[0])) > 0)
@@ -63,11 +88,13 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     {
         // Keep at most half the room, so the next compaction waits for the history to grow by the other half.
         var keep = (int)Math.Min(model.ContextWindowTokens * KeepFraction, Room(model, fixedTokens) / 2);
-        var cut = CutIndex(history, keep);
+        var looked = await LoadAsync(history.Select(stored => stored.Message), ct);
+        var estimates = history.Select(stored => Estimate(stored.Message) + AttachmentTokens(stored.Message, looked)).ToList();
+        var cut = CutIndex(history, keep, estimates);
         if (cut <= 0)
             return false;
 
-        var transcript = Transcript(session.Summary, history.Take(cut), maxChars: model.ContextWindowTokens * 2);
+        var transcript = Transcript(session.Summary, history.Take(cut), looked, maxChars: model.ContextWindowTokens * 2);
         var response = await model.Client.GetResponseAsync(
             [new ChatMessage(ChatRole.System, Instructions), new ChatMessage(ChatRole.User, transcript)], cancellationToken: ct);
         await recordUsage(response);
@@ -88,12 +115,13 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     /// The index of the first message kept: the recent messages that fit in
     /// <paramref name="keepTokens"/>, moved so a tool result never loses its call. 0 means none.
     /// </summary>
-    internal static int CutIndex(IReadOnlyList<StoredMessage> history, int keepTokens)
+    internal static int CutIndex(IReadOnlyList<StoredMessage> history, int keepTokens, IReadOnlyList<int>? estimates = null)
     {
         var cut = history.Count;
         var kept = 0;
-        while (cut > 0 && kept + Estimate(history[cut - 1].Message) <= keepTokens)
-            kept += Estimate(history[--cut].Message);
+        int Tokens(int index) => estimates is null ? Estimate(history[index].Message) : estimates[index];
+        while (cut > 0 && kept + Tokens(cut - 1) <= keepTokens)
+            kept += Tokens(--cut);
 
         if (cut == history.Count)
             cut = history.Count - 1; // the last message alone is over the budget; keep it anyway
@@ -102,7 +130,8 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
         return Math.Max(cut, 0);
     }
 
-    private static string Transcript(string? summary, IEnumerable<StoredMessage> messages, int maxChars)
+    internal static string Transcript(
+        string? summary, IEnumerable<StoredMessage> messages, IReadOnlyDictionary<long, StoredAttachment> looked, int maxChars)
     {
         var text = new StringBuilder();
         if (summary is not null)
@@ -113,6 +142,9 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
             foreach (var content in stored.Message.Contents)
             {
                 var part = TextOf(content);
+                // What the model looked at is not in the result's text, and the summary needs it.
+                if (content is FunctionResultContent result && LookedAt(result, looked) is { } seen)
+                    part = part.Length == 0 ? seen : $"{part} {seen}";
                 if (content is FunctionResultContent && part.Length > MaxResultChars)
                     part = part[..MaxResultChars] + " [cut]";
                 text.Append(' ').Append(content switch
@@ -130,11 +162,21 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
         return $"{text.ToString(0, half)}\n[... the middle of the history is left out here ...]\n{text.ToString(text.Length - half, half)}";
     }
 
+    /// <summary>What a result showed, for the transcript: <c>(looked at image/png)</c>; null when it showed nothing.</summary>
+    private static string? LookedAt(
+        FunctionResultContent result, IReadOnlyDictionary<long, StoredAttachment> looked)
+    {
+        var kinds = ToolResult.AttachmentIds(result)
+            .Select(id => looked.TryGetValue(id, out var attachment) ? attachment.MediaType : null)
+            .Where(kind => kind is not null).Distinct().ToList();
+        return kinds.Count == 0 ? null : $"(looked at {string.Join(", ", kinds)})";
+    }
+
     private static string TextOf(AIContent content) => content switch
     {
         TextContent t => t.Text,
         FunctionCallContent call => $"{call.Name} {JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions)}",
-        FunctionResultContent result => result.Result?.ToString() ?? "",
+        FunctionResultContent result => ToolResult.TextOf(result),
         _ => "",
     };
 }

@@ -11,7 +11,7 @@ internal sealed class KernelFixture : IDisposable
     public KernelFixture(
         ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null,
         InMemorySandbox? sandbox = null, KernelOptions? options = null, int contextWindowTokens = 100_000, ModelPrice? price = null,
-        bool kernelTools = false, TimeProvider? time = null, Mcp.IOperationOwners? operations = null)
+        bool kernelTools = false, TimeProvider? time = null, Mcp.IOperationOwners? operations = null, ModelCatalog? models = null)
     {
         Directory = databasePath is null
             ? Path.Combine(Path.GetTempPath(), "rockbot-tests", Guid.NewGuid().ToString("N"))
@@ -24,7 +24,7 @@ internal sealed class KernelFixture : IDisposable
         Store = new KernelStore(DatabasePath);
         Sandbox = sandbox ?? new InMemorySandbox();
         Time = time ?? TimeProvider.System;
-        Models = new ModelCatalog([new ModelEntry("test", client ?? Model, contextWindowTokens, price)]);
+        Models = models ?? new ModelCatalog([new ModelEntry("test", client ?? Model, contextWindowTokens, price)]);
         var allTools = (tools ?? []).ToList();
         if (kernelTools)
             allTools.AddRange(KernelTools.Create(Store, Models, () => Runner!, Options, Time));

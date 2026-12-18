@@ -15,6 +15,13 @@ public sealed class ToolSet(IEnumerable<AIFunction> functions)
     /// <summary>Key under which a tool finds the kinds of input the run has taken so far.</summary>
     public const string InputsKey = "inputs";
 
+    /// <summary>
+    /// Key under which the loop leaves a list for a tool to hand on the files it returned, for it to
+    /// store and show the model. What a tool returns goes to the model as JSON, so a file travels
+    /// beside its result rather than in it.
+    /// </summary>
+    public const string AttachmentsKey = "attachments";
+
     private readonly Dictionary<string, AIFunction> _byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
     public IReadOnlyCollection<AIFunction> Functions => _byName.Values;
@@ -27,9 +34,23 @@ public sealed class ToolSet(IEnumerable<AIFunction> functions)
             ? session
             : throw new InvalidOperationException("The tool was called without a session.");
 
+    /// <summary>The calling session, or null when the tool was called outside a run.</summary>
+    public static SessionInfo? TrySessionOf(AIFunctionArguments arguments) =>
+        arguments.Context?.TryGetValue(SessionKey, out var value) == true && value is SessionInfo session ? session : null;
+
     /// <summary>The calling run's id, when the tool runs in one.</summary>
     public static string? RunOf(AIFunctionArguments arguments) =>
         arguments.Context?.TryGetValue(RunKey, out var value) == true ? value as string : null;
+
+    /// <summary>
+    /// Hands files the tool returned to the loop, which stores them and puts them in the prompt while
+    /// the session's model can look at them. Nothing happens when the tool was called outside a run.
+    /// </summary>
+    public static void Attach(AIFunctionArguments arguments, IReadOnlyList<ToolAttachment> attachments)
+    {
+        if (arguments.Context?.TryGetValue(AttachmentsKey, out var value) == true && value is List<ToolAttachment> handed)
+            handed.AddRange(attachments);
+    }
 
     /// <summary>The kinds of input the calling run has taken (<see cref="InputKinds"/>).</summary>
     public static IReadOnlyList<string> InputsOf(AIFunctionArguments arguments) =>
