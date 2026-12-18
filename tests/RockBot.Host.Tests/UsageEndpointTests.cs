@@ -54,12 +54,16 @@ public sealed class UsageEndpointTests
         await store.RecordUsageAsync(new UsageRecord("run-a", "s1", "strong", 1000, 100, 800, 0, 0.01));
         await store.RecordUsageAsync(new UsageRecord("run-a", "s1", "strong", 1200, 50, 1000, 0, 0.02));
         await store.RecordUsageAsync(new UsageRecord("run-b", "s2", "local", 500, 20, 0, 0, 0));
+        var now = DateTimeOffset.UtcNow;
+        await store.CreateScheduleAsync(new ScheduleInfo("schedule-g", "schedule-g", "0 7 * * *", "UTC", "x", now, true, "gate.sh"), "test", null);
+        await store.FireDueSchedulesAsync(now, _ => now.AddDays(1), new Dictionary<string, string?> { ["schedule-g"] = null });
         using var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
 
         var report = JsonNode.Parse(await client.GetStringAsync("/usage?days=7&runs=10"))!;
         var onlyS2 = JsonNode.Parse(await client.GetStringAsync("/usage?session=s2"))!;
 
+        Assert.AreEqual(1L, (long)report["periods"]!.AsArray().Single(p => (string?)p!["name"] == "24h")!["skippedFires"]!, "a gate's skip");
         var day = report["periods"]!.AsArray().Single(p => (string?)p!["name"] == "24h")!["total"]!;
         Assert.AreEqual((3L, 2700L, 170L), ((long)day["calls"]!, (long)day["inputTokens"]!, (long)day["outputTokens"]!));
         Assert.AreEqual(0.03, (double)day["cost"]!, 1e-9);

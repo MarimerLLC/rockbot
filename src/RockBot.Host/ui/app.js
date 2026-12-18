@@ -774,7 +774,7 @@ async function loadUsage() {
     const table = (head, rows) => el("table", {}, el("tr", {}, ...head.map(h => el("th", {}, h))), ...rows.map(r => el("tr", {}, ...r.map(c => el("td", {}, c)))));
     box.replaceChildren(
       el("h3", {}, "Totals"),
-      table(["Period", "Calls", "Input", "Cached", "Output", "Cost"], u.periods.map(p => [p.name, num(p.total.calls), num(p.total.inputTokens), num(p.total.cachedInputTokens), num(p.total.outputTokens), money(p.total.cost)])),
+      table(["Period", "Calls", "Input", "Cached", "Output", "Cost", "Skipped fires"], u.periods.map(p => [p.name, num(p.total.calls), num(p.total.inputTokens), num(p.total.cachedInputTokens), num(p.total.outputTokens), money(p.total.cost), num(p.skippedFires)])),
       el("h3", {}, "By model, since " + when(u.since)),
       table(["Model", "Calls", "Input", "Cached", "Output", "Cost"], u.models.map(m => [m.model, num(m.calls), num(m.inputTokens), num(m.cachedInputTokens), num(m.outputTokens), money(m.cost)])),
       el("h3", {}, "Recent runs"),

@@ -105,6 +105,13 @@ public sealed partial class KernelStore
             created_at TEXT NOT NULL
         );
         """,
+        """
+        ALTER TABLE schedules ADD COLUMN gate TEXT NULL;
+        ALTER TABLE schedules ADD COLUMN max_skips INTEGER NOT NULL DEFAULT 6;
+        ALTER TABLE schedules ADD COLUMN skips INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE schedule_skips (schedule_id TEXT NOT NULL, at TEXT NOT NULL);
+        CREATE INDEX schedule_skips_at ON schedule_skips (at);
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";

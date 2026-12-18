@@ -4,10 +4,12 @@ namespace RockBot.Kernel.Store;
 
 /// <summary>
 /// A schedule: a prompt that fires into its own session on a cron expression, or once.
-/// <paramref name="NextFire"/> is null once a one-shot schedule has fired.
+/// <paramref name="NextFire"/> is null once a one-shot schedule has fired. A <paramref name="Gate"/> command may skip
+/// the model; after <paramref name="MaxSkips"/> <paramref name="Skips"/> in a row (0: no limit) it fires anyway.
 /// </summary>
 public sealed record ScheduleInfo(
-    string Id, string SessionId, string? Cron, string TimeZone, string Prompt, DateTimeOffset? NextFire, bool Enabled);
+    string Id, string SessionId, string? Cron, string TimeZone, string Prompt, DateTimeOffset? NextFire, bool Enabled,
+    string? Gate = null, int MaxSkips = 6, int Skips = 0);
 
 /// <summary>Output not tied to a client's run: a background result, a schedule's reply.</summary>
 public sealed record Notification(long Id, string SessionId, string RunId, string Kind, string Text, DateTimeOffset CreatedAt);
@@ -25,8 +27,8 @@ public sealed partial class KernelStore
             command.Transaction = tx;
             command.CommandText = """
                 INSERT INTO sessions (id, kind, parent_id, model, created_at) VALUES ($session, 'schedule', $parent, $model, $now);
-                INSERT INTO schedules (id, session_id, cron, time_zone, prompt, next_fire, enabled, created_at)
-                VALUES ($id, $session, $cron, $zone, $prompt, $next, 1, $now);
+                INSERT INTO schedules (id, session_id, cron, time_zone, prompt, next_fire, enabled, created_at, gate, max_skips)
+                VALUES ($id, $session, $cron, $zone, $prompt, $next, 1, $now, $gate, $max);
                 """;
             command.Parameters.AddWithValue("$id", schedule.Id);
             command.Parameters.AddWithValue("$session", schedule.SessionId);
@@ -37,9 +39,27 @@ public sealed partial class KernelStore
             command.Parameters.AddWithValue("$prompt", schedule.Prompt);
             command.Parameters.AddWithValue("$next", (object?)schedule.NextFire?.ToUniversalTime().ToString("O") ?? DBNull.Value);
             command.Parameters.AddWithValue("$now", Now());
+            command.Parameters.AddWithValue("$gate", (object?)schedule.Gate ?? DBNull.Value);
+            command.Parameters.AddWithValue("$max", schedule.MaxSkips);
             await command.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
+    }
+
+    /// <summary>The enabled schedules due at <paramref name="now"/>, soonest first.</summary>
+    public async Task<IReadOnlyList<ScheduleInfo>> GetDueSchedulesAsync(DateTimeOffset now, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = DueCommand(connection, now, null);
+        return await ReadSchedulesAsync(command, ct);
+    }
+
+    /// <summary>Fires skipped by a gate since <paramref name="since"/>.</summary>
+    public async Task<long> GetSkippedFiresAsync(DateTimeOffset since, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        return Convert.ToInt64(await Scalar(connection,
+            "SELECT COUNT(*) FROM schedule_skips WHERE at >= $since;", ct, null, ("$since", since.ToUniversalTime().ToString("O"))));
     }
 
     public async Task<IReadOnlyList<ScheduleInfo>> ListSchedulesAsync(CancellationToken ct = default)
@@ -64,28 +84,26 @@ public sealed partial class KernelStore
     /// Fires every enabled schedule due at <paramref name="now"/>: queues its prompt in its session
     /// and moves its next fire time, in one transaction, so a fire is neither lost nor repeated.
     /// A schedule whose next time cannot be computed is disabled instead, so it cannot block the
-    /// others. Returns the sessions to wake and the schedules disabled.
+    /// others. A gated schedule fires with its entry in <paramref name="gated"/> as its input; a null
+    /// entry skips it (its next time moves, nothing is queued), and one with no entry stays due.
+    /// Returns the sessions to wake and the schedules disabled.
     /// </summary>
     public async Task<(IReadOnlyList<string> Sessions, IReadOnlyList<(string Id, string Error)> Disabled)> FireDueSchedulesAsync(
-        DateTimeOffset now, Func<ScheduleInfo, DateTimeOffset?> next, CancellationToken ct = default)
+        DateTimeOffset now, Func<ScheduleInfo, DateTimeOffset?> next, IReadOnlyDictionary<string, string?>? gated = null,
+        CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
         IReadOnlyList<ScheduleInfo> due;
-        await using (var command = connection.CreateCommand())
-        {
-            command.Transaction = tx;
-            command.CommandText = $"""
-                SELECT {ScheduleColumns} FROM schedules
-                WHERE enabled = 1 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
-                """;
-            command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
+        await using (var command = DueCommand(connection, now, tx))
             due = await ReadSchedulesAsync(command, ct);
-        }
 
         var disabled = new List<(string Id, string Error)>();
         foreach (var schedule in due)
         {
+            string? input = schedule.Prompt;
+            if (schedule.Gate is not null && gated?.TryGetValue(schedule.Id, out input) != true)
+                continue;
             DateTimeOffset? following;
             try
             {
@@ -101,11 +119,12 @@ public sealed partial class KernelStore
             await using var command = connection.CreateCommand();
             command.Transaction = tx;
             command.CommandText = """
-                INSERT INTO inbox (session_id, kind, payload, created_at) VALUES ($session, 'schedule', $prompt, $now);
-                UPDATE schedules SET next_fire = $next, enabled = $enabled WHERE id = $id;
+                INSERT INTO inbox (session_id, kind, payload, created_at) SELECT $session, 'schedule', $prompt, $now WHERE $prompt IS NOT NULL;
+                INSERT INTO schedule_skips (schedule_id, at) SELECT $id, $now WHERE $prompt IS NULL;
+                UPDATE schedules SET next_fire = $next, enabled = $enabled, skips = IIF($prompt IS NULL, skips + 1, 0) WHERE id = $id;
                 """;
             command.Parameters.AddWithValue("$session", schedule.SessionId);
-            command.Parameters.AddWithValue("$prompt", schedule.Prompt);
+            command.Parameters.AddWithValue("$prompt", (object?)input ?? DBNull.Value);
             command.Parameters.AddWithValue("$now", Now());
             command.Parameters.AddWithValue("$next", (object?)following?.ToUniversalTime().ToString("O") ?? DBNull.Value);
             command.Parameters.AddWithValue("$enabled", following is null ? 0 : 1);
@@ -113,7 +132,8 @@ public sealed partial class KernelStore
             await command.ExecuteNonQueryAsync(ct);
         }
         await tx.CommitAsync(ct);
-        var fired = due.Where(s => !disabled.Any(d => d.Id == s.Id)).Select(s => s.SessionId).Distinct().ToList();
+        var fired = due.Where(s => !disabled.Any(d => d.Id == s.Id) && (s.Gate is null || gated?.GetValueOrDefault(s.Id) is not null))
+            .Select(s => s.SessionId).Distinct().ToList();
         return (fired, disabled);
     }
 
@@ -156,7 +176,19 @@ public sealed partial class KernelStore
         return Convert.ToInt64(await Scalar(connection, "SELECT COALESCE(MAX(id), 0) FROM notifications;", ct));
     }
 
-    private const string ScheduleColumns = "id, session_id, cron, time_zone, prompt, next_fire, enabled";
+    private const string ScheduleColumns = "id, session_id, cron, time_zone, prompt, next_fire, enabled, gate, max_skips, skips";
+
+    private static SqliteCommand DueCommand(SqliteConnection connection, DateTimeOffset now, SqliteTransaction? tx)
+    {
+        var command = connection.CreateCommand();
+        command.Transaction = tx;
+        command.CommandText = $"""
+            SELECT {ScheduleColumns} FROM schedules
+            WHERE enabled = 1 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
+            """;
+        command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
+        return command;
+    }
 
     private static async Task<IReadOnlyList<ScheduleInfo>> ReadSchedulesAsync(SqliteCommand command, CancellationToken ct)
     {
@@ -166,7 +198,8 @@ public sealed partial class KernelStore
         {
             result.Add(new ScheduleInfo(
                 reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3),
-                reader.GetString(4), reader.IsDBNull(5) ? null : DateTimeOffset.Parse(reader.GetString(5)), reader.GetInt64(6) != 0));
+                reader.GetString(4), reader.IsDBNull(5) ? null : DateTimeOffset.Parse(reader.GetString(5)), reader.GetInt64(6) != 0,
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8), reader.GetInt32(9)));
         }
         return result;
     }

@@ -41,7 +41,7 @@ internal sealed class KernelFixture : IDisposable
             Time);
         Notifier = new Notifier(Store);
         Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance, operations);
-        Scheduler = new Scheduler(Store, Runner, NullLogger<Scheduler>.Instance, Time);
+        Scheduler = new Scheduler(Store, Runner, NullLogger<Scheduler>.Instance, Time, Sandbox);
     }
 
     /// <summary>Creates the database; call once before use.</summary>

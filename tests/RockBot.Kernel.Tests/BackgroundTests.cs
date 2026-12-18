@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.AI;
 using RockBot.Kernel.Store;
+using RockBot.Kernel.Workspace;
 
 namespace RockBot.Kernel.Tests;
 
@@ -186,6 +187,63 @@ public sealed class BackgroundTests
         Assert.IsTrue(schedules["schedule-good"].Enabled);
         // Fired: its input waits, or the woken session has already taken it.
         Assert.IsTrue(await fx.Store.HasPendingAsync("schedule-good") || (await fx.Store.GetMessagesAsync("schedule-good")).Count > 0);
+    }
+
+    [TestMethod]
+    public async Task AGateThatFindsNothing_SkipsTheModel_AndOneThatPasses_GivesItItsOutput()
+    {
+        var time = new ManualTime(Morning);
+        using var fx = await new KernelFixture(time: time).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-g", "schedule-g", "*/30 * * * *", "UTC", "Check mail.", Morning, true, "python3 gate.py"), "test", null);
+
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(Scheduler.SkipExitCode, false, "", "", null, null));
+        Assert.AreEqual(0, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        var skipped = (await fx.Store.ListSchedulesAsync()).Single();
+        Assert.AreEqual((1, Morning.AddMinutes(30)), (skipped.Skips, skipped.NextFire));
+        Assert.IsFalse(await fx.Store.HasPendingAsync("schedule-g"));
+        Assert.AreEqual(1, await fx.Store.GetSkippedFiresAsync(Morning.AddDays(-1)));
+        Assert.AreEqual("python3 gate.py", fx.Sandbox.Commands.Single());
+        Assert.AreEqual("schedule-g", fx.Sandbox.Environments.Single()!["ROCKBOT_SESSION"]);
+
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(0, false, "2 new messages\n", "", null, null));
+        time.Now = Morning.AddMinutes(30);
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        await fx.Runner.IdleAsync("schedule-g");
+
+        Assert.AreEqual(0, (await fx.Store.ListSchedulesAsync()).Single().Skips);
+        var input = (await fx.Store.GetMessagesAsync("schedule-g")).First().Message.Text;
+        StringAssert.Contains(input, "Check mail.\n\n[The gate passed. Its output:\n2 new messages]");
+    }
+
+    [TestMethod]
+    [DataRow(Scheduler.SkipExitCode, false, "it has skipped 1 fires in a row, the most allowed")]
+    [DataRow(1, false, "The gate `gate.sh` failed (it exited 1: boom)")]
+    [DataRow(null, true, "failed (it timed out after 120 s)")]
+    public async Task AGateAtItsSkipLimitOrFailing_StillRunsTheModel_AndSaysWhy(int? exitCode, bool timedOut, string expected)
+    {
+        using var fx = await new KernelFixture(time: new ManualTime(Morning)).InitAsync();
+        await fx.Store.CreateScheduleAsync(new ScheduleInfo("schedule-g", "schedule-g", "*/30 * * * *", "UTC", "x", Morning, true, "gate.sh", MaxSkips: 1, Skips: 0), "test", null);
+        await fx.Store.FireDueSchedulesAsync(Morning, _ => Morning, new Dictionary<string, string?> { ["schedule-g"] = null });
+        fx.Sandbox.OnExec = _ => Task.FromResult(new ExecResult(exitCode, timedOut, "", "boom\n", null, null));
+
+        Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
+        await fx.Runner.IdleAsync("schedule-g");
+
+        StringAssert.Contains((await fx.Store.GetMessagesAsync("schedule-g")).First().Message.Text, expected);
+    }
+
+    [TestMethod]
+    public async Task AGateIsSetOnCreate_AndListed()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "schedule", new() { ["action"] = "create", ["cron"] = "*/30 * * * *", ["prompt"] = "Check.", ["gate"] = "python3 gate.py", ["max_skips"] = 3 })
+            .CallTool("c2", "schedule", new() { ["action"] = "list" })
+            .ReplyText("Listed.");
+        using var fx = await new KernelFixture(model, kernelTools: true, time: new ManualTime(Morning)).InitAsync();
+
+        await fx.RunAsync("set it up");
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Last().Result, ", gate `python3 gate.py` (skipped 0 in a row, max 3): Check.");
     }
 
     [TestMethod]
