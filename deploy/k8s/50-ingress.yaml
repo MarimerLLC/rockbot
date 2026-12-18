@@ -4,8 +4,8 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: minirockbot
-  namespace: minirockbot
+  name: rockbot-v2
+  namespace: rockbot
   annotations:
     tailscale.com/tags: tag:k8s-operator
 spec:
@@ -13,15 +13,15 @@ spec:
   defaultBackend:
     service: { name: host, port: { number: 8080 } }
   tls:
-    - hosts: [minirockbot]
+    - hosts: [rockbot]
 ---
 # The web UI on the tailnet. With sign-in off (the default) the tailnet is its only gate, as
-# for v1's Blazor UI; turn on Auth__* in the minirockbot-ui Secret to require a Google sign-in.
+# for v1's Blazor UI; turn on Auth__* in the rockbot-v2-ui Secret to require a Google sign-in.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: minirockbot-ui
-  namespace: minirockbot
+  name: rockbot-v2-ui
+  namespace: rockbot
   annotations:
     tailscale.com/tags: tag:k8s-operator
 spec:
@@ -29,4 +29,4 @@ spec:
   defaultBackend:
     service: { name: ui, port: { number: 8080 } }
   tls:
-    - hosts: [minirockbot-ui]
+    - hosts: [rockbot-ui]

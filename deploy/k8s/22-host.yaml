@@ -5,16 +5,16 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: host
-  namespace: minirockbot
-  labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host }
+  namespace: rockbot
+  labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: host }
 spec:
   replicas: 1
   strategy: { type: Recreate }
   selector:
-    matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host }
+    matchLabels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: host }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host }
+      labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: host }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -29,7 +29,7 @@ spec:
             - { name: Sandbox__Url, value: "http://sandbox:8080" }
           # Host__AccessToken, Bridge__Token, Sandbox__Token, and optionally Kernel__DefaultModel,
           # Kernel__HomeTimeZone and Host__OAuthRedirectUri.
-          envFrom: [{ secretRef: { name: minirockbot-host } }]
+          envFrom: [{ secretRef: { name: rockbot-v2-host } }]
           volumeMounts: [{ name: data, mountPath: /data }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           # The Host's /health asks for the access token, like every other Host endpoint.
@@ -45,7 +45,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: host
-  namespace: minirockbot
+  namespace: rockbot
 spec:
-  selector: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: host }
+  selector: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: host }
   ports: [{ name: http, port: 8080, targetPort: http }]

@@ -1,7 +1,8 @@
 # Running RockBot on Kubernetes
 
-The same three containers as `compose.yaml`, plus the web MCP server, in their own namespace
-(`minirockbot`):
+The same three containers as `compose.yaml`, plus the web MCP server, in the `rockbot` namespace. They share it with the MCP servers and agents they call. Every
+v2 resource carries the label `app.kubernetes.io/name: rockbot-v2`, and the network policies select only
+those pods:
 
 | Pod | Holds | Reaches |
 |---|---|---|
@@ -40,17 +41,17 @@ Or use a release's images: `ghcr.io/marimerllc/rockbot-{host,bridge,sandbox,web,
 ## 2. Secrets
 
 Create the namespace first (`kubectl apply -f 00-namespace.yaml`), then four Secrets, a fifth for the web server and a sixth for the web UI. The keys
-are environment variable names; the `minirockbot-*` token values are random strings you make
+are environment variable names; the `rockbot-v2-*` token values are random strings you make
 (for example `openssl rand -base64 32`), and each pair must match.
 
 | Secret | Keys |
 |---|---|
-| `minirockbot-host` | `Host__AccessToken` (your clients'), `Bridge__Token` (= bridge `Bridge__HostToken`), `Sandbox__Token` (= sandbox `Sandbox__Token`); optional `Kernel__DefaultModel`, `Kernel__HomeTimeZone`, `Host__OAuthRedirectUri` (`https://<the ingress host>/mcp-oauth/callback`) |
-| `minirockbot-sandbox` | `Sandbox__Token`, `ROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
-| `minirockbot-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
-| `minirockbot-web` (optional) | `Web__ApiKey` (a random string; the bridge sends it), `Web__BraveApiKey` (a [Brave Search API](https://brave.com/search/api/) key; without it there is no `web_search`) |
-| `minirockbot-ui` | `Host__AccessToken` (the same value as the Host's); optional `Auth__*` to require a Google sign-in |
-| `minirockbot-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |
+| `rockbot-v2-host` | `Host__AccessToken` (your clients'), `Bridge__Token` (= bridge `Bridge__HostToken`), `Sandbox__Token` (= sandbox `Sandbox__Token`); optional `Kernel__DefaultModel`, `Kernel__HomeTimeZone`, `Host__OAuthRedirectUri` (`https://<the ingress host>/mcp-oauth/callback`) |
+| `rockbot-v2-sandbox` | `Sandbox__Token`, `ROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
+| `rockbot-v2-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
+| `rockbot-v2-web` (optional) | `Web__ApiKey` (a random string; the bridge sends it), `Web__BraveApiKey` (a [Brave Search API](https://brave.com/search/api/) key; without it there is no `web_search`) |
+| `rockbot-v2-ui` | `Host__AccessToken` (the same value as the Host's); optional `Auth__*` to require a Google sign-in |
+| `rockbot-v2-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |
 
 To give the agent the web server, add it to `bridge.json`:
 
@@ -78,7 +79,7 @@ images:
 
 ```bash
 kubectl apply -k my-overlay
-kubectl rollout status -n minirockbot deploy/bridge deploy/sandbox deploy/host deploy/web deploy/ui
+kubectl rollout status -n rockbot deploy/bridge deploy/sandbox deploy/host deploy/web deploy/ui
 ```
 
 To upgrade, push a new tag, change it in the overlay and apply again. The Deployments use the
@@ -88,13 +89,13 @@ To upgrade, push a new tag, change it in the overlay and apply again. The Deploy
 
 ```bash
 # The sandbox reaches the bridge and nothing else:
-kubectl exec -n minirockbot deploy/sandbox -- curl -s -m 5 http://bridge:8080/health        # 200
-kubectl exec -n minirockbot deploy/sandbox -- curl -s -m 5 https://example.com || echo blocked
+kubectl exec -n rockbot deploy/sandbox -- curl -s -m 5 http://bridge:8080/health        # 200
+kubectl exec -n rockbot deploy/sandbox -- curl -s -m 5 https://example.com || echo blocked
 # The servers the bridge connected to:
-kubectl exec -n minirockbot deploy/sandbox -- rb mcp search
-kubectl logs -n minirockbot deploy/bridge | grep 'Connected to MCP server'
+kubectl exec -n rockbot deploy/sandbox -- rb mcp search
+kubectl logs -n rockbot deploy/bridge | grep 'Connected to MCP server'
 ```
 
 Then use the CLI against the Ingress's address (`ROCKBOT_URL`, `ROCKBOT_TOKEN`), or
-`kubectl port-forward -n minirockbot svc/host 5295:8080`. `rockbot signin <server>` opens
+`kubectl port-forward -n rockbot svc/host 5295:8080`. `rockbot signin <server>` opens
 the server's sign-in; the browser returns to `Host__OAuthRedirectUri`.

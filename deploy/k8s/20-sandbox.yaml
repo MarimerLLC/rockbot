@@ -4,16 +4,16 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: sandbox
-  namespace: minirockbot
-  labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox }
+  namespace: rockbot
+  labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: sandbox }
 spec:
   replicas: 1
   strategy: { type: Recreate }
   selector:
-    matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox }
+    matchLabels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: sandbox }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox }
+      labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: sandbox }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -28,7 +28,7 @@ spec:
               value: http://bridge:8080
           # Sandbox__Token, ROCKBOT_BRIDGE_TOKEN (the bridge's search-and-call token) and,
           # optionally, Sandbox__BridgeToken (the bridge's: read files, write under inbox/).
-          envFrom: [{ secretRef: { name: minirockbot-sandbox } }]
+          envFrom: [{ secretRef: { name: rockbot-v2-sandbox } }]
           volumeMounts: [{ name: workspace, mountPath: /work }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 5 }
@@ -43,7 +43,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: sandbox
-  namespace: minirockbot
+  namespace: rockbot
 spec:
-  selector: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: sandbox }
+  selector: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: sandbox }
   ports: [{ name: http, port: 8080, targetPort: http }]
