@@ -142,6 +142,7 @@ function rich(text) {
 const when = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
 const short = (s, n) => (s && s.length > n ? s.slice(0, n) + "…" : s || "");
 const pretty = v => typeof v === "string" ? v : JSON.stringify(v, null, 2);
+const formatSize = n => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
 
 function showError(container, error) {
   if (error instanceof Unauthorized) return;
@@ -311,27 +312,78 @@ $("input").addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("composer").requestSubmit(); }
 });
 
+// ---- Attachments ----------------------------------------------------------------------------
+
+let selectedFiles = [];
+
+function renderAttachments() {
+  const box = $("attachments");
+  box.replaceChildren();
+  box.hidden = selectedFiles.length === 0;
+  for (const file of selectedFiles)
+    box.append(el("span", { class: "chip" }, `${file.name} (${formatSize(file.size)})`,
+      el("button", { type: "button", title: "Remove", "aria-label": "Remove " + file.name,
+        onclick: () => { selectedFiles = selectedFiles.filter(f => f !== file); renderAttachments(); } }, "×")));
+}
+
+function clearAttachments() {
+  selectedFiles = [];
+  renderAttachments();
+}
+
+$("attach").addEventListener("click", () => $("file-input").click());
+$("file-input").addEventListener("change", () => {
+  selectedFiles.push(...$("file-input").files);
+  $("file-input").value = ""; // so picking the same file again still fires change
+  renderAttachments();
+});
+
 $("composer").addEventListener("submit", async e => {
   e.preventDefault();
   const text = $("input").value.trim();
-  if (!text || state.sending || !state.thread) return;
+  const files = selectedFiles.slice();
+  if ((!text && !files.length) || state.sending || !state.thread) return;
   state.sending = true;
   $("send").disabled = true;
-  $("input").value = "";
   const thread = state.thread;
   const box = $("messages");
+
+  // Files go up first; on failure the error shows as a send error and the files stay selected.
+  let paths = [];
+  if (files.length) {
+    const data = new FormData();
+    for (const file of files) data.append("file", file, file.name);
+    try {
+      const response = await api("/workspace/uploads", { method: "POST", body: data });
+      if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
+      paths = ((await response.json()).files || []).map(f => f.path);
+    } catch (error) {
+      state.sending = false;
+      $("send").disabled = false;
+      if (!(error instanceof Unauthorized) && state.thread === thread) {
+        box.querySelector("p.muted")?.remove();
+        box.append(el("p", { class: "error" }, String(error.message || error)));
+      }
+      return;
+    }
+    clearAttachments();
+  }
+
+  $("input").value = "";
   box.querySelector("p.muted")?.remove();
-  box.append(el("div", { class: "msg user" }, text));
-  setTitle(thread.id, text);
+  box.append(el("div", { class: "msg user" }, [text, ...files.map(f => "📎 " + f.name)].filter(Boolean).join("\n")));
+  setTitle(thread.id, text || files.map(f => f.name).join(", "));
   $("thread-name").textContent = titleOf(thread.id);
   const status = el("p", { class: "muted" }, "Working…");
   box.append(status);
   box.scrollTop = box.scrollHeight;
 
+  const forwardedProps = { model: thread.model };
+  if (paths.length) forwardedProps.attachments = paths;
   const input = {
     threadId: thread.id, runId: crypto.randomUUID(), state: {}, tools: [], context: [],
     messages: [{ id: crypto.randomUUID(), role: "user", content: text }],
-    forwardedProps: { model: thread.model },
+    forwardedProps,
   };
   const texts = new Map(), tools = new Map();
   try {
@@ -706,12 +758,11 @@ async function loadFiles(path = store.get("filesPath") || ".") {
     const entries = listing.entries.filter(e => hidden || !e.name.startsWith("."))
       .sort((a, b) => (b.directory - a.directory) || a.name.localeCompare(b.name));
     const join = name => (parts.length ? parts.join("/") + "/" : "") + name;
-    const size = n => n == null ? "" : n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB";
     const rows = entries.map(e => el("tr", {},
       el("td", {}, e.directory
         ? el("button", { class: "link", onclick: () => loadFiles(join(e.name)) }, e.name + "/")
         : e.name),
-      el("td", {}, size(e.size)),
+      el("td", {}, formatSize(e.size)),
       el("td", {}, e.modified ? when(e.modified) : ""),
       el("td", {}, e.directory ? "" : el("button", { onclick: ev => download(ev.target, join(e.name), e.name) }, "Download"))));
     box.replaceChildren(rows.length

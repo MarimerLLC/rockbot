@@ -69,7 +69,20 @@ public sealed class WebUiEndpointTests
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
         Assert.AreEqual(type, response.Content.Headers.ContentType?.MediaType);
         StringAssert.Contains(string.Join(";", response.Headers.GetValues("Content-Security-Policy")), "default-src 'none'");
-        Assert.IsTrue((await response.Content.ReadAsStringAsync()).Length > 100);
+        Assert.IsGreaterThan(100, (await response.Content.ReadAsStringAsync()).Length);
+    }
+
+    [TestMethod]
+    public async Task TheClientPage_OffersAnAttachButton_AndAFilePicker()
+    {
+        using var client = _factory.CreateClient();
+
+        var page = await client.GetStringAsync("/");
+
+        StringAssert.Contains(page, "id=\"attach\"");
+        StringAssert.Contains(page, "Attach files");
+        StringAssert.Contains(page, "type=\"file\"");
+        StringAssert.Contains(page, "multiple");
     }
 
     [TestMethod]

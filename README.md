@@ -118,6 +118,7 @@ Then chat with the CLI (`src/RockBot.Cli`), using `ROCKBOT_ACCESS_TOKEN` from `.
 export ROCKBOT_TOKEN="<ROCKBOT_ACCESS_TOKEN from .env>"
 dotnet run --project src/RockBot.Cli -- --thread demo                    # REPL
 dotnet run --project src/RockBot.Cli -- --thread demo -p "Hello"         # one message
+dotnet run --project src/RockBot.Cli -- --thread demo -p "Summarize" --attach report.pdf
 dotnet run --project src/RockBot.Cli -- listen                           # notifications
 ```
 
@@ -129,6 +130,11 @@ documents and PDFs the agent made: the sandbox has pandoc and Python libraries f
 PowerPoint and PDF baked in, since it has no internet to install them. The client is three
 files embedded in the Host (`src/RockBot.Host/ui/`), plain JavaScript with no build step;
 the token stays in the browser's local storage.
+
+Both clients can also hand files to the agent: the web client's 📎 button and the CLI's
+`--attach` upload files with `POST /workspace/uploads` (multipart, 50 MiB per file) and list
+their workspace paths in the message's `attachments` forwardedProp, where the agent reads
+them with its normal tools.
 
 The new web UI (`ui/RockBot.Ui`, Blazor Server, with v1's look) runs as the `ui` service at
 `http://127.0.0.1:5290/`. It holds the Host's token itself, so the browser never sees it, and

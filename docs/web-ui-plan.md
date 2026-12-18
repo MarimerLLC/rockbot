@@ -19,6 +19,7 @@ exists in v2. v2's Host speaks AG-UI and plain HTTP:
 | `/operations`, `/operations/{id}/cancel|answer` | MCP tasks, A2A tasks, watches, questions |
 | `/mcp/signin`, `/mcp/signout` | OAuth sign-in to MCP servers |
 | `/workspace/files`, `/workspace/download` | Files tab and previews |
+| `POST /workspace/uploads` | attaching files to a message |
 | `/usage` | usage and spend |
 
 So the port keeps v1's look and components and replaces its plumbing: a new UI-side state
@@ -44,6 +45,9 @@ model fed by AG-UI and HTTP, not v1's `ChatState`.
 - Inline results: images, SVG and HTML from the workspace render inline in a sandboxed iframe
   (`sandbox allow-scripts`, opaque origin, served with a CSP), as v1 did for attachments; the
   Files tab previews the same types.
+- Attaching files: upload with `POST /workspace/uploads` and send the returned paths as
+  `forwardedProps.attachments` of the run, as the plain client does; the agent reads the
+  files with its normal tools.
 - Deploy: `ui/RockBot.Ui/Dockerfile`, image `rockbot-ui`, a Compose service, and
   `deploy/k8s/24-ui.yaml` with a NetworkPolicy (ingress from the tailscale namespace, egress to
   the Host only). The release workflow pushes `rockbot-ui` too.

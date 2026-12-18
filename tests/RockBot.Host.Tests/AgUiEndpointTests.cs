@@ -140,6 +140,67 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task AnAttachmentRun_StoresTheNoteWithTheUsersMessage()
+    {
+        _model.ReplyText("Seen.");
+        using var client = AuthorizedClient();
+
+        var events = await RunAsync(client, "thread-files", "look at this", attachments: ["inbox/uploads/abc123def456/report.pdf"]);
+
+        Assert.AreEqual("RUN_FINISHED", (string?)events[^1]["type"]);
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-files/messages");
+        Assert.IsNotNull(history);
+        Assert.AreEqual("look at this\n\nattached: inbox/uploads/abc123def456/report.pdf", (string?)history[0]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task AttachmentsWithNoText_AreAccepted()
+    {
+        _model.ReplyText("Ok.");
+        using var client = AuthorizedClient();
+
+        var events = await RunAsync(client, "thread-only-files", "", attachments: ["inbox/uploads/abc123def456/scan.png"]);
+
+        Assert.AreEqual("RUN_FINISHED", (string?)events[^1]["type"]);
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-only-files/messages");
+        Assert.IsNotNull(history);
+        Assert.AreEqual("attached: inbox/uploads/abc123def456/scan.png", (string?)history[0]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task AnAttachmentPathOutsideTheUploads_IsRefused()
+    {
+        using var client = AuthorizedClient();
+
+        foreach (var path in new[] { "../secret.txt", "/etc/passwd", "inbox/uploads/../secret.txt", "inbox/uploads//note.txt", "notes.md" })
+        {
+            using var response = await client.PostAsync("/agui", Body("thread-bad-path", "hi", attachments: [path]));
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, path);
+            StringAssert.Contains(await response.Content.ReadAsStringAsync(), path);
+        }
+    }
+
+    [TestMethod]
+    public async Task Attachments_ThatAreNotPaths_AreRefused()
+    {
+        using var client = AuthorizedClient();
+
+        using var notAnArray = await client.PostAsync("/agui", BodyWithProps("thread-bad-attachments", "hi",
+            new JsonObject { ["attachments"] = "inbox/uploads/abc123def456/report.pdf" }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, notAnArray.StatusCode);
+
+        using var notAString = await client.PostAsync("/agui", BodyWithProps("thread-bad-attachments", "hi",
+            new JsonObject { ["attachments"] = new JsonArray(42) }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, notAString.StatusCode);
+
+        using var tooMany = await client.PostAsync("/agui", BodyWithProps("thread-bad-attachments", "hi",
+            new JsonObject { ["attachments"] = new JsonArray(Enumerable.Range(0, 21).Select(i => (JsonNode)$"inbox/uploads/{i:D12}/f.txt").ToArray()) }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, tooMany.StatusCode);
+        StringAssert.Contains(await tooMany.Content.ReadAsStringAsync(), "20");
+    }
+
+    [TestMethod]
     public async Task AMessageToABusyThread_JoinsTheRunningTurn_AndStreamsTheRestOfIt()
     {
         var started = new TaskCompletionSource();
@@ -217,9 +278,9 @@ public sealed class AgUiEndpointTests
         return client;
     }
 
-    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text, string? model = null)
+    private static async Task<List<JsonNode>> RunAsync(HttpClient client, string threadId, string text, string? model = null, string[]? attachments = null)
     {
-        using var response = await client.PostAsync("/agui", Body(threadId, text, model));
+        using var response = await client.PostAsync("/agui", Body(threadId, text, model, attachments));
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
         Assert.AreEqual("text/event-stream", response.Content.Headers.ContentType?.MediaType);
 
@@ -230,7 +291,17 @@ public sealed class AgUiEndpointTests
             .ToList();
     }
 
-    private static StringContent Body(string threadId, string text, string? model = null)
+    private static StringContent Body(string threadId, string text, string? model = null, string[]? attachments = null)
+    {
+        var forwardedProps = new JsonObject();
+        if (model is not null)
+            forwardedProps["model"] = model;
+        if (attachments is not null)
+            forwardedProps["attachments"] = new JsonArray(attachments.Select(path => (JsonNode)path).ToArray());
+        return BodyWithProps(threadId, text, forwardedProps);
+    }
+
+    private static StringContent BodyWithProps(string threadId, string text, JsonObject forwardedProps)
     {
         var body = new JsonObject
         {
@@ -240,7 +311,7 @@ public sealed class AgUiEndpointTests
             ["tools"] = new JsonArray(),
             ["context"] = new JsonArray(),
             ["state"] = new JsonObject(),
-            ["forwardedProps"] = model is null ? new JsonObject() : new JsonObject { ["model"] = model },
+            ["forwardedProps"] = forwardedProps,
         };
         return new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
     }

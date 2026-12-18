@@ -51,7 +51,7 @@ public sealed class PromptBuilderTests
 
         Assert.AreEqual("signed", assistant.Contents.OfType<TextReasoningContent>().Single().Text);
         Assert.AreEqual("hello", assistant.Text);
-        Assert.AreEqual(3, history[1].Message.Contents.Count, "the stored message is not changed");
+        Assert.HasCount(3, history[1].Message.Contents, "the stored message is not changed");
     }
 
     [TestMethod]

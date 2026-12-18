@@ -53,8 +53,13 @@
         <div id="messages" class="messages"></div>
         <div id="thread-approvals" class="thread-approvals"></div>
         <form id="composer" class="composer">
-          <textarea id="input" rows="2" placeholder="Message RockBot (Enter sends, Shift+Enter for a new line)"></textarea>
-          <button type="submit" id="send">Send</button>
+          <div id="attachments" class="attachments" hidden></div>
+          <div class="composer-row">
+            <button type="button" id="attach" class="icon" title="Attach files" aria-label="Attach files">📎</button>
+            <textarea id="input" rows="2" placeholder="Message RockBot (Enter sends, Shift+Enter for a new line)"></textarea>
+            <button type="submit" id="send">Send</button>
+          </div>
+          <input type="file" id="file-input" multiple hidden>
         </form>
         <p id="composer-note" class="muted note" hidden></p>
       </section>

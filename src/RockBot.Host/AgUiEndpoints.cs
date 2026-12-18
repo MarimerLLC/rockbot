@@ -18,6 +18,12 @@ public static class AgUiEndpoints
     /// <summary>Key in <c>forwardedProps</c> that names the model alias: a new thread's, or the one an existing thread switches to.</summary>
     public const string ModelProperty = "model";
 
+    /// <summary>Key in <c>forwardedProps</c> that carries the workspace paths of the files attached to the message.</summary>
+    public const string AttachmentsProperty = "attachments";
+
+    /// <summary>Most attachments one run may carry.</summary>
+    private const int MaxAttachments = 20;
+
     private static readonly AGUIJsonSerializerContext Json = new(
         new JsonSerializerOptions(AGUIJsonSerializerContext.Default.Options)
         {
@@ -49,9 +55,21 @@ public static class AgUiEndpoints
         }
 
         var text = input?.Messages?.OfType<AGUIUserMessage>().LastOrDefault()?.Content.ToString();
-        if (input is null || string.IsNullOrWhiteSpace(input.ThreadId) || string.IsNullOrWhiteSpace(text))
+        if (input is null || string.IsNullOrWhiteSpace(input.ThreadId))
         {
-            await RefuseAsync(context, "A run needs a threadId and a user message.");
+            await RefuseAsync(context, "A run needs a threadId.");
+            return;
+        }
+        var (attachments, attachmentError) = ReadAttachments(input.ForwardedProperties);
+        if (attachmentError is not null)
+        {
+            await RefuseAsync(context, attachmentError);
+            return;
+        }
+        // A run may carry attachments and no text; it is refused only when it carries neither.
+        if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
+        {
+            await RefuseAsync(context, "A run needs a user message or an attachment.");
             return;
         }
 
@@ -83,7 +101,7 @@ public static class AgUiEndpoints
             events.Writer.TryWrite(e);
             return ValueTask.CompletedTask;
         });
-        var inboxId = await runner.SubmitAsync(input.ThreadId, "user", text, ct);
+        var inboxId = await runner.SubmitAsync(input.ThreadId, "user", UserInput.WithAttachments(text, attachments), ct);
 
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, lifetime.ApplicationStopping);
         string? runId = null;
@@ -268,6 +286,39 @@ public static class AgUiEndpoints
         && model.ValueKind == JsonValueKind.String
             ? model.GetString()
             : null;
+
+    /// <summary>
+    /// The attachment paths a run carries in <c>forwardedProps</c>, or the reason they are refused.
+    /// Each path must name a file under <c>inbox/uploads/</c>; whether the file exists is not checked.
+    /// </summary>
+    private static (IReadOnlyList<string> Attachments, string? Error) ReadAttachments(JsonElement? forwardedProps)
+    {
+        if (forwardedProps is not { ValueKind: JsonValueKind.Object } props
+            || !props.TryGetProperty(AttachmentsProperty, out var value))
+            return ([], null);
+
+        if (value.ValueKind != JsonValueKind.Array)
+            return ([], $"The '{AttachmentsProperty}' property must be an array of paths.");
+        if (value.GetArrayLength() > MaxAttachments)
+            return ([], $"A run carries at most {MaxAttachments} attachments.");
+
+        var paths = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String)
+                return ([], $"Each '{AttachmentsProperty}' entry must be a path.");
+            var path = item.GetString()!.Replace('\\', '/');
+            if (!IsUploadPath(path))
+                return ([], $"'{path}' is not a path under inbox/uploads/.");
+            paths.Add(path);
+        }
+        return (paths, null);
+    }
+
+    /// <summary>True for an upload path: not rooted, under <c>inbox/uploads/</c>, with no <c>.</c>, <c>..</c> or empty segment.</summary>
+    private static bool IsUploadPath(string path) =>
+        path.StartsWith("inbox/uploads/", StringComparison.Ordinal)
+        && path.Split('/').All(segment => segment.Length > 0 && segment != "." && segment != "..");
 
     private static async Task RefuseAsync(HttpContext context, string message)
     {
