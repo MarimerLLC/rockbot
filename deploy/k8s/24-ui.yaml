@@ -1,10 +1,10 @@
-# The web UI (Blazor Server). It holds the Host's access token (Secret minirockbot-ui) and talks
+# The web UI (Blazor Server). It holds the Host's access token (Secret rockbot-v2-ui) and talks
 # only to the Host; browsers reach it through its own tailscale Ingress (50-ingress.yaml).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: ui-data
-  namespace: minirockbot
+  namespace: rockbot
 spec:
   accessModes: [ReadWriteOnce]
   resources: { requests: { storage: 64Mi } }
@@ -13,16 +13,16 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: ui
-  namespace: minirockbot
-  labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui }
+  namespace: rockbot
+  labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: ui }
 spec:
   replicas: 1
   strategy: { type: Recreate }
   selector:
-    matchLabels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui }
+    matchLabels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: ui }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui }
+      labels: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: ui }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -35,7 +35,7 @@ spec:
           env:
             - { name: Host__Url, value: "http://host:8080" }
           # Host__AccessToken (the same value as the Host's), and optionally Auth__* for sign-in.
-          envFrom: [{ secretRef: { name: minirockbot-ui } }]
+          envFrom: [{ secretRef: { name: rockbot-v2-ui } }]
           volumeMounts: [{ name: data, mountPath: /data }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           readinessProbe: { httpGet: { path: /health, port: http }, periodSeconds: 10 }
@@ -50,7 +50,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: ui
-  namespace: minirockbot
+  namespace: rockbot
 spec:
-  selector: { app.kubernetes.io/name: minirockbot, app.kubernetes.io/component: ui }
+  selector: { app.kubernetes.io/name: rockbot-v2, app.kubernetes.io/component: ui }
   ports: [{ name: http, port: 8080, targetPort: http }]

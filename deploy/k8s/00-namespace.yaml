@@ -1,7 +1,7 @@
-# RockBot's own namespace: it shares no volume, Secret or OAuth grant with anything else.
+# The namespace RockBot v2 runs in, shared with the MCP servers and agents it calls (and, during a
+# move from v1, with v1). Every v2 resource carries app.kubernetes.io/name: rockbot-v2, and the
+# network policies select only those pods, so nothing else in the namespace is affected.
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: minirockbot
-  labels:
-    app.kubernetes.io/part-of: minirockbot
+  name: rockbot
