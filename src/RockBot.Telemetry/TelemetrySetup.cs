@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using OpenTelemetry.Logs;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
@@ -50,10 +51,9 @@ public static class TelemetrySetup
         {
             otel.WithTracing(t => t
                 .AddSource("RockBot.*")
-                // Probes and the notification stream would bury the turns.
-                .AddAspNetCoreInstrumentation(o => o.Filter = http =>
-                    !http.Request.Path.StartsWithSegments("/health") && !http.Request.Path.StartsWithSegments("/agui/notify"))
-                .AddHttpClientInstrumentation()
+                // Probes, the notification stream and the clients' polling would bury the runs.
+                .AddAspNetCoreInstrumentation(o => o.Filter = http => !Polling(http.Request.Method, http.Request.Path.Value))
+                .AddHttpClientInstrumentation(o => o.FilterHttpRequestMessage = r => !Polling(r.Method.Method, r.RequestUri?.AbsolutePath))
                 .AddOtlpExporter(o => o.Endpoint = endpoint));
         }
         if (options.EnableMetrics)
@@ -67,7 +67,19 @@ public static class TelemetrySetup
                 .AddOtlpExporter(o => o.Endpoint = endpoint));
         }
         if (options.EnableLogging)
+        {
             otel.WithLogging(l => l.AddOtlpExporter(o => o.Endpoint = endpoint), o => o.IncludeFormattedMessage = true);
+            // A few lines per HTTP request (every probe and poll) would bury the rest; the spans and metrics have them.
+            builder.Logging.AddFilter<OpenTelemetryLoggerProvider>("Microsoft.AspNetCore", LogLevel.Warning);
+            builder.Logging.AddFilter<OpenTelemetryLoggerProvider>("System.Net.Http.HttpClient", LogLevel.Warning);
+        }
         return builder;
     }
+
+    private static readonly string[] PolledPaths = ["/health", "/agui/notify", "/operations", "/approvals", "/usage", "/agui/threads"];
+
+    /// <summary>A health probe, the notification stream, or a GET the clients repeat every few seconds.</summary>
+    private static bool Polling(string method, string? path) =>
+        path is not null && (path.StartsWith("/health", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/agui/notify", StringComparison.OrdinalIgnoreCase)
+            || (method == "GET" && PolledPaths.Any(p => path.StartsWith(p, StringComparison.OrdinalIgnoreCase))));
 }

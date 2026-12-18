@@ -112,7 +112,9 @@ The service names are `rockbot-host`, `rockbot-bridge` and `rockbot-web`, in ser
   bridge `rockbot.bridge.calls`, `rockbot.bridge.call.duration` (MCP servers and A2A agents) and
   `rockbot.bridge.approvals`; plus ASP.NET Core and HttpClient metrics. `rockbot.model` is the model
   alias; `rockbot.session.kind` is user, run, schedule, a2a or operations. Durations are in seconds.
-- **Logs**, with their formatted messages.
+- **Logs**, with their formatted messages (ASP.NET Core's per-request lines only from warnings up).
+
+A Grafana dashboard for all of it is in deploy/grafana/.
 
 The policy `rockbot-v2-telemetry` in `40-network-policy.yaml` lets the Host and the web server
 reach ports 4317 and 4318 of any pod in the cluster; the sandbox sends nothing.

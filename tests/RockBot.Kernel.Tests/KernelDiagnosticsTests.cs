@@ -22,19 +22,28 @@ public sealed class KernelDiagnosticsTests
 
         // Other tests run turns at the same time: count only this test's tool.
         var calls = new ConcurrentBag<(string Instrument, IReadOnlyDictionary<string, object?> Tags)>();
+        var promptSizes = new ConcurrentBag<long>();
+        var durations = new ConcurrentBag<double>();
         using var metrics = new MeterListener();
         metrics.InstrumentPublished = (instrument, listener) =>
         {
             if (instrument.Meter.Name == KernelDiagnostics.Name)
                 listener.EnableMeasurementEvents(instrument);
         };
-        metrics.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        metrics.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
         {
             var map = new Dictionary<string, object?>();
             foreach (var tag in tags)
                 map[tag.Key] = tag.Value;
             if (map.GetValueOrDefault("gen_ai.tool.name") as string == "telemetry_probe")
                 calls.Add((instrument.Name, map));
+            if (instrument.Name == "rockbot.model.prompt.size")
+                promptSizes.Add(value);
+        });
+        metrics.SetMeasurementEventCallback<double>((instrument, value, _, _) =>
+        {
+            if (instrument.Name == "gen_ai.client.operation.duration")
+                durations.Add(value);
         });
         metrics.Start();
 
@@ -52,5 +61,8 @@ public sealed class KernelDiagnosticsTests
         Assert.AreEqual("s1", run.GetTagItem("gen_ai.conversation.id"));
         Assert.AreEqual(2, spans.Count(s => s.OperationName == "chat test" && s.TraceId == tool.TraceId), "one span per model call");
         Assert.AreEqual("ok", calls.Single(c => c.Instrument == "rockbot.tool.calls").Tags["rockbot.tool.outcome"]);
+        // Other runs record these too; each of ours must be sane: a prompt has tokens, a call takes under a minute here.
+        Assert.IsTrue(promptSizes.Any(s => s > 0), "prompt sizes are recorded");
+        Assert.IsTrue(durations.Count > 0 && durations.All(d => d is >= 0 and < 60), "model call durations are in seconds");
     }
 }

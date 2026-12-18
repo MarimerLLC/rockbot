@@ -217,9 +217,9 @@ public sealed class AgentLoop
             ChatResponse response;
             using (var call = KernelDiagnostics.StartModelCall(model))
             {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
-                call?.Stop();
-                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, Compactor.Estimate(messages));
+                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, Compactor.Estimate(messages));
             }
             await _store.AppendMessagesAsync(sessionId, response.Messages, ct);
             await _mirror.SyncAsync(sessionId, ct);
