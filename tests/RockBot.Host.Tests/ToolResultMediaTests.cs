@@ -47,6 +47,39 @@ public sealed class ToolResultMediaTests
     }
 
     [TestMethod]
+    public void AListOfTextWithNoFile_IsFlattenedToItsText()
+    {
+        // The kernel builds a result of parts for a model that cannot be shown the file; the API
+        // takes the text, not a list it would serialize as JSON.
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.Tool, [new FunctionResultContent("c1",
+                new AIContent[] { new TextContent("[image inbox/chart.png, PNG, attached]"), new TextContent("(no image for you)") })]),
+        };
+
+        var prepared = ToolResultMediaChatClient.Prepare(messages);
+
+        Assert.HasCount(1, prepared);
+        var result = prepared[0].Contents.OfType<FunctionResultContent>().Single();
+        Assert.IsInstanceOfType<string>(result.Result);
+        Assert.AreEqual("[image inbox/chart.png, PNG, attached] (no image for you)", result.Result);
+    }
+
+    [TestMethod]
+    public void AListOfOneTextWithNoFile_IsFlattenedToItsText()
+    {
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.Tool, [new FunctionResultContent("c1", (AIContent)new TextContent("just text"))]),
+        };
+
+        var prepared = ToolResultMediaChatClient.Prepare(messages);
+
+        Assert.HasCount(1, prepared);
+        Assert.AreEqual("just text", prepared[0].Contents.OfType<FunctionResultContent>().Single().Result);
+    }
+
+    [TestMethod]
     public void SeveralResults_KeepTheirOrder_EachWithItsOwnFile()
     {
         var messages = new List<ChatMessage>

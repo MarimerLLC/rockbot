@@ -27,14 +27,25 @@ public sealed record ToolResult(string Text, IReadOnlyList<ToolAttachment> Attac
     /// The text of a result as it comes back from storage: what was stored as text reads back as
     /// JSON, not as a string, so both are the result's text.
     /// </summary>
-    public static string TextOf(FunctionResultContent result) => result.Result switch
+    public static string TextOf(FunctionResultContent result) => TextOf(result.Result);
+
+    /// <summary>
+    /// The text a result carries, however it arrives: a string, the JSON of one, or the text parts
+    /// of the list a prompt is built with (the loop puts a result's file beside its text as parts).
+    /// </summary>
+    public static string TextOf(object? result) => result switch
     {
         null => "",
         string text => text,
         JsonElement { ValueKind: JsonValueKind.String } element => element.GetString() ?? "",
         JsonElement element => element.GetRawText(),
-        _ => result.Result.ToString() ?? "",
+        AIContent content => PartsText([content]),
+        IEnumerable<AIContent> parts => PartsText(parts),
+        _ => result.ToString() ?? "",
     };
+
+    private static string PartsText(IEnumerable<AIContent> parts) =>
+        string.Join(" ", parts.OfType<TextContent>().Select(t => t.Text));
 
     /// <summary>The attachment ids a stored result carries, in order; empty when it carries none.</summary>
     public static IReadOnlyList<long> AttachmentIds(FunctionResultContent result) =>

@@ -75,9 +75,42 @@ public sealed class ReadVisionTests
         await fx.RunAsync("look at the report");
 
         Assert.AreEqual(
-            $"This is a PDF ({FileMedia.Size(VisionData.Pdf(pages: 3).Length)}, 3 pages). The current model (test) can't read PDFs. " +
+            $"This is a PDF ({FileMedia.Size(VisionData.Pdf(pages: 3).Length)}, unknown number of pages). " +
+            "The current model (test) can't read PDFs. " +
             "Switch to a model that can, or work with it another way (pdftotext in the shell takes its text out).",
             fx.Events.OfType<ToolCallFinished>().Single().Result);
+        Assert.IsEmpty(sandbox.Commands, "nothing is loaded for a model that cannot be shown it");
+    }
+
+    [TestMethod]
+    public async Task AJpeg_GoesBackWithTheSizeItsHeaderHolds()
+    {
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "inbox/photo.jpg" }).ReplyText("A beach.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["inbox/photo.jpg"] = VisionData.Jpeg();
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images | ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at the photo");
+
+        Assert.AreEqual($"[image inbox/photo.jpg, JPEG, 1200x800, {FileMedia.Size(VisionData.Jpeg().Length)}, attached]",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
+    }
+
+    [TestMethod]
+    public async Task AJpegTooWideForTheModel_IsNotAttached()
+    {
+        // The Claude API refuses an image over 8,000 pixels on a side, and a JPEG only shows its
+        // size further in, so the whole file is walked to its SOF segment.
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "inbox/wide.jpg" }).ReplyText("Too wide.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["inbox/wide.jpg"] = VisionData.Jpeg(width: 9_000, height: 600);
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images).InitAsync();
+
+        await fx.RunAsync("look at it");
+
+        StringAssert.StartsWith(fx.Events.OfType<ToolCallFinished>().Single().Result,
+            "inbox/wide.jpg is a JPEG image of 9000x600 pixels, over the 8000-pixel limit");
+        Assert.IsEmpty(await fx.Store.LoadAttachmentsAsync([1]));
     }
 
     [TestMethod]
@@ -111,6 +144,76 @@ public sealed class ReadVisionTests
 
         StringAssert.StartsWith(fx.Events.OfType<ToolCallFinished>().Single().Result,
             "inbox/wide.png is a PNG image of 9000x600 pixels, over the 8000-pixel limit");
+        Assert.IsEmpty(await fx.Store.LoadAttachmentsAsync([1]));
+    }
+
+    [TestMethod]
+    public async Task APdfPageCount_ComesFromPypdf_WhenTheSandboxAnswers()
+    {
+        // The file's bytes say 2 pages; pypdf in the sandbox says 7, object streams and all.
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/report.pdf" }).ReplyText("Seven pages.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/report.pdf"] = VisionData.Pdf(pages: 2);
+        sandbox.OnExec = command => Task.FromResult(new ExecResult(0, false, "7\n", "", null, null));
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images | ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at the report");
+
+        Assert.AreEqual($"[pdf results/report.pdf, PDF, 7 pages, {FileMedia.Size(VisionData.Pdf(pages: 2).Length)}, attached]",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
+        StringAssert.Contains(sandbox.Commands.Single(), "pypdf");
+        var stored = (await fx.Store.GetMessagesAsync("s1")).Where(m => m.Message.Role == ChatRole.Tool)
+            .SelectMany(m => m.Message.Contents).OfType<FunctionResultContent>().Single();
+        var saved = await fx.Store.LoadAttachmentsAsync(ToolResult.AttachmentIds(stored));
+        Assert.AreEqual(7 * 2_000, saved.Single().EstimatedTokens, "the estimate matches the pages reported");
+    }
+
+    [TestMethod]
+    public async Task APdfPageCount_FallsBackToTheScan_WhenTheSandboxCannotAnswer()
+    {
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/report.pdf" }).ReplyText("Three pages.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/report.pdf"] = VisionData.Pdf(pages: 3);
+        sandbox.OnExec = _ => Task.FromResult(new ExecResult(1, false, "", "python3: no pypdf", null, null));
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images | ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at the report");
+
+        Assert.AreEqual($"[pdf results/report.pdf, PDF, 3 pages, {FileMedia.Size(VisionData.Pdf(pages: 3).Length)}, attached]",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
+    }
+
+    [TestMethod]
+    public async Task APdfWithObjectStreams_CountsTheTree_WhenTheSandboxCannotAnswer()
+    {
+        // The pages are compressed away, so the byte scan has only the tree's /Count to read.
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/report.pdf" }).ReplyText("Five pages.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/report.pdf"] = VisionData.PdfObjectStreams(pages: 5);
+        sandbox.OnExec = _ => Task.FromResult(new ExecResult(127, false, "", "python3: not found", null, null));
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images | ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at the report");
+
+        Assert.AreEqual($"[pdf results/report.pdf, PDF, 5 pages, {FileMedia.Size(VisionData.PdfObjectStreams(pages: 5).Length)}, attached]",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
+    }
+
+    [TestMethod]
+    public async Task APdfOverItsPageLimit_IsNotAttached()
+    {
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/huge.pdf" }).ReplyText("Too long.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/huge.pdf"] = VisionData.Pdf(pages: 2);
+        sandbox.OnExec = _ => Task.FromResult(new ExecResult(0, false, "150\n", "", null, null));
+        using var fx = await Fixture(model, sandbox, ModelInputs.Images | ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at it");
+
+        Assert.AreEqual(
+            $"results/huge.pdf is a PDF of 150 pages, over the 100-page limit for sending one to you. " +
+            "pypdf can split it into smaller files in the shell, and read those instead.",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
         Assert.IsEmpty(await fx.Store.LoadAttachmentsAsync([1]));
     }
 

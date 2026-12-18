@@ -202,6 +202,8 @@ public sealed class AgentLoop
         var chatOptions = _tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. _tools.Functions] };
         var said = new List<string>();
         string? Said() => said.Count == 0 ? null : string.Join("\n\n", said);
+        // The attachment bytes a run has loaded, so each is read from the database once per run.
+        var looked = new Dictionary<long, StoredAttachment>();
 
         for (var iteration = 0; ; iteration++)
         {
@@ -210,11 +212,11 @@ public sealed class AgentLoop
             if (await CapReachedAsync(runId, model, ct) is { } cap)
                 return (Said(), cap);
 
-            var (session, history, messages) = await BuildAsync(sessionId, model, ct);
+            var (session, history, messages) = await BuildAsync(sessionId, model, looked, ct);
             var estimated = await _compactor.EstimateAsync(messages, ct);
             if (_compactor.IsDue(model, messages, estimated)
                 && await TryCompactAsync(session, runId, model, history, messages[0], metrics, ct))
-                (_, _, messages) = await BuildAsync(sessionId, model, ct);
+                (_, _, messages) = await BuildAsync(sessionId, model, looked, ct);
 
             ChatResponse response;
             using (var call = KernelDiagnostics.StartModelCall(model))
@@ -239,29 +241,35 @@ public sealed class AgentLoop
         }
     }
 
-    private async Task<(SessionInfo Session, IReadOnlyList<StoredMessage> History, List<ChatMessage> Messages)> BuildAsync(
-        string sessionId, ModelEntry model, CancellationToken ct)
+    internal async Task<(SessionInfo Session, IReadOnlyList<StoredMessage> History, List<ChatMessage> Messages)> BuildAsync(
+        string sessionId, ModelEntry model, Dictionary<long, StoredAttachment> looked, CancellationToken ct)
     {
         var session = (await _store.GetSessionAsync(sessionId, ct))!;
         var history = await _store.GetMessagesAsync(sessionId, ct: ct);
         var workspace = await _workspace.LoadAsync(ct);
         var messages = _prompts.Build(session, history, workspace, _time.GetUtcNow());
-        await AttachAsync(sessionId, model, messages, ct);
+        await AttachAsync(sessionId, model, messages, looked, ct);
         return (session, history, messages);
     }
 
     /// <summary>
     /// Puts the files a tool result saved back into the prompt, from their stored bytes. The message
     /// built here is new, so the stored history keeps its text and the ids only; a model that has
-    /// taken the session's place and cannot be shown one is told what was there instead.
+    /// taken the session's place and cannot be shown one is told what was there instead. The bytes
+    /// come from <paramref name="looked"/>, the run's cache, so each is read once per run.
     /// </summary>
-    private async Task AttachAsync(string sessionId, ModelEntry model, List<ChatMessage> messages, CancellationToken ct)
+    internal async Task AttachAsync(
+        string sessionId, ModelEntry model, List<ChatMessage> messages, Dictionary<long, StoredAttachment> looked, CancellationToken ct)
     {
         var ids = messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>().SelectMany(ToolResult.AttachmentIds).ToList();
         if (ids.Count == 0)
             return;
 
-        var saved = (await _store.LoadAttachmentsAsync(ids, withData: true, ct)).ToDictionary(a => a.Id);
+        var missing = ids.Where(id => !looked.ContainsKey(id)).Distinct().ToList();
+        if (missing.Count > 0)
+            foreach (var attachment in await _store.LoadAttachmentsAsync(missing, withData: true, ct))
+                looked[attachment.Id] = attachment;
+
         for (var i = 0; i < messages.Count; i++)
         {
             var message = messages[i];
@@ -278,15 +286,26 @@ public sealed class AgentLoop
                 any = true;
                 // The text the model read then, and the file itself now, or what stands in for it.
                 var parts = new List<AIContent> { new TextContent(ToolResult.TextOf(result)) };
+                var shown = false;
                 foreach (var id in attached)
                 {
-                    if (!saved.TryGetValue(id, out var attachment))
+                    if (!looked.TryGetValue(id, out var attachment))
                         continue;
-                    parts.Add(FileMedia.CanTake(model, attachment.MediaType)
-                        ? new DataContent(attachment.Data ?? [], attachment.MediaType)
-                        : new TextContent(Replaced(attachment.MediaType)));
+                    if (FileMedia.CanTake(model, attachment.MediaType))
+                    {
+                        parts.Add(new DataContent(attachment.Data ?? [], attachment.MediaType));
+                        shown = true;
+                    }
+                    else
+                        parts.Add(new TextContent(Replaced(attachment.MediaType)));
                 }
-                contents.Add(new FunctionResultContent(result.CallId, parts));
+
+                // A model shown no file gets the texts as one string, not a list a text-only API
+                // would serialize as JSON; the ids stay with it, for the token estimate.
+                contents.Add(shown
+                    ? new FunctionResultContent(result.CallId, parts)
+                    : new FunctionResultContent(result.CallId, string.Join(" ", parts.OfType<TextContent>().Select(t => t.Text))));
+                contents[^1].AdditionalProperties = result.AdditionalProperties;
             }
 
             if (any)

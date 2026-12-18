@@ -41,6 +41,7 @@ public sealed class ToolResultMediaChatClient : DelegatingChatClient
         {
             var media = new List<AIContent>();
             var contents = new List<AIContent>();
+            var reshaped = false;
             foreach (var content in message.Contents)
             {
                 if (content is not FunctionResultContent result || result.Result is null)
@@ -53,18 +54,33 @@ public sealed class ToolResultMediaChatClient : DelegatingChatClient
                 var files = parts.OfType<DataContent>().Where(d => d.Data is { Length: > 0 }).ToList();
                 if (files.Count == 0)
                 {
-                    contents.Add(content);
+                    // A result of text parts with no file in them (the kernel builds one when the
+                    // model cannot be shown the file) goes as its joined text, not as a list an
+                    // OpenAI-compatible API would serialize as JSON.
+                    if (result.Result is string)
+                        contents.Add(content);
+                    else
+                    {
+                        contents.Add(new FunctionResultContent(result.CallId, Joined(parts)));
+                        reshaped = true;
+                    }
                     continue;
                 }
 
                 media.AddRange(files);
-                contents.Add(new FunctionResultContent(result.CallId,
-                    string.Concat(parts.OfType<TextContent>().Select(t => t.Text))));
+                contents.Add(new FunctionResultContent(result.CallId, Joined(parts)));
+                reshaped = true;
             }
 
             if (media.Count == 0)
             {
-                shaped.Add(message);
+                if (reshaped)
+                {
+                    changed = true;
+                    shaped.Add(new ChatMessage(message.Role, contents) { AuthorName = message.AuthorName, MessageId = message.MessageId });
+                }
+                else
+                    shaped.Add(message);
                 continue;
             }
 
@@ -75,6 +91,10 @@ public sealed class ToolResultMediaChatClient : DelegatingChatClient
 
         return changed ? shaped : original;
     }
+
+    /// <summary>The result's text: its text parts joined with spaces.</summary>
+    private static string Joined(IEnumerable<AIContent> parts) =>
+        string.Join(" ", parts.OfType<TextContent>().Select(t => t.Text));
 
     private static IReadOnlyList<AIContent> Parts(object? result) => result switch
     {

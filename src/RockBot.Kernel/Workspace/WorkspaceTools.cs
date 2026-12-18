@@ -113,35 +113,53 @@ public static class WorkspaceTools
 
         var pdf = kind == "pdf";
         var mediaType = FileMedia.MediaType(kind);
+        var session = ToolSet.TrySessionOf(context);
+        var model = session is null ? null : models?.Find(session.Model);
+        if (!FileMedia.CanTake(model, mediaType))
+            // A model that cannot be shown it is told so without the file loaded: what it is, how
+            // big it is, and what to switch to. A PDF's page count is not read either.
+            return FileMedia.CannotSee(path, kind, await SizeAsync(sandbox, path, ct), null, session?.Model ?? "?");
+
         var cap = pdf ? FileMedia.MaxPdfBytes : FileMedia.MaxImageBytes;
         var bytes = await ReadCappedAsync(sandbox, path, cap, ct);
         if (bytes is null)
             return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct), cap);
 
-        var session = ToolSet.TrySessionOf(context);
-        var model = session is null ? null : models?.Find(session.Model);
-        if (!FileMedia.CanTake(model, mediaType))
-            return FileMedia.CannotSee(path, kind, bytes.Length, pdf ? FileMedia.PageCount(bytes) : null, session?.Model ?? "?");
-
         var lines = new List<string> { $"{(kind == "pdf" ? "pdf" : "image")} {path}", FileMedia.Label(kind) };
+        int? pages = null;
         if (FileMedia.Dimensions(kind, bytes) is { } size)
         {
             if (size.Width > FileMedia.MaxImageSide || size.Height > FileMedia.MaxImageSide)
                 return FileMedia.TooBig(path, kind, $"{size.Width}x{size.Height}");
             lines.Add($"{size.Width}x{size.Height}");
         }
-        else if (kind == "pdf")
+        else if (pdf)
         {
-            var pages = FileMedia.PageCount(bytes);
+            pages = await PageCountAsync(sandbox, path, bytes, ct);
             if (pages > FileMedia.MaxPdfPages)
                 return FileMedia.TooBig(path, kind, $"{pages} pages");
-            lines.Add($"{pages.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} pages");
+            lines.Add($"{pages.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} pages");
         }
         lines.Add(FileMedia.Size(bytes.Length));
         lines.Add("attached");
-        ToolSet.Attach(context, [new ToolAttachment(mediaType, bytes, FileMedia.Estimate(mediaType, bytes), path)]);
+        ToolSet.Attach(context, [new ToolAttachment(mediaType, bytes, FileMedia.Estimate(mediaType, bytes, pages), path)]);
         return $"[{string.Join(", ", lines)}]";
     }
+
+    /// <summary>
+    /// The PDF's page count: pypdf in the sandbox, which reads pages an object stream hides from a
+    /// byte scan; the scan over the file's bytes when the sandbox cannot answer (no pypdf, a bad
+    /// file, a failed command).
+    /// </summary>
+    private static async Task<int> PageCountAsync(ISandbox sandbox, string path, byte[] bytes, CancellationToken ct)
+    {
+        var result = await sandbox.ExecAsync(
+            $"python3 -c 'import sys,pypdf; print(len(pypdf.PdfReader(sys.argv[1]).pages))' {Quoted(path)}", null, 30, ct);
+        return result.ExitCode == 0 && int.TryParse(result.Stdout.Trim(), out var pages) ? pages : FileMedia.PageCount(bytes);
+    }
+
+    /// <summary>The path as one bash word: single quotes around it, any quote inside closed, escaped and reopened.</summary>
+    private static string Quoted(string path) => "'" + path.Replace("'", "'\\''") + "'";
 
     /// <summary>The file's first bytes, or nothing at all when it does not exist; a huge file stops here.</summary>
     private static async Task<byte[]> HeadAsync(ISandbox sandbox, string path, CancellationToken ct)

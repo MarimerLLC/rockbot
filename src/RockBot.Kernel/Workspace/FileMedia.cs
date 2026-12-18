@@ -76,29 +76,39 @@ public static class FileMedia
         _ => true,
     };
 
-    /// <summary>The image's width and height from its header, when they are easy to read.</summary>
-    public static (int Width, int Height)? Dimensions(string kind, ReadOnlySpan<byte> head) => kind switch
+    /// <summary>
+    /// The image's width and height from its header, when they are easy to read. A JPEG keeps its
+    /// size in a segment further in, so its whole bytes are walked to the first SOF marker.
+    /// </summary>
+    public static (int Width, int Height)? Dimensions(string kind, ReadOnlySpan<byte> bytes) => kind switch
     {
-        "png" when head.Length >= 24 => (Be32(head, 16), Be32(head, 20)),
-        "gif" when head.Length >= 10 => (Le16(head, 6), Le16(head, 8)),
-        "webp" => WebpDimensions(head),
+        "png" when bytes.Length >= 24 => (Be32(bytes, 16), Be32(bytes, 20)),
+        "gif" when bytes.Length >= 10 => (Le16(bytes, 6), Le16(bytes, 8)),
+        "webp" => WebpDimensions(bytes),
+        "jpeg" => JpegDimensions(bytes),
         _ => null,
     };
 
     /// <summary>
     /// What the file costs in the token estimate: an image is worth its pixels over 750 (capped),
-    /// a PDF its pages.
+    /// a PDF its pages. <paramref name="pages"/> is the page count when one is known beyond what
+    /// the bytes say, so the estimate matches what the attached line reports.
     /// </summary>
-    public static int Estimate(string mediaType, ReadOnlySpan<byte> bytes) =>
-        mediaType == PdfMediaType ? Math.Max(1, PageCount(bytes)) * PageTokens
+    public static int Estimate(string mediaType, ReadOnlySpan<byte> bytes, int? pages = null) =>
+        mediaType == PdfMediaType ? Math.Max(1, pages ?? PageCount(bytes)) * PageTokens
             : Dimensions(MediaTypeToKind(mediaType), bytes) is { } size
                 ? Math.Min(DefaultImageTokens, size.Width * size.Height / 750)
                 : DefaultImageTokens;
 
-    /// <summary>The pages a PDF holds, by counting its page objects; at least one.</summary>
+    /// <summary>
+    /// The pages a PDF holds: the page objects in the clear, or the <c>/Count</c> of their tree —
+    /// a PDF 1.5 and later can keep the pages in object streams, where the scan sees none — the
+    /// larger of the two; at least one.
+    /// </summary>
     public static int PageCount(ReadOnlySpan<byte> bytes)
     {
-        var pages = 0;
+        var scanned = 0;
+        var tree = 0;
         for (var i = 0; i + 10 <= bytes.Length; i++)
         {
             if (!Matches(bytes, i, "/Type"))
@@ -108,11 +118,71 @@ public static class FileMedia
                 end++;
             if (!Matches(bytes, end, "/Page"))
                 continue;
-            // '/Pages' is the tree of them, not one.
-            if (end + 5 >= bytes.Length || !char.IsAsciiLetter((char)bytes[end + 5]))
-                pages++;
+            if (end + 5 < bytes.Length && char.IsAsciiLetter((char)bytes[end + 5]))
+            {
+                // '/Pages' is the tree of them, not one: its /Count is the page count even when
+                // the pages themselves are compressed away.
+                tree = Math.Max(tree, CountNear(bytes, end + 6, "/Count"));
+                continue;
+            }
+            scanned++;
         }
-        return Math.Max(pages, 1);
+        return Math.Max(Math.Max(scanned, tree), 1);
+    }
+
+    /// <summary>The number after <paramref name="key"/> near <paramref name="from"/>, or 0 when there is none.</summary>
+    private static int CountNear(ReadOnlySpan<byte> bytes, int from, string key)
+    {
+        var start = Math.Max(0, from - 512);
+        var stop = Math.Min(bytes.Length, from + 2048);
+        for (var i = start; i + key.Length <= stop; i++)
+        {
+            if (!Matches(bytes, i, key))
+                continue;
+            var j = i + key.Length;
+            while (j < stop && bytes[j] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
+                j++;
+            var value = 0;
+            var digits = j;
+            while (j < stop && (byte)(bytes[j] - '0') <= 9)
+                value = value * 10 + bytes[j++] - '0';
+            if (j > digits)
+                return value;
+        }
+        return 0;
+    }
+
+    /// <summary>
+    /// A JPEG's width and height from its first SOF marker (FFC0 to FFCF, minus FFC4, FFC8 and
+    /// FFCC), walking the segments from the start; null when the file is malformed or holds none.
+    /// </summary>
+    private static (int Width, int Height)? JpegDimensions(ReadOnlySpan<byte> bytes)
+    {
+        var i = bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? 2 : 0;
+        while (i + 2 <= bytes.Length)
+        {
+            if (bytes[i] != 0xFF)
+                return null;
+            var marker = bytes[i + 1];
+            i += 2;
+            // Markers with no segment: TEM, the RST restarts, SOI and EOI.
+            if (marker is 0x01 or 0xD8 or 0xD9 or >= 0xD0 and <= 0xD7)
+                continue;
+            if (i + 2 > bytes.Length)
+                return null;
+            var length = (bytes[i] << 8) | bytes[i + 1];
+            if (length < 2 || i + length > bytes.Length)
+                return null;
+            if (marker is >= 0xC0 and <= 0xCF and not 0xC4 and not 0xC8 and not 0xCC)
+            {
+                // SOFn: precision, then height and width, each two bytes big-endian.
+                if (length < 7 || i + 7 > bytes.Length)
+                    return null;
+                return ((bytes[i + 5] << 8) | bytes[i + 6], (bytes[i + 3] << 8) | bytes[i + 4]);
+            }
+            i += length;
+        }
+        return null;
     }
 
     /// <summary>How big a file is, for the model: <c>84 KB</c>.</summary>

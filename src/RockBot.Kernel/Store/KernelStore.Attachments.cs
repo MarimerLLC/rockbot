@@ -65,27 +65,31 @@ public sealed partial class KernelStore
     }
 
     /// <summary>
-    /// Deletes the session's attachments no kept message refers to: after a compaction, the ones the
-    /// compacted messages referred to are in no prompt again.
+    /// Deletes the attachments a compacted message referred to and no kept message does: after a
+    /// compaction they are in no prompt again. An attachment no message refers to yet — one a tool
+    /// step saved whose message is not stored yet — is left alone.
     /// </summary>
     private static async Task PruneAttachmentsAsync(
         SqliteConnection connection, SqliteTransaction tx, string sessionId, CancellationToken ct)
     {
-        var referenced = new HashSet<long>();
+        var kept = new HashSet<long>();
+        var compacted = new HashSet<long>();
         await using (var command = connection.CreateCommand())
         {
             command.Transaction = tx;
-            command.CommandText = "SELECT json FROM messages WHERE session_id = $session AND compacted = 0;";
+            command.CommandText = "SELECT json, compacted FROM messages WHERE session_id = $session;";
             command.Parameters.AddWithValue("$session", sessionId);
             await using var reader = await command.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
+                var referred = reader.GetInt32(1) == 0 ? kept : compacted;
                 foreach (Match match in AttachmentIds().Matches(reader.GetString(0)))
                     foreach (var id in match.Groups[1].Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                         if (long.TryParse(id, out var parsed))
-                            referenced.Add(parsed);
+                            referred.Add(parsed);
             }
         }
+        compacted.ExceptWith(kept);
 
         var stale = new List<long>();
         await using (var command = connection.CreateCommand())
@@ -97,7 +101,7 @@ public sealed partial class KernelStore
             while (await reader.ReadAsync(ct))
             {
                 var id = reader.GetInt64(0);
-                if (!referenced.Contains(id))
+                if (compacted.Contains(id))
                     stale.Add(id);
             }
         }

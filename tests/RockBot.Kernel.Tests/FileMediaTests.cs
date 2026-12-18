@@ -35,7 +35,17 @@ public sealed class FileMediaTests
         Assert.AreEqual((1200, 800), FileMedia.Dimensions("png", VisionData.Png()));
         Assert.AreEqual((320, 200), FileMedia.Dimensions("gif", VisionData.Gif()));
         Assert.AreEqual((640, 480), FileMedia.Dimensions("webp", VisionData.Webp()));
-        Assert.IsNull(FileMedia.Dimensions("jpeg", VisionData.Jpeg()));
+        Assert.AreEqual((1200, 800), FileMedia.Dimensions("jpeg", VisionData.Jpeg()));
+        Assert.AreEqual((9_000, 600), FileMedia.Dimensions("jpeg", VisionData.Jpeg(width: 9_000, height: 600)));
+    }
+
+    [TestMethod]
+    public void JpegDimensions_NeedAWellFormedSegment_ToSAY()
+    {
+        // A truncated SOF, a JPEG with no SOF before the end, or one that lost sync: no size.
+        Assert.IsNull(FileMedia.Dimensions("jpeg", [0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x05, 0x08, 0x01, 0x02]));
+        Assert.IsNull(FileMedia.Dimensions("jpeg", [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x00, 0x00, 0xFF, 0xD9]));
+        Assert.IsNull(FileMedia.Dimensions("jpeg", [0xFF, 0xD8, 0x00, 0x01]));
     }
 
     [TestMethod]
@@ -44,9 +54,11 @@ public sealed class FileMediaTests
         // 1,200 by 800 pixels is worth 1,280 tokens; a bigger image stops at the cap.
         Assert.AreEqual(1_280, FileMedia.Estimate("image/png", VisionData.Png()));
         Assert.AreEqual(1_600, FileMedia.Estimate("image/png", VisionData.Png(width: 10_000, height: 10_000)));
-        Assert.AreEqual(1_600, FileMedia.Estimate("image/jpeg", VisionData.Jpeg()));
+        Assert.AreEqual(1_280, FileMedia.Estimate("image/jpeg", VisionData.Jpeg()));
         Assert.AreEqual(2_000, FileMedia.Estimate(FileMedia.PdfMediaType, VisionData.Pdf(pages: 1)));
         Assert.AreEqual(6_000, FileMedia.Estimate(FileMedia.PdfMediaType, VisionData.Pdf(pages: 3)));
+        // A page count known beyond the bytes (pypdf's) is what counts.
+        Assert.AreEqual(14_000, FileMedia.Estimate(FileMedia.PdfMediaType, VisionData.Pdf(pages: 2), pages: 7));
     }
 
     [TestMethod]
@@ -55,6 +67,18 @@ public sealed class FileMediaTests
         Assert.AreEqual(1, FileMedia.PageCount(VisionData.Pdf(pages: 1)));
         Assert.AreEqual(4, FileMedia.PageCount(VisionData.Pdf(pages: 4)));
         Assert.AreEqual(1, FileMedia.PageCount(Encoding.ASCII.GetBytes("%PDF-1.7\nnothing to count\n")));
+    }
+
+    [TestMethod]
+    public void Pages_FallBackToTheTreeCount_WhenThePagesAreCompressed()
+    {
+        // A PDF 1.5 and later can hold its pages in object streams: the scan sees no page object,
+        // so the tree's /Count is what there is to count.
+        Assert.AreEqual(5, FileMedia.PageCount(VisionData.PdfObjectStreams(pages: 5)));
+        Assert.AreEqual(1, FileMedia.PageCount(VisionData.PdfObjectStreams(pages: 1)));
+        // The larger of the two counts wins.
+        Assert.AreEqual(9, FileMedia.PageCount(VisionData.Pdf(pages: 9)
+            .Concat(VisionData.PdfObjectStreams(pages: 9)).ToArray()));
     }
 
     [TestMethod]

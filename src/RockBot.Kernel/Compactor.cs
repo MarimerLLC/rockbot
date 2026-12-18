@@ -176,7 +176,7 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     {
         TextContent t => t.Text,
         FunctionCallContent call => $"{call.Name} {JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions)}",
-        FunctionResultContent result => result.Result?.ToString() ?? "",
+        FunctionResultContent result => ToolResult.TextOf(result),
         _ => "",
     };
 }
