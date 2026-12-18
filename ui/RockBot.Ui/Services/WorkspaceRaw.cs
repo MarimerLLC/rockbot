@@ -1,7 +1,7 @@
 namespace RockBot.Ui.Services;
 
 /// <summary>
-/// <c>GET /workspace/raw?path=</c>: a workspace file's bytes, from the Host, served so the browser
+/// <c>GET /workspace/raw/{path}</c>: a workspace file's bytes, from the Host, served so the browser
 /// can show it in the chat. Images and PDFs display as themselves. SVG and HTML were written by
 /// the model, so they come with a sandbox Content-Security-Policy: they run as a page of no
 /// origin, with no access to the UI's cookies or pages. Anything else is a download.
@@ -26,7 +26,7 @@ public static class WorkspaceRaw
     };
 
     public static void MapWorkspaceRaw(this WebApplication app) =>
-        app.MapGet("/workspace/raw", async (string? path, HostClient host, HttpContext context, CancellationToken ct) =>
+        app.MapGet("/workspace/raw/{**path}", async (string? path, HostClient host, HttpContext context, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(path))
                 return Results.BadRequest();
@@ -42,11 +42,17 @@ public static class WorkspaceRaw
             if (!Shown.TryGetValue(extension, out var type))
                 return Results.Stream(content, "application/octet-stream", name);
 
-            headers.ContentSecurityPolicy = extension.ToLowerInvariant() switch
+            // A page runs scripts but gets no origin: it can't read the UI's cookies or pages, or
+            // call anything. It may load the files beside it ('self'), though with sign-in on its
+            // requests carry no cookie, so those come back as a sign-in redirect.
+            var policy = extension.ToLowerInvariant() switch
             {
                 ".html" or ".htm" => "sandbox allow-scripts; default-src 'self' 'unsafe-inline' data:; connect-src 'none'",
+                ".pdf" => null, // the browser's PDF viewer won't show a sandboxed document
                 _ => "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
             };
+            if (policy is not null)
+                headers.ContentSecurityPolicy = policy;
             return Results.Stream(content, type);
         }).RequireAuthorization();
 }

@@ -92,7 +92,8 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             JsonElement e;
             try
             {
-                e = JsonDocument.Parse(data).RootElement.Clone();
+                using var document = JsonDocument.Parse(data);
+                e = document.RootElement.Clone();
             }
             catch (JsonException)
             {
@@ -102,18 +103,30 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
         }
     }
 
-    /// <summary>Opens a workspace file's bytes, or returns null when it doesn't exist or the path is refused.</summary>
+    /// <summary>
+    /// Opens a workspace file's bytes, or returns null when it doesn't exist, the path is refused,
+    /// or the Host can't be reached.
+    /// </summary>
     public async Task<Stream?> OpenWorkspaceFileAsync(string path, CancellationToken ct = default)
     {
         var streams = streamFactory.CreateClient(StreamClientName);
-        var response = await streams.GetAsync($"workspace/download?path={Uri.EscapeDataString(path)}",
-            HttpCompletionOption.ResponseHeadersRead, ct);
-        if (!response.IsSuccessStatusCode)
+        HttpResponseMessage? response = null;
+        try
         {
-            response.Dispose();
+            response = await streams.GetAsync($"workspace/download?path={Uri.EscapeDataString(path)}",
+                HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                response.Dispose();
+                return null;
+            }
+            return new ResponseStream(await response.Content.ReadAsStreamAsync(ct), response);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            response?.Dispose();
             return null;
         }
-        return new ResponseStream(await response.Content.ReadAsStreamAsync(ct), response);
     }
 
     /// <summary>The name of the client for streams and downloads: the same address and token, no timeout.</summary>

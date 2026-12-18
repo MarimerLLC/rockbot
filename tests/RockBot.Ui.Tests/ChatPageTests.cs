@@ -20,6 +20,7 @@ public sealed class ChatPageTests
     private string _hostUrl = "";
     private readonly ConcurrentQueue<string?> _authorizations = new();
     private WebApplicationFactory<Program> _ui = null!;
+    private readonly ConcurrentQueue<string> _runBodies = new();
     private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
 
     [TestInitialize]
@@ -50,6 +51,34 @@ public sealed class ChatPageTests
                 new { seq = 2L, role = "assistant", text = "**Two** meetings.", at = DateTimeOffset.UtcNow },
             })
             : Results.NotFound());
+        _host.MapPost("/agui", async (HttpContext context) =>
+        {
+            var body = await new StreamReader(context.Request.Body).ReadToEndAsync();
+            _runBodies.Enqueue(body);
+            if (body.Contains("refuse me"))
+                return Results.Json(new { error = "That thread is busy." }, statusCode: 409);
+            context.Response.ContentType = "text/event-stream";
+            foreach (var e in new[]
+            {
+                """{"type":"RUN_STARTED","threadId":"main","runId":"r1"}""",
+                """{"type":"TEXT_MESSAGE_START","messageId":"m1","role":"assistant"}""",
+                """{"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"Hel"}""",
+                """{"type":"TEXT_MESSAGE_CONTENT","messageId":"m1","delta":"lo"}""",
+                """{"type":"TOOL_CALL_START","toolCallId":"t1","toolCallName":"shell"}""",
+                """{"type":"TOOL_CALL_RESULT","toolCallId":"t1","content":"ok"}""",
+                """{"type":"RUN_FINISHED","threadId":"main","runId":"r1"}""",
+            })
+                await context.Response.WriteAsync($"data: {e}\n\n");
+            return Results.Empty;
+        });
+        _host.MapGet("/workspace/download", (string path) => path switch
+        {
+            "chart.png" => Results.Bytes([0x89, 0x50, 0x4E, 0x47], "application/octet-stream", "chart.png"),
+            "report.html" => Results.Bytes("<h1>hi</h1>"u8.ToArray(), "application/octet-stream", "report.html"),
+            "docs/a b.pdf" => Results.Bytes("%PDF"u8.ToArray(), "application/octet-stream", "a b.pdf"),
+            "data.bin" => Results.Bytes([1, 2, 3], "application/octet-stream", "data.bin"),
+            _ => Results.NotFound(),
+        });
         await _host.StartAsync();
         _hostUrl = _host.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 
@@ -103,6 +132,98 @@ public sealed class ChatPageTests
         using var client = _ui.CreateClient();
         using var response = await client.GetAsync("/health");
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task Run_PostsTheMessageAndModel_AndYieldsTheEvents()
+    {
+        var host = _ui.Services.GetRequiredService<HostClient>();
+        var types = new List<string>();
+        await foreach (var e in host.RunAsync("main", "Say hello", "local"))
+            types.Add(e.GetProperty("type").GetString()!);
+
+        CollectionAssert.AreEqual(new[] { "RUN_STARTED", "TEXT_MESSAGE_START", "TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CONTENT",
+            "TOOL_CALL_START", "TOOL_CALL_RESULT", "RUN_FINISHED" }, types);
+        Assert.IsTrue(_runBodies.TryDequeue(out var body));
+        using var input = System.Text.Json.JsonDocument.Parse(body);
+        Assert.AreEqual("main", input.RootElement.GetProperty("threadId").GetString());
+        Assert.AreEqual("local", input.RootElement.GetProperty("forwardedProps").GetProperty("model").GetString());
+        var message = input.RootElement.GetProperty("messages")[0];
+        Assert.AreEqual("user", message.GetProperty("role").GetString());
+        Assert.AreEqual("Say hello", message.GetProperty("content").GetString());
+        Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
+    }
+
+    [TestMethod]
+    public async Task Run_TheHostsRefusal_IsItsReason()
+    {
+        var host = _ui.Services.GetRequiredService<HostClient>();
+        var ex = await Assert.ThrowsExactlyAsync<HostRefusedException>(async () =>
+        {
+            await foreach (var _ in host.RunAsync("main", "refuse me", null)) { }
+        });
+        Assert.AreEqual("That thread is busy.", ex.Message);
+    }
+
+    [TestMethod]
+    [DataRow("chart.png", "image/png", "sandbox; default-src 'none'")]
+    [DataRow("report.html", "text/html; charset=utf-8", "sandbox allow-scripts")]
+    [DataRow("docs/a%20b.pdf", "application/pdf", "")]
+    [DataRow("data.bin", "application/octet-stream", null)]
+    public async Task WorkspaceRaw_ServesTheFile_WithItsTypeAndSandbox(string path, string type, string? policy)
+    {
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync($"/workspace/raw/{path}");
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.AreEqual(type, response.Content.Headers.ContentType!.ToString());
+        Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        var csp = response.Headers.TryGetValues("Content-Security-Policy", out var values) ? values.Single() : null;
+        if (policy == "")
+        {
+            Assert.IsNull(csp, "a PDF isn't sandboxed: the browser's viewer would refuse it");
+        }
+        else if (policy is null)
+        {
+            Assert.IsNull(csp);
+            Assert.AreEqual("attachment", response.Content.Headers.ContentDisposition?.DispositionType);
+        }
+        else
+        {
+            StringAssert.StartsWith(csp, policy);
+        }
+    }
+
+    [TestMethod]
+    public async Task WorkspaceRaw_AMissingFile_Is404()
+    {
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/workspace/raw/nope.png");
+        Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [TestMethod]
+    public void Markdown_WorkspaceLinks_PointAtTheUi_OtherLinksDoNot()
+    {
+        var html = SafeMarkdownRenderer.RenderSafe(
+            "![chart](charts/q4%20sales.png) ![abs](/work/out.svg) [report](report.html) [site](https://example.com/a.png) [mine](/ui/x.png) [top](#top)");
+
+        StringAssert.Contains(html, "src=\"/workspace/raw/charts/q4%20sales.png\"");
+        StringAssert.Contains(html, "src=\"/workspace/raw/out.svg\"");
+        StringAssert.Contains(html, "href=\"/workspace/raw/report.html\" target=\"_blank\" rel=\"noopener noreferrer\"");
+        StringAssert.Contains(html, "href=\"https://example.com/a.png\"");
+        StringAssert.Contains(html, "href=\"/ui/x.png\"");
+        StringAssert.Contains(html, "href=\"#top\"");
+        CollectionAssert.AreEqual(new[] { "report.html" }, SafeMarkdownRenderer.LinkedPages(html).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ServerSentEvents_JoinsMultiLineData_AndSkipsOtherFields()
+    {
+        var stream = new MemoryStream("event: x\ndata: one\ndata: two\n\n: comment\ndata:three\n\n"u8.ToArray());
+        var data = new List<string>();
+        await foreach (var d in ServerSentEvents.ReadDataAsync(stream))
+            data.Add(d);
+        CollectionAssert.AreEqual(new[] { "one\ntwo", "three" }, data);
     }
 
     [TestMethod]

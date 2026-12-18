@@ -2687,3 +2687,18 @@ body.dark-mode .info-state.bad .info-state-dot { background: var(--rb-danger-fg-
     .info-table td.wrap { min-width: 0; }
     .info-table tbody th.wrap { min-width: 0; }
 }
+
+/* v2: the conversation and model pickers in the header, and previews of workspace pages. */
+.thread-picker { width: auto; max-width: 16rem; }
+.model-picker { width: auto; max-width: 9rem; }
+.workspace-page {
+    display: block;
+    width: 100%;
+    min-width: min(32rem, 70vw);
+    height: 20rem;
+    margin-top: 0.5rem;
+    border: 1px solid var(--rb-border);
+    border-radius: 8px;
+    background: #fff;
+}
+.message-content img { max-width: 100%; height: auto; }

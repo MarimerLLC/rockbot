@@ -105,7 +105,7 @@
                     case ItemKind.User:
                     case ItemKind.Assistant:
                         var fromUser = item.Kind == ItemKind.User;
-                        var html = SafeMarkdownRenderer.RenderSafe(item.Text.ToString());
+                        var html = item.Html();
                         <div class="message-wrapper @(fromUser ? "user-message" : "agent-message")" @key="item">
                             @if (!fromUser)
                             {
@@ -113,7 +113,7 @@
                             }
                             <div class="message-bubble @(fromUser ? "user-bubble" : "agent-reply")">
                                 <div class="message-content">@((MarkupString)html)</div>
-                                @foreach (var linked in SafeMarkdownRenderer.LinkedPages(html))
+                                @foreach (var linked in item.LinkedPages)
                                 {
                                     <iframe class="workspace-page" sandbox="allow-scripts" title="@linked"
                                             src="@SafeMarkdownRenderer.WorkspaceRawUrl(linked)"></iframe>
@@ -194,6 +194,24 @@
         public string? ToolName { get; init; }
         public StringBuilder Args { get; } = new();
         public string? Result { get; set; }
+
+        private int _renderedLength = -1;
+        private string _html = "";
+
+        /// <summary>The text as sanitized HTML, rendered again only when the text has grown.</summary>
+        public string Html()
+        {
+            if (_renderedLength != Text.Length)
+            {
+                _html = SafeMarkdownRenderer.RenderSafe(Text.ToString());
+                LinkedPages = SafeMarkdownRenderer.LinkedPages(_html);
+                _renderedLength = Text.Length;
+            }
+            return _html;
+        }
+
+        /// <summary>The workspace pages the text links to; current after <see cref="Html"/>.</summary>
+        public IReadOnlyList<string> LinkedPages { get; private set; } = [];
     }
 
     private ThreadList? _threads;
@@ -236,8 +254,12 @@
         {
             _error = null;
             _threads = await Host.GetThreadsAsync();
-            var thread = _threads.Threads.FirstOrDefault(t => t.Id == _threadId);
-            _model = string.IsNullOrEmpty(thread?.Model) ? _threads.DefaultModel : thread.Model;
+            // The thread's model, unless a model was picked here that its next message will use.
+            if (_model is null || !_threads.Models.Contains(_model))
+            {
+                var thread = _threads.Threads.FirstOrDefault(t => t.Id == _threadId);
+                _model = string.IsNullOrEmpty(thread?.Model) ? _threads.DefaultModel : thread.Model;
+            }
             if (_running)
                 return; // the transcript on screen is ahead of the history until the run ends
             var history = await Host.GetHistoryAsync(_threadId);
@@ -263,6 +285,7 @@
         StopFollowing();
         _threadId = threadId;
         _items = null;
+        _model = null; // the picked thread's own
         await RefreshAsync();
         await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
     }
@@ -288,7 +311,10 @@
         var text = _draft.Trim();
         if (text.Length == 0 || _running)
             return;
-        await JS.InvokeVoidAsync("chatHelpers.addToHistory", _input, text);
+        // Everything the run needs is settled before the first await: another handler (a second
+        // Enter, a click on another conversation) can run while this one waits.
+        var threadId = _threadId;
+        var model = _model;
         _draft = "";
         _error = null;
         _items ??= [];
@@ -300,11 +326,12 @@
         var run = _run = new CancellationTokenSource();
         var items = _items;
         StateHasChanged();
-        await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
 
         try
         {
-            await foreach (var e in Host.RunAsync(_threadId, text, _model, run.Token))
+            await JS.InvokeVoidAsync("chatHelpers.addToHistory", _input, text);
+            await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
+            await foreach (var e in Host.RunAsync(threadId, text, model, run.Token))
             {
                 if (Apply(items, e))
                     RenderSoon(force: !IsDelta(e));
@@ -317,6 +344,10 @@
         catch (HostRefusedException ex)
         {
             items.Add(Note(ItemKind.Error, ex.Message));
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
         }
         catch (Exception ex) when (IsHostFailure(ex) || ex is IOException)
         {

@@ -213,11 +213,33 @@ public static class SafeMarkdownRenderer
                 e.SanitizedUrl = WorkspaceRawUrl(path);
         };
 
+        // A link opens in a new tab: following one in this tab would end the chat's live view.
+        s.PostProcessNode += (_, e) =>
+        {
+            if (e.Node is AngleSharp.Dom.IElement { LocalName: "a" } a && a.HasAttribute("href"))
+            {
+                a.SetAttribute("target", "_blank");
+                a.SetAttribute("rel", "noopener noreferrer");
+            }
+        };
+
         return s;
     }
 
-    /// <summary>The UI address that serves a workspace file.</summary>
-    public static string WorkspaceRawUrl(string path) => "/workspace/raw?path=" + Uri.EscapeDataString(path);
+    private const string RawPrefix = "/workspace/raw/";
+
+    /// <summary>
+    /// The UI address that serves a workspace file. The path is in the URL's path, not its query,
+    /// so a page's relative links (its images, its CSS) resolve to the files beside it.
+    /// </summary>
+    public static string WorkspaceRawUrl(string path)
+    {
+        var relative = path.Replace('\\', '/');
+        if (relative.StartsWith("/work/", StringComparison.Ordinal))
+            relative = relative["/work/".Length..];
+        relative = relative.TrimStart('/');
+        return RawPrefix + string.Join('/', relative.Split('/').Select(Uri.EscapeDataString));
+    }
 
     /// <summary>
     /// The workspace path a URL in agent output names, or null when it names something else: a
@@ -226,7 +248,7 @@ public static class SafeMarkdownRenderer
     public static string? WorkspacePathOf(string url)
     {
         if (url.Length == 0 || url[0] == '#' || url.StartsWith("//", StringComparison.Ordinal)
-            || url.StartsWith("/workspace/raw?", StringComparison.Ordinal))
+            || url.StartsWith(RawPrefix, StringComparison.Ordinal))
             return null;
         if (url[0] == '/' && !url.StartsWith("/work/", StringComparison.Ordinal))
             return null;
@@ -246,7 +268,7 @@ public static class SafeMarkdownRenderer
     }
 
     private static readonly System.Text.RegularExpressions.Regex PageLink = new(
-        "href=\"/workspace/raw\\?path=([^\"&#]+\\.html?)\"",
+        "href=\"/workspace/raw/([^\"?#]+\\.html?)\"",
         System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     /// <summary>The workspace web pages (.html) that rendered HTML links to, for previews under the message.</summary>
