@@ -91,3 +91,4 @@ th:first-child, td:first-child { text-align: left; }
 }
 
 .brand-mark { vertical-align: middle; margin-right: 0.35em; }
+.args-editor { width: 100%; box-sizing: border-box; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }

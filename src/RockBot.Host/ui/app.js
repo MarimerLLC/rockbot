@@ -454,16 +454,34 @@ const REPEAT_MINUTES = 30;
 function approvalCard(a, siblings = 1) {
   const result = el("div");
   const repeat = a.session && a.caller === "host";
+  // "Edit arguments" turns the arguments into a text box; approving then sends the keys the user changed (#975).
+  const shown = el("pre", {}, short(pretty(a.arguments ?? {}), 8000));
+  let editor = null;
+  const edit = () => { editor = el("textarea", { rows: 10, class: "args-editor" }); editor.value = pretty(a.arguments ?? {}); shown.replaceWith(editor); };
+  const changes = () => editor ? changedArguments(a.arguments ?? {}, editor.value) : undefined;
   return el("div", { class: "card", "data-approval": a.id },
     el("h4", {}, `${a.server}/${a.tool}`),
     el("div", { class: "muted" }, `${a.effect} · ${when(a.created)} · from ${a.caller}${a.session ? ", session " + a.session : ""} · ${a.id}`),
-    el("pre", {}, short(pretty(a.arguments ?? {}), 8000)),
+    shown,
     el("div", { class: "actions" },
-      el("button", { class: "primary", onclick: e => decide(e.target, a.id, "approve", result) }, "Approve (runs once)"),
-      repeat ? el("button", { onclick: e => decide(e.target, a.id, "approve", result, REPEAT_MINUTES) },
+      el("button", { class: "primary", onclick: e => decide(e.target, a.id, "approve", result, undefined, changes) }, "Approve (runs once)"),
+      repeat ? el("button", { onclick: e => decide(e.target, a.id, "approve", result, REPEAT_MINUTES, changes) },
         siblings > 1 ? `Approve all ${siblings}, and allow ${a.tool} here for ${REPEAT_MINUTES} min` : `Approve, and allow ${a.tool} here for ${REPEAT_MINUTES} min`) : null,
+      el("button", { onclick: e => { e.target.remove(); edit(); } }, "Edit arguments"),
       el("button", { onclick: e => decide(e.target, a.id, "reject", result) }, "Reject")),
     result);
+}
+
+// The top-level arguments the user changed in the editor: new or changed values, null for removed ones.
+// Keys left as they were (hidden ones included) aren't sent, so the bridge keeps their real values.
+function changedArguments(original, text) {
+  let edited;
+  try { edited = JSON.parse(text); } catch { throw new Error("The arguments aren't valid JSON."); }
+  if (!edited || typeof edited !== "object" || Array.isArray(edited)) throw new Error("The arguments must be a JSON object.");
+  const changed = {};
+  for (const [k, v] of Object.entries(edited)) if (JSON.stringify(v) !== JSON.stringify(original[k])) changed[k] = v;
+  for (const k of Object.keys(original)) if (!(k in edited)) changed[k] = null;
+  return Object.keys(changed).length ? changed : undefined;
 }
 
 const siblingsOf = (a, all) => all.filter(b => b.session && b.session === a.session && b.server === a.server && b.tool === a.tool && b.caller === a.caller).length;
@@ -542,8 +560,9 @@ async function loadThreadApprovals() {
   } catch { /* the Approvals tab shows the error */ }
 }
 
-async function decide(button, id, action, result, repeatMinutes) {
-  let reason = null;
+async function decide(button, id, action, result, repeatMinutes, changes) {
+  let reason = null, args;
+  try { args = changes?.(); } catch (error) { result.replaceChildren(el("p", { class: "error" }, error.message)); return; }
   if (action === "reject") {
     reason = prompt("Why? (optional, for the agent)");
     if (reason === null) return;
@@ -552,14 +571,15 @@ async function decide(button, id, action, result, repeatMinutes) {
   result.replaceChildren(el("p", { class: "muted" }, action === "reject" ? "Rejecting…" : "Approved; running the call…"));
   try {
     const decision = await apiJson(`/approvals/${encodeURIComponent(id)}/${action}`,
-      { method: "POST", json: action === "reject" ? { reason } : repeatMinutes ? { repeatMinutes } : {} });
+      { method: "POST", json: action === "reject" ? { reason } : { repeatMinutes, arguments: args } });
     if (action === "reject") { result.replaceChildren(el("p", { class: "ok" }, "Rejected: it will not run. The agent has been told.")); }
     else {
       const r = decision.approval?.result;
       const text = (r?.content || []).map(c => c.text ?? `[${c.type}]`).join("\n");
       const also = decision.alsoApproved?.length || 0;
       result.replaceChildren(
-        el("p", { class: r?.isError ? "error" : "ok" }, (r?.isError ? `It ran and failed: ${r.error || ""}` : "Approved: it ran once.") + " The agent has been told and goes on."),
+        el("p", { class: r?.isError ? "error" : "ok" }, (r?.isError ? `It ran and failed: ${r.error || ""}` : "Approved: it ran once.") +
+          (decision.approval?.originalArguments ? " It ran with your changed arguments." : "") + " The agent has been told and goes on."),
         decision.grant ? el("p", { class: "muted" }, `This chat may call ${decision.approval.tool} without asking until ${when(decision.grant.expires)}` +
           (also ? `; ${also} more waiting call(s) ran too.` : ".")) : "",
         text ? el("details", {}, el("summary", {}, "Result"), el("pre", {}, short(text, 4000))) : "",

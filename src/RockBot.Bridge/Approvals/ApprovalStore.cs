@@ -13,7 +13,7 @@ namespace RockBot.Bridge.Approvals;
 internal sealed record Approval(
     string Id, string State, string Server, string Tool, string Effect, string ArgumentsJson,
     string? Session, string? Run, string Caller, DateTimeOffset Created, DateTimeOffset? Decided,
-    string? Reason, string? ResultJson, bool Delivered);
+    string? Reason, string? ResultJson, bool Delivered, string? OriginalJson = null);
 
 /// <summary>The user let one session call one tool without asking, until <paramref name="Expires"/>.</summary>
 internal sealed record Grant(string Id, string Server, string Tool, string Session, DateTimeOffset Created, DateTimeOffset Expires);
@@ -28,7 +28,7 @@ internal sealed record RuleProposal(string Key, string Server, string Tool, stri
 internal sealed class ApprovalStore
 {
     private const string Columns =
-        "id, state, server, tool, effect, arguments, session, run, caller, created, decided, reason, result, delivered";
+        "id, state, server, tool, effect, arguments, session, run, caller, created, decided, reason, result, delivered, original";
 
     private static readonly string[] Migrations =
     [
@@ -76,6 +76,8 @@ internal sealed class ApprovalStore
             expires TEXT NOT NULL
         );
         """,
+        // The agent's arguments, when the user changed them before approving (#975); arguments holds what ran.
+        "ALTER TABLE approvals ADD COLUMN original TEXT NULL;",
     ];
 
     private readonly string _connectionString;
@@ -112,7 +114,7 @@ internal sealed class ApprovalStore
         await using var connection = await OpenAsync(ct);
         await ExecuteAsync(connection, $"""
             INSERT INTO approvals ({Columns})
-            VALUES ($id, $state, $server, $tool, $effect, $arguments, $session, $run, $caller, $created, NULL, NULL, NULL, 0);
+            VALUES ($id, $state, $server, $tool, $effect, $arguments, $session, $run, $caller, $created, NULL, NULL, NULL, 0, NULL);
             """, ct,
             ("$id", approval.Id), ("$state", approval.State), ("$server", approval.Server), ("$tool", approval.Tool),
             ("$effect", approval.Effect), ("$arguments", approval.ArgumentsJson), ("$session", approval.Session),
@@ -140,6 +142,15 @@ internal sealed class ApprovalStore
         return await ExecuteAsync(connection,
             "UPDATE approvals SET state = $to, decided = $now, reason = $reason WHERE id = $id AND state = 'pending';", ct,
             ("$to", to), ("$now", now.ToString("O")), ("$reason", reason), ("$id", id)) == 1;
+    }
+
+    /// <summary>The user's changed arguments for an approval they just approved; the agent's are kept as the original.</summary>
+    public async Task EditAsync(string id, string argumentsJson, CancellationToken ct)
+    {
+        await using var connection = await OpenAsync(ct);
+        await ExecuteAsync(connection,
+            "UPDATE approvals SET original = arguments, arguments = $arguments WHERE id = $id AND state = 'running';", ct,
+            ("$arguments", argumentsJson), ("$id", id));
     }
 
     /// <summary>Records how a running approval ended, to be delivered to its session.</summary>
@@ -321,7 +332,7 @@ internal sealed class ApprovalStore
             result.Add(new Approval(
                 reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetString(4),
                 reader.GetString(5), Text(6), Text(7), reader.GetString(8), DateTimeOffset.Parse(reader.GetString(9)),
-                Text(10) is { } decided ? DateTimeOffset.Parse(decided) : null, Text(11), Text(12), reader.GetInt64(13) != 0));
+                Text(10) is { } decided ? DateTimeOffset.Parse(decided) : null, Text(11), Text(12), reader.GetInt64(13) != 0, Text(14)));
         }
         return result;
     }
