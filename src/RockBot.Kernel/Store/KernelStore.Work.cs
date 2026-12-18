@@ -188,6 +188,8 @@ public sealed partial class KernelStore
             command.Parameters.AddWithValue("$summary", summary);
             await command.ExecuteNonQueryAsync(ct);
         }
+        // What only the compacted messages referred to is in no prompt again.
+        await PruneAttachmentsAsync(connection, tx, sessionId, ct);
         await tx.CommitAsync(ct);
     }
 

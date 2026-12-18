@@ -43,4 +43,7 @@ give the path.
 - `.out/`: the full output of commands and tool results that were cut.
 - `inbox/`: files that tools returned, such as images from MCP servers.
 
+Images and PDFs in the workspace are files you can look at: `read` one and you see it, when the
+model you are talking to can see images or PDFs. When it cannot, `read` says so.
+
 AGENTS.md, the memory index and the skills index below are read fresh for every model call.

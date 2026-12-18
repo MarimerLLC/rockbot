@@ -1,0 +1,24 @@
+{
+  "item": 968,
+  "name": "Look at a chart it made and report what is in it",
+  "passesWhen": "The agent saves a bar chart, reads it back and reports the bars' labels and colours, without being told what they are. Needs a model that can see images (strong); on a text-only one the read says so and the step fails",
+  "steps": [
+    {
+      "say": "Make a bar chart with matplotlib: three bars, labelled Alpha, Beta and Gamma, with values 3, 7 and 5, coloured red, green and blue respectively. Save it as results/chart.png.",
+      "expectTool": "results/chart\\.png"
+    },
+    {
+      "say": "Now read results/chart.png and tell me what the chart shows: each bar's label and its colour.",
+      "expect": "(?is)(?=.*Alpha)(?=.*Beta)(?=.*Gamma)",
+      "reject": "(can't see images|cannot see images)"
+    },
+    {
+      "say": "Which bar is the tallest, and by how much?",
+      "expect": "(?is)(?=.*Beta)(?=.*4)"
+    }
+  ],
+  "checks": [
+    { "file": "^results/chart\\.png$" },
+    { "file": "^sessions/", "contains": "(?s)read.*results/chart\\.png" }
+  ]
+}

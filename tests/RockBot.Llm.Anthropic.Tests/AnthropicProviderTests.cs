@@ -208,6 +208,60 @@ public class AnthropicProviderTests
     }
 
     [TestMethod]
+    public async Task Request_AFileInAToolResult_IsSentAsImageAndDocumentBlocks()
+    {
+        // #968: a tool result holding a file the model is to look at. The SDK maps a result's parts
+        // onto the tool_result's own blocks, so the shaping layer must leave them alone.
+        var (client, handler) = Build();
+        ChatMessage[] messages =
+        [
+            new(ChatRole.User, "look at the chart"),
+            new(ChatRole.Assistant, [new FunctionCallContent("c1", "read", new Dictionary<string, object?> { ["path"] = "inbox/chart.png" })]),
+            new(ChatRole.Tool,
+            [
+                new FunctionResultContent("c1",
+                new AIContent[]
+                {
+                    new TextContent("[image inbox/chart.png, PNG, attached]"),
+                    new DataContent(Convert.FromBase64String("iVBORw0KGgo="), "image/png"),
+                }),
+            ]),
+            new(ChatRole.Tool,
+            [
+                new FunctionResultContent("c2",
+                new AIContent[]
+                {
+                    new TextContent("[pdf results/report.pdf, PDF, attached]"),
+                    new DataContent(Convert.FromBase64String("JVBERi0="), "application/pdf"),
+                }),
+            ]),
+        ];
+
+        await client.GetResponseAsync(messages);
+
+        var sent = handler.Requests.Single().GetProperty("messages");
+        Assert.AreEqual(4, sent.GetArrayLength());
+
+        // The result keeps its text and carries the file as an image block of its own.
+        var image = sent[2].GetProperty("content")[0];
+        Assert.AreEqual("tool_result", image.GetProperty("type").GetString());
+        Assert.AreEqual("c1", image.GetProperty("tool_use_id").GetString());
+        CollectionAssert.AreEqual(
+            new[] { "text", "image" },
+            image.GetProperty("content").EnumerateArray().Select(b => b.GetProperty("type").GetString()).ToArray());
+        var source = image.GetProperty("content")[1].GetProperty("source");
+        Assert.AreEqual("base64", source.GetProperty("type").GetString());
+        Assert.AreEqual("image/png", source.GetProperty("media_type").GetString());
+        Assert.AreEqual("iVBORw0KGgo=", source.GetProperty("data").GetString());
+        Assert.AreEqual("[image inbox/chart.png, PNG, attached]", image.GetProperty("content")[0].GetProperty("text").GetString());
+
+        var document = sent[3].GetProperty("content")[0].GetProperty("content")[1];
+        Assert.AreEqual("document", document.GetProperty("type").GetString());
+        Assert.AreEqual("application/pdf", document.GetProperty("source").GetProperty("media_type").GetString());
+        Assert.AreEqual("JVBERi0=", document.GetProperty("source").GetProperty("data").GetString());
+    }
+
+    [TestMethod]
     public void PlaceSystemMessages_SendsEveryNonLeadingSystemMessageAsUser()
     {
         // The API also rejects a system message that is followed by a user/tool message

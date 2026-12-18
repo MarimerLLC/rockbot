@@ -27,6 +27,15 @@ public sealed class ModelSettings
     public double? CachedInputPricePerMillion { get; set; }
 
     public double? CacheWritePricePerMillion { get; set; }
+
+    /// <summary>
+    /// Can the model be shown an image? Unset means the provider's default: yes on Anthropic, no
+    /// on an OpenAI-compatible endpoint, which may be a local model that takes text only.
+    /// </summary>
+    public bool? Images { get; set; }
+
+    /// <summary>Can the model be shown a PDF? Unset means the provider's default, as <see cref="Images"/> does.</summary>
+    public bool? Pdfs { get; set; }
 }
 
 /// <summary>The bridge as the Host sees it: where it is and the token the Host presents.</summary>
@@ -60,10 +69,22 @@ public static class ModelConfiguration
                 var price = settings.InputPricePerMillion is { } input
                     ? new ModelPrice(input, settings.OutputPricePerMillion ?? 0, settings.CachedInputPricePerMillion, settings.CacheWritePricePerMillion)
                     : null;
-                entries.Add(new ModelEntry(section.Key, client, settings.ContextWindowTokens, price));
+                entries.Add(new ModelEntry(section.Key, client, settings.ContextWindowTokens, price,
+                    Inputs(settings.Provider, settings)));
             }
         }
         return new ModelCatalog(entries);
+    }
+
+    /// <summary>What the model can look at: the setting when one is given, the provider's default otherwise.</summary>
+    internal static ModelInputs Inputs(string provider, ModelSettings settings)
+    {
+        var inputs = ModelInputs.None;
+        if (settings.Images ?? provider == "Anthropic")
+            inputs |= ModelInputs.Images;
+        if (settings.Pdfs ?? provider == "Anthropic")
+            inputs |= ModelInputs.Pdfs;
+        return inputs;
     }
 
     /// <summary>A client for one alias; the bridge token goes where the provider key would.</summary>
@@ -82,8 +103,10 @@ public static class ModelConfiguration
                     token, settings.ModelId, endpoint, reasoningEffort: null, new AnthropicProviderOptions());
 
             case "OpenAICompatible":
-                return new OpenAIClient(new ApiKeyCredential(token), new OpenAIClientOptions { Endpoint = new Uri(endpoint) })
-                    .GetChatClient(settings.ModelId).AsIChatClient();
+                // Its tool messages carry text only; a file for the model to look at goes beside them.
+                return new ToolResultMediaChatClient(
+                    new OpenAIClient(new ApiKeyCredential(token), new OpenAIClientOptions { Endpoint = new Uri(endpoint) })
+                        .GetChatClient(settings.ModelId).AsIChatClient());
 
             default:
                 logger.LogWarning("Model '{Alias}' has an unknown provider '{Provider}'; it is not available", alias, settings.Provider);

@@ -434,3 +434,15 @@ All three agreed on every fact: the same events and overlap, the same unread cou
   - Item 7, the silent token refresh: wait for scheduler's first token to expire.
   - Item 15, a push to the phone: the test message reached the ntfy topic, and the user still has to confirm the phone received it.
   - Item 21, the briefing: stage 5.3.
+
+## Vision (#968)
+
+Not run yet. `scenarios/vision-chart.json` covers it: the agent makes a bar chart with known
+labels and colours, saves it under `results/`, reads it back and reports what the bars show.
+
+It needs a model that can be shown images. `strong` (Anthropic) can, and does by default; `local`
+is text-only unless its alias sets `Images`, and on one the read says the model can't see images,
+which the scenario's second step fails on. Run it with `-m strong`.
+
+A PDF looks the same way: `read` on one sends its pages to a model that takes PDFs, and says so
+when the current one does not. No scenario covers a PDF yet.
