@@ -33,6 +33,7 @@ public static partial class KernelTools
                     var inputs = ToolSet.InputsOf(arguments);
                     var kind = inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
                     await runner().SubmitAsync(id, kind, prompt, ct);
+                    KernelDiagnostics.Spawned(alias);
                     return $"Started background run {id} on model '{alias}'. Its outcome will arrive in this session as an event.";
                 },
                 "spawn",

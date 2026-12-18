@@ -15,4 +15,8 @@
     <PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="2.4.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\RockBot.Telemetry\RockBot.Telemetry.csproj" />
+  </ItemGroup>
+
 </Project>

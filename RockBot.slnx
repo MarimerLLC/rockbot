@@ -12,6 +12,7 @@
     <Project Path="src/RockBot.Kernel/RockBot.Kernel.csproj" />
     <Project Path="src/RockBot.Llm.Anthropic/RockBot.Llm.Anthropic.csproj" />
     <Project Path="src/RockBot.Sandbox/RockBot.Sandbox.csproj" />
+    <Project Path="src/RockBot.Telemetry/RockBot.Telemetry.csproj" />
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/RockBot.Scenarios/RockBot.Scenarios.csproj" />

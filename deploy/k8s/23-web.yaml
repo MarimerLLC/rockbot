@@ -25,7 +25,8 @@ spec:
           ports: [{ name: http, containerPort: 8080 }]
           # Web__ApiKey (the bridge sends it as a Bearer token) and Web__BraveApiKey. Without the
           # Secret the server still fetches pages, but has no search and asks for no key.
-          envFrom: [{ secretRef: { name: rockbot-v2-web, optional: true } }]
+          # Telemetry__* from the optional rockbot-v2-telemetry ConfigMap (README, Telemetry).
+          envFrom: [{ secretRef: { name: rockbot-v2-web, optional: true } }, { configMapRef: { name: rockbot-v2-telemetry, optional: true } }]
           volumeMounts:
             - { name: shm, mountPath: /dev/shm }
             - { name: tmp, mountPath: /tmp }

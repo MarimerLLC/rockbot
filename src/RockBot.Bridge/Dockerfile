@@ -4,6 +4,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json Directory.Build.props ./
+COPY src/RockBot.Telemetry/ src/RockBot.Telemetry/
 COPY src/RockBot.Bridge/ src/RockBot.Bridge/
 RUN dotnet publish src/RockBot.Bridge/RockBot.Bridge.csproj -c Release -o /app
 

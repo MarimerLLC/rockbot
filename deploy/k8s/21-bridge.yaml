@@ -36,7 +36,8 @@ spec:
             - { name: DOTNET_USE_POLLING_FILE_WATCHER, value: "true" }
           # Bridge__HostToken, Bridge__SandboxToken, Bridge__Workspace__Token, Bridge__Models__strong__ApiKey,
           # Bridge__Models__local__Endpoint and Bridge__Models__local__ApiKey.
-          envFrom: [{ secretRef: { name: rockbot-v2-bridge } }]
+          # Telemetry__* from the optional rockbot-v2-telemetry ConfigMap (README, Telemetry).
+          envFrom: [{ secretRef: { name: rockbot-v2-bridge } }, { configMapRef: { name: rockbot-v2-telemetry, optional: true } }]
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: config, mountPath: /config, readOnly: true }

@@ -17,4 +17,8 @@
     <PackageReference Include="ReverseMarkdown" Version="4.7.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\RockBot.Telemetry\RockBot.Telemetry.csproj" />
+  </ItemGroup>
+
 </Project>

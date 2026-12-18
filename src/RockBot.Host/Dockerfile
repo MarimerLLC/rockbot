@@ -6,6 +6,7 @@ WORKDIR /src
 COPY global.json Directory.Build.props ./
 COPY src/RockBot.Kernel/ src/RockBot.Kernel/
 COPY src/RockBot.Llm.Anthropic/ src/RockBot.Llm.Anthropic/
+COPY src/RockBot.Telemetry/ src/RockBot.Telemetry/
 COPY src/RockBot.Host/ src/RockBot.Host/
 RUN dotnet publish src/RockBot.Host/RockBot.Host.csproj -c Release -o /app
 

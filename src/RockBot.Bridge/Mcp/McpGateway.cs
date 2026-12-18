@@ -213,6 +213,14 @@ internal sealed class McpGateway(
     /// </summary>
     public async Task<McpCallResponse> CallAsync(McpCallRequest request, string caller, CancellationToken ct, bool approved = false)
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var response = await CallUnmeasuredAsync(request, caller, ct, approved);
+        BridgeDiagnostics.Called(request.Server?.Trim(), request.Tool?.Trim(), agents.Settings(request.Server?.Trim() ?? "") is not null, caller, response, started);
+        return response;
+    }
+
+    private async Task<McpCallResponse> CallUnmeasuredAsync(McpCallRequest request, string caller, CancellationToken ct, bool approved)
+    {
         var name = request.Server?.Trim() ?? "";
         var toolName = request.Tool?.Trim() ?? "";
         var agent = agents.Settings(name);
