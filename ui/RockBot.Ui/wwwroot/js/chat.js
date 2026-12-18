@@ -363,6 +363,26 @@ window.chatHelpers = {
     },
 
 
+    // v2: keeps the transcript at its end while it grows, unless the reader has scrolled up.
+    followEnd: function (selector) {
+        const el = document.querySelector(selector);
+        if (!el || el._follow) return;
+        el._follow = { pinned: true };
+        el.addEventListener('scroll', function () {
+            el._follow.pinned = el.scrollHeight - el.clientHeight - el.scrollTop < 80;
+        }, { passive: true });
+    },
+
+    scrollToEnd: function (selector, force) {
+        const el = document.querySelector(selector);
+        if (!el || !(force || !el._follow || el._follow.pinned)) return;
+        const previous = el.style.scrollBehavior;
+        el.style.scrollBehavior = 'auto';
+        el.scrollTop = el.scrollHeight;
+        el.style.scrollBehavior = previous;
+        if (el._follow) el._follow.pinned = true;
+    },
+
     preventEnterNewline: function (element) {
         element.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey) {

@@ -203,6 +203,76 @@ public static class SafeMarkdownRenderer
         // ── Misc ──────────────────────────────────────────────────────────
         s.AllowDataAttributes = false;
 
+        // ── Workspace files (v2) ──────────────────────────────────────────
+        // A relative URL, or one under /work/, names a file in the agent's workspace: point it at
+        // the UI's own /workspace/raw, which fetches the bytes from the Host. That is how an image
+        // or a page the agent made shows up in the chat.
+        s.FilterUrl += (_, e) =>
+        {
+            if (e.SanitizedUrl is { } url && WorkspacePathOf(url) is { } path)
+                e.SanitizedUrl = WorkspaceRawUrl(path);
+        };
+
+        // A link opens in a new tab: following one in this tab would end the chat's live view.
+        s.PostProcessNode += (_, e) =>
+        {
+            if (e.Node is AngleSharp.Dom.IElement { LocalName: "a" } a && a.HasAttribute("href"))
+            {
+                a.SetAttribute("target", "_blank");
+                a.SetAttribute("rel", "noopener noreferrer");
+            }
+        };
+
         return s;
     }
+
+    private const string RawPrefix = "/workspace/raw/";
+
+    /// <summary>
+    /// The UI address that serves a workspace file. The path is in the URL's path, not its query,
+    /// so a page's relative links (its images, its CSS) resolve to the files beside it.
+    /// </summary>
+    public static string WorkspaceRawUrl(string path)
+    {
+        var relative = path.Replace('\\', '/');
+        if (relative.StartsWith("/work/", StringComparison.Ordinal))
+            relative = relative["/work/".Length..];
+        relative = relative.TrimStart('/');
+        return RawPrefix + string.Join('/', relative.Split('/').Select(Uri.EscapeDataString));
+    }
+
+    /// <summary>
+    /// The workspace path a URL in agent output names, or null when it names something else: a
+    /// URL with a scheme, a fragment, or an absolute path outside <c>/work/</c>.
+    /// </summary>
+    public static string? WorkspacePathOf(string url)
+    {
+        if (url.Length == 0 || url[0] == '#' || url.StartsWith("//", StringComparison.Ordinal)
+            || url.StartsWith(RawPrefix, StringComparison.Ordinal))
+            return null;
+        if (url[0] == '/' && !url.StartsWith("/work/", StringComparison.Ordinal))
+            return null;
+        if (Uri.TryCreate(url, UriKind.Absolute, out var absolute) && absolute.Scheme != Uri.UriSchemeFile)
+            return null;
+        var path = url.Split('#', 2)[0].Split('?', 2)[0];
+        if (path.Length == 0)
+            return null;
+        try
+        {
+            return Uri.UnescapeDataString(path);
+        }
+        catch (UriFormatException)
+        {
+            return path;
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex PageLink = new(
+        "href=\"/workspace/raw/([^\"?#]+\\.html?)\"",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The workspace web pages (.html) that rendered HTML links to, for previews under the message.</summary>
+    public static IReadOnlyList<string> LinkedPages(string html) =>
+        PageLink.Matches(html).Select(m => Uri.UnescapeDataString(System.Net.WebUtility.HtmlDecode(m.Groups[1].Value)))
+            .Distinct(StringComparer.Ordinal).ToList();
 }

@@ -12,6 +12,11 @@ builder.Services.AddRazorComponents()
 var hostConnection = builder.Configuration.GetSection("Host").Get<HostConnectionOptions>() ?? new HostConnectionOptions();
 HostClient.Validate(hostConnection); // fail at start, not on the first page
 builder.Services.AddHttpClient<HostClient>(http => HostClient.Configure(http, hostConnection));
+builder.Services.AddHttpClient(HostClient.StreamClientName, http =>
+{
+    HostClient.Configure(http, hostConnection);
+    http.Timeout = Timeout.InfiniteTimeSpan; // runs and downloads end with the caller's token
+});
 
 // Persist the data-protection key ring when DataProtection:KeyRingPath is configured, so
 // antiforgery tokens and the sign-in cookie survive a restart.
@@ -39,6 +44,7 @@ app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapRockBotAuthEndpoints(authOptions);
 app.MapGet("/health", () => Results.Ok()).AllowAnonymous();
+app.MapWorkspaceRaw();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

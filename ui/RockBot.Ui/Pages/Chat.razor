@@ -2,6 +2,9 @@
 @page "/"
 @rendermode InteractiveServer
 @attribute [Authorize]
+@implements IDisposable
+@using System.Text
+@using System.Text.Json
 @using Microsoft.AspNetCore.Authorization
 @using RockBot.Ui.Auth
 @inject HostClient Host
@@ -35,6 +38,21 @@
                     }
                 }
             </select>
+            <button type="button" id="new-chat" class="icon-btn" @onclick="NewThreadAsync" title="New conversation" aria-label="New conversation">
+                <RbIcon Name="plus" Size="15" />
+            </button>
+            @if (_threads is { Models.Count: > 0 })
+            {
+                <label class="visually-hidden" for="model-picker">Model</label>
+                <select id="model-picker" class="form-select form-select-sm model-picker" value="@_model"
+                        title="The model this conversation uses from your next message"
+                        @onchange="e => _model = e.Value?.ToString()">
+                    @foreach (var model in _threads.Models)
+                    {
+                        <option value="@model">@model</option>
+                    }
+                </select>
+            }
             <button type="button" class="icon-btn" @onclick="RefreshAsync" title="Refresh" aria-label="Refresh">
                 <RbIcon Name="refresh-cw" Size="15" />
             </button>
@@ -70,41 +88,144 @@
                 <div class="message-bubble error-message"><div class="message-content">@_error</div></div>
             </div>
         }
-        else if (_messages is null)
+        else if (_items is null)
         {
             <p class="text-muted p-3">Loading…</p>
         }
-        else if (_messages.Count == 0)
+        else if (_items.Count == 0 && !_running)
         {
             <p class="text-muted p-3">No messages in this conversation yet.</p>
         }
-        else
+        @if (_items is not null)
         {
-            @foreach (var message in _messages)
+            @foreach (var item in _items)
             {
-                var fromUser = message.Role == "user";
-                <div class="message-wrapper @(fromUser ? "user-message" : "agent-message")" @key="message.Seq">
-                    @if (!fromUser)
-                    {
-                        <CategoryAvatar Kind="agent" />
-                    }
-                    <div class="message-bubble">
-                        <div class="message-content">@((MarkupString)SafeMarkdownRenderer.RenderSafe(message.Text))</div>
-                        <div class="message-time">@TimeZoneInfo.ConvertTime(message.At, _displayZone).ToString("MMM d, h:mm tt")</div>
-                    </div>
-                </div>
+                switch (item.Kind)
+                {
+                    case ItemKind.User:
+                    case ItemKind.Assistant:
+                        var fromUser = item.Kind == ItemKind.User;
+                        var html = item.Html();
+                        <div class="message-wrapper @(fromUser ? "user-message" : "agent-message")" @key="item">
+                            @if (!fromUser)
+                            {
+                                <CategoryAvatar Kind="agent" />
+                            }
+                            <div class="message-bubble @(fromUser ? "user-bubble" : "agent-reply")">
+                                <div class="message-content">@((MarkupString)html)</div>
+                                @foreach (var linked in item.LinkedPages)
+                                {
+                                    <iframe class="workspace-page" sandbox="allow-scripts" title="@linked"
+                                            src="@SafeMarkdownRenderer.WorkspaceRawUrl(linked)"></iframe>
+                                }
+                                <div class="message-time">@TimeZoneInfo.ConvertTime(item.At, _displayZone).ToString("MMM d, h:mm tt")</div>
+                            </div>
+                        </div>
+                        break;
+                    case ItemKind.Tool:
+                        <div class="message-wrapper agent-message tool-row" @key="item">
+                            <details class="tool-call-card tool-call-@(item.Result is null ? "started" : "finished")">
+                                <summary>
+                                    <span class="tool-call-status" aria-hidden="true">@(item.Result is null ? "…" : "✓")</span>
+                                    <span class="tool-call-name">@item.ToolName</span>
+                                </summary>
+                                @if (item.Args.Length > 0)
+                                {
+                                    <div class="tool-call-field"><span class="tool-call-label">Arguments</span>@Short(item.Args.ToString())</div>
+                                }
+                                @if (item.Result is not null)
+                                {
+                                    <div class="tool-call-field"><span class="tool-call-label">Result</span>@Short(item.Result)</div>
+                                }
+                            </details>
+                        </div>
+                        break;
+                    default:
+                        <div class="message-wrapper agent-message" @key="item">
+                            <CategoryAvatar />
+                            <div class="message-bubble @(item.Kind == ItemKind.Error ? "error-message" : "interim-message")">
+                                <div class="message-content">@item.Text.ToString()</div>
+                            </div>
+                        </div>
+                        break;
+                }
             }
         }
+        @if (_running && !_streamingText)
+        {
+            <div class="message-wrapper agent-message">
+                <CategoryAvatar />
+                <div class="message-bubble interim-message thinking-bubble">
+                    <div class="thinking-indicator">
+                        <span class="category-badge thinking-badge">Thinking</span>
+                        <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="composer">
+        <form @onsubmit="SendAsync" @onsubmit:preventDefault="true" class="composer-row">
+            <textarea class="form-control" placeholder="Type your message..." rows="1" aria-label="Message input"
+                      @bind="_draft" @bind:event="oninput" @ref="_input" @onkeydown="HandleKeyDownAsync"
+                      disabled="@_running"></textarea>
+            <button type="submit" class="btn-send" title="Send" aria-label="Send"
+                    disabled="@(string.IsNullOrWhiteSpace(_draft) || _running)">
+                <RbIcon Name="send" Size="18" />
+            </button>
+        </form>
     </div>
 </div>
 
 @code {
     private const string DefaultThread = "main";
+    private const int RenderEveryMs = 80;
+
+    private enum ItemKind { User, Assistant, Tool, Notice, Error }
+
+    /// <summary>One entry of the transcript: a message, a tool call, or a note about the run.</summary>
+    private sealed class Item(ItemKind kind, DateTimeOffset at)
+    {
+        public ItemKind Kind { get; } = kind;
+        public DateTimeOffset At { get; } = at;
+        public StringBuilder Text { get; } = new();
+        public string? Id { get; init; }
+        public string? ToolName { get; init; }
+        public StringBuilder Args { get; } = new();
+        public string? Result { get; set; }
+
+        private int _renderedLength = -1;
+        private string _html = "";
+
+        /// <summary>The text as sanitized HTML, rendered again only when the text has grown.</summary>
+        public string Html()
+        {
+            if (_renderedLength != Text.Length)
+            {
+                _html = SafeMarkdownRenderer.RenderSafe(Text.ToString());
+                LinkedPages = SafeMarkdownRenderer.LinkedPages(_html);
+                _renderedLength = Text.Length;
+            }
+            return _html;
+        }
+
+        /// <summary>The workspace pages the text links to; current after <see cref="Html"/>.</summary>
+        public IReadOnlyList<string> LinkedPages { get; private set; } = [];
+    }
+
     private ThreadList? _threads;
-    private IReadOnlyList<HistoryMessage>? _messages;
+    private List<Item>? _items;
     private string _threadId = DefaultThread;
+    private string? _model;
     private string? _error;
+    private string _draft = "";
+    private bool _running;
+    private bool _streamingText;
     private bool _dark;
+    private ElementReference _input;
+    private CancellationTokenSource? _run;
+    private DateTime _lastRender;
     // The browser's zone (the server's is not the user's); UTC until the first render reports it.
     private TimeZoneInfo _displayZone = TimeZoneInfo.Utc;
 
@@ -113,7 +234,13 @@
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
+        {
+            await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", false);
             return;
+        }
+        await JS.InvokeVoidAsync("chatHelpers.preventEnterNewline", _input);
+        await JS.InvokeVoidAsync("chatHelpers.initInputHistory", _input);
+        await JS.InvokeVoidAsync("chatHelpers.followEnd", ".chat-messages");
         _dark = await JS.InvokeAsync<bool>("chatHelpers.isDarkMode");
         var zone = await JS.InvokeAsync<string?>("chatHelpers.getBrowserTimezone");
         if (!string.IsNullOrEmpty(zone) && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found))
@@ -127,22 +254,216 @@
         {
             _error = null;
             _threads = await Host.GetThreadsAsync();
-            _messages = await Host.GetHistoryAsync(_threadId);
+            // The thread's model, unless a model was picked here that its next message will use.
+            if (_model is null || !_threads.Models.Contains(_model))
+            {
+                var thread = _threads.Threads.FirstOrDefault(t => t.Id == _threadId);
+                _model = string.IsNullOrEmpty(thread?.Model) ? _threads.DefaultModel : thread.Model;
+            }
+            if (_running)
+                return; // the transcript on screen is ahead of the history until the run ends
+            var history = await Host.GetHistoryAsync(_threadId);
+            _items = history.Select(FromHistory).ToList();
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException
-                                   or System.Text.Json.JsonException or NotSupportedException)
+        catch (Exception ex) when (IsHostFailure(ex))
         {
             _error = $"Can't reach RockBot's Host: {ex.Message}";
         }
+    }
+
+    private static Item FromHistory(HistoryMessage message)
+    {
+        var item = new Item(message.Role == "user" ? ItemKind.User : ItemKind.Assistant, message.At);
+        item.Text.Append(message.Text);
+        return item;
     }
 
     private async Task SelectThreadAsync(string? threadId)
     {
         if (string.IsNullOrWhiteSpace(threadId) || threadId == _threadId)
             return;
+        StopFollowing();
         _threadId = threadId;
-        _messages = null;
+        _items = null;
+        _model = null; // the picked thread's own
         await RefreshAsync();
+        await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
+    }
+
+    private async Task NewThreadAsync()
+    {
+        StopFollowing();
+        _threadId = $"web-{DateTime.UtcNow:yyyy-MM-dd}-{Convert.ToHexStringLower(Guid.NewGuid().ToByteArray(), 0, 4)}";
+        _items = [];
+        _error = null;
+        _model = _threads?.DefaultModel;
+        await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
+    }
+
+    private async Task HandleKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && !e.ShiftKey && !e.CtrlKey)
+            await SendAsync();
+    }
+
+    private async Task SendAsync()
+    {
+        var text = _draft.Trim();
+        if (text.Length == 0 || _running)
+            return;
+        // Everything the run needs is settled before the first await: another handler (a second
+        // Enter, a click on another conversation) can run while this one waits.
+        var threadId = _threadId;
+        var model = _model;
+        _draft = "";
+        _error = null;
+        _items ??= [];
+        var user = new Item(ItemKind.User, DateTimeOffset.Now);
+        user.Text.Append(text);
+        _items.Add(user);
+        _running = true;
+        _streamingText = false;
+        var run = _run = new CancellationTokenSource();
+        var items = _items;
+        StateHasChanged();
+
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.addToHistory", _input, text);
+            await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
+            await foreach (var e in Host.RunAsync(threadId, text, model, run.Token))
+            {
+                if (Apply(items, e))
+                    RenderSoon(force: !IsDelta(e));
+            }
+        }
+        catch (OperationCanceledException) when (run.IsCancellationRequested)
+        {
+            return; // another conversation was opened; the run goes on at the Host
+        }
+        catch (HostRefusedException ex)
+        {
+            items.Add(Note(ItemKind.Error, ex.Message));
+        }
+        catch (JSDisconnectedException)
+        {
+            return;
+        }
+        catch (Exception ex) when (IsHostFailure(ex) || ex is IOException)
+        {
+            items.Add(Note(ItemKind.Error, $"Lost the connection to RockBot's Host: {ex.Message}"));
+        }
+        finally
+        {
+            if (ReferenceEquals(_run, run))
+            {
+                _running = false;
+                _streamingText = false;
+                _run = null;
+            }
+            run.Dispose();
+        }
+
+        // The run made the thread (or changed its model): show it in the picker.
+        try
+        {
+            _threads = await Host.GetThreadsAsync();
+        }
+        catch (Exception ex) when (IsHostFailure(ex))
+        {
+        }
+        StateHasChanged();
+        await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
+    }
+
+    /// <summary>Folds one AG-UI event into the transcript; false when it changes nothing shown.</summary>
+    private bool Apply(List<Item> items, JsonElement e)
+    {
+        switch (Str(e, "type"))
+        {
+            case "TEXT_MESSAGE_START":
+                items.Add(new Item(ItemKind.Assistant, DateTimeOffset.Now) { Id = Str(e, "messageId") });
+                _streamingText = true;
+                return true;
+            case "TEXT_MESSAGE_CONTENT":
+                var message = Last(items, ItemKind.Assistant, Str(e, "messageId"));
+                if (message is null)
+                    items.Add(message = new Item(ItemKind.Assistant, DateTimeOffset.Now) { Id = Str(e, "messageId") });
+                message.Text.Append(Str(e, "delta"));
+                _streamingText = true;
+                return true;
+            case "TEXT_MESSAGE_END":
+                _streamingText = false;
+                return true;
+            case "TOOL_CALL_START":
+                items.Add(new Item(ItemKind.Tool, DateTimeOffset.Now) { Id = Str(e, "toolCallId"), ToolName = Str(e, "toolCallName") });
+                _streamingText = false;
+                return true;
+            case "TOOL_CALL_ARGS":
+                Last(items, ItemKind.Tool, Str(e, "toolCallId"))?.Args.Append(Str(e, "delta"));
+                return true;
+            case "TOOL_CALL_RESULT":
+                if (Last(items, ItemKind.Tool, Str(e, "toolCallId")) is { } call)
+                    call.Result = Str(e, "content");
+                return true;
+            case "CUSTOM" when Str(e, "name") == "rockbot.stopped":
+                var reason = e.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Object ? Str(value, "reason") : "";
+                items.Add(Note(ItemKind.Notice, string.IsNullOrEmpty(reason) ? "Stopped." : $"Stopped: {reason}"));
+                return true;
+            case "RUN_ERROR":
+                var error = Str(e, "message");
+                items.Add(Note(ItemKind.Error, string.IsNullOrEmpty(error) ? "The run failed." : error));
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private static bool IsDelta(JsonElement e) => Str(e, "type") is "TEXT_MESSAGE_CONTENT" or "TOOL_CALL_ARGS";
+
+    private void RenderSoon(bool force)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && (now - _lastRender).TotalMilliseconds < RenderEveryMs)
+            return;
+        _lastRender = now;
+        StateHasChanged();
+    }
+
+    private static Item? Last(List<Item> items, ItemKind kind, string id)
+    {
+        for (var i = items.Count - 1; i >= 0; i--)
+        {
+            if (items[i].Kind == kind && (id.Length == 0 || items[i].Id == id))
+                return items[i];
+        }
+        return null;
+    }
+
+    private static Item Note(ItemKind kind, string text)
+    {
+        var item = new Item(kind, DateTimeOffset.Now);
+        item.Text.Append(text);
+        return item;
+    }
+
+    private static string Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? "" : v.GetRawText()
+            : "";
+
+    private static string Short(string text) => text.Length > 4000 ? text[..4000] + "…" : text;
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+
+    /// <summary>Stops showing a run here; the run itself goes on at the Host.</summary>
+    private void StopFollowing()
+    {
+        _run?.Cancel();
+        _run = null;
+        _running = false;
+        _streamingText = false;
     }
 
     private async Task ToggleDarkModeAsync()
@@ -153,4 +474,6 @@
 
     private static string ThreadLabel(ThreadInfo thread) =>
         (thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
+
+    public void Dispose() => _run?.Cancel();
 }
