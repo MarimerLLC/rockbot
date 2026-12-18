@@ -43,6 +43,7 @@ builder.Services.AddSingleton<TaskOperations>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<TaskOperations>());
 builder.Services.AddSingleton<PushService>();
 builder.Services.AddHttpClient(PushService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddHttpClient(RockBot.Bridge.Location.UserLocationSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
 
 var app = builder.Build();
 
@@ -72,6 +73,7 @@ app.MapApprovalEndpoints();
 app.MapOperationEndpoints();
 RockBot.Bridge.A2A.A2AEndpoints.MapA2AEndpoints(app);
 app.MapPushEndpoints();
+RockBot.Bridge.Location.UserLocationSource.MapLocationEndpoints(app);
 app.Run();
 
 /// <summary>Entry point, visible to the integration tests.</summary>

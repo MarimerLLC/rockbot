@@ -44,7 +44,7 @@ builder.Services.AddSingleton(sp => new ToolSet(
     .. WorkspaceTools.Create(sp.GetRequiredService<ISandbox>()),
     .. KernelTools.Create(
         sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<SessionRunner>,
-        sp.GetRequiredService<KernelOptions>()),
+        sp.GetRequiredService<KernelOptions>(), location: sp.GetRequiredService<UserLocation>()),
     .. McpBridge(sp) is { } bridge ? [.. McpTools.Create(bridge, sp.GetRequiredService<ISandbox>()), NotifyTool.Create(bridge), AskUserTool.Create(bridge), WatchTool.Create(bridge),
         A2ATool.Create(bridge, bridge, sp.GetRequiredService<ISandbox>()), A2ATool.CreateReply(sp.GetRequiredService<A2AInbound>())] : (AIFunction[])[],
 ]));
@@ -59,6 +59,8 @@ builder.Services.AddSingleton<SessionRunner>(sp => ActivatorUtilities.CreateInst
     McpBridge(sp) is { } owners ? [owners] : []));
 // One bridge client for the tools and the runner, built once the configuration is final.
 builder.Services.AddSingleton(sp => new BridgeClient(CreateMcpBridge(sp)));
+// The user's location, from the bridge's source when it has one (#973).
+builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<UserLocation>(sp, McpBridge(sp) is { } source ? [source] : []));
 builder.Services.AddSingleton<Scheduler>();
 builder.Services.AddHostedService<KernelService>();
 // A sign-in's start and callback each wait up to a minute at the bridge.

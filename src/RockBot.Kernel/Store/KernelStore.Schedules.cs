@@ -70,6 +70,10 @@ public sealed partial class KernelStore
     public Task<bool> SetScheduleGateAsync(string id, string? gate, int maxSkips, CancellationToken ct = default) =>
         UpdateScheduleAsync(id, "gate = $gate, max_skips = $max, skips = 0", ct, ("$gate", (object?)gate ?? DBNull.Value), ("$max", maxSkips));
 
+    /// <summary>Moves an enabled schedule's next fire (a <c>local</c> schedule, when the user's zone changes).</summary>
+    public Task<bool> SetNextFireAsync(string id, DateTimeOffset next, CancellationToken ct = default) =>
+        UpdateScheduleAsync(id, "next_fire = $next", ct, ("$next", next.ToUniversalTime().ToString("O")));
+
     private async Task<bool> UpdateScheduleAsync(string id, string set, CancellationToken ct, params (string, object)[] parameters)
     {
         await using var connection = await OpenAsync(ct);

@@ -51,8 +51,22 @@ public sealed class McpBridgeException(string message) : Exception(message);
 /// presenting the Host's bridge token.
 /// </summary>
 public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string token)
-    : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches, IA2AAgents, IA2AReplies
+    : IMcpBridge, IPushChannel, IOperationOwners, IUserQuestions, IWatches, IA2AAgents, IA2AReplies, ILocationSource
 {
+    /// <summary>404: the bridge has no location source (or predates it); 204: no fix yet.</summary>
+    public async Task<LocationFix?> GetLatestAsync(CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(baseAddress, "location"));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        using var response = await http.SendAsync(request, limit.Token);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            throw new LocationUnavailableException("the bridge has no location source");
+        response.EnsureSuccessStatusCode();
+        return response.StatusCode == System.Net.HttpStatusCode.NoContent ? null : await response.Content.ReadFromJsonAsync<LocationFix>(limit.Token);
+    }
+
     private sealed record ReplyResult(bool Delivered);
 
     public async Task<bool> ReplyAsync(string session, string state, string text, CancellationToken ct)

@@ -14,23 +14,24 @@ public sealed class PromptBuilder
 {
     private static readonly string BasePrompt = ReadResource("base.md");
 
-    private readonly TimeZoneInfo _homeZone;
+    private readonly UserLocation _location;
 
-    public PromptBuilder(KernelOptions options)
+    public PromptBuilder(KernelOptions options, UserLocation? location = null)
     {
-        _homeZone = TimeZoneInfo.FindSystemTimeZoneById(options.HomeTimeZone);
+        _location = location ?? new UserLocation(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserLocation>.Instance);
     }
 
     public List<ChatMessage> Build(
         SessionInfo session, IReadOnlyList<StoredMessage> history, WorkspaceContext workspace, DateTimeOffset now)
     {
-        var today = TimeZoneInfo.ConvertTime(now, _homeZone);
+        var zone = _location.Zone;
+        var today = TimeZoneInfo.ConvertTime(now, zone);
         var system = $"""
             {BasePrompt.TrimEnd()}
 
             {Workspace(workspace)}
 
-            Today is {today:dddd, d MMMM yyyy} in the user's home time zone ({_homeZone.Id}).
+            {Where(today, zone, _location.Home, _location.Fix)}
             This is a {session.Kind} session.
             """;
         var messages = new List<ChatMessage> { new(ChatRole.System, system) };
@@ -47,10 +48,23 @@ public sealed class PromptBuilder
                 """));
         }
         foreach (var stored in history)
-            messages.Add(stored.Message.Role == ChatRole.User ? Stamp(stored) : WithoutUnsignedReasoning(stored.Message));
+            messages.Add(stored.Message.Role == ChatRole.User ? Stamp(stored, zone) : WithoutUnsignedReasoning(stored.Message));
 
         CloseInterruptedToolCalls(messages);
         return messages;
+    }
+
+    /// <summary>
+    /// The date where the user is. Only the city and zone, never when the fix came, so the line
+    /// (and the cached prompt) changes only when the user moves.
+    /// </summary>
+    private static string Where(DateTimeOffset today, TimeZoneInfo zone, TimeZoneInfo home, LocationFix? fix)
+    {
+        if (fix is null)
+            return $"Today is {today:dddd, d MMMM yyyy} in the user's home time zone ({home.Id}).";
+        var place = string.Join(", ", new[] { fix.City, fix.Country }.Where(p => p is not null));
+        return $"Today is {today:dddd, d MMMM yyyy} where the user is{(place.Length > 0 ? $", {place}" : "")} ({zone.Id}), " +
+            $"going by their phone's location. Their home time zone is {home.Id}. Message times are in {zone.Id}.";
     }
 
     private static string Workspace(WorkspaceContext workspace)
@@ -93,9 +107,9 @@ public sealed class PromptBuilder
         };
     }
 
-    private ChatMessage Stamp(StoredMessage stored)
+    private static ChatMessage Stamp(StoredMessage stored, TimeZoneInfo zone)
     {
-        var local = TimeZoneInfo.ConvertTime(stored.CreatedAt, _homeZone);
+        var local = TimeZoneInfo.ConvertTime(stored.CreatedAt, zone);
         var contents = new List<AIContent> { new TextContent($"[{local:yyyy-MM-dd HH:mm}] ") };
         contents.AddRange(stored.Message.Contents);
         return new ChatMessage(ChatRole.User, contents);

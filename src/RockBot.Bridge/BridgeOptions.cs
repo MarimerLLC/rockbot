@@ -69,6 +69,9 @@ public sealed class BridgeOptions
     /// <summary>Push notifications to the user's phone (ntfy).</summary>
     public Push.PushSettings Push { get; set; } = new();
 
+    /// <summary>The user's location source (an OwnTracks Recorder); the kernel follows its time zone (#973).</summary>
+    public Location.LocationSettings Location { get; set; } = new();
+
     /// <summary>Most operations (tasks on servers) running at once, in all.</summary>
     public int MaxOperations { get; set; } = 20;
 
