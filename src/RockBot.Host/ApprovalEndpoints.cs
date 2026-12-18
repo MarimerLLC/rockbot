@@ -37,7 +37,7 @@ public static class ApprovalEndpoints
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Get, $"approvals/{Uri.EscapeDataString(id)}", null, context.RequestAborted, HttpClientName));
         app.MapPost("/approvals/{id}/approve", (string id, ApproveBody? body, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/approve",
-                new { repeatMinutes = body?.RepeatMinutes }, context.RequestAborted, HttpClientName));
+                new { repeatMinutes = body?.RepeatMinutes, arguments = body?.Arguments }, context.RequestAborted, HttpClientName));
         app.MapPost("/approvals/{id}/reject", (string id, RejectBody? body, HttpContext context, IConfiguration configuration, IHttpClientFactory clients) =>
             SignInEndpoints.ForwardAsync(configuration, clients, HttpMethod.Post, $"approvals/{Uri.EscapeDataString(id)}/reject",
                 new { reason = body?.Reason }, context.RequestAborted, HttpClientName));
@@ -90,7 +90,7 @@ public static class ApprovalEndpoints
 
     public sealed record RejectBody(string? Reason);
 
-    public sealed record ApproveBody(double? RepeatMinutes);
+    public sealed record ApproveBody(double? RepeatMinutes, System.Text.Json.JsonElement? Arguments = null);
 
     public sealed record AnswerBody(string? Action, Dictionary<string, System.Text.Json.JsonElement>? Content);
 }

@@ -66,20 +66,65 @@ internal sealed class ApproveCommand : AsyncCommand<ApproveCommand.Settings>
 
         [CommandOption("--repeat <MINUTES>"), Description("Also let this session make the same tool's calls without asking for this long (up to 240).")]
         public double? Repeat { get; init; }
+
+        [CommandOption("--set <NAME=VALUE>"), Description("Change an argument before approving (repeatable). VALUE is JSON if it parses (42, true, null removes it, \"text\"), otherwise text.")]
+        public string[] Set { get; init; } = [];
+
+        [CommandOption("--args <FILE>"), Description("Change arguments from a JSON object in FILE (- for stdin): the keys in it replace the call's, null removes one.")]
+        public string? Args { get; init; }
+    }
+
+    /// <summary>The arguments to change, or null for none; throws on bad input.</summary>
+    internal static JsonObject? Changes(Settings settings)
+    {
+        JsonObject? changes = null;
+        if (settings.Args is { } file)
+        {
+            var text = file == "-" ? Console.In.ReadToEnd() : File.ReadAllText(file);
+            changes = JsonNode.Parse(text) as JsonObject ?? throw new InvalidOperationException("--args must hold a JSON object.");
+        }
+        foreach (var pair in settings.Set)
+        {
+            var at = pair.IndexOf('=');
+            if (at <= 0)
+                throw new InvalidOperationException($"--set takes NAME=VALUE, not '{pair}'.");
+            JsonNode? value;
+            try
+            {
+                value = JsonNode.Parse(pair[(at + 1)..]);
+            }
+            catch (JsonException)
+            {
+                value = JsonValue.Create(pair[(at + 1)..]);
+            }
+            (changes ??= [])[pair[..at]] = value;
+        }
+        return changes;
     }
 
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
     {
+        JsonObject? changes;
+        try
+        {
+            changes = Changes(settings);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or JsonException or IOException)
+        {
+            AnsiConsole.MarkupLine($"[red]{Markup.Escape(ex.Message)}[/]");
+            return 2;
+        }
         using var http = settings.CreateClient();
         if (http is null)
             return 2;
         return await ApprovalCalls.RunAsync(async () =>
         {
-            using var response = await http.PostAsJsonAsync($"/approvals/{Uri.EscapeDataString(settings.Id)}/approve", new { repeatMinutes = settings.Repeat });
+            using var response = await http.PostAsJsonAsync($"/approvals/{Uri.EscapeDataString(settings.Id)}/approve", new { repeatMinutes = settings.Repeat, arguments = changes });
             if (await ApprovalCalls.DecisionAsync(response) is not { } decision)
                 return 1;
             var approval = decision["approval"]!;
-            AnsiConsole.MarkupLine($"Approved {Markup.Escape(settings.Id)}: {Markup.Escape($"{approval["server"]}/{approval["tool"]}")} ran once.");
+            AnsiConsole.MarkupLine($"Approved {Markup.Escape(settings.Id)}: {Markup.Escape($"{approval["server"]}/{approval["tool"]}")} ran once" +
+                (approval["originalArguments"] is JsonObject ? ", with your changed arguments." : "."));
             var result = approval["result"];
             if ((bool?)result?["isError"] == true)
                 AnsiConsole.MarkupLine($"[yellow]It failed ({Markup.Escape((string?)result!["error"] ?? "")}).[/]");

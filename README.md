@@ -268,6 +268,19 @@ the call exactly once: a second approval is refused. If the bridge stops while a
 runs, the session is told it may or may not have run, and the call is never run again. Approvals
 nobody decides expire after `ApprovalDays` (default 7).
 
+To fix an argument first (a recipient, a date, a message's wording), approve with your changes;
+the call runs once with them, and the agent is told what you changed:
+
+```bash
+rockbot approve apr-1a2b3c4d --set to=alice@example.com --set "subject=Moved to Friday"
+rockbot approve apr-1a2b3c4d --args changes.json     # {"to": "...", "cc": null}: null removes one
+```
+
+Only the keys you give change; the rest, hidden ones included, keep the agent's values. The bridge
+checks the result against the tool's input schema (types, required, enums, no unknown keys when
+the schema closes them) and refuses a misfit, leaving the call waiting. In the web client, "Edit
+arguments" on the card does the same. A rule proposal counts an edited call with the arguments it
+ran with, yours.
 Autonomy rules are yours: the agent can't add or change one. Each names a server, a tool (or
 `*`) and, optionally, patterns its arguments must match (`*` and `?`, ignoring case):
 

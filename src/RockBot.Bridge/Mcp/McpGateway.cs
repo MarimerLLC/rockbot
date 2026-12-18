@@ -289,6 +289,18 @@ internal sealed class McpGateway(
             : McpCallResponse.Fail("failed", $"MCP server '{name}' failed the call twice: {McpConnector.Describe(second.Failure!)}.");
     }
 
+    /// <summary>A tool's input schema, to check arguments the user changed (#975); null when its server isn't connected.</summary>
+    internal JsonElement? InputSchemaOf(string server, string tool)
+    {
+        if (!options.CurrentValue.Servers.ContainsKey(server) && options.CurrentValue.Agents.ContainsKey(server))
+            return AgentSchema;
+        return connections.TryGet(server, out var connected) && connected.Tools.FirstOrDefault(t => t.Name == tool) is { } found
+            ? found.ProtocolTool.InputSchema : null;
+    }
+
+    private static readonly JsonElement AgentSchema = JsonDocument.Parse(
+        """{"type":"object","properties":{"message":{"type":"string"},"operation":{"type":"string"}},"required":["message"],"additionalProperties":false}""").RootElement;
+
     /// <summary>
     /// A message to an A2A agent: tool <c>send</c> with <c>{"message": "..."}</c>, through the same
     /// gate as a tool call, with the agent's <c>Effect</c>.
