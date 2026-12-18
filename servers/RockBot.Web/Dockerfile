@@ -6,8 +6,10 @@ ARG TARGETARCH
 WORKDIR /src
 RUN case "$TARGETARCH" in arm64) echo linux-arm64 ;; *) echo linux-x64 ;; esac > /rid
 COPY global.json Directory.Build.props ./
+COPY src/RockBot.Telemetry/RockBot.Telemetry.csproj src/RockBot.Telemetry/
 COPY servers/RockBot.Web/RockBot.Web.csproj servers/RockBot.Web/
 RUN dotnet restore servers/RockBot.Web/RockBot.Web.csproj -r "$(cat /rid)"
+COPY src/RockBot.Telemetry/ src/RockBot.Telemetry/
 COPY servers/RockBot.Web/ servers/RockBot.Web/
 # A Linux RID, so the output carries only that platform's Playwright driver (node + cli).
 RUN dotnet publish servers/RockBot.Web/RockBot.Web.csproj -c Release -r "$(cat /rid)" \

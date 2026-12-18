@@ -29,7 +29,8 @@ spec:
             - { name: Sandbox__Url, value: "http://sandbox:8080" }
           # Host__AccessToken, Bridge__Token, Sandbox__Token, and optionally Kernel__DefaultModel,
           # Kernel__HomeTimeZone and Host__OAuthRedirectUri.
-          envFrom: [{ secretRef: { name: rockbot-v2-host } }]
+          # Telemetry__* from the optional rockbot-v2-telemetry ConfigMap (README, Telemetry).
+          envFrom: [{ secretRef: { name: rockbot-v2-host } }, { configMapRef: { name: rockbot-v2-telemetry, optional: true } }]
           volumeMounts: [{ name: data, mountPath: /data }]
           securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
           # The Host's /health asks for the access token, like every other Host endpoint.

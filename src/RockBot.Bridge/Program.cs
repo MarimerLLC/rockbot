@@ -3,8 +3,10 @@ using RockBot.Bridge.Approvals;
 using RockBot.Bridge.Mcp;
 using RockBot.Bridge.Operations;
 using RockBot.Bridge.Push;
+using RockBot.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddRockBotTelemetry("rockbot-bridge");
 
 // The user's own settings file (MCP servers and their keys), read last and reloaded on change, so
 // servers can be added and removed without a restart. compose.yaml mounts it from config/.

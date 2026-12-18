@@ -85,6 +85,40 @@ kubectl rollout status -n rockbot deploy/bridge deploy/sandbox deploy/host deplo
 To upgrade, push a new tag, change it in the overlay and apply again. The Deployments use the
 `Recreate` strategy, because each data volume is ReadWriteOnce.
 
+## Telemetry
+
+The Host, the bridge and the web server export traces, metrics and logs over OTLP (gRPC) when
+`Telemetry__Enabled` is true. They read it, like the endpoint, from the optional ConfigMap
+`rockbot-v2-telemetry`:
+
+```bash
+kubectl create configmap rockbot-v2-telemetry -n rockbot \
+  --from-literal=Telemetry__Enabled=true \
+  --from-literal=Telemetry__OtlpEndpoint=http://<collector service>.<namespace>.svc.cluster.local:4317
+kubectl rollout restart -n rockbot deploy/host deploy/bridge deploy/web
+```
+
+The service names are `rockbot-host`, `rockbot-bridge` and `rockbot-web`, in service namespace
+`rockbot`; set `Telemetry__ServiceName` to change one. What they send:
+
+- **Traces.** Each run is an `invoke_agent rockbot` span (`gen_ai.conversation.id` = the session),
+  with a `chat <alias>` span per model call and an `execute_tool <name>` span per tool call
+  (OpenTelemetry GenAI conventions). HTTP spans carry the trace on into the bridge and out to MCP
+  servers, agents and model providers.
+- **Metrics.** `gen_ai.client.token.usage` and `gen_ai.client.operation.duration` per model call;
+  `rockbot.model.cost`, `rockbot.model.prompt.size`; per run `rockbot.runs`, `rockbot.runs.active`,
+  `rockbot.run.duration`, `rockbot.run.tokens`, `rockbot.run.model_calls`, `rockbot.run.tool_calls`;
+  `rockbot.tool.calls` and `rockbot.tool.duration`; `rockbot.spawns`, `rockbot.compactions`; in the
+  bridge `rockbot.bridge.calls`, `rockbot.bridge.call.duration` (MCP servers and A2A agents) and
+  `rockbot.bridge.approvals`; plus ASP.NET Core and HttpClient metrics. `rockbot.model` is the model
+  alias; `rockbot.session.kind` is user, run, schedule, a2a or operations. Durations are in seconds.
+- **Logs**, with their formatted messages (ASP.NET Core's per-request lines only from warnings up).
+
+A Grafana dashboard for all of it is in deploy/grafana/.
+
+The policy `rockbot-v2-telemetry` in `40-network-policy.yaml` lets the Host and the web server
+reach ports 4317 and 4318 of any pod in the cluster; the sandbox sends nothing.
+
 ## 4. Check
 
 ```bash

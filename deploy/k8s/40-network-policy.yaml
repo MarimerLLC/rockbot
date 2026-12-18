@@ -5,6 +5,7 @@
 #                                host -> sandbox -> bridge (MCP search and call only)
 #                                          bridge -> sandbox (files for MCP servers only)
 #                                          bridge -> web -> the public internet
+#   host, bridge, web -> an OTLP collector in the cluster (port 4317/4318; telemetry)
 #
 # Everything not allowed below is dropped, in and out, for every RockBot v2 pod. Other pods in the
 # namespace are not selected, so these policies don't touch them.
@@ -145,3 +146,21 @@ spec:
             cidr: ::/0
             except: ["fc00::/7", "fe80::/10", "64:ff9b::/96", "2002::/16"]
       ports: [{ port: 443, protocol: TCP }]
+---
+# Telemetry: the Host, the bridge and the web server send OTLP (gRPC 4317, HTTP 4318) to a
+# collector in the cluster when the rockbot-v2-telemetry ConfigMap turns it on. The bridge may
+# reach anything already. The sandbox never gets this: model-written code runs there.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rockbot-v2-telemetry
+  namespace: rockbot
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [rockbot-v2] }
+      - { key: app.kubernetes.io/component, operator: In, values: [host, web] }
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: {} }]
+      ports: [{ port: 4317, protocol: TCP }, { port: 4318, protocol: TCP }]

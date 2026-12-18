@@ -6,8 +6,11 @@ using RockBot.Kernel;
 using RockBot.Kernel.Mcp;
 using RockBot.Kernel.Store;
 using RockBot.Kernel.Workspace;
+using RockBot.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
+// Traces, metrics and logs over OTLP when Telemetry:Enabled is set.
+builder.AddRockBotTelemetry("rockbot-host");
 
 // Everything reads configuration when it is resolved, so test hosts can override settings.
 builder.Services.AddSingleton(sp =>

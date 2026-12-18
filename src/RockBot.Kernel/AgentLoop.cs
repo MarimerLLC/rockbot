@@ -69,16 +69,20 @@ public sealed class AgentLoop
         var kinds = new List<string>();
         emit = Serialized(sessionId, emit, ct);
         await _store.SetOpenRunAsync(sessionId, runId, ct);
+        var metrics = KernelDiagnostics.StartRun(session, runId);
+        var outcome = "cancelled";
 
         try
         {
-            var result = await RunAsync(session, runId, emit, kinds, ct);
+            var result = await RunAsync(session, runId, emit, kinds, metrics, ct);
+            outcome = result.Error is not null ? "failed" : result.StopReason is not null ? "stopped" : "completed";
             if (handOn is not null)
                 await handOn(result);
             return result;
         }
         finally
         {
+            metrics.End(outcome);
             if (!ct.IsCancellationRequested)
             {
                 await _store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
@@ -88,7 +92,8 @@ public sealed class AgentLoop
     }
 
     private async Task<TurnResult> RunAsync(
-        SessionInfo session, string runId, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
+        SessionInfo session, string runId, Func<TurnEvent, ValueTask> emit, List<string> kinds, KernelDiagnostics.RunMetrics metrics,
+        CancellationToken ct)
     {
         var sessionId = session.Id;
         await emit(new RunStarted(sessionId, runId));
@@ -110,7 +115,7 @@ public sealed class AgentLoop
 
         try
         {
-            var (reply, stopReason) = await LoopAsync(sessionId, runId, model, emit, kinds, ct);
+            var (reply, stopReason) = await LoopAsync(sessionId, runId, model, emit, kinds, metrics, ct);
             await emit(new RunFinished(sessionId, runId, stopReason));
             return new TurnResult(runId, kinds, reply, stopReason, null);
         }
@@ -191,7 +196,8 @@ public sealed class AgentLoop
     /// user only as its outcome, and item 10 (local) wrote the report beside its last tool call.
     /// </summary>
     private async Task<(string? Reply, string? StopReason)> LoopAsync(
-        string sessionId, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
+        string sessionId, string runId, ModelEntry model, Func<TurnEvent, ValueTask> emit, List<string> kinds,
+        KernelDiagnostics.RunMetrics metrics, CancellationToken ct)
     {
         var chatOptions = _tools.Functions.Count == 0 ? null : new ChatOptions { Tools = [.. _tools.Functions] };
         var said = new List<string>();
@@ -205,11 +211,16 @@ public sealed class AgentLoop
                 return (Said(), cap);
 
             var (session, history, messages) = await BuildAsync(sessionId, ct);
-            if (_compactor.IsDue(model, messages) && await TryCompactAsync(session, runId, model, history, messages[0], ct))
+            if (_compactor.IsDue(model, messages) && await TryCompactAsync(session, runId, model, history, messages[0], metrics, ct))
                 (_, _, messages) = await BuildAsync(sessionId, ct);
 
-            var response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
-            await RecordUsageAsync(sessionId, runId, model, response);
+            ChatResponse response;
+            using (var call = KernelDiagnostics.StartModelCall(model))
+            {
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
+                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, Compactor.Estimate(messages));
+            }
             await _store.AppendMessagesAsync(sessionId, response.Messages, ct);
             await _mirror.SyncAsync(sessionId, ct);
 
@@ -219,7 +230,7 @@ public sealed class AgentLoop
             if (calls.Count == 0)
                 return (Said(), null);
 
-            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, kinds, emit, ct)));
+            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, kinds, emit, metrics, ct)));
             await _store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
             // Inputs that arrived while the model and tools worked join this run here.
             await DeliverAsync(sessionId, runId, emit, kinds, ct);
@@ -237,16 +248,20 @@ public sealed class AgentLoop
 
     /// <summary>Compacts, or logs why it could not: a failed summary leaves the prompt as it was.</summary>
     private async Task<bool> TryCompactAsync(
-        SessionInfo session, string runId, ModelEntry model, IReadOnlyList<StoredMessage> history, ChatMessage system, CancellationToken ct)
+        SessionInfo session, string runId, ModelEntry model, IReadOnlyList<StoredMessage> history, ChatMessage system,
+        KernelDiagnostics.RunMetrics metrics, CancellationToken ct)
     {
         try
         {
-            return await _compactor.CompactAsync(
-                session, model, history, Compactor.Estimate(system), r => RecordUsageAsync(session.Id, runId, model, r), ct);
+            var compacted = await _compactor.CompactAsync(
+                session, model, history, Compactor.Estimate(system), r => RecordUsageAsync(session.Id, runId, model, r, metrics), ct);
+            KernelDiagnostics.Compacted(model.Alias, compacted ? "done" : "skipped");
+            return compacted;
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Compaction of session {SessionId} failed; the run goes on uncompacted", session.Id);
+            KernelDiagnostics.Compacted(model.Alias, "failed");
             return false;
         }
     }
@@ -270,15 +285,21 @@ public sealed class AgentLoop
         return null;
     }
 
-    private async Task RecordUsageAsync(string sessionId, string runId, ModelEntry model, ChatResponse response)
+    private async Task RecordUsageAsync(
+        string sessionId, string runId, ModelEntry model, ChatResponse response, KernelDiagnostics.RunMetrics metrics,
+        System.Diagnostics.Activity? call = null, long? started = null, int? contextTokens = null)
     {
         if (response.Usage is not { } usage)
+        {
+            KernelDiagnostics.ModelCalled(metrics, model, response, 0, call, started, contextTokens);
             return;
+        }
         var input = usage.InputTokenCount ?? 0;
         var output = usage.OutputTokenCount ?? 0;
         var cached = usage.CachedInputTokenCount ?? 0;
         var write = usage.AdditionalCounts?.TryGetValue(ModelPrice.CacheWriteKey, out var w) == true ? w : 0;
         var cost = model.Price?.Cost(input, output, cached, write) ?? 0;
+        KernelDiagnostics.ModelCalled(metrics, model, response, cost, call, started, contextTokens);
         await _store.RecordUsageAsync(new UsageRecord(runId, sessionId, model.Alias, input, output, cached, write, cost));
     }
 
@@ -316,11 +337,15 @@ public sealed class AgentLoop
     }
 
     private async Task<AIContent> InvokeAsync(
-        string sessionId, string runId, FunctionCallContent call, IReadOnlyList<string> kinds, Func<TurnEvent, ValueTask> emit, CancellationToken ct)
+        string sessionId, string runId, FunctionCallContent call, IReadOnlyList<string> kinds, Func<TurnEvent, ValueTask> emit,
+        KernelDiagnostics.RunMetrics metrics, CancellationToken ct)
     {
         var argumentsJson = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
         await emit(new ToolCallStarted(sessionId, runId, call.CallId, call.Name, argumentsJson));
 
+        using var activity = KernelDiagnostics.StartTool(call.Name, call.CallId);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var ok = false;
         string result;
         var function = _tools.Find(call.Name);
         if (function is null)
@@ -347,6 +372,7 @@ public sealed class AgentLoop
                     JsonElement { ValueKind: JsonValueKind.String } e => e.GetString() ?? "",
                     _ => JsonSerializer.Serialize(value, AIJsonUtilities.DefaultOptions),
                 };
+                ok = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -359,6 +385,7 @@ public sealed class AgentLoop
             }
         }
 
+        KernelDiagnostics.ToolCalled(metrics, activity, call.Name, ok, started);
         await emit(new ToolCallFinished(sessionId, runId, call.CallId, result));
         return new FunctionResultContent(call.CallId, result);
     }

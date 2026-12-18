@@ -156,6 +156,7 @@ internal sealed class ApprovalService(
     {
         var arguments = JsonSerializer.Deserialize<JsonElement>(approval.ArgumentsJson);
         logger.LogInformation("Approval {Id}: approved; running {Server}/{Tool}", approval.Id, approval.Server, approval.Tool);
+        BridgeDiagnostics.Approval("approved");
         try
         {
             // The bridge's own lifetime, not the request's: a client hanging up mustn't cut a call short.
@@ -189,6 +190,7 @@ internal sealed class ApprovalService(
         if (await DecideAsync(id, "rejected", string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(), ct) is { } refused)
             return refused;
         logger.LogInformation("Approval {Id}: rejected", id);
+        BridgeDiagnostics.Approval("rejected");
         await DeliverAsync(CancellationToken.None);
         return Results.Ok(new DecisionResponse(View((await store.GetAsync(id, ct))!), null));
     }
@@ -238,8 +240,11 @@ internal sealed class ApprovalService(
     {
         var now = time.GetUtcNow();
         var wait = TimeSpan.FromDays(Math.Max(options.CurrentValue.ApprovalDays, 0.00001)); // at least about a second
-        if (await store.ExpireAsync(now - wait, now, ct) > 0)
+        if (await store.ExpireAsync(now - wait, now, ct) is > 0 and var expired)
+        {
+            BridgeDiagnostics.Approval("expired", expired);
             await DeliverAsync(ct);
+        }
     }
 
     /// <summary>Tells each session the outcome of its decided approvals. What the Host can't take now is tried again later.</summary>

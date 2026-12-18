@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\RockBot.Kernel\RockBot.Kernel.csproj" />
+    <ProjectReference Include="..\RockBot.Telemetry\RockBot.Telemetry.csproj" />
   </ItemGroup>
 
   <ItemGroup>

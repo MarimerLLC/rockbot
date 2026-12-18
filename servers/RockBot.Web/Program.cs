@@ -10,6 +10,7 @@ using RockBot.Web.Search;
 // issues and pull requests, and a headless Chromium for pages that need it). It holds no cookies
 // or sign-ins, and reaches only public addresses. Settings: the Web section (see WebOptions).
 var builder = WebApplication.CreateBuilder(args);
+RockBot.Telemetry.TelemetrySetup.AddRockBotTelemetry(builder, "rockbot-web");
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
 var options = builder.Configuration.GetSection("Web").Get<WebOptions>() ?? new WebOptions();
