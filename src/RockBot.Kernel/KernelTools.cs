@@ -26,6 +26,12 @@ public static class KernelTools
                 {
                     var caller = ToolSet.SessionOf(arguments);
                     var alias = CheckModel(models, model ?? caller.Model);
+                    var slots = runner().Slots;
+                    if (slots is not null && options.MaxWaitingBackgroundRuns > 0 && slots.Waiting >= options.MaxWaitingBackgroundRuns)
+                        throw new InvalidOperationException(
+                            $"Not started: {slots.Waiting} background runs are already waiting for a slot ({options.MaxConcurrentBackgroundRuns} running at once). Wait for some to finish before starting more.");
+                    // Asked before the run is submitted, so the run's own slot doesn't count as busy.
+                    var busy = slots?.Busy(alias);
                     var id = $"run-{Guid.NewGuid().ToString("N")[..8]}";
                     await store.GetOrCreateSessionAsync(id, SessionKinds.Run, alias, caller.Id, ct);
                     // A run the user started passes that on, so its watches quote the user (phase 3 plan, Instructions).
@@ -33,7 +39,13 @@ public static class KernelTools
                     var kind = inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
                     await runner().SubmitAsync(id, kind, prompt, ct);
                     KernelDiagnostics.Spawned(alias);
-                    return $"Started background run {id} on model '{alias}'. Its outcome will arrive in this session as an event.";
+                    var started = $"Started background run {id} on model '{alias}'.";
+                    if (busy is { } full)
+                    {
+                        var which = full.PerModel ? $"All {full.Cap} slots for model '{alias}'" : $"All {full.Cap} background slots";
+                        return $"{started} {which} are busy, so it is queued and starts when one frees. Its outcome will arrive in this session as an event.";
+                    }
+                    return $"{started} Its outcome will arrive in this session as an event.";
                 },
                 "spawn",
                 "Start a background run: a separate session that works on the prompt while this one goes on."),

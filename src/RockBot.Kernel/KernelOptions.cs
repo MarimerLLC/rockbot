@@ -27,6 +27,25 @@ public sealed class KernelOptions
     /// </summary>
     public double MaxSpendPerDay { get; set; } = 10;
 
+    /// <summary>
+    /// Most background turns (a run's or a schedule's) running at once; more wait for a free slot
+    /// instead of running side by side. 0 or less: no limit.
+    /// </summary>
+    public int MaxConcurrentBackgroundRuns { get; set; } = 3;
+
+    /// <summary>
+    /// An extra cap for the background turns on one model alias, for a server with few slots, e.g.
+    /// <c>{ "local": 2 }</c> for one with two. An alias not listed has no cap of its own; the
+    /// aliases are compared case-insensitively.
+    /// </summary>
+    public Dictionary<string, int> MaxConcurrentRunsPerModel { get; set; } = new();
+
+    /// <summary>
+    /// Most background turns waiting for a slot before <c>spawn</c> refuses to start another run.
+    /// A schedule's fire is never refused, however many wait. 0 or less: no limit.
+    /// </summary>
+    public int MaxWaitingBackgroundRuns { get; set; } = 10;
+
     /// <summary>Compact a session when its prompt is estimated past this fraction of the model's context window.</summary>
     public double CompactAtFraction { get; set; } = 0.6;
 
