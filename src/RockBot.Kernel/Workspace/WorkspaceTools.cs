@@ -243,10 +243,11 @@ public static class WorkspaceTools
                 last = n - 1;
                 break;
             }
-            result.Append(n.ToString().PadLeft(6)).Append('\t').AppendLine(line);
+            // '\n', not AppendLine: the same text on every platform (a Windows host gave "\r\n").
+            result.Append(n.ToString().PadLeft(6)).Append('\t').Append(line).Append('\n');
         }
         if (first > 1 || last < lines.Length)
-            result.AppendLine($"(lines {first}-{last} of {lines.Length})");
+            result.Append($"(lines {first}-{last} of {lines.Length})\n");
         return result.ToString().TrimEnd();
     }
 

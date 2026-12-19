@@ -11,6 +11,10 @@ public sealed class BackgroundTests
 {
     private static readonly DateTimeOffset Morning = new(2026, 12, 11, 12, 0, 0, TimeSpan.Zero); // 06:00 in Chicago
 
+    // A full `dotnet test` of the solution runs every test project at once; on a loaded machine one
+    // spawn round trip took 16 s, so 10 s failed tests that were working, only slowly.
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+
     [TestMethod]
     public async Task ASpawnedRun_SendsItsOutcomeToItsParent_WhoseReplyIsANotification()
     {
@@ -18,14 +22,16 @@ public sealed class BackgroundTests
             .CallTool("c1", "spawn", new() { ["prompt"] = "Work out the answer." })
             .ReplyText("Started it.")
             .ReplyText("The answer is 42.");
-        // Slower than the parent, so its outcome starts a new parent run instead of joining the first.
-        var child = new ScriptedChatClient { Delay = TimeSpan.FromMilliseconds(500) }.ReplyText("42");
+        var child = new ScriptedChatClient().ReplyText("42");
         using var fx = await new KernelFixture(client: new ByKind(parent, child: child), kernelTools: true).InitAsync();
         await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        // Answers only once the parent's first run has ended, so its outcome starts a new parent run instead
+        // of joining the first. A fixed delay lost that race when a loaded full test run slowed the parent.
+        child.Before = () => RunEndedAsync(fx, "s1", parent, requests: 2);
         var notified = Listen(fx.Notifier);
 
         await fx.Runner.SubmitAsync("s1", "user", "find the answer", CancellationToken.None);
-        var notification = await notified.WaitAsync(TimeSpan.FromSeconds(10));
+        var notification = await notified.WaitAsync(Patience);
 
         Assert.AreEqual("The answer is 42.", notification.Text);
         Assert.AreEqual("s1", notification.SessionId);
@@ -42,14 +48,15 @@ public sealed class BackgroundTests
             .CallTool("c1", "spawn", new() { ["prompt"] = "Start the research." })
             .ReplyText("Started it.")
             .ReplyText("Noted.");
-        var child = new ScriptedChatClient { Delay = TimeSpan.FromMilliseconds(300) }.ReplyText("It runs as op-1.");
+        var child = new ScriptedChatClient().ReplyText("It runs as op-1.");
         var owners = new RecordingOwners();
         using var fx = await new KernelFixture(client: new ByKind(parent, child: child), kernelTools: true, operations: owners).InitAsync();
         await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        child.Before = () => RunEndedAsync(fx, "s1", parent, requests: 2);
         var notified = Listen(fx.Notifier);
 
         await fx.Runner.SubmitAsync("s1", "user", "research it", CancellationToken.None);
-        await notified.WaitAsync(TimeSpan.FromSeconds(10));
+        await notified.WaitAsync(Patience);
 
         var (from, to) = owners.HandOvers.Single();
         StringAssert.StartsWith(from, "run-");
@@ -85,7 +92,7 @@ public sealed class BackgroundTests
         var notified = Listen(fx.Notifier);
         time.Now = Morning.AddHours(2).AddSeconds(5);
         Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
-        var notification = await notified.WaitAsync(TimeSpan.FromSeconds(10));
+        var notification = await notified.WaitAsync(Patience);
 
         Assert.AreEqual("Good morning!", notification.Text);
         Assert.AreEqual("schedule", notification.Kind);
@@ -114,7 +121,7 @@ public sealed class BackgroundTests
         time.Now = Morning.AddHours(4);
         Assert.AreEqual(1, await fx.Scheduler.FireDueAsync(CancellationToken.None));
 
-        Assert.AreEqual("Demand grew 12%.\n\nDone.", (await notified.WaitAsync(TimeSpan.FromSeconds(10))).Text);
+        Assert.AreEqual("Demand grew 12%.\n\nDone.", (await notified.WaitAsync(Patience)).Text);
     }
 
     [TestMethod]
@@ -145,7 +152,7 @@ public sealed class BackgroundTests
     [DataRow("""{"action":"create","prompt":"x","cron":"0 8 * * *","time_zone":"Mars/Olympus"}""", "Unknown time zone")]
     [DataRow("""{"action":"cancel","id":"schedule-nope"}""", "no active schedule")]
     [DataRow("""{"action":"gate","id":"schedule-nope","gate":"true"}""", "no active schedule")]
-    [DataRow("""{"action":"pause"}""", "Unknown action")]
+    [DataRow("""{"action":"delete"}""", "Unknown action")]
     public async Task BadScheduleArguments_AreReportedToTheModel(string json, string expected)
     {
         var arguments = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(json)!;
@@ -291,6 +298,21 @@ public sealed class BackgroundTests
         var parent = await fx.Store.GetMessagesAsync("s1");
         StringAssert.StartsWith(parent.Single().Message.Text, "[Event: run-result]");
         StringAssert.EndsWith(parent.Single().Message.Text, "The answer is\n\n42");
+    }
+
+    /// <summary>Waits until <paramref name="model"/> has answered <paramref name="requests"/> times and the session has no open run.</summary>
+    private static async Task RunEndedAsync(KernelFixture fx, string sessionId, ScriptedChatClient model, int requests)
+    {
+        using var timeout = new CancellationTokenSource(Patience);
+        while (true)
+        {
+            int seen;
+            lock (model.Requests)
+                seen = model.Requests.Count;
+            if (seen >= requests && (await fx.Store.GetSessionAsync(sessionId))?.OpenRun is null)
+                return;
+            await Task.Delay(20, timeout.Token);
+        }
     }
 
     private static Task<Notification> Listen(Notifier notifier)

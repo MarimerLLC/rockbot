@@ -175,7 +175,7 @@ $("logout").addEventListener("click", () => { store.del("token"); showLogin(); }
 
 // ---- Tabs and sidebar ---------------------------------------------------------------------
 
-const loaders = { feed: renderFeed, approvals: loadApprovals, operations: loadOperations, files: loadFiles, servers: loadServers, usage: loadUsage };
+const loaders = { feed: renderFeed, approvals: loadApprovals, operations: loadOperations, files: loadFiles, servers: loadServers, usage: loadUsage, schedules: loadSchedules };
 
 function showTab(name) {
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === name);
@@ -851,6 +851,105 @@ async function loadUsage() {
       el("h3", {}, "Recent runs"),
       table(["Session", "Model", "Ended", "Calls", "Input", "Output", "Cost"], u.runs.map(r => [titleOf(r.sessionId), r.model, when(r.ended), num(r.calls), num(r.inputTokens), num(r.outputTokens), money(r.cost)])));
   } catch (error) { showError(box, error); }
+}
+
+// ---- Schedules ----------------------------------------------------------------------------
+
+$("schedules-all").addEventListener("change", () => loadSchedules());
+
+async function loadSchedules() {
+  const box = $("schedules");
+  try {
+    const schedules = await apiJson($("schedules-all").checked ? "/schedules?all=true" : "/schedules");
+    if (!schedules.length) { box.replaceChildren(el("p", { class: "muted" }, "There are no schedules.")); return; }
+    box.replaceChildren(...schedules.map(scheduleCard));
+  } catch (error) { showError(box, error); }
+}
+
+function scheduleCard(s) {
+  const timing = s.cron ? `cron '${s.cron}'` : "one-shot";
+  // In the schedule's own zone, beside which it is shown; "local" follows the user, so the browser's zone.
+  const zone = s.timeZone === "local" ? undefined : s.timeZone;
+  let next = "";
+  if (s.nextFire) {
+    try { next = new Date(s.nextFire).toLocaleString([], { dateStyle: "short", timeStyle: "short", timeZone: zone }); }
+    catch { next = when(s.nextFire); }
+  }
+  const state = !s.enabled ? "ended or cancelled"
+    : s.paused ? (next ? `paused (next would be ${next})` : "paused")
+    : next ? `next ${next}` : "ended";
+  const card = el("div", { class: "card" },
+    el("h4", {}, s.id),
+    el("div", { class: "muted" }, `${timing}, ${s.timeZone}, ${state}${s.model ? " · model " + s.model : ""}${s.gate ? ` · gate \`${s.gate}\`` : ""}`),
+    el("div", { class: "body" }, short(s.prompt, 300)));
+  if (s.enabled)
+    card.append(el("div", { class: "actions" },
+      el("button", { onclick: e => scheduleAction(e.target, s.id, s.paused ? "resume" : "pause") }, s.paused ? "Resume" : "Pause"),
+      el("button", { onclick: e => editSchedule(e.target, s) }, "Edit"),
+      el("button", { onclick: e => confirmCancel(e.target, s.id) }, "Cancel")));
+  return card;
+}
+
+async function scheduleAction(button, id, action) {
+  button.disabled = true;
+  try {
+    await apiJson(`/schedules/${encodeURIComponent(id)}/${action}`, { method: "POST", json: {} });
+    loadSchedules();
+  } catch (error) { alert(error.message || error); button.disabled = false; }
+}
+
+// Two clicks, not window.confirm: the first asks, the second cancels; after a while it asks again.
+function confirmCancel(button, id) {
+  if (button.dataset.confirm !== "1") {
+    button.dataset.confirm = "1";
+    button.textContent = "Cancel? Click again";
+    setTimeout(() => { button.dataset.confirm = ""; button.textContent = "Cancel"; }, 4000);
+    return;
+  }
+  scheduleAction(button, id, "cancel");
+}
+
+function editSchedule(button, s) {
+  const prompt = el("textarea", { rows: 3 }, s.prompt);
+  const cron = el("input", { type: "text", value: s.cron || "" });
+  const at = el("input", { type: "text", placeholder: "e.g. 2026-12-24T09:00" });
+  const zone = el("input", { type: "text", value: s.timeZone });
+  const model = el("select", {}, ...state.models.map(m => el("option", { value: m, selected: m === s.model }, m)));
+  const note = el("div");
+  button.closest(".card").replaceChildren(
+    el("h4", {}, `${s.id} — edit`),
+    el("label", { class: "form-field" }, el("span", {}, "Prompt"), prompt),
+    el("label", { class: "form-field" }, el("span", {}, "Cron (repeating)"), cron),
+    el("label", { class: "form-field" }, el("span", {}, "At (once; giving it makes the schedule one-shot)"), at),
+    el("label", { class: "form-field" }, el("span", {}, "Time zone (IANA id, or local)"), zone),
+    el("label", { class: "form-field" }, el("span", {}, "Model"), model),
+    el("div", { class: "actions" },
+      el("button", { class: "primary", onclick: e => saveSchedule(e.target, s, { prompt, cron, at, zone, model, note }) }, "Save"),
+      el("button", { onclick: () => loadSchedules() }, "Back")),
+    note);
+}
+
+// Only the fields that changed and are not empty go to the server; the rest stay as they are.
+async function saveSchedule(button, s, form) {
+  const body = {};
+  const prompt = form.prompt.value.trim();
+  if (prompt && prompt !== s.prompt) body.prompt = prompt;
+  const cron = form.cron.value.trim();
+  if (cron && cron !== (s.cron || "")) body.cron = cron;
+  const at = form.at.value.trim();
+  if (at) body.at = at;
+  const zone = form.zone.value.trim();
+  if (zone && zone !== s.timeZone) body.timeZone = zone;
+  if (form.model.value && form.model.value !== s.model) body.model = form.model.value;
+  if (!Object.keys(body).length) { loadSchedules(); return; }
+  button.disabled = true;
+  try {
+    await apiJson(`/schedules/${encodeURIComponent(s.id)}`, { method: "PATCH", json: body });
+    loadSchedules();
+  } catch (error) {
+    button.disabled = false;
+    form.note.replaceChildren(el("p", { class: "error" }, String(error.message || error)));
+  }
 }
 
 // ---- Badges -------------------------------------------------------------------------------

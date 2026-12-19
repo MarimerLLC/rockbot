@@ -346,13 +346,18 @@ public sealed class A2ATests
     [TestMethod]
     public async Task WhileTheAgentWaits_TheDeadlineIsPaused()
     {
-        _config.Set("Bridge:Agents:helper:TaskTimeoutMinutes", "0.02");
+        // 6 seconds: a full solution test run once took longer than the old 1.2 to reach the question, so
+        // the task timed out before it was asked and the test failed waiting for the question.
+        _config.Set("Bridge:Agents:helper:TaskTimeoutMinutes", "0.1");
         StartBridge();
+        var sent = DateTime.UtcNow;
         var id = (await SendAsync("write a market report")).Operation!;
         await InputEventAsync(id);
 
-        await Task.Delay(TimeSpan.FromSeconds(2.5));
-        Assert.AreEqual("running", (await GetAsync(id)).Status, "past its 1.2-second deadline, but it waits for an answer");
+        var pastDeadline = sent + TimeSpan.FromSeconds(7) - DateTime.UtcNow;
+        if (pastDeadline > TimeSpan.Zero)
+            await Task.Delay(pastDeadline);
+        Assert.AreEqual("running", (await GetAsync(id)).Status, "past its 6-second deadline, but it waits for an answer");
 
         await SendAsync("apac", operation: id);
         StringAssert.Contains((await EndingAsync(id)).Text, "Market report for apac");

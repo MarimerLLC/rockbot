@@ -42,7 +42,8 @@ public sealed class Scheduler(
             return;
         _zone = zone.Id;
         // Also at start, for a move while the Host was down; a fire already due still fires once, as it would have.
-        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && s.Cron is not null && s.TimeZone == UserLocation.Local && s.NextFire > now))
+        // A paused schedule is left alone: resuming recomputes its next fire anyway (#972).
+        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && !s.Paused && s.Cron is not null && s.TimeZone == UserLocation.Local && s.NextFire > now))
         {
             if (NextFire(s.Cron!, zone, now) is { } next && next != s.NextFire)
             {
@@ -58,8 +59,9 @@ public sealed class Scheduler(
         var now = _time.GetUtcNow();
         await FollowUserAsync(now, ct);
         // Gates run before the fire's transaction, never inside it: a gate may take minutes.
+        // A paused schedule does not fire, so its gate does not run either (#972).
         var gated = new Dictionary<string, string?>();
-        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && s.Gate is not null && s.NextFire <= now))
+        foreach (var s in (await store.ListSchedulesAsync(ct)).Where(s => s.Enabled && !s.Paused && s.Gate is not null && s.NextFire <= now))
             gated[s.Id] = await GateAsync(s, ct);
         var (sessions, disabled) = await store.FireDueSchedulesAsync(now, s => s.Cron is null ? null : NextFire(s.Cron, ZoneOf(s.TimeZone), now), gated, ct);
         foreach (var (id, error) in disabled)
