@@ -145,7 +145,7 @@ public sealed class BackgroundTests
     [DataRow("""{"action":"create","prompt":"x","cron":"0 8 * * *","time_zone":"Mars/Olympus"}""", "Unknown time zone")]
     [DataRow("""{"action":"cancel","id":"schedule-nope"}""", "no active schedule")]
     [DataRow("""{"action":"gate","id":"schedule-nope","gate":"true"}""", "no active schedule")]
-    [DataRow("""{"action":"pause"}""", "Unknown action")]
+    [DataRow("""{"action":"delete"}""", "Unknown action")]
     public async Task BadScheduleArguments_AreReportedToTheModel(string json, string expected)
     {
         var arguments = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object?>>(json)!;

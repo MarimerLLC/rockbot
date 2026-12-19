@@ -23,6 +23,14 @@ app.Configure(c =>
     c.AddCommand<CancelCommand>("cancel").WithDescription("Stop a call running in the background or a watch, or decline a question.");
     c.AddCommand<AnswerCommand>("answer").WithDescription("Answer a question an MCP server or the agent asks you.");
     c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
+    c.AddCommand<SchedulesCommand>("schedules").WithDescription("List the schedules: when each fires and what it does.");
+    c.AddBranch<HostSettings>("schedule", branch =>
+    {
+        branch.AddCommand<SchedulePauseCommand>("pause").WithDescription("Pause a schedule: it does not fire until resumed.");
+        branch.AddCommand<ScheduleResumeCommand>("resume").WithDescription("Resume a paused schedule: it fires again, from now.");
+        branch.AddCommand<ScheduleCancelCommand>("cancel").WithDescription("Cancel a schedule: it never fires again.");
+        branch.AddCommand<ScheduleUpdateCommand>("update").WithDescription("Change a schedule in place: prompt, time, zone, model or gate.");
+    });
 });
 return await app.RunAsync(args);
 

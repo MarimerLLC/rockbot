@@ -218,7 +218,7 @@ About ten, against 59 today:
 | `a2a_send` | Send to an A2A agent, or continue a task that is waiting for input |
 | `spawn` | Start a background run with a prompt and a model; its result comes back as an event |
 | `ask_user`, `notify_user` | Ask a question that parks until answered; send an out-of-band notification |
-| `schedule` | Create, list or cancel a schedule (cron or one-shot, in home or local time) |
+| `schedule` | Create, list, update, pause, resume, gate or cancel a schedule (cron or one-shot, in home or local time) |
 | `watch` | Watch an MCP resource with instructions for what to do on a change |
 
 `mcp_call` and `rb mcp call` go through the same bridge path, so a gate decision, an operation

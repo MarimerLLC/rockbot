@@ -6,10 +6,12 @@ namespace RockBot.Kernel.Store;
 /// A schedule: a prompt that fires into its own session on a cron expression, or once.
 /// <paramref name="NextFire"/> is null once a one-shot schedule has fired. A <paramref name="Gate"/> command may skip
 /// the model; after <paramref name="MaxSkips"/> <paramref name="Skips"/> in a row (0: no limit) it fires anyway.
+/// A <paramref name="Paused"/> schedule does not fire until resumed; <paramref name="Model"/> is the model of the
+/// schedule's session, read alongside the row for listing.
 /// </summary>
 public sealed record ScheduleInfo(
     string Id, string SessionId, string? Cron, string TimeZone, string Prompt, DateTimeOffset? NextFire, bool Enabled,
-    string? Gate = null, int MaxSkips = 6, int Skips = 0);
+    string? Gate = null, int MaxSkips = 6, int Skips = 0, bool Paused = false, string? Model = null);
 
 /// <summary>Output not tied to a client's run: a background result, a schedule's reply.</summary>
 public sealed record Notification(long Id, string SessionId, string RunId, string Kind, string Text, DateTimeOffset CreatedAt);
@@ -66,9 +68,37 @@ public sealed partial class KernelStore
     /// <summary>Disables a schedule. False when there is no enabled schedule with that id.</summary>
     public Task<bool> CancelScheduleAsync(string id, CancellationToken ct = default) => UpdateScheduleAsync(id, "enabled = 0", ct);
 
+    /// <summary>The enabled schedule with that id, active or paused; null when there is none or it has ended.</summary>
+    public async Task<ScheduleInfo?> GetScheduleAsync(string id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT {ScheduleColumns} FROM schedules WHERE id = $id AND enabled = 1;";
+        command.Parameters.AddWithValue("$id", id);
+        var found = await ReadSchedulesAsync(command, ct);
+        return found.Count > 0 ? found[0] : null;
+    }
+
+    /// <summary>Pauses a schedule: it stops firing until resumed. False when there is no enabled schedule with that id.</summary>
+    public Task<bool> PauseScheduleAsync(string id, CancellationToken ct = default) => UpdateScheduleAsync(id, "paused = 1", ct);
+
+    /// <summary>Resumes a paused schedule: unpauses it, resets its skips and sets its next fire. False when there is no enabled schedule with that id.</summary>
+    public Task<bool> ResumeScheduleAsync(string id, DateTimeOffset next, CancellationToken ct = default) =>
+        UpdateScheduleAsync(id, "paused = 0, skips = 0, next_fire = $next", ct, ("$next", next.ToUniversalTime().ToString("O")));
+
+    /// <summary>Sets a schedule's text and timing in one UPDATE, with the values the caller computed. False when there is no enabled schedule with that id.</summary>
+    public Task<bool> UpdateScheduleAsync(string id, string prompt, string? cron, string timeZone, DateTimeOffset? nextFire, CancellationToken ct = default) =>
+        UpdateScheduleAsync(id, "prompt = $prompt, cron = $cron, time_zone = $zone, next_fire = $next", ct,
+            ("$prompt", (object)prompt), ("$cron", (object?)cron ?? DBNull.Value), ("$zone", (object)timeZone),
+            ("$next", (object?)nextFire?.ToUniversalTime().ToString("O") ?? DBNull.Value));
+
     /// <summary>Sets or clears (null) a schedule's gate and resets its skips. False when there is no enabled schedule with that id.</summary>
     public Task<bool> SetScheduleGateAsync(string id, string? gate, int maxSkips, CancellationToken ct = default) =>
         UpdateScheduleAsync(id, "gate = $gate, max_skips = $max, skips = 0", ct, ("$gate", (object?)gate ?? DBNull.Value), ("$max", maxSkips));
+
+    /// <summary>Sets how many fires in a row a gate may skip before one runs anyway. False when there is no enabled schedule with that id.</summary>
+    public Task<bool> SetScheduleMaxSkipsAsync(string id, int maxSkips, CancellationToken ct = default) =>
+        UpdateScheduleAsync(id, "max_skips = $max", ct, ("$max", maxSkips));
 
     /// <summary>Moves an enabled schedule's next fire (a <c>local</c> schedule, when the user's zone changes).</summary>
     public Task<bool> SetNextFireAsync(string id, DateTimeOffset next, CancellationToken ct = default) =>
@@ -101,7 +131,7 @@ public sealed partial class KernelStore
             command.Transaction = tx;
             command.CommandText = $"""
                 SELECT {ScheduleColumns} FROM schedules
-                WHERE enabled = 1 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
+                WHERE enabled = 1 AND paused = 0 AND next_fire IS NOT NULL AND next_fire <= $now ORDER BY next_fire;
                 """;
             command.Parameters.AddWithValue("$now", now.ToUniversalTime().ToString("O"));
             due = await ReadSchedulesAsync(command, ct);
@@ -185,7 +215,9 @@ public sealed partial class KernelStore
         return Convert.ToInt64(await Scalar(connection, "SELECT COALESCE(MAX(id), 0) FROM notifications;", ct));
     }
 
-    private const string ScheduleColumns = "id, session_id, cron, time_zone, prompt, next_fire, enabled, gate, max_skips, skips";
+    private const string ScheduleColumns =
+        "id, session_id, cron, time_zone, prompt, next_fire, enabled, gate, max_skips, skips, paused, " +
+        "(SELECT model FROM sessions WHERE sessions.id = schedules.session_id)";
 
 
     private static async Task<IReadOnlyList<ScheduleInfo>> ReadSchedulesAsync(SqliteCommand command, CancellationToken ct)
@@ -197,7 +229,8 @@ public sealed partial class KernelStore
             result.Add(new ScheduleInfo(
                 reader.GetString(0), reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2), reader.GetString(3),
                 reader.GetString(4), reader.IsDBNull(5) ? null : DateTimeOffset.Parse(reader.GetString(5)), reader.GetInt64(6) != 0,
-                reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8), reader.GetInt32(9)));
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.GetInt32(8), reader.GetInt32(9),
+                reader.GetInt64(10) != 0, reader.IsDBNull(11) ? null : reader.GetString(11)));
         }
         return result;
     }

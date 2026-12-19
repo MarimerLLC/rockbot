@@ -122,6 +122,9 @@ public sealed partial class KernelStore
             created_at       TEXT NOT NULL
         );
         """,
+        """
+        ALTER TABLE schedules ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";
