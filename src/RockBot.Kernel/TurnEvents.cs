@@ -28,6 +28,9 @@ public sealed record RunFinished(string SessionId, string RunId, string? StopRea
 
 public sealed record RunFailed(string SessionId, string RunId, string Message) : TurnEvent(SessionId, RunId);
 
+/// <summary>A model call moved down the chain: <paramref name="To"/> answers in place of <paramref name="From"/>, which was <paramref name="Reason"/>.</summary>
+public sealed record ModelFallback(string SessionId, string RunId, string From, string To, string Reason) : TurnEvent(SessionId, RunId);
+
 /// <summary>Kinds of inbox input.</summary>
 public static class InputKinds
 {
@@ -70,14 +73,18 @@ public static class InputKinds
 
 /// <summary>
 /// How a run ended: its final <paramref name="Reply"/>, the cap that stopped it, or the error that
-/// failed it, and the kinds of input it took.
+/// failed it, and the kinds of input it took. <paramref name="Fallback"/> says which fallback models
+/// answered in it, and why, when any did.
 /// </summary>
-public sealed record TurnResult(string RunId, IReadOnlyList<string> InputKinds, string? Reply, string? StopReason, string? Error)
+public sealed record TurnResult(
+    string RunId, IReadOnlyList<string> InputKinds, string? Reply, string? StopReason, string? Error, string? Fallback = null)
 {
     /// <summary>The outcome as one text, for a parent session or a notification; null when there is nothing to say.</summary>
-    public string? Outcome => Error is not null ? $"The run failed: {Error}"
-        : StopReason is not null ? $"{Reply}\n\n[The run stopped: {StopReason}]".TrimStart()
-        : string.IsNullOrWhiteSpace(Reply) ? null : Reply;
+    public string? Outcome => Error is not null ? $"The run failed: {Error}{Note}"
+        : StopReason is not null ? $"{Reply}\n\n[The run stopped: {StopReason}]{Note}".TrimStart()
+        : string.IsNullOrWhiteSpace(Reply) ? null : Reply + Note;
+
+    private string Note => Fallback is null ? "" : $"\n\n[{Fallback}]";
 }
 /// <summary>Kinds of session.</summary>
 public static class SessionKinds

@@ -127,6 +127,34 @@ public sealed class ModelPassthroughTests
     }
 
     [TestMethod]
+    public async Task OpenRoutersMessagesApi_GetsItsKeyAsBearer_AndRetryAfterComesBack()
+    {
+        using var bridge = _bridge.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Bridge:Models:openrouter:Provider", "Anthropic");
+            b.UseSetting("Bridge:Models:openrouter:Endpoint", "https://openrouter.ai/api");
+            b.UseSetting("Bridge:Models:openrouter:ApiKey", "sk-or-key");
+        });
+        _provider.Respond = _ =>
+        {
+            var throttled = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}") };
+            throttled.Headers.Add("retry-after", "9");
+            return throttled;
+        };
+        using var http = bridge.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/llm/openrouter/v1/messages") { Content = new StringContent("{}") };
+        request.Headers.Add("x-api-key", HostToken);
+
+        using var response = await http.SendAsync(request);
+
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.AreEqual(TimeSpan.FromSeconds(9), response.Headers.RetryAfter?.Delta, "the Host reads the provider's retry hint");
+        var sent = _provider.Requests.Single();
+        Assert.AreEqual("Bearer sk-or-key", sent.Header("authorization"));
+        Assert.IsNull(sent.Header("x-api-key"));
+    }
+
+    [TestMethod]
     public async Task AStreamedResponse_IsPassedOnAsItArrives()
     {
         var rest = new TaskCompletionSource();

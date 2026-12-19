@@ -419,6 +419,7 @@ $("composer").addEventListener("submit", async e => {
           break;
         case "CUSTOM":
           if (ev.name === "rockbot.stopped") box.insertBefore(el("p", { class: "muted" }, "Stopped: " + (ev.value?.reason || "")), status);
+          if (ev.name === "rockbot.model_fallback") box.insertBefore(el("p", { class: "muted" }, `${ev.value?.to} is answering in place of ${ev.value?.from}, which was ${ev.value?.reason}.`), status);
           break;
         case "RUN_ERROR":
           box.insertBefore(el("p", { class: "error" }, ev.message || "The run failed."), status);
@@ -847,7 +848,7 @@ async function loadUsage() {
       el("h3", {}, "Totals"),
       table(["Period", "Calls", "Input", "Cached", "Output", "Cost", "Skipped fires"], u.periods.map(p => [p.name, num(p.total.calls), num(p.total.inputTokens), num(p.total.cachedInputTokens), num(p.total.outputTokens), money(p.total.cost), num(p.skippedFires)])),
       el("h3", {}, "By model, since " + when(u.since)),
-      table(["Model", "Calls", "Input", "Cached", "Output", "Cost"], u.models.map(m => [m.model, num(m.calls), num(m.inputTokens), num(m.cachedInputTokens), num(m.outputTokens), money(m.cost)])),
+      table(["Model", "Calls", "Input", "Cached", "Output", "Cost", "As fallback"], u.models.map(m => [m.model, num(m.calls), num(m.inputTokens), num(m.cachedInputTokens), num(m.outputTokens), money(m.cost), m.fallbackCalls ? `${num(m.fallbackCalls)} calls, ${money(m.fallbackCost)}` : ""])),
       el("h3", {}, "Recent runs"),
       table(["Session", "Model", "Ended", "Calls", "Input", "Output", "Cost"], u.runs.map(r => [titleOf(r.sessionId), r.model, when(r.ended), num(r.calls), num(r.inputTokens), num(r.outputTokens), money(r.cost)])));
   } catch (error) { showError(box, error); }

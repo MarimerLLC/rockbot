@@ -15,7 +15,9 @@ if (builder.Configuration["Bridge:ConfigFile"] is { Length: > 0 } configFile)
 
 builder.Services.Configure<BridgeOptions>(builder.Configuration.GetSection("Bridge"));
 // No overall timeout: a model stream runs as long as the provider sends, and ends when the Host hangs up.
-builder.Services.AddHttpClient(ModelPassthrough.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
+// A model server that is off (a local one) answers 502 within seconds, so the Host can fall back.
+builder.Services.AddHttpClient(ModelPassthrough.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(15) });
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<McpServerConnections>();
 builder.Services.AddSingleton<McpOAuth>();

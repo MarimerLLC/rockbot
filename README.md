@@ -147,6 +147,56 @@ are Docker volumes (`rockbot_workspace`, `rockbot_host-data`); set
 edit it. On Linux that directory must be writable by the containers' user (uid 1654), for
 example with `chown 1654 <dir>`.
 
+### Models, retries and fallbacks
+
+Each model is an alias. The Host's `Models:<alias>` section says what it is: provider,
+model id, context window and prices. The bridge's `Bridge:Models:<alias>` section says where
+it is and which key it uses. A session, a schedule or `spawn` picks an alias. When a model
+call fails, the kernel does the following:
+
+- **A transient error** (a 5xx, Anthropic's 529 overload, a timeout, or a bridge that can't
+  reach the server) is tried again on the same model: `Kernel:ModelRetries` more times (2),
+  after `Kernel:ModelRetryDelaySeconds` (2, doubling) or the provider's `retry-after`.
+- **A rate limit** (429) pauses that model for the provider's `retry-after` (30 s when it
+  sends none, at most `Kernel:MaxRetryAfterSeconds`). The run moves straight to the next
+  model. It waits only when there is no other model to move to.
+- **Out of credit or quota** and **a refused key or model id** (401, 403, 404) hold the model
+  out for `Kernel:ModelCooldownMinutes` (5).
+- **A content filter** block moves on for that call only.
+- **Anything else**, such as a prompt that is too long, fails the run, since every model would
+  fail it the same way.
+
+Pauses and cooldowns are shared by every session. The SDKs don't retry on their own. A
+stream that fails part-way is tried again, and only a complete answer is stored.
+
+`Fallbacks` lists, in order, the aliases that answer when a model can't. Each fallback is a
+full alias of its own, in both the Host and the bridge. This is the chain RockBot v1 used for
+its Balanced tier:
+
+```jsonc
+// Host (appsettings or Models__* environment variables; no keys)
+"Models": {
+  "strong": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["strong-openrouter", "terra"], ... },
+  "strong-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
+  "terra": { "Provider": "OpenAICompatible", "ModelId": "gpt-5.6-terra", "Images": true, "Pdfs": true, ... }
+}
+// Bridge (keys live only here)
+"Bridge": { "Models": {
+  "strong": { "Provider": "Anthropic", "ApiKey": "..." },
+  "strong-openrouter": { "Provider": "Anthropic", "Endpoint": "https://openrouter.ai/api", "ApiKey": "..." },
+  "terra": { "Provider": "OpenAICompatible", "Endpoint": "https://<resource>.cognitiveservices.azure.com/openai/v1", "ApiKey": "..." }
+} }
+```
+
+OpenRouter's Messages API keeps Anthropic prompt caching. The bridge sends it the key as a
+bearer token, which is what OpenRouter expects. A fallback's own `Fallbacks` are not
+followed. The kernel skips a fallback when the daily spend cap stops it (caps apply to the
+model that actually runs), when its context window can't hold the prompt, or when it can't
+be shown a file the first model was shown. Each call's usage is recorded under the alias that
+answered, along with the alias it stood in for. `rockbot usage` and the web client's Usage
+tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
+AG-UI event, say when a fallback answered.
+
 ### MCP servers
 
 The agent reaches MCP servers only through the bridge, with the `mcp_search` and `mcp_call`

@@ -31,6 +31,16 @@ public static class ModelPassthrough
         "connection", "keep-alive", "transfer-encoding", "content-length", "upgrade", "proxy-authenticate",
     };
 
+    /// <summary>
+    /// Gateways whose Anthropic Messages API takes their own key as <c>Authorization: Bearer</c>:
+    /// OpenRouter reads an <c>x-api-key</c> as a direct Anthropic credential.
+    /// Ported from MarimerLLC/rockbot src/RockBot.Llm.Anthropic/AnthropicChatClientFactory.cs at ff6c5cc.
+    /// </summary>
+    internal static bool UsesBearerAuth(string endpoint) =>
+        Uri.TryCreate(endpoint, UriKind.Absolute, out var uri)
+        && (uri.Host.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase)
+            || uri.Host.EndsWith(".openrouter.ai", StringComparison.OrdinalIgnoreCase));
+
     public static void MapModelPassthrough(this WebApplication app) =>
         app.MapPost("/llm/{alias}/{**path}", ForwardAsync).RequireHostToken();
 
@@ -72,7 +82,7 @@ public static class ModelPassthrough
         }
         if (!string.IsNullOrWhiteSpace(model.ApiKey))
         {
-            if (model.Provider == "Anthropic")
+            if (model.Provider == "Anthropic" && !UsesBearerAuth(endpoint))
                 request.Headers.TryAddWithoutValidation("x-api-key", model.ApiKey);
             else
                 request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {model.ApiKey}");
@@ -84,7 +94,7 @@ public static class ModelPassthrough
             response = await clients.CreateClient(HttpClientName)
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, context.RequestAborted);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException || (ex is OperationCanceledException && !context.RequestAborted.IsCancellationRequested))
         {
             // The message names the host, never the key.
             loggers.CreateLogger(typeof(ModelPassthrough)).LogWarning("Model '{Alias}' is unreachable: {Message}", alias, ex.Message);
