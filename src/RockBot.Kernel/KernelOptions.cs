@@ -30,6 +30,18 @@ public sealed class KernelOptions
     /// <summary>Compact a session when its prompt is estimated past this fraction of the model's context window.</summary>
     public double CompactAtFraction { get; set; } = 0.6;
 
+    /// <summary>Further tries on the same model after a transient error (a 5xx, a timeout, no response) before the next in its chain.</summary>
+    public int ModelRetries { get; set; } = 2;
+
+    /// <summary>Wait before the first retry; it doubles after each. A provider's retry-after wins when it sends one.</summary>
+    public double ModelRetryDelaySeconds { get; set; } = 2;
+
+    /// <summary>Longest wait a retry-after can ask for; a rate-limited model is paused at most this long.</summary>
+    public double MaxRetryAfterSeconds { get; set; } = 120;
+
+    /// <summary>How long a model out of quota, or refused (bad key or model id), stays out of its chain.</summary>
+    public double ModelCooldownMinutes { get; set; } = 5;
+
     /// <summary>Model alias for new sessions that don't name one.</summary>
     public string DefaultModel { get; set; } = "strong";
 }

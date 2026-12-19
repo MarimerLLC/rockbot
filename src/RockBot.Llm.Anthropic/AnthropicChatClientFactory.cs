@@ -30,6 +30,7 @@ public static class AnthropicChatClientFactory
     /// of being waited out by the SDK.
     /// </param>
     /// <param name="timeout">Per-HTTP-call timeout; null keeps the SDK's 10 minutes.</param>
+    /// <param name="httpClient">Replaces the SDK's own HTTP client, to put a handler in front; null keeps it.</param>
     public static IChatClient Create(
         string apiKey,
         string modelId,
@@ -37,11 +38,11 @@ public static class AnthropicChatClientFactory
         string? reasoningEffort,
         AnthropicProviderOptions options,
         bool sdkRetries = true,
-        TimeSpan? timeout = null) =>
-        Create(apiKey, modelId, endpoint, reasoningEffort, options, sdkRetries, timeout, httpClient: null);
+        TimeSpan? timeout = null,
+        HttpClient? httpClient = null) =>
+        CreateCore(apiKey, modelId, endpoint, reasoningEffort, options, sdkRetries, timeout, httpClient);
 
-    /// <summary>Test seam: <paramref name="httpClient"/> replaces the SDK's own.</summary>
-    internal static IChatClient Create(
+    private static IChatClient CreateCore(
         string apiKey,
         string modelId,
         string? endpoint,

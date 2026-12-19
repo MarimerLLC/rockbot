@@ -89,9 +89,10 @@ public sealed partial class KernelStore
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO usage (run_id, session_id, model, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, cost, at)
-            VALUES ($run, $session, $model, $in, $out, $cached, $write, $cost, $at);
+            INSERT INTO usage (run_id, session_id, model, input_tokens, output_tokens, cached_input_tokens, cache_write_tokens, cost, at, fallback_for)
+            VALUES ($run, $session, $model, $in, $out, $cached, $write, $cost, $at, $fallback);
             """;
+        command.Parameters.AddWithValue("$fallback", (object?)usage.FallbackFor ?? DBNull.Value);
         command.Parameters.AddWithValue("$run", usage.RunId);
         command.Parameters.AddWithValue("$session", usage.SessionId);
         command.Parameters.AddWithValue("$model", usage.Model);
@@ -119,7 +120,8 @@ public sealed partial class KernelStore
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
             SELECT {(byModel ? "model" : "'*'")}, COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(cached_input_tokens), 0),
-                   COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cost), 0)
+                   COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cost), 0),
+                   COUNT(fallback_for), COALESCE(SUM(CASE WHEN fallback_for IS NULL THEN 0 ELSE cost END), 0)
             FROM usage WHERE at >= $since {(byModel ? "GROUP BY model ORDER BY SUM(cost) DESC, model" : "")};
             """;
         command.Parameters.AddWithValue("$since", since.ToUniversalTime().ToString("O"));
@@ -128,7 +130,7 @@ public sealed partial class KernelStore
         while (await reader.ReadAsync(ct))
         {
             result.Add(new UsageTotal(reader.GetString(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3),
-                reader.GetInt64(4), reader.GetDouble(5)));
+                reader.GetInt64(4), reader.GetDouble(5), reader.GetInt64(6), reader.GetDouble(7)));
         }
         return result;
     }

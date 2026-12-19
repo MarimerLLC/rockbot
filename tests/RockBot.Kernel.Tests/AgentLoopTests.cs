@@ -107,15 +107,22 @@ public sealed class AgentLoopTests
     }
 
     [TestMethod]
-    public async Task AStreamThatFailsPartWay_StillEndsTheTextItStarted()
+    public async Task AStreamThatFailsPartWay_StillEndsTheTextItStarted_OnEveryTry()
     {
-        using var fx = await new KernelFixture(client: new FailingAfterTextClient()).InitAsync();
+        var options = new KernelOptions { HomeTimeZone = "America/Chicago", DefaultModel = "test", ModelRetries = 1, ModelRetryDelaySeconds = 0.001 };
+        using var fx = await new KernelFixture(client: new FailingAfterTextClient(), options: options).InitAsync();
 
         await fx.RunAsync("hi");
 
         var types = fx.Events.Select(e => e.GetType()).ToList();
         CollectionAssert.AreEqual(
-            new[] { typeof(RunStarted), typeof(InputDelivered), typeof(TextStarted), typeof(TextDelta), typeof(TextEnded), typeof(RunFailed) },
+            new[]
+            {
+                typeof(RunStarted), typeof(InputDelivered),
+                typeof(TextStarted), typeof(TextDelta), typeof(TextEnded),
+                typeof(TextStarted), typeof(TextDelta), typeof(TextEnded),
+                typeof(RunFailed),
+            },
             types.ToArray());
     }
 

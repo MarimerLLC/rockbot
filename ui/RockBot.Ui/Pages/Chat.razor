@@ -410,6 +410,9 @@
                 var reason = e.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Object ? Str(value, "reason") : "";
                 items.Add(Note(ItemKind.Notice, string.IsNullOrEmpty(reason) ? "Stopped." : $"Stopped: {reason}"));
                 return true;
+            case "CUSTOM" when Str(e, "name") == "rockbot.model_fallback" && e.TryGetProperty("value", out var fell):
+                items.Add(Note(ItemKind.Notice, $"{Str(fell, "to")} is answering in place of {Str(fell, "from")}, which was {Str(fell, "reason")}."));
+                return true;
             case "RUN_ERROR":
                 var error = Str(e, "message");
                 items.Add(Note(ItemKind.Error, string.IsNullOrEmpty(error) ? "The run failed." : error));
