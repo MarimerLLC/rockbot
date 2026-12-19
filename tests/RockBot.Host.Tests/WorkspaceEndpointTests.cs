@@ -10,7 +10,8 @@ using RockBot.Kernel.Workspace;
 
 namespace RockBot.Host.Tests;
 
-/// <summary>Documents the agent makes in the workspace can be listed and downloaded, with the access token.</summary>
+/// <summary>Documents the agent makes in the workspace can be listed and downloaded, files the person
+/// hands the agent can be uploaded, and all of it needs the access token.</summary>
 [TestClass]
 public sealed class WorkspaceEndpointTests
 {
@@ -25,19 +26,7 @@ public sealed class WorkspaceEndpointTests
     {
         _dataDirectory = Path.Combine(Path.GetTempPath(), "rockbot-host-tests", Guid.NewGuid().ToString("N"));
         _sandbox = new InMemorySandbox();
-        _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
-        {
-            b.UseSetting("Host:AccessToken", Token);
-            b.UseSetting("Kernel:DataDirectory", _dataDirectory);
-            b.UseSetting("Kernel:DefaultModel", "test");
-            b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
-            b.UseSetting("Sandbox:Token", "unused");
-            b.ConfigureServices(s =>
-            {
-                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", new ScriptedChatClient(), 100_000)]));
-                s.AddSingleton<ISandbox>(_sandbox);
-            });
-        });
+        _factory = Factory(_dataDirectory);
     }
 
     [TestCleanup]
@@ -47,6 +36,22 @@ public sealed class WorkspaceEndpointTests
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         try { Directory.Delete(_dataDirectory, recursive: true); } catch (IOException) { }
     }
+
+    private WebApplicationFactory<Program> Factory(string dataDirectory, Action<IWebHostBuilder>? extra = null) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(b =>
+        {
+            b.UseSetting("Host:AccessToken", Token);
+            b.UseSetting("Kernel:DataDirectory", dataDirectory);
+            b.UseSetting("Kernel:DefaultModel", "test");
+            b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
+            b.UseSetting("Sandbox:Token", "unused");
+            extra?.Invoke(b);
+            b.ConfigureServices(s =>
+            {
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", new ScriptedChatClient(), 100_000)]));
+                s.AddSingleton<ISandbox>(_sandbox);
+            });
+        });
 
     private HttpClient Client()
     {
@@ -114,8 +119,108 @@ public sealed class WorkspaceEndpointTests
 
         using var list = await client.GetAsync("/workspace/files");
         using var download = await client.GetAsync("/workspace/download?path=notes.md");
+        using var upload = await client.PostAsync("/workspace/uploads", new MultipartFormDataContent());
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, list.StatusCode);
         Assert.AreEqual(HttpStatusCode.Unauthorized, download.StatusCode);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, upload.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task AnUpload_StoringEachFile_UnderItsOwnId_WithItsNameAndSize()
+    {
+        using var client = Client();
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent([1, 2, 3]), "file", "report.pdf");
+        content.Add(new ByteArrayContent([4, 5]), "file", "scan.png");
+
+        using var response = await client.PostAsync("/workspace/uploads", content);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var files = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["files"]!.AsArray();
+        Assert.HasCount(2, files);
+        var ids = new HashSet<string>();
+        foreach (var file in files)
+        {
+            var path = (string)file!["path"]!;
+            var segments = path.Split('/');
+            Assert.HasCount(4, segments, path);
+            Assert.AreEqual("inbox", segments[0]);
+            Assert.AreEqual("uploads", segments[1]);
+            Assert.AreEqual(12, segments[2].Length, path);
+            Assert.IsTrue(segments[2].All(Uri.IsHexDigit) && segments[2] == segments[2].ToLowerInvariant(), path);
+            ids.Add(segments[2]);
+        }
+        CollectionAssert.AreEqual(new[] { "report.pdf", "scan.png" }, files.Select(f => (string?)f!["name"]).ToArray());
+        CollectionAssert.AreEqual(new long?[] { 3, 2 }, files.Select(f => (long?)f!["size"]).ToArray());
+        Assert.HasCount(2, ids);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, _sandbox.Binaries[(string)files[0]!["path"]!]);
+        CollectionAssert.AreEqual(new byte[] { 4, 5 }, _sandbox.Binaries[(string)files[1]!["path"]!]);
+    }
+
+    [TestMethod]
+    public async Task AnUpload_MakesTheNameSafe_KeepingTheExtensionWhenCutting()
+    {
+        using var client = Client();
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent([1]), "file", "../../etc/passwd");
+        content.Add(new ByteArrayContent([2]), "file", "ab:c?.txt");
+        content.Add(new ByteArrayContent([3]), "file", "..");
+        content.Add(new ByteArrayContent([4]), "file", "...");
+        var longName = new string('a', 200) + ".txt";
+        content.Add(new ByteArrayContent([5]), "file", longName);
+
+        using var response = await client.PostAsync("/workspace/uploads", content);
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        var names = JsonNode.Parse(await response.Content.ReadAsStringAsync())!["files"]!.AsArray().Select(f => (string?)f!["name"]).ToArray();
+        // "ab:c?.txt" rather than "a:b?.txt": Windows Path.GetFileName treats a single
+        // character before ':' as a drive letter, so the two platforms would disagree.
+        CollectionAssert.AreEqual(new[] { "passwd", "ab_c_.txt", "upload", "upload", new string('a', 116) + ".txt" }, names);
+    }
+
+    [TestMethod]
+    public async Task AnUpload_OverTheCap_IsRefused_AndStoresNothing()
+    {
+        // A small cap keeps the test quick; the body limit follows the cap.
+        var directory = Path.Combine(Path.GetTempPath(), "rockbot-host-tests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var factory = Factory(directory, b => b.UseSetting("Host:MaxUploadBytes", "64"));
+            var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            using var content = new MultipartFormDataContent();
+            content.Add(new ByteArrayContent(new byte[128]), "file", "big.bin");
+
+            using var response = await client.PostAsync("/workspace/uploads", content);
+
+            Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+            StringAssert.Contains(await response.Content.ReadAsStringAsync(), "64");
+            Assert.IsEmpty(_sandbox.Binaries);
+            Assert.IsEmpty(_sandbox.Files);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [TestMethod]
+    public async Task AnUpload_WithoutAFile_OrWithAnUnreachableSandbox_IsABadRequest()
+    {
+        using var client = Client();
+        using var noFiles = new MultipartFormDataContent();
+        noFiles.Add(new StringContent("not a file"), "note");
+
+        using var empty = await client.PostAsync("/workspace/uploads", noFiles);
+        Assert.AreEqual(HttpStatusCode.BadRequest, empty.StatusCode);
+
+        _sandbox.Unreachable = "the sandbox is unreachable";
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent([1]), "file", "report.pdf");
+        using var refused = await client.PostAsync("/workspace/uploads", content);
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
+        StringAssert.Contains(await refused.Content.ReadAsStringAsync(), "unreachable");
     }
 }

@@ -413,7 +413,7 @@ public sealed class ApprovalTests
         Assert.IsEmpty(decision.AlsoApproved);
         Assert.AreEqual("pending", (await GetAsync(second)).State);
         Assert.IsEmpty((await _http.GetFromJsonAsync<List<RuleView>>("/approvals/rules"))!);
-        Assert.IsFalse(_host.Events.Single().Text.Contains("without asking"));
+        Assert.DoesNotContain("without asking", _host.Events.Single().Text);
     }
 
     [TestMethod]

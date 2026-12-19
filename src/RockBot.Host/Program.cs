@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.AI;
 using RockBot.Host;
 using RockBot.Kernel;
@@ -7,6 +8,8 @@ using RockBot.Kernel.Mcp;
 using RockBot.Kernel.Store;
 using RockBot.Kernel.Workspace;
 using RockBot.Telemetry;
+// The BCL has a Microsoft.Extensions.Hosting.HostOptions too, imported by the web SDK's implicit usings.
+using HostOptions = RockBot.Host.HostOptions;
 
 var builder = WebApplication.CreateBuilder(args);
 // Traces, metrics and logs over OTLP when Telemetry:Enabled is set.
@@ -15,6 +18,14 @@ builder.AddRockBotTelemetry("rockbot-host");
 // Everything reads configuration when it is resolved, so test hosts can override settings.
 builder.Services.AddSingleton(sp =>
     sp.GetRequiredService<IConfiguration>().GetSection("Kernel").Get<KernelOptions>() ?? new KernelOptions());
+builder.Services.AddSingleton(sp =>
+    sp.GetRequiredService<IConfiguration>().GetSection("Host").Get<HostOptions>() ?? new HostOptions());
+// An upload body may hold several files up to the cap; let the form reader accept ten times the cap.
+builder.Services.Configure<FormOptions>(options =>
+{
+    var host = builder.Configuration.GetSection("Host").Get<HostOptions>() ?? new HostOptions();
+    options.MultipartBodyLengthLimit = (int)Math.Min(host.MaxUploadBytes * 10, int.MaxValue);
+});
 builder.Services.AddSingleton(sp =>
 {
     var options = sp.GetRequiredService<KernelOptions>();
