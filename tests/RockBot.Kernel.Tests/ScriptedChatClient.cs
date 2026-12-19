@@ -17,6 +17,9 @@ internal sealed class ScriptedChatClient : IChatClient
 
     public TimeSpan Delay { get; set; }
 
+    /// <summary>Awaited before each answer: lets a test hold this model until something else has happened.</summary>
+    public Func<Task>? Before { get; set; }
+
     public ScriptedChatClient Reply(params AIContent[] contents)
     {
         _steps.Enqueue(contents);
@@ -47,6 +50,8 @@ internal sealed class ScriptedChatClient : IChatClient
             Options.Add(options);
         }
 
+        if (Before is not null)
+            await Before();
         if (Delay > TimeSpan.Zero)
             await Task.Delay(Delay, cancellationToken);
 
