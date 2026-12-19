@@ -38,9 +38,15 @@ internal sealed class UsageCommand : AsyncCommand<UsageCommand.Settings>
                 periods.AddRow([Markup.Escape((string?)p["name"] ?? ""), .. Totals(p["total"]!), N(p["skippedFires"])]);
             AnsiConsole.Write(periods);
 
-            var models = new Table().Border(TableBorder.Simple).AddColumns($"Model ({settings.Days}d)", "Calls", "Input", "Cached", "Output", "Cost (USD)");
+            var models = new Table().Border(TableBorder.Simple)
+                .AddColumns($"Model ({settings.Days}d)", "Calls", "Input", "Cached", "Output", "Cost (USD)", "As fallback");
             foreach (var m in report["models"]!.AsArray().OfType<JsonObject>())
-                models.AddRow([Markup.Escape((string?)m["model"] ?? ""), .. Totals(m)]);
+            {
+                var fallback = (long?)m["fallbackCalls"] is > 0
+                    ? $"{N(m["fallbackCalls"])} calls, {((double?)m["fallbackCost"] ?? 0).ToString("0.0000", CultureInfo.InvariantCulture)}"
+                    : "";
+                models.AddRow([Markup.Escape((string?)m["model"] ?? ""), .. Totals(m), fallback]);
+            }
             AnsiConsole.Write(models);
 
             var runs = report["runs"]!.AsArray().OfType<JsonObject>().ToList();

@@ -86,11 +86,12 @@ public static class KernelDiagnostics
     }
 
     /// <summary>Starts a model call's span (<c>chat</c>).</summary>
-    public static Activity? StartModelCall(ModelEntry model)
+    public static Activity? StartModelCall(ModelEntry model, string? fallbackFor = null)
     {
         var activity = Source.StartActivity($"chat {model.Alias}", ActivityKind.Client);
         activity?.SetTag("gen_ai.operation.name", "chat");
         activity?.SetTag("rockbot.model", model.Alias);
+        activity?.SetTag("rockbot.model.fallback_for", fallbackFor);
         return activity;
     }
 

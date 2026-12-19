@@ -16,13 +16,21 @@ public sealed record StoredMessage(long Sequence, ChatMessage Message, bool Comp
 /// <summary>One input for a session: a user message, a background result, a schedule fire.</summary>
 public sealed record InboxItem(long Id, string SessionId, string Kind, string Payload, DateTimeOffset CreatedAt);
 
-/// <summary>Tokens and estimated cost of one model call.</summary>
+/// <summary>
+/// Tokens and estimated cost of one model call. <paramref name="FallbackFor"/> is the model it stood
+/// in for, when <paramref name="Model"/> answered as a fallback.
+/// </summary>
 public sealed record UsageRecord(
     string RunId, string SessionId, string Model, long InputTokens, long OutputTokens, long CachedInputTokens,
-    long CacheWriteTokens, double Cost);
+    long CacheWriteTokens, double Cost, string? FallbackFor = null);
 
-/// <summary>Model calls added up: by model, or for everything (<paramref name="Model"/> "*").</summary>
-public sealed record UsageTotal(string Model, long Calls, long InputTokens, long CachedInputTokens, long OutputTokens, double Cost);
+/// <summary>
+/// Model calls added up: by model, or for everything (<paramref name="Model"/> "*"), with how many of
+/// them, and at what cost, were a fallback standing in for another model.
+/// </summary>
+public sealed record UsageTotal(
+    string Model, long Calls, long InputTokens, long CachedInputTokens, long OutputTokens, double Cost,
+    long FallbackCalls = 0, double FallbackCost = 0);
 
 /// <summary>One run's model calls added up. <paramref name="Model"/> lists every model it used.</summary>
 public sealed record RunUsage(
@@ -124,6 +132,9 @@ public sealed partial class KernelStore
         """,
         """
         ALTER TABLE schedules ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+        """,
+        """
+        ALTER TABLE usage ADD COLUMN fallback_for TEXT NULL;
         """,
     ];
 

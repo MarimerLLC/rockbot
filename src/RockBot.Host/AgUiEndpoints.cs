@@ -277,6 +277,13 @@ public static class AgUiEndpoints
             case RunFailed e:
                 yield return new RunErrorEvent { Code = "run_failed", Message = e.Message };
                 break;
+            case ModelFallback e:
+                yield return new CustomEvent
+                {
+                    Name = "rockbot.model_fallback",
+                    Value = JsonSerializer.SerializeToElement(new { from = e.From, to = e.To, reason = e.Reason }),
+                };
+                break;
         }
     }
 

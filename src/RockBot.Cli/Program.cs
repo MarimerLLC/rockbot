@@ -265,6 +265,9 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
             case CustomEvent { Name: "rockbot.stopped" } stopped:
                 AnsiConsole.MarkupLine($"[yellow]Stopped: {Markup.Escape(stopped.Value.ToString() ?? "")}[/]");
                 break;
+            case CustomEvent { Name: "rockbot.model_fallback" } fallback:
+                AnsiConsole.MarkupLine($"[yellow]Model fallback: {Markup.Escape(fallback.Value.ToString() ?? "")}[/]");
+                break;
             case RunErrorEvent error:
                 AnsiConsole.MarkupLine($"[red]Run failed: {Markup.Escape(error.Message)}[/]");
                 return false;
