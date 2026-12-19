@@ -868,7 +868,13 @@ async function loadSchedules() {
 
 function scheduleCard(s) {
   const timing = s.cron ? `cron '${s.cron}'` : "one-shot";
-  const next = s.nextFire ? when(s.nextFire) : "";
+  // In the schedule's own zone, beside which it is shown; "local" follows the user, so the browser's zone.
+  const zone = s.timeZone === "local" ? undefined : s.timeZone;
+  let next = "";
+  if (s.nextFire) {
+    try { next = new Date(s.nextFire).toLocaleString([], { dateStyle: "short", timeStyle: "short", timeZone: zone }); }
+    catch { next = when(s.nextFire); }
+  }
   const state = !s.enabled ? "ended or cancelled"
     : s.paused ? (next ? `paused (next would be ${next})` : "paused")
     : next ? `next ${next}` : "ended";
