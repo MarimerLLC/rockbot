@@ -74,6 +74,17 @@
                     <span class="activity-badge" aria-label="@($"{Feed.UnreadCount} unread")">@Feed.UnreadCount</span>
                 }
             </button>
+            @* Approvals (UI.4a): the button opens the approvals panel; the badge counts every
+               waiting call, whatever session it came from. *@
+            <button type="button" class="icon-btn" @ref="_approvalsButton" @onclick="ToggleApprovalsAsync"
+                    title="Approvals" aria-controls="rb-approvals-panel" aria-expanded="@(_approvalsOpen ? "true" : "false")"
+                    aria-label="@($"{WaitingCount} waiting for approval")">
+                <RbIcon Name="shield-check" Size="15" />
+                @if (WaitingCount > 0)
+                {
+                    <span class="activity-badge">@WaitingCount</span>
+                }
+            </button>
             <ConnectionPill State="Feed.State" AppVersion="@UiVersion" />
             @* A form POST, guarded by antiforgery; shown only to a signed-in user (with Auth:Enabled=false
                the default policy lets everyone in and there is no logout endpoint). *@
@@ -100,6 +111,15 @@
         @* In the page flow under the header: it pushes the messages down, never floats over them. *@
         <ActivityPanel Notifications="Feed.Notifications" DisplayZone="_displayZone" SessionLabel="SessionLabel"
                        OnClose="CloseActivityAsync" OnOpenSession="OpenSessionAsync" />
+    }
+
+    @if (_approvalsOpen)
+    {
+        @* The same place and style as the activity panel; only one of the two is open at a time. *@
+        <ApprovalsPanel Approvals="_approvals" Proposals="_proposals" Rules="_rules" CardStates="_cards"
+                        DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="_ruleError"
+                        OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
+                        OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
     }
 
     <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
@@ -200,6 +220,30 @@
         }
     </div>
 
+    @if (ThreadApprovals.Count > 0)
+    {
+        @* The open thread's waiting calls, under its messages, as the plain client's
+           thread-approvals box holds them (UI.4a): the user decides where they were asked. *@
+        <div class="thread-approvals">
+            @foreach (var approval in ThreadApprovals)
+            {
+                var state = _cards.TryGetValue(approval.Id, out var card) ? card : null;
+                <div class="message-wrapper agent-message">
+                    <CategoryAvatar Kind="agent" />
+                    <div class="message-bubble mcp-question-bubble">
+                        @* Keyed: the card keeps its state (edit mode, reason) as the list shifts. *@
+                        <ApprovalCard @key="approval.Id" Approval="approval"
+                                      Siblings="ApprovalText.SiblingsOf(approval, ThreadPendingApprovals)"
+                                      DisplayZone="_displayZone"
+                                      Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
+                                      Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="state?.Error"
+                                      OnDecide="DecideAsync" />
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
     <div class="composer">
         @* The composer stays in the DOM — its JS behaviour (Enter without a newline, the input
            history) binds to the element once, on the first render — so a session that takes no
@@ -283,18 +327,39 @@
     private bool _disposed;
     private ElementReference _input;
     private ElementReference _activityButton;
+    private ElementReference _approvalsButton;
     private CancellationTokenSource? _run;
     private DateTime _lastRender;
     // The feed's debounced follow-ups: one timer for the open thread's history, one for the thread
-    // list, one for the render and the browser's writes.
+    // list, one for the render and the browser's writes, one for the waiting calls.
     private CancellationTokenSource? _historyReload;
     private CancellationTokenSource? _threadListRefresh;
     private CancellationTokenSource? _feedRemember;
+    private CancellationTokenSource? _approvalsRefresh;
     // A feed reload of the open thread skipped because a run was streaming here: the run's end
     // reloads the thread instead, so the notification isn't lost.
     private bool _reloadAfterRun;
     // The browser's zone (the server's is not the user's); UTC until the first render reports it.
     private TimeZoneInfo _displayZone = TimeZoneInfo.Utc;
+
+    // ── Approvals (UI.4a) ──────────────────────────────────────────────────
+
+    /// <summary>How often the waiting calls are refreshed while the page is open, as the plain
+    /// client's refreshCounts interval does.</summary>
+    private static readonly TimeSpan ApprovalPollInterval = TimeSpan.FromSeconds(30);
+
+    // The waiting calls and the panel's rules. _approvals holds the renderable cards: what is
+    // waiting now, plus the cards being decided and the decided ones (which stay until the thread
+    // reloads). _cards holds each of those cards' state, by approval id.
+    private IReadOnlyList<PendingApproval> _approvals = [];
+    private readonly Dictionary<string, ApprovalCardState> _cards = new(StringComparer.Ordinal);
+    private IReadOnlyList<RuleProposal> _proposals = [];
+    private IReadOnlyList<RuleInForce> _rules = [];
+    private bool _approvalsOpen;
+    private bool _ruleBusy;
+    private string? _ruleError;
+    private CancellationTokenSource? _approvalPoll;
+    private Task? _approvalPollLoop;
 
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
     private static readonly string UiVersion =
@@ -328,6 +393,7 @@
         Feed.OnNotification += OnFeedNotification;
         Feed.OnChanged += OnFeedChanged;
         Feed.Start(lastSeen, read);
+        StartApprovalPoll();
         StateHasChanged();
     }
 
@@ -343,6 +409,10 @@
                 var thread = _threads.Threads.FirstOrDefault(t => t.Id == _threadId);
                 _model = string.IsNullOrEmpty(thread?.Model) ? _threads.DefaultModel : thread.Model;
             }
+            // The waiting calls, whatever the run does: they belong to sessions, not to this
+            // transcript. A failure here is not the page's (the next refresh tries again).
+            await RefreshApprovalsAsync();
+            ClearSettledCards(); // the thread reloads: the decided cards and errors go with it
             if (_running)
                 return; // the transcript on screen is ahead of the history until the run ends
             var history = await Host.GetHistoryAsync(_threadId);
@@ -383,6 +453,7 @@
         _items = [];
         _error = null;
         _model = _threads?.DefaultModel;
+        ClearSettledCards(); // a new conversation: the old thread's decided cards go
         await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
     }
 
@@ -458,6 +529,8 @@
         catch (Exception ex) when (IsHostFailure(ex))
         {
         }
+        // The run ended: its calls may have come to wait for approval (or run on past it).
+        await RefreshApprovalsAsync();
         // A feed notification arrived during the run and its reload was skipped: show what it
         // brought now, while the thread is still the open one.
         if (_reloadAfterRun && threadId == _threadId)
@@ -505,6 +578,10 @@
             case "TOOL_CALL_RESULT":
                 if (Last(items, ItemKind.Tool, Str(e, "toolCallId")) is { } call)
                     call.Result = Str(e, "content");
+                // A call waiting for the user's approval: show its card right away, while the run
+                // is still going (the plain client's loadThreadApprovals does the same).
+                if (Str(e, "content").Contains("waiting-for-approval", StringComparison.Ordinal))
+                    _ = RefreshApprovalsAsync();
                 return true;
             case "CUSTOM" when Str(e, "name") == "rockbot.stopped":
                 var reason = e.TryGetProperty("value", out var value) && value.ValueKind == JsonValueKind.Object ? Str(value, "reason") : "";
@@ -612,6 +689,10 @@
             _threadListRefresh?.Cancel();
             var listToken = (_threadListRefresh = new CancellationTokenSource()).Token;
             _ = RefreshThreadListAsync(listToken);
+            // The waiting calls may have moved with it (an outcome arrived, a run asked).
+            _approvalsRefresh?.Cancel();
+            var approvalsToken = (_approvalsRefresh = new CancellationTokenSource()).Token;
+            _ = RefreshApprovalsSoonAsync(approvalsToken);
         }
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
         {
@@ -662,6 +743,7 @@
                 return;
             }
             _items = history.Select(FromHistory).ToList();
+            ClearSettledCards(); // the thread reloads: the decided cards go with it
             StateHasChanged();
         }
         catch (Exception ex) when (IsHostFailure(ex))
@@ -715,6 +797,7 @@
             return;
         }
         _activityOpen = true;
+        _approvalsOpen = false; // only one of the two panels is open at a time
         await MarkReadAsync(); // opening the panel reads everything it shows
         StateHasChanged();
     }
@@ -726,10 +809,21 @@
         await _activityButton.FocusAsync(); // focus goes back to the button that opened the panel
     }
 
-    /// <summary>The notification's session opens in the chat, as in the plain client's feed.</summary>
+    /// <summary>The notification's or a card's session opens in the chat, as in the plain
+    /// client's feed and approvals: the panel goes, focus returns to the button that opened
+    /// it, and the thread opens.</summary>
     private async Task OpenSessionAsync(string sessionId)
     {
-        await CloseActivityAsync();
+        if (_approvalsOpen)
+        {
+            _approvalsOpen = false;
+            StateHasChanged();
+            await _approvalsButton.FocusAsync();
+        }
+        else if (_activityOpen)
+        {
+            await CloseActivityAsync();
+        }
         await SelectThreadAsync(sessionId);
     }
 
@@ -778,6 +872,244 @@
         }
     }
 
+    // ── Approvals (UI.4a) ──────────────────────────────────────────────────
+
+    /// <summary>The open thread's waiting calls, under its messages.</summary>
+    private IReadOnlyList<PendingApproval> ThreadApprovals =>
+        [.. _approvals.Where(a => a.Session == _threadId)];
+
+    /// <summary>Those still waiting: a decided card's outcome stays on screen, but it no longer
+    /// counts as a sibling to approve along with (app.js counts the fresh pending list).</summary>
+    private IReadOnlyList<PendingApproval> ThreadPendingApprovals =>
+        [.. ThreadApprovals.Where(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided)];
+
+    /// <summary>How many calls are waiting, whatever session they came from: the header's badge.</summary>
+    private int WaitingCount => _approvals.Count(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided);
+
+    /// <summary>The 30 s poll of the waiting calls, as the plain client's refreshCounts interval
+    /// does. It runs off the circuit's thread and renders through it; it stops on dispose.</summary>
+    private void StartApprovalPoll()
+    {
+        _approvalPoll = new CancellationTokenSource();
+        var token = _approvalPoll.Token;
+        _approvalPollLoop = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(ApprovalPollInterval);
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    try
+                    {
+                        await InvokeAsync(() => RefreshApprovalsAsync(token));
+                    }
+                    catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException or ObjectDisposedException)
+                    {
+                        return; // the circuit is gone
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        });
+    }
+
+    /// <summary>The waiting calls, however often they are asked for: the page opens, every 30 s,
+    /// a feed notification settles, a run here ends, or a tool result says a call waits. A
+    /// failure is not the page's — the plain client's thread-approvals loader stays quiet too,
+    /// and the Approvals panel shows its own errors.</summary>
+    private async Task RefreshApprovalsAsync(CancellationToken token = default)
+    {
+        try
+        {
+            MergeApprovals(await Host.ListPendingApprovalsAsync(token));
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+        }
+    }
+
+    /// <summary>A feed notification: the waiting calls refresh once the burst settles, as the
+    /// other feed follow-ups do.</summary>
+    private async Task RefreshApprovalsSoonAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(FeedDebounceMs, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        await RefreshApprovalsAsync(token);
+    }
+
+    /// <summary>Folds a fresh pending list into the cards: cards being decided stay as they are,
+    /// decided ones stay until the thread reloads, and the others follow what is waiting now
+    /// (app.js's loadThreadApprovals keeps the busy cards).</summary>
+    private void MergeApprovals(IReadOnlyList<PendingApproval> fresh)
+    {
+        var merged = new List<PendingApproval>(_approvals.Count + fresh.Count);
+        foreach (var approval in _approvals)
+        {
+            if (fresh.FirstOrDefault(a => a.Id == approval.Id) is { } match)
+            {
+                merged.Add(match);
+                continue;
+            }
+            // Not waiting anymore: a card being decided or already decided stays; the others go.
+            if (_cards.TryGetValue(approval.Id, out var state) && (state.Busy || state.Decided))
+            {
+                merged.Add(approval);
+                continue;
+            }
+            _cards.Remove(approval.Id);
+        }
+        foreach (var approval in fresh)
+        {
+            if (merged.All(m => m.Id != approval.Id))
+                merged.Add(approval);
+        }
+        _approvals = merged;
+    }
+
+    /// <summary>A thread reload: a decided card's outcome goes with the old transcript, and a
+    /// failed decision's error clears so the buttons come back fresh. A card being decided
+    /// stays: its decision finishes and shows.</summary>
+    private void ClearSettledCards()
+    {
+        foreach (var id in _cards.Keys.ToList())
+        {
+            var state = _cards[id];
+            if (state.Busy)
+                continue;
+            if (state.Decided)
+            {
+                _cards.Remove(id);
+                _approvals = [.. _approvals.Where(a => a.Id != id)];
+            }
+            else
+            {
+                state.Error = null;
+            }
+        }
+    }
+
+    /// <summary>The user decided a waiting call: send it, then show what came back — the outcome
+    /// until the thread reloads, or the error with the buttons back. Calls approved along with
+    /// this one under a grant are decided too: their cards go (app.js's decide()).</summary>
+    private async Task DecideAsync(ApprovalDecisionRequest request)
+    {
+        if (!_cards.TryGetValue(request.Id, out var state))
+        {
+            state = new ApprovalCardState(); // a card that arrived since the last refresh
+            _cards[request.Id] = state;
+        }
+        if (state.Busy)
+            return; // already being decided
+        state.Busy = true;
+        state.Deciding = request.Approve;
+        state.Outcome = null;
+        state.Error = null;
+        StateHasChanged();
+
+        try
+        {
+            var decision = request.Approve
+                ? await Host.ApproveAsync(request.Id, request.RepeatMinutes, request.Arguments)
+                : await Host.RejectAsync(request.Id, request.Reason);
+            state.Decided = true;
+            state.Outcome = request.Approve
+                ? ApprovalText.OutcomeFrom(decision, _displayZone)
+                : new ApprovalOutcome(false, ApprovalText.RejectedText, null, "", false);
+            foreach (var also in decision.AlsoApproved ?? [])
+            {
+                _cards.Remove(also);
+                _approvals = [.. _approvals.Where(a => a.Id != also)];
+            }
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            state.Busy = false;
+            state.Error = ex.Message;
+        }
+        StateHasChanged();
+
+        // The panel's rules move with a decision: a rule proposal may have come with it.
+        if (_approvalsOpen)
+            await LoadRulesAsync();
+    }
+
+    private async Task ToggleApprovalsAsync()
+    {
+        if (_approvalsOpen)
+        {
+            await CloseApprovalsAsync();
+            return;
+        }
+        _approvalsOpen = true;
+        _activityOpen = false; // only one of the two panels is open at a time
+        await LoadRulesAsync();
+        await RefreshApprovalsAsync();
+        StateHasChanged();
+    }
+
+    private async Task CloseApprovalsAsync()
+    {
+        _approvalsOpen = false;
+        StateHasChanged();
+        await _approvalsButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    /// <summary>The panel's rules: the proposals and the rules in force. A failure shows in the
+    /// panel; the next opening (or a decision) tries again.</summary>
+    private async Task LoadRulesAsync()
+    {
+        try
+        {
+            _proposals = await Host.ListProposalsAsync();
+            _rules = await Host.ListRulesAsync();
+            _ruleError = null;
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _ruleError = ex.Message;
+        }
+    }
+
+    private Task AcceptProposalAsync(string key) => RuleActionAsync(() => Host.AcceptProposalAsync(key));
+
+    private Task DismissProposalAsync(string key) => RuleActionAsync(() => Host.DismissProposalAsync(key));
+
+    private Task RemoveRuleAsync(string id) => RuleActionAsync(() => Host.RemoveRuleAsync(id));
+
+    /// <summary>One rule action at a time: the panel's rule buttons wait while it goes, then the
+    /// lists reload (app.js's ruleAction).</summary>
+    private async Task RuleActionAsync(Func<Task> action)
+    {
+        if (_ruleBusy)
+            return;
+        _ruleBusy = true;
+        _ruleError = null;
+        StateHasChanged();
+        try
+        {
+            await action();
+            await LoadRulesAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _ruleError = ex.Message;
+        }
+        finally
+        {
+            _ruleBusy = false;
+        }
+        StateHasChanged();
+    }
+
     public void Dispose()
     {
         _disposed = true;
@@ -787,5 +1119,7 @@
         _historyReload?.Cancel();
         _threadListRefresh?.Cancel();
         _feedRemember?.Cancel();
+        _approvalsRefresh?.Cancel();
+        _approvalPoll?.Cancel();
     }
 }
