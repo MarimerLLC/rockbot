@@ -236,6 +236,10 @@ window.rbSnapshot = (function () {
             if (action === '/auth/logout') {
                 signedOut = true;
                 clear();
+                // The per-thread transcript cache (UI.5b) goes with it: the page wrote it under
+                // chatHelpers, which exists by the time a form can be submitted.
+                if (window.chatHelpers && window.chatHelpers.clearTranscriptCache)
+                    window.chatHelpers.clearTranscriptCache();
             }
         }, true);
     }
@@ -354,6 +358,53 @@ window.chatHelpers = {
         }
     },
 
+    // The transcript cache (UI.5b): the last transcript this browser showed for each thread, as
+    // JSON the page writes and reads, so a page open or a thread switch shows it at once until the
+    // Host's history arrives. Storage can be unavailable (private windows, blocked site data):
+    // reading then gives nothing, and the page simply waits for the Host. Cleared on sign-out.
+    getTranscriptCache: function () {
+        try {
+            return window.localStorage.getItem('rockbot.transcriptCache');
+        } catch (e) {
+            return null;
+        }
+    },
+
+    setTranscriptCache: function (json) {
+        try {
+            window.localStorage.setItem('rockbot.transcriptCache', json);
+        } catch (e) {
+            // Not remembered; the page still shows the Host's history.
+        }
+    },
+
+    clearTranscriptCache: function () {
+        try {
+            window.localStorage.removeItem('rockbot.transcriptCache');
+        } catch (e) {
+            // Nothing to clear.
+        }
+    },
+
+    // The responses this browser saved from agent reply bubbles (UI.5b), as JSON the page writes
+    // and reads. They are this browser's copies, not the Host's; storage can be unavailable, and
+    // reading then gives nothing.
+    getSavedResponses: function () {
+        try {
+            return window.localStorage.getItem('rockbot.savedResponses');
+        } catch (e) {
+            return null;
+        }
+    },
+
+    setSavedResponses: function (json) {
+        try {
+            window.localStorage.setItem('rockbot.savedResponses', json);
+        } catch (e) {
+            // Not remembered; the page still shows what it saved.
+        }
+    },
+
     endRestore: function (caughtUp, onlyIfComplete) {
         return window.rbSnapshot.endRestore(!!caughtUp, !!onlyIfComplete);
     },
@@ -372,13 +423,14 @@ window.chatHelpers = {
         }
     },
 
-    // The Simple / Detailed view, remembered per browser. Storage can be unavailable (private
-    // windows, blocked site data): reading then gives Simple, and the choice lasts the page only.
+    // The Simple / Detailed view, remembered per browser. Detailed is the default: reading a
+    // storage that holds no choice (or can't be read — private windows, blocked site data) gives
+    // Detailed, and the choice lasts the page only.
     getDetailLevel: function () {
         try {
-            return window.localStorage.getItem('rockbot.detailLevel') === 'detailed' ? 'detailed' : 'simple';
+            return window.localStorage.getItem('rockbot.detailLevel') === 'simple' ? 'simple' : 'detailed';
         } catch (e) {
-            return 'simple';
+            return 'detailed';
         }
     },
 

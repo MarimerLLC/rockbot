@@ -68,6 +68,10 @@ model fed by AG-UI and HTTP, not v1's `ChatState`.
    forms; operations list with cancel; MCP sign-in banner.
 5. **UI.5 Files and usage; parity check.** Files tab with previews and download, usage view;
    a side-by-side check against the plain client's tabs; live deploy behind its own ingress.
+   UI.5b (rockbot issue #988) added the v1 extras: composer attachments (uploaded to the Host,
+   sent as `forwardedProps.attachments`), a Simple/Detailed view toggle, a per-thread
+   transcript cache and browser-local saved responses. Thumbs up/down and plan display are left
+   out on purpose: v2 has nowhere to record feedback and no plan tool.
 
 Each stage is checked live against a local Compose stack (Playwright, headless) before merge.
 

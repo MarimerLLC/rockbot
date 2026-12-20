@@ -11,6 +11,7 @@
 @inject HostClient Host
 @inject IJSRuntime JS
 @inject FeedService Feed
+@inject UiOptions Ui
 
 @* The markup and classes follow v1's so its app.css applies; the state behind it is v2's threads. *@
 
@@ -60,6 +61,14 @@
             <button type="button" class="icon-btn" @onclick="RefreshAsync" title="Refresh" aria-label="Refresh">
                 <RbIcon Name="refresh-cw" Size="15" />
             </button>
+            @* Simple ↔ Detailed view (v1's toggle, UI.5b): the label stays put; aria-pressed
+               carries the state. Simple hides the tool cards and the event lines; the choice is
+               this browser's, Detailed until it chose. *@
+            <button type="button" class="icon-btn" @onclick="ToggleDetailAsync"
+                    aria-pressed="@(_detailed ? "true" : "false")" aria-label="Show agent details"
+                    title="@(_detailed ? "Detailed view: showing agent details" : "Simple view: show agent details")">
+                <RbIcon Name="eye" Size="15" />
+            </button>
             <button type="button" class="icon-btn" @onclick="ToggleDarkModeAsync"
                     title="Toggle dark/light mode" aria-label="@(_dark ? "Switch to light mode" : "Switch to dark mode")">
                 @(_dark ? "☀️" : "🌙")
@@ -97,8 +106,8 @@
                     <span class="activity-badge">@WaitingQuestionCount</span>
                 }
             </button>
-            @* More (UI.5a): Files, Schedules and Agent info would crowd the header as three more
-               buttons, so they live behind this one; the menu is a role=menu of role=menuitem
+            @* More (UI.5a): Files, Schedules, Saved and Agent info would crowd the header as four
+               more buttons, so they live behind this one; the menu is a role=menu of role=menuitem
                buttons, with arrow keys and Escape. Activity, Approvals and Operations stay direct
                buttons. *@
             <div class="more-menu" @ref="_moreMenu" @onkeydown="OnMoreKeyDownAsync">
@@ -121,8 +130,13 @@
                                 @onfocus="() => _moreItemIndex = 1" @onclick="OpenSchedulesFromMenuAsync">
                             <RbIcon Name="calendar" Size="14" /> Schedules
                         </button>
+                        @* Saved responses (UI.5b): this browser's copies of agent replies. *@
+                        <button type="button" role="menuitem" class="more-menu-item" @ref="_savedMenuItem"
+                                @onfocus="() => _moreItemIndex = 2" @onclick="OpenSavedFromMenuAsync">
+                            <RbIcon Name="bookmark" Size="14" /> Saved
+                        </button>
                         <button type="button" role="menuitem" class="more-menu-item" @ref="_infoMenuItem"
-                                @onfocus="() => _moreItemIndex = 2" @onclick="OpenInfoFromMenuAsync">
+                                @onfocus="() => _moreItemIndex = 3" @onclick="OpenInfoFromMenuAsync">
                             <RbIcon Name="info" Size="14" /> Agent info
                         </button>
                     </div>
@@ -199,6 +213,57 @@
             @* The Schedules panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
             <SchedulesPanel Models="@(_threads?.Models ?? [])" DisplayZone="_displayZone" OnClose="CloseSchedulesAsync" />
         }
+
+        @if (_savedOpen)
+        {
+            @* The saved responses panel (UI.5b), opened from the More menu: this browser's copies
+               of agent replies — its own list, not the Host's; only one panel is open at a time.
+               The look is v1's saved-responses list: the line, View and the two-click Delete. *@
+            <Panel Id="rb-saved-panel" Label="Saved responses" Heading="Saved responses"
+                   CloseLabel="Close saved responses" OnClose="CloseSavedAsync">
+                @if (_savedResponses.Count == 0)
+                {
+                    <p class="activity-empty">No saved responses yet.</p>
+                }
+                @foreach (var saved in _savedResponses)
+                {
+                    var label = SavedResponses.DisplayLabel(saved);
+                    <div class="saved-item d-flex justify-content-between align-items-center p-2 mb-1 rounded" @key="saved.Id">
+                        <div class="saved-item-info">
+                            <strong>@label</strong>
+                            <small class="saved-item-meta d-block">@SavedThreadLabel(saved.ThreadId) — @TimeZoneInfo.ConvertTime(saved.SavedAt, _displayZone).ToString("MMM d, yyyy h:mm tt")</small>
+                        </div>
+                        <div class="d-flex gap-1">
+                            <button type="button" class="row-icon-btn" title="View" aria-label="@($"View {label}")"
+                                    @onclick="() => ToggleViewSaved(saved.Id)">
+                                <RbIcon Name="eye" Size="15" />
+                            </button>
+                            <button type="button" class="row-icon-btn danger"
+                                    title="@(_confirmDeleteSaved == saved.Id ? SavedResponses.DeleteConfirm : "Delete")"
+                                    aria-label="@($"Delete {label}")"
+                                    @onclick="() => DeleteSavedAsync(saved)">
+                                <RbIcon Name="trash" Size="15" />
+                            </button>
+                        </div>
+                    </div>
+                    @if (_viewingSaved == saved.Id)
+                    {
+                        @* View expands inline, as v1's saved modal does: the label and where the
+                           response came from above the text, the way back and the way into the
+                           composer below. *@
+                        <div class="saved-view-header">
+                            <h5>@label</h5>
+                            <small class="saved-item-meta">@SavedThreadLabel(saved.ThreadId) — @TimeZoneInfo.ConvertTime(saved.SavedAt, _displayZone).ToString("MMM d, yyyy h:mm tt")</small>
+                        </div>
+                        <div class="saved-view-content">@((MarkupString)SafeMarkdownRenderer.RenderSafe(saved.Text))</div>
+                        <div class="d-flex gap-2 mt-2">
+                            <button class="btn btn-sm btn-secondary" @onclick="() => ToggleViewSaved(saved.Id)">Back</button>
+                            <button class="btn btn-sm btn-primary" @onclick="() => InsertSavedAsync(saved)">Insert into chat</button>
+                        </div>
+                    }
+                }
+            </Panel>
+        }
     </div>
 
     @if (_infoOpen)
@@ -210,6 +275,12 @@
     }
 
     <div class="chat-messages flex-grow-1" role="log" aria-live="polite" inert="@(_infoOpen ? "true" : null)">
+        @if (_refreshing)
+        {
+            @* The transcript on screen is this browser's cache (UI.5b) until the Host's history
+               arrives; the line says so, subtly. *@
+            <p class="text-muted p-3 pb-0 small">Refreshing…</p>
+        }
         @if (_error is not null)
         {
             <div class="message-wrapper agent-message">
@@ -227,7 +298,10 @@
         }
         @if (_items is not null)
         {
-            @foreach (var item in _items)
+            @* What the view draws (UI.5b): Simple leaves the agent's working detail out — the
+               tool cards and the event lines — as v1's ChatVisibility does; the transcript holds
+               everything either way. *@
+            @foreach (var item in ChatVisibility.Visible(_items, _detailed))
             {
                 switch (item.Kind)
                 {
@@ -248,6 +322,32 @@
                                             src="@SafeMarkdownRenderer.WorkspaceRawUrl(linked)"></iframe>
                                 }
                                 <div class="message-time">@TimeZoneInfo.ConvertTime(item.At, _displayZone).ToString("MMM d, h:mm tt")</div>
+                                @if (!fromUser && !_streamingText && item.Text.Length > 0)
+                                {
+                                    @* The save flow (UI.5b), v1's feedback bar's save button: this
+                                       browser's copy of the reply. Gated on the stream not running —
+                                       a half-streamed reply has nothing to save yet. *@
+                                    <div class="feedback-bar">
+                                        <button type="button" class="btn-feedback save-btn @(_savingItem == item ? "active" : "")"
+                                                title="Save this response" aria-label="Save this response"
+                                                @onclick="() => StartSaveFlow(item)">
+                                            <RbIcon Name="bookmark" Size="15" Filled="_savingItem == item" />
+                                        </button>
+                                    </div>
+                                }
+                                @if (_savingItem == item)
+                                {
+                                    @* The label input under the bubble, as v1's: the label is
+                                       optional — the panel shows the reply's first line without it. *@
+                                    <div class="save-label-input">
+                                        <input type="text" class="form-control form-control-sm" placeholder="Label this response..."
+                                               aria-label="Label for the saved response"
+                                               @bind="_saveLabel" @bind:event="oninput"
+                                               @onkeydown="HandleSaveLabelKeyDown" />
+                                        <button class="btn btn-sm btn-primary" @onclick="ConfirmSave">Save</button>
+                                        <button class="btn btn-sm btn-outline-secondary" @onclick="CancelSave">Cancel</button>
+                                    </div>
+                                }
                             </div>
                         </div>
                         break;
@@ -353,15 +453,51 @@
 
     @* inert is a boolean attribute; the null leaves it out entirely while the dialog is closed. *@
     <div class="composer" inert="@(_infoOpen ? "true" : null)">
+        @* The files picked for the next message, as chips "name (size)" (v1's staged
+           attachments); the upload's error while the chips stay, and "Uploading…" while the
+           files go up (app.js's submit). *@
+        @if (_staged.Count > 0 || _attachmentError is not null || _uploading)
+        {
+            <div class="staged-attachments">
+                @foreach (var staged in _staged)
+                {
+                    <span class="staged-chip" @key="staged.Id">
+                        <RbIcon Name="paperclip" Size="12" />
+                        <span class="staged-chip-name">@staged.Name (@FilesText.FormatSize(staged.Size))</span>
+                        <button type="button" class="staged-chip-remove"
+                                aria-label="@($"Remove {staged.Name}")"
+                                @onclick="() => RemoveStaged(staged)">
+                            <RbIcon Name="x" Size="12" />
+                        </button>
+                    </span>
+                }
+                @if (_uploading)
+                {
+                    <span class="staged-status">Uploading…</span>
+                }
+                @if (_attachmentError is not null)
+                {
+                    <span class="staged-error">@_attachmentError</span>
+                }
+            </div>
+        }
         @* The composer stays in the DOM — its JS behaviour (Enter without a newline, the input
            history) binds to the element once, on the first render — so a session that takes no
            chat hides it rather than replacing it, as the plain client's composer does. *@
         <form @onsubmit="SendAsync" @onsubmit:preventDefault="true" class="composer-row" hidden="@(!ComposerWritable)">
+            @* A label, so the whole button opens the file picker; the visually hidden input keeps
+               it keyboard-reachable (focus-within draws the ring on the label), as v1's. *@
+            <label class="btn-ghost composer-attach @(_running || _uploading ? "disabled" : null)" title="Attach a file">
+                <RbIcon Name="paperclip" Size="18" />
+                <span class="visually-hidden">Attach a file</span>
+                <InputFile OnChange="StageFiles" multiple class="visually-hidden"
+                           disabled="@(_running || _uploading)" />
+            </label>
             <textarea class="form-control" placeholder="Type your message..." rows="1" aria-label="Message input"
                       @bind="_draft" @bind:event="oninput" @ref="_input" @onkeydown="HandleKeyDownAsync"
                       disabled="@_running"></textarea>
             <button type="submit" class="btn-send" title="Send" aria-label="Send"
-                    disabled="@(string.IsNullOrWhiteSpace(_draft) || _running)">
+                    disabled="@(!CanSend || _running || _uploading)">
                 <RbIcon Name="send" Size="18" />
             </button>
             @if (ShowStop)
@@ -402,41 +538,6 @@
     /// "Stopped" note — or up to 60 s, whichever comes first.</summary>
     private static readonly TimeSpan StopPollInterval = TimeSpan.FromSeconds(2);
     private const int StopPollTries = 30;
-
-    private enum ItemKind { User, Assistant, Tool, Event, Notice, Error }
-
-    /// <summary>One entry of the transcript: a message, a tool call, or a note about the run.</summary>
-    private sealed class Item(ItemKind kind, DateTimeOffset at)
-    {
-        public ItemKind Kind { get; } = kind;
-        public DateTimeOffset At { get; } = at;
-        public StringBuilder Text { get; } = new();
-        public string? Id { get; init; }
-        public string? ToolName { get; init; }
-        public StringBuilder Args { get; } = new();
-        public string? Result { get; set; }
-
-        /// <summary>Set when the message is an event the session took, not the user's words.</summary>
-        public EventMessage? Event { get; init; }
-
-        private int _renderedLength = -1;
-        private string _html = "";
-
-        /// <summary>The text as sanitized HTML, rendered again only when the text has grown.</summary>
-        public string Html()
-        {
-            if (_renderedLength != Text.Length)
-            {
-                _html = SafeMarkdownRenderer.RenderSafe(Text.ToString());
-                LinkedPages = SafeMarkdownRenderer.LinkedPages(_html);
-                _renderedLength = Text.Length;
-            }
-            return _html;
-        }
-
-        /// <summary>The workspace pages the text links to; current after <see cref="Html"/>.</summary>
-        public IReadOnlyList<string> LinkedPages { get; private set; } = [];
-    }
 
     private ThreadList? _threads;
     private List<Item>? _items;
@@ -548,7 +649,7 @@
 
     // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
 
-    // The More menu: open state, the menu itself — the button it hangs from, the three menu
+    // The More menu: open state, the menu itself — the button it hangs from, the four menu
     // items, and which one has focus (arrow keys move it, Escape closes the menu and returns
     // focus to the button) — the DotNet reference chat.js holds to close the menu when focus
     // leaves it, and the flag that starts focus at the first item when the menu opens.
@@ -557,6 +658,7 @@
     private ElementReference _moreButton;
     private ElementReference _filesMenuItem;
     private ElementReference _schedulesMenuItem;
+    private ElementReference _savedMenuItem;
     private ElementReference _infoMenuItem;
     private DotNetObjectReference<Chat>? _moreMenuRef;
     private int _moreItemIndex;
@@ -574,6 +676,57 @@
     private bool _infoOpen;
     private bool _infoFromMenu;
     private bool _focusInfoButton;
+
+    // ── Attachments, detail level, transcript cache and saved responses (UI.5b) ───
+
+    /// <summary>One file the user picked for the next message (v1's staged attachments): its
+    /// name, its size, and the bytes to upload. The id keys the chip: the same file can be picked
+    /// twice, and a display name is no key.</summary>
+    private sealed class StagedFile(int id, string name, long size, IBrowserFile file)
+    {
+        public int Id { get; } = id;
+        public string Name { get; } = name;
+        public long Size { get; } = size;
+        public IBrowserFile File { get; } = file;
+    }
+
+    // The files picked for the next message, as chips "name (size)" with a remove button; the
+    // upload's error while the chips stay; and the guard while an upload goes (Send's and the
+    // attach button's).
+    private readonly List<StagedFile> _staged = [];
+    private int _stagedNextId;
+    private string? _attachmentError;
+    private bool _uploading;
+
+    /// <summary>Whether the Send button has something to send: text, or at least one picked file
+    /// (sending with files and no text is allowed, as app.js allows it).</summary>
+    private bool CanSend => !string.IsNullOrWhiteSpace(_draft) || _staged.Count > 0;
+
+    // The Simple / Detailed view (v1's toggle): Detailed is the default; the browser's last
+    // choice replaces it on the circuit's first render.
+    private bool _detailed = true;
+
+    // The transcript cache (UI.5b): true while the transcript on screen is this browser's cache,
+    // until the Host's history replaces it. The cache itself — read once from the browser's
+    // storage and kept in step; null until the first read.
+    private bool _refreshing;
+    private IReadOnlyList<CachedThread>? _transcriptCache;
+
+    // The saved responses (UI.5b): this browser's copies of agent replies, newest first; the
+    // panel's open state; the entry being viewed (expanded); the delete button armed for its
+    // second click, with the timer that makes it ask again; and the save flow on a bubble — the
+    // item whose label is being asked for, and the label itself.
+    private IReadOnlyList<SavedResponse> _savedResponses = [];
+    private bool _savedOpen;
+    private string? _viewingSaved;
+    private string? _confirmDeleteSaved;
+    private CancellationTokenSource? _deleteReset;
+    private Item? _savingItem;
+    private string _saveLabel = "";
+
+    /// <summary>The JSON the browser's storage carries (transcript cache, saved responses):
+    /// camelCase, as the rest of the UI's JSON is.</summary>
+    private static readonly JsonSerializerOptions StorageJson = new(JsonSerializerDefaults.Web);
 
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
     private static readonly string UiVersion =
@@ -626,6 +779,15 @@
         var zone = await JS.InvokeAsync<string?>("chatHelpers.getBrowserTimezone");
         if (!string.IsNullOrEmpty(zone) && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found))
             _displayZone = found;
+        // The Simple / Detailed view this browser last chose (UI.5b); Detailed until it chose.
+        _detailed = await JS.InvokeAsync<string>("chatHelpers.getDetailLevel") == "detailed";
+        // This browser's saved responses (UI.5b), and — when the page's own load left the
+        // transcript empty (the Host unreachable) — its cached transcript, with the
+        // "Refreshing…" line while the Refresh button, the feed or the next send catches the
+        // page up.
+        await LoadSavedAsync();
+        if (_items is null)
+            await ShowCachedTranscriptAsync();
         // From here on the feed follows the Host, and its notifications fold into this page. The
         // page reads the feed's place out of the browser and hands it to the loop; from then on the
         // page is what remembers it — the loop runs off the circuit's thread, the browser isn't.
@@ -660,11 +822,88 @@
             if (_running)
                 return; // the transcript on screen is ahead of the history until the run ends
             var history = await Host.GetHistoryAsync(_threadId);
-            _items = history.Select(FromHistory).ToList();
+            await ShowHistoryAsync(_threadId, history);
         }
         catch (Exception ex) when (IsHostFailure(ex))
         {
             _error = $"Can't reach RockBot's Host: {ex.Message}";
+        }
+    }
+
+    /// <summary>Shows a thread's history from the Host, and remembers it in this browser's
+    /// transcript cache (UI.5b), so the next page open or thread switch shows it at once until
+    /// the Host's history arrives.</summary>
+    private async Task ShowHistoryAsync(string threadId, IReadOnlyList<HistoryMessage> history)
+    {
+        _items = history.Select(FromHistory).ToList();
+        _refreshing = false; // the Host's history replaces the cache on screen
+        await RememberTranscriptAsync(threadId, _items);
+    }
+
+    /// <summary>Shows this browser's cached transcript for the open thread at once (UI.5b), with
+    /// the "Refreshing…" line while the Host's history is on its way; a thread the cache doesn't
+    /// know shows the loading line as before. The cache is replaced when the Host's history
+    /// arrives, and kept when it doesn't.</summary>
+    private async Task ShowCachedTranscriptAsync()
+    {
+        _items = null;
+        _refreshing = false;
+        var cached = await ReadTranscriptCacheAsync();
+        if (cached.FirstOrDefault(t => t.ThreadId == _threadId) is { Messages.Count: > 0 } thread)
+        {
+            _items = [.. thread.Messages.Select(ToCachedItem)];
+            _refreshing = true;
+        }
+    }
+
+    /// <summary>One cached message as a transcript entry: the cache holds only the messages —
+    /// the working detail is not cached — with its role and time.</summary>
+    private static Item ToCachedItem(CachedMessage message)
+    {
+        var item = new Item(message.Role == "user" ? ItemKind.User : ItemKind.Assistant, message.At);
+        item.Text.Append(message.Text);
+        return item;
+    }
+
+    /// <summary>The transcript cache as this browser's storage holds it, read once (UI.5b). A
+    /// storage that can't be read is a fresh browser's — nothing cached — and the page waits for
+    /// the Host as it always did.</summary>
+    private async Task<IReadOnlyList<CachedThread>> ReadTranscriptCacheAsync()
+    {
+        if (_transcriptCache is not null)
+            return _transcriptCache;
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("chatHelpers.getTranscriptCache");
+            _transcriptCache = string.IsNullOrEmpty(json)
+                ? []
+                : JsonSerializer.Deserialize<List<CachedThread>>(json, StorageJson) ?? [];
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            _transcriptCache = [];
+        }
+        return _transcriptCache;
+    }
+
+    /// <summary>Remembers a thread's transcript in this browser's cache (UI.5b): the messages the
+    /// transcript showed — the working detail (tool cards, events, notes) is not cached — newest
+    /// last, as the Host's history lists them. A write that fails only means the next page open
+    /// waits for the Host.</summary>
+    private async Task RememberTranscriptAsync(string threadId, List<Item> items)
+    {
+        try
+        {
+            var messages = items
+                .Where(item => item.Kind is ItemKind.User or ItemKind.Assistant)
+                .Select(item => new CachedMessage(item.Kind == ItemKind.User ? "user" : "assistant", item.Text.ToString(), item.At))
+                .ToList();
+            var cache = await ReadTranscriptCacheAsync();
+            _transcriptCache = TranscriptCache.Remember(cache, threadId, messages);
+            await JS.InvokeVoidAsync("chatHelpers.setTranscriptCache", JsonSerializer.Serialize(_transcriptCache, StorageJson));
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
         }
     }
 
@@ -684,9 +923,10 @@
             return;
         StopFollowing();
         _threadId = threadId;
-        _items = null;
         _model = null; // the picked thread's own
         ClearSettledCards(); // another thread: the decided cards and errors go with it
+        CancelSave(); // the bubble being labeled went with the old transcript
+        await ShowCachedTranscriptAsync(); // this browser's last transcript for it, at once
         await RefreshAsync();
         await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
     }
@@ -696,9 +936,11 @@
         StopFollowing();
         _threadId = $"web-{DateTime.UtcNow:yyyy-MM-dd}-{Convert.ToHexStringLower(Guid.NewGuid().ToByteArray(), 0, 4)}";
         _items = [];
+        _refreshing = false; // a new conversation has no cache to show
         _error = null;
         _model = _threads?.DefaultModel;
         ClearSettledCards(); // a new conversation: the old thread's decided cards go
+        CancelSave();
         await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
     }
 
@@ -708,20 +950,98 @@
             await SendAsync();
     }
 
+    /// <summary>The files the user picked for the next message (v1's staged attachments): each
+    /// becomes a chip "name (size)". One over the cap shows its reason and isn't staged — the
+    /// Host would refuse it anyway (its 413), and this spares the round trip.</summary>
+    private void StageFiles(InputFileChangeEventArgs e)
+    {
+        _attachmentError = null;
+        foreach (var file in e.GetMultipleFiles(e.FileCount))
+        {
+            if (file.Size > Ui.MaxUploadBytes)
+            {
+                _attachmentError = $"{file.Name} is {FilesText.FormatSize(file.Size)}, over the {FilesText.FormatSize(Ui.MaxUploadBytes)} limit.";
+                continue;
+            }
+            _staged.Add(new StagedFile(_stagedNextId++, file.Name, file.Size, file));
+        }
+    }
+
+    private void RemoveStaged(StagedFile staged)
+    {
+        // Drops it from the next message only; nothing was uploaded yet.
+        _staged.Remove(staged);
+        _attachmentError = null;
+    }
+
+    /// <summary>The Simple / Detailed view (v1's toggle, UI.5b): the label stays put,
+    /// aria-pressed carries the state; the browser's choice is remembered, Detailed until it
+    /// chose.</summary>
+    private async Task ToggleDetailAsync()
+    {
+        _detailed = !_detailed;
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.setDetailLevel", _detailed ? "detailed" : "simple");
+        }
+        catch (JSException)
+        {
+            // Not remembered; this page still switches.
+        }
+    }
+
     private async Task SendAsync()
     {
+        if (_running || _uploading)
+            return;
         var text = _draft.Trim();
-        if (text.Length == 0 || _running)
+        List<StagedFile> staged = _staged.Count > 0 ? [.. _staged] : [];
+        if (text.Length == 0 && staged.Count == 0)
             return;
         // Everything the run needs is settled before the first await: another handler (a second
         // Enter, a click on another conversation) can run while this one waits.
         var threadId = _threadId;
         var model = _model;
-        _draft = "";
         _error = null;
+        _attachmentError = null;
+        IReadOnlyList<string>? attachments = null;
+
+        // Files go up first; on failure the error shows beside the chips, the files stay picked,
+        // and nothing is sent (app.js's submit).
+        if (staged.Count > 0)
+        {
+            _uploading = true;
+            StateHasChanged();
+            try
+            {
+                // Blazor's OpenReadStream defaults to 512 KB and throws past it, so the cap goes
+                // in explicitly; the picker already refused what's over it.
+                var uploads = staged
+                    .Select(file => new UploadFile(file.Name, file.File.OpenReadStream(Ui.MaxUploadBytes)))
+                    .ToList();
+                attachments = [.. (await Host.UploadAsync(uploads)).Select(uploaded => uploaded.Path)];
+                foreach (var file in staged)
+                    _staged.Remove(file);
+            }
+            catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException
+                or IOException || IsHostFailure(ex))
+            {
+                _attachmentError = ex.Message;
+            }
+            finally
+            {
+                _uploading = false;
+            }
+            if (_attachmentError is not null)
+                return; // the chips stay for the next try; nothing goes to the Host
+        }
+
+        _draft = "";
         _items ??= [];
         var user = new Item(ItemKind.User, DateTimeOffset.Now);
-        user.Text.Append(text);
+        // The bubble shows the 📎 lines beside the text, as app.js joins them; the message itself
+        // goes to the run as typed, the files riding as forwardedProps.attachments.
+        user.Text.Append(string.Join('\n', staged.Select(file => "📎 " + file.Name).Prepend(text).Where(line => line.Length > 0)));
         _items.Add(user);
         _running = true;
         _streamingText = false;
@@ -733,7 +1053,7 @@
         {
             await JS.InvokeVoidAsync("chatHelpers.addToHistory", _input, text);
             await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
-            await foreach (var e in Host.RunAsync(threadId, text, model, run.Token))
+            await foreach (var e in Host.RunAsync(threadId, text, model, attachments, run.Token))
             {
                 if (Apply(items, e))
                     RenderSoon(force: !IsDelta(e));
@@ -797,7 +1117,7 @@
             _reloadAfterRun = false;
             try
             {
-                _items = (await Host.GetHistoryAsync(threadId)).Select(FromHistory).ToList();
+                await ShowHistoryAsync(threadId, await Host.GetHistoryAsync(threadId));
             }
             catch (Exception ex) when (IsHostFailure(ex))
             {
@@ -879,7 +1199,7 @@
                 if (threads.Threads.FirstOrDefault(t => t.Id == threadId)?.Running != true)
                 {
                     _threads = threads;
-                    _items = (await Host.GetHistoryAsync(threadId, token)).Select(FromHistory).ToList();
+                    await ShowHistoryAsync(threadId, await Host.GetHistoryAsync(threadId, token));
                     break;
                 }
             }
@@ -1027,6 +1347,14 @@
     private static string ThreadLabel(ThreadInfo thread) =>
         (thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
 
+    /// <summary>The name the Saved panel gives a response's thread: the picker's label when it
+    /// knows the thread, the raw id otherwise. A saved response is a copy, not a live thread, so
+    /// the working marker the picker adds is left off.</summary>
+    private string SavedThreadLabel(string threadId) =>
+        _threads?.Threads.FirstOrDefault(t => t.Id == threadId) is { } thread
+            ? thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})"
+            : threadId;
+
     // ── The feed (UI.3) ────────────────────────────────────────────────────
 
     /// <summary>True while the open conversation takes chat: a user thread, or one the picker
@@ -1128,7 +1456,7 @@
                 _reloadAfterRun = true; // a run started while the history loaded; its end reloads instead
                 return;
             }
-            _items = history.Select(FromHistory).ToList();
+            await ShowHistoryAsync(threadId, history);
             // A decided card's outcome stays: it goes with the next decision or another thread,
             // not with this reload.
             StateHasChanged();
@@ -1188,6 +1516,7 @@
         _operationsOpen = false;
         _filesOpen = false;
         _schedulesOpen = false;
+        _savedOpen = false;
         await MarkReadAsync(); // opening the panel reads everything it shows
         StateHasChanged();
     }
@@ -1588,6 +1917,7 @@
         _operationsOpen = false;
         _filesOpen = false;
         _schedulesOpen = false;
+        _savedOpen = false;
         await LoadRulesAsync();
         await RefreshApprovalsAsync();
         StateHasChanged();
@@ -1612,6 +1942,7 @@
         _approvalsOpen = false;
         _filesOpen = false;
         _schedulesOpen = false;
+        _savedOpen = false;
         await RefreshApprovalsAsync(); // the plain client's Operations tab loads on opening
         StateHasChanged();
     }
@@ -1886,6 +2217,135 @@
         });
     }
 
+    // ── Saved responses (UI.5b) ────────────────────────────────────────────
+
+    /// <summary>Asks for a label for an agent reply (v1's save flow): the bubble's bookmark
+    /// arms it, and the label input opens under the bubble.</summary>
+    private void StartSaveFlow(Item item)
+    {
+        _savingItem = item;
+        _saveLabel = "";
+    }
+
+    private void CancelSave()
+    {
+        _savingItem = null;
+        _saveLabel = "";
+    }
+
+    /// <summary>Esc on the label input cancels, as v1's.</summary>
+    private void HandleSaveLabelKeyDown(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            CancelSave();
+    }
+
+    /// <summary>Saves the reply being labeled into this browser's list: the text as it stands,
+    /// the label if one was given — the panel shows the reply's first line without it — and
+    /// when. The oldest go past the cap (SavedResponses).</summary>
+    private async Task ConfirmSave()
+    {
+        if (_savingItem is not { } item)
+            return;
+        _savingItem = null;
+        var saved = new SavedResponse(Guid.NewGuid().ToString("N"), _saveLabel.Trim(), item.Text.ToString(), _threadId, DateTimeOffset.UtcNow);
+        _saveLabel = "";
+        _savedResponses = SavedResponses.Add(_savedResponses, saved);
+        await PersistSavedAsync();
+    }
+
+    /// <summary>The saved list as this browser's storage holds it (UI.5b), read once when the
+    /// page opens. A storage that can't be read is a fresh browser's — nothing saved.</summary>
+    private async Task LoadSavedAsync()
+    {
+        try
+        {
+            var json = await JS.InvokeAsync<string?>("chatHelpers.getSavedResponses");
+            _savedResponses = string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<SavedResponse>>(json, StorageJson) ?? [];
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            _savedResponses = [];
+        }
+    }
+
+    /// <summary>Writes the saved list to this browser's storage; a write that fails only means
+    /// the next page open shows less.</summary>
+    private async Task PersistSavedAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.setSavedResponses", JsonSerializer.Serialize(_savedResponses, StorageJson));
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    /// <summary>View expands inline: the entry's text as it was saved, under its line.</summary>
+    private void ToggleViewSaved(string id) =>
+        _viewingSaved = _viewingSaved == id ? null : id;
+
+    /// <summary>Insert puts the saved response into the composer as the draft, and closes the
+    /// panel, as v1's Insert into chat does — the text goes to the message as typed.</summary>
+    private async Task InsertSavedAsync(SavedResponse saved)
+    {
+        _savedOpen = false;
+        _viewingSaved = null;
+        _confirmDeleteSaved = null;
+        Stop(_deleteReset);
+        _deleteReset = null; // nulled at once: a later arm must never stop a source already disposed
+        _draft = saved.Text;
+        StateHasChanged();
+        await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
+    }
+
+    /// <summary>Delete asks twice, as the Schedules panel's cancel does (app.js's
+    /// confirmCancel): the first click arms it, the second deletes; after four seconds it asks
+    /// again.</summary>
+    private async Task DeleteSavedAsync(SavedResponse saved)
+    {
+        if (_confirmDeleteSaved != saved.Id)
+        {
+            AskDeleteSaved(saved.Id);
+            StateHasChanged();
+            return;
+        }
+        Stop(_deleteReset);
+        _deleteReset = null; // nulled at once: a later arm must never stop a source already disposed
+        _confirmDeleteSaved = null;
+        if (_viewingSaved == saved.Id)
+            _viewingSaved = null;
+        _savedResponses = SavedResponses.Remove(_savedResponses, saved.Id);
+        await PersistSavedAsync();
+    }
+
+    private void AskDeleteSaved(string id)
+    {
+        Stop(_deleteReset);
+        _confirmDeleteSaved = id;
+        _deleteReset = new CancellationTokenSource();
+        var token = _deleteReset.Token;
+        _ = ResetDeleteConfirmSoonAsync(id, token);
+    }
+
+    private async Task ResetDeleteConfirmSoonAsync(string id, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(SavedResponses.ConfirmTime, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // answered or replaced: the button keeps its new state
+        }
+        if (_confirmDeleteSaved == id && !_disposed)
+        {
+            _confirmDeleteSaved = null;
+            StateHasChanged(); // it asks again, as app.js's timeout does
+        }
+    }
+
     // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
 
     private async Task ToggleMoreAsync()
@@ -1932,7 +2392,7 @@
         var step = e.Key switch { "ArrowDown" => 1, "ArrowUp" => -1, _ => 0 };
         if (step == 0)
             return;
-        _moreItemIndex = (_moreItemIndex + step + 3) % 3;
+        _moreItemIndex = (_moreItemIndex + step + 4) % 4;
         try
         {
             await FocusMoreItemAsync();
@@ -1945,7 +2405,7 @@
 
     private async Task FocusMoreItemAsync()
     {
-        var item = _moreItemIndex switch { 0 => _filesMenuItem, 1 => _schedulesMenuItem, _ => _infoMenuItem };
+        var item = _moreItemIndex switch { 0 => _filesMenuItem, 1 => _schedulesMenuItem, 2 => _savedMenuItem, _ => _infoMenuItem };
         await item.FocusAsync();
     }
 
@@ -1957,6 +2417,7 @@
         _approvalsOpen = false;
         _operationsOpen = false;
         _schedulesOpen = false;
+        _savedOpen = false;
         StateHasChanged();
     }
 
@@ -1968,6 +2429,19 @@
         _approvalsOpen = false;
         _operationsOpen = false;
         _filesOpen = false;
+        _savedOpen = false;
+        StateHasChanged();
+    }
+
+    private async Task OpenSavedFromMenuAsync()
+    {
+        _moreOpen = false;
+        _savedOpen = true;
+        _activityOpen = false; // only one of the panels is open at a time
+        _approvalsOpen = false;
+        _operationsOpen = false;
+        _filesOpen = false;
+        _schedulesOpen = false;
         StateHasChanged();
     }
 
@@ -1985,6 +2459,17 @@
         await _moreButton.FocusAsync(); // focus goes back to the button that opened the panel
     }
 
+    private async Task CloseSavedAsync()
+    {
+        _savedOpen = false;
+        _viewingSaved = null;
+        _confirmDeleteSaved = null;
+        Stop(_deleteReset);
+        _deleteReset = null; // nulled at once: a later arm must never stop a source already disposed
+        StateHasChanged();
+        await _moreButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
     /// <summary>The agent info dialog opens from the More menu or from the connection pill's
     /// popover link; it is a modal on top of whatever is behind it, not a panel among panels.
     /// Where it was opened from is remembered, so closing it returns focus there.</summary>
@@ -1993,6 +2478,7 @@
         _moreOpen = false;
         _infoFromMenu = true; // opened from the More menu: focus returns to its button on close
         _infoOpen = true;
+        _savedOpen = false; // the dialog covers whatever is behind it: the panel goes with it
         StateHasChanged();
     }
 
@@ -2025,5 +2511,7 @@
         foreach (var poll in _signInPolls.Values)
             Stop(poll);
         Stop(_stopPoll);
+        Stop(_deleteReset);
+        _deleteReset = null;
     }
 }
