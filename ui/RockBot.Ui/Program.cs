@@ -47,6 +47,7 @@ app.MapStaticAssets();
 app.MapRockBotAuthEndpoints(authOptions);
 app.MapGet("/health", () => Results.Ok()).AllowAnonymous();
 app.MapWorkspaceRaw();
+app.MapWorkspaceDownload();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();

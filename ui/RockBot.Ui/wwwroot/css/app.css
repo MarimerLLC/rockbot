@@ -386,6 +386,90 @@ button.activity-icon:not(.active):focus-visible,
     }
 }
 
+/* ── More menu, Files and Schedules (UI.5a) ───────────────────────────────
+   The header's More menu floats under its button in the connection popover's
+   colours, so the two read as one family. The Files panel's bar holds the
+   breadcrumb, "Show hidden" and "Reload" on one line, as the plain client's
+   files bar does; the Schedules panel's edit form stacks app.js's form-field
+   labels above their inputs. */
+
+.more-menu {
+    position: relative;
+    display: inline-flex;
+}
+
+/* A transparent backdrop: a click anywhere else closes the menu, as the
+   browser's own menus do. It sits in the header's stacking context, so it
+   covers the panels below without covering the dialog's overlay. */
+.more-menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 900;
+}
+
+.more-menu-list {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    z-index: 901;
+    min-width: 170px;
+    padding: var(--rb-space-1);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: var(--rb-radius-lg);
+    background: var(--rb-popover-bg);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
+.more-menu-item {
+    display: flex;
+    align-items: center;
+    gap: var(--rb-space-2);
+    width: 100%;
+    padding: var(--rb-space-2) var(--rb-space-3);
+    border: 0;
+    border-radius: var(--rb-radius-md);
+    background: none;
+    color: var(--rb-popover-fg);
+    font: inherit;
+    font-size: var(--rb-text-sm);
+    text-align: left;
+    cursor: pointer;
+}
+
+.more-menu-item:hover { background: rgba(255, 255, 255, 0.1); }
+
+.more-menu-item:focus-visible {
+    outline: 2px solid var(--rb-popover-fg);
+    outline-offset: -2px;
+}
+
+.files-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--rb-space-2) var(--rb-space-4);
+    margin-bottom: var(--rb-space-2);
+    font-size: var(--rb-text-sm);
+}
+
+.files-path {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--rb-space-1);
+}
+
+.files-hidden-check { margin: 0; }
+
+.schedule-field { display: block; margin-bottom: var(--rb-space-3); }
+
+.schedule-field > span {
+    display: block;
+    margin-bottom: var(--rb-space-1);
+    color: var(--rb-fg-muted-on-tint);
+    font-size: var(--rb-text-sm);
+}
+
 /* ── Message rows and avatars ──────────────────────────────────────────── */
 
 .message-wrapper {

@@ -326,6 +326,34 @@ window.chatHelpers = {
         writeFeedId('rockbot.feedRead', id);
     },
 
+    // The last workspace folder the Files panel (UI.5a) listed successfully, as the plain
+    // client's filesPath does: the panel opens there. Storage can be unavailable (private
+    // windows, blocked site data): reading then gives the workspace root, and the folder
+    // lasts the page only.
+    getFilesPath: function () {
+        try {
+            return window.localStorage.getItem('rockbot.filesPath') || '.';
+        } catch (e) {
+            return '.';
+        }
+    },
+
+    setFilesPath: function (path) {
+        try {
+            window.localStorage.setItem('rockbot.filesPath', path);
+        } catch (e) {
+            // Not remembered; the folder still lists for this page.
+        }
+    },
+
+    clearFilesPath: function () {
+        try {
+            window.localStorage.removeItem('rockbot.filesPath');
+        } catch (e) {
+            // Nothing to clear.
+        }
+    },
+
     endRestore: function (caughtUp, onlyIfComplete) {
         return window.rbSnapshot.endRestore(!!caughtUp, !!onlyIfComplete);
     },
@@ -506,6 +534,20 @@ window.chatHelpers = {
         }
         element._historyIndex = -1;
         element._draft = '';
+    },
+
+    // The More menu (UI.5a): the arrow keys move between its items (Chat.razor's keydown
+    // handler does that), so the page must not scroll with them; and focus leaving the menu
+    // closes it, through Chat.razor's close — which keeps it shut when the menu was already
+    // closed, so Tabbing past the More button on its own doesn't pull focus back.
+    watchMoreMenu: function (menu, closer) {
+        menu.addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+        });
+        menu.addEventListener('focusout', function (e) {
+            if (!e.relatedTarget || !menu.contains(e.relatedTarget))
+                closer.invokeMethodAsync('CloseMoreMenu').catch(function () { });
+        });
     },
 
     focusInputOnWindowFocus: function (element) {
