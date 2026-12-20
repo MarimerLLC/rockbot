@@ -30,13 +30,15 @@
                     @onchange="e => SelectThreadAsync(e.Value?.ToString())">
                 @if (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId))
                 {
-                    <option value="@_threadId">@_threadId</option>
+                    <option value="@_threadId" selected="true">@_threadId</option>
                 }
                 @if (_threads is not null)
                 {
                     @foreach (var thread in _threads.Threads)
                     {
-                        <option value="@thread.Id">@ThreadLabel(thread)</option>
+                        @* selected follows _threadId, so the picker keeps showing the open thread when
+                           the list re-renders (a new session arriving at the top must not take over). *@
+                        <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadLabel(thread)</option>
                     }
                 }
             </select>
@@ -51,7 +53,7 @@
                         @onchange="e => _model = e.Value?.ToString()">
                     @foreach (var model in _threads.Models)
                     {
-                        <option value="@model">@model</option>
+                        <option value="@model" selected="@(model == _model)">@model</option>
                     }
                 </select>
             }
