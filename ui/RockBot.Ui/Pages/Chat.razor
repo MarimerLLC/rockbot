@@ -656,6 +656,19 @@
         catch (Exception ex) when (IsHostFailure(ex))
         {
         }
+        // The run this page streamed has ended, but the Host's worker is still finishing the turn
+        // (closing the run, mirroring, handing on), so the list may still say the thread is
+        // working. Treat the open thread as not running, or the Stop button would stay after the
+        // run; a later run shows up through the feed, the 30 s poll or the next send.
+        var threads = _threads;
+        if (threads is not null && threadId == _threadId &&
+            threads.Threads.FirstOrDefault(t => t.Id == threadId) is { Running: true })
+        {
+            _threads = threads with
+            {
+                Threads = [.. threads.Threads.Select(t => t.Id == threadId ? t with { Running = false } : t)]
+            };
+        }
         // The run ended: its calls may have come to wait for approval (or run on past it).
         await RefreshApprovalsAsync();
         // A feed notification arrived during the run and its reload was skipped: show what it
@@ -1163,7 +1176,8 @@
 
     /// <summary>The 30 s poll of the waiting calls, the operations and the sign-in list, as the
     /// plain client's refreshCounts interval does (UI.4b extends it; it is the one loop). It runs
-    /// off the circuit's thread and renders through it; it stops on dispose.</summary>
+    /// off the circuit's thread and renders through it; it stops on dispose. The thread list rides
+    /// along, so a stale Running flag from any source clears within 30 s.</summary>
     private void StartApprovalPoll()
     {
         _approvalPoll = new CancellationTokenSource();
@@ -1177,7 +1191,11 @@
                 {
                     try
                     {
-                        await InvokeAsync(() => RefreshApprovalsAsync(token));
+                        await InvokeAsync(async () =>
+                        {
+                            await RefreshApprovalsAsync(token);
+                            await RefreshThreadListForPollAsync(token);
+                        });
                     }
                     catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException or ObjectDisposedException)
                     {
@@ -1189,6 +1207,23 @@
             {
             }
         });
+    }
+
+    /// <summary>The 30 s poll re-reads the thread list beside the waiting calls: a stale Running
+    /// flag from any source — the Host's worker still finishing a turn whose stream ended here, or
+    /// another client's run ending — clears within 30 s. The picker's selection follows _threadId,
+    /// so the re-rendered list keeps showing the open thread. A failure is not the page's: the
+    /// next tick tries again.</summary>
+    private async Task RefreshThreadListForPollAsync(CancellationToken token)
+    {
+        try
+        {
+            _threads = await Host.GetThreadsAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
     }
 
     /// <summary>The waiting calls, the operations and the sign-in servers, however often they are
