@@ -41,11 +41,11 @@ public static class AgUiEndpoints
 
     /// <summary>
     /// Stops the run a thread is working on (#988): the kernel cancels its turn, closes the run and
-    /// notes the stop, so the thread's stream ends with <c>rockbot.stopped</c>. The body says whether
-    /// a run was actually running.
+    /// notes the stop, so the thread's stream ends with <c>rockbot.stopped</c>. Only a user
+    /// thread's open run can be stopped; the body says whether a run was actually stopped.
     /// </summary>
-    private static IResult CancelAsync(string threadId, SessionRunner runner) =>
-        Results.Ok(new { stopped = runner.CancelTurn(threadId) });
+    private static async Task<IResult> CancelAsync(string threadId, SessionRunner runner, CancellationToken ct) =>
+        Results.Ok(new { stopped = await runner.CancelTurnAsync(threadId, ct) });
 
     private static async Task RunAsync(
         HttpContext context, SessionRunner runner, KernelStore store, KernelOptions options, IModelCatalog models,

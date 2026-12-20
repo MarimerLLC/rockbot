@@ -275,6 +275,21 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task Cancel_ForABackgroundRunsThread_SaysStoppedFalse()
+    {
+        // Only a user thread's run is stopped: a background run hands its outcome on (#988).
+        var store = _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>();
+        await store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "thread-1");
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui/threads/run-1/cancel",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsFalse(JsonNode.Parse(await response.Content.ReadAsStringAsync())!["stopped"]!.GetValue<bool>());
+    }
+
+    [TestMethod]
     public async Task ACancelWithoutTheToken_IsRefused()
     {
         using var client = _factory.CreateClient();

@@ -22,6 +22,7 @@ public sealed class ChatPageTests
     private WebApplicationFactory<Program> _ui = null!;
     private readonly ConcurrentQueue<string> _runBodies = new();
     private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
+    private volatile bool _mainRunning; // whether the thread list says main is working
 
     [TestInitialize]
     public async Task Init()
@@ -40,7 +41,7 @@ public sealed class ChatPageTests
             models = new[] { "strong", "local" },
             threads = new[]
             {
-                new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = false },
+                new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = _mainRunning },
                 new { id = "schedule-1", kind = "schedule", model = "local", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = true },
             },
         }));
@@ -194,6 +195,19 @@ public sealed class ChatPageTests
             await foreach (var _ in host.RunAsync("main", "refuse me", null)) { }
         });
         Assert.AreEqual("That thread is busy.", ex.Message);
+    }
+
+    [TestMethod]
+    public async Task ARunningUserThread_ShowsStopBesideSend_NotInsteadOfIt()
+    {
+        _mainRunning = true; // the thread list says main is working (another client started its run)
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        // #988: the Send button stays; the Stop button shows beside it while the user thread runs.
+        StringAssert.Contains(html, "btn-send");
+        StringAssert.Contains(html, "composer-cancel");
     }
 
     [TestMethod]
