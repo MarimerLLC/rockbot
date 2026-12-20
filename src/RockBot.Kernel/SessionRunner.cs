@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using RockBot.Kernel.Store;
 
@@ -13,11 +14,13 @@ namespace RockBot.Kernel;
 /// </summary>
 public sealed class SessionRunner(
     KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null,
-    Mcp.A2AInbound? inbound = null, BackgroundSlots? slots = null)
+    Mcp.A2AInbound? inbound = null, BackgroundSlots? slots = null, Workspace.HistoryMirror? mirror = null)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
     private readonly Dictionary<string, (Task Task, bool WokenAgain)> _workers = [];
+    // Each running turn's own source, so CancelTurn can stop one turn without stopping the others.
+    private readonly Dictionary<string, CancellationTokenSource> _turns = [];
     private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
     private readonly CancellationTokenSource _stopping = new();
 
@@ -77,6 +80,22 @@ public sealed class SessionRunner(
         }
     }
 
+    /// <summary>
+    /// Stops the session's running turn (the user's Stop, #988): cancels just that turn's source,
+    /// so the run is closed and the stop noted while the worker goes on with any pending inputs.
+    /// True when a turn was running; false when the session was idle. Shutdown is untouched.
+    /// </summary>
+    public bool CancelTurn(string sessionId)
+    {
+        lock (_gate)
+        {
+            if (!_turns.TryGetValue(sessionId, out var turn))
+                return false;
+            turn.Cancel();
+            return true;
+        }
+    }
+
     private async Task WorkAsync(string sessionId)
     {
         var ct = _stopping.Token;
@@ -96,12 +115,26 @@ public sealed class SessionRunner(
                     var background = slots is not null && BackgroundSlots.Counts(session.Kind) ? slots : null;
                     if (background is not null)
                         await background.AcquireAsync(session.Model, ct);
+                    // Each turn runs on its own source, linked to the shutdown's, so CancelTurn stops
+                    // this turn alone. A stop closes the run and notes it; the worker goes on either way.
+                    var turn = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    lock (_gate)
+                        _turns[sessionId] = turn;
                     try
                     {
-                        await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct, r => HandOnAsync(session, r));
+                        await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), turn.Token, r => HandOnAsync(session, r));
+                    }
+                    catch (OperationCanceledException) when (turn.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        await StoppedAsync(sessionId);
                     }
                     finally
                     {
+                        lock (_gate)
+                        {
+                            _turns.Remove(sessionId);
+                            turn.Dispose();
+                        }
                         background?.Release(session.Model);
                     }
                     continue;
@@ -128,6 +161,25 @@ public sealed class SessionRunner(
             // A failure outside any run (an empty run id), so listeners waiting for their input stop waiting.
             await BroadcastAsync(sessionId, new RunFailed(sessionId, "", $"The session could not run: {ex.Message}"));
         }
+    }
+
+    /// <summary>
+    /// What CancelTurn left behind: the run the turn had opened is closed (as an ended run's is), the
+    /// stop is noted in the history so the model sees it on its next turn — interrupted tool calls are
+    /// closed by <see cref="PromptBuilder"/> when the prompt is built — the history is mirrored, and
+    /// the listeners see the run's end, so a client following it sees <c>rockbot.stopped</c> and its
+    /// stream ends. The worker goes on: pending inputs still run in the next turn.
+    /// </summary>
+    private async Task StoppedAsync(string sessionId)
+    {
+        var openRun = (await store.GetSessionAsync(sessionId, CancellationToken.None))?.OpenRun;
+        if (openRun is null)
+            return; // the turn was cancelled before it opened a run: its inputs wait for the next turn
+        await store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
+        await store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Assistant, "Stopped: the user stopped this run.")], CancellationToken.None);
+        if (mirror is not null)
+            await mirror.SyncAsync(sessionId, CancellationToken.None); // after the note, so the JSONL carries it too
+        await BroadcastAsync(sessionId, new RunFinished(sessionId, openRun, "The user stopped the run."));
     }
 
     /// <summary>

@@ -52,6 +52,7 @@ public sealed class ChatPageTests
                 new { seq = 3L, role = "user", text = "[Event: watch]\nThe gate opened at dawn.", at = DateTimeOffset.UtcNow },
             })
             : Results.NotFound());
+        _host.MapPost("/agui/threads/{id}/cancel", (string id) => Results.Json(new { stopped = id == "main" }));
         _host.MapPost("/agui", async (HttpContext context) =>
         {
             var body = await new StreamReader(context.Request.Body).ReadToEndAsync();
@@ -193,6 +194,16 @@ public sealed class ChatPageTests
             await foreach (var _ in host.RunAsync("main", "refuse me", null)) { }
         });
         Assert.AreEqual("That thread is busy.", ex.Message);
+    }
+
+    [TestMethod]
+    public async Task Stop_PostsToTheThreadsCancel_AndSaysWhetherARunStopped()
+    {
+        var host = _ui.Services.GetRequiredService<HostClient>();
+
+        Assert.IsTrue(await host.StopRunAsync("main"));
+        Assert.IsFalse(await host.StopRunAsync("elsewhere"));
+        Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
     }
 
     [TestMethod]

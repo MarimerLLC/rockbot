@@ -29,6 +29,7 @@ internal sealed class KernelFixture : IDisposable
         var allTools = (tools ?? []).ToList();
         if (kernelTools)
             allTools.AddRange(KernelTools.Create(Store, Models, () => Runner!, Options, Time));
+        Mirror = new HistoryMirror(Store, Sandbox, NullLogger<HistoryMirror>.Instance);
         Loop = new AgentLoop(
             Store,
             Models,
@@ -36,12 +37,12 @@ internal sealed class KernelFixture : IDisposable
             new PromptBuilder(Options),
             new WorkspaceContextLoader(Sandbox, NullLogger<WorkspaceContextLoader>.Instance),
             new Compactor(Store, Options, NullLogger<Compactor>.Instance),
-            new HistoryMirror(Store, Sandbox, NullLogger<HistoryMirror>.Instance),
+            Mirror,
             Options,
             NullLogger<AgentLoop>.Instance,
             Time);
         Notifier = new Notifier(Store);
-        Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance, operations, slots: slots);
+        Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance, operations, slots: slots, mirror: Mirror);
         Scheduler = new Scheduler(Store, Runner, NullLogger<Scheduler>.Instance, Time, Sandbox);
     }
 
@@ -63,6 +64,8 @@ internal sealed class KernelFixture : IDisposable
     public KernelStore Store { get; }
 
     public InMemorySandbox Sandbox { get; }
+
+    public HistoryMirror Mirror { get; }
 
     public AgentLoop Loop { get; }
 

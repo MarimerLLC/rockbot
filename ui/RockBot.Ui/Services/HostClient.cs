@@ -269,6 +269,19 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     }
 
     /// <summary>
+    /// Stops the run a thread is working on (<c>POST /agui/threads/{id}/cancel</c>, #988): the
+    /// kernel cancels the turn, closes the run and notes the stop, so the thread's stream ends with
+    /// <c>rockbot.stopped</c>. Returns whether a run was actually running.
+    /// </summary>
+    public async Task<bool> StopRunAsync(string threadId, CancellationToken ct = default)
+    {
+        var result = await ReadAsync<StopRunResult>(PostRequest($"agui/threads/{Uri.EscapeDataString(threadId)}/cancel", new { }), ct);
+        return result.Stopped;
+    }
+
+    private sealed record StopRunResult(bool Stopped);
+
+    /// <summary>
     /// Sends a message to a thread and yields the AG-UI events of the run that takes it, as JSON
     /// objects (the <c>type</c> property names the event). <paramref name="model"/> is the alias
     /// the thread uses from this message on. Throws <see cref="HostRefusedException"/> when the

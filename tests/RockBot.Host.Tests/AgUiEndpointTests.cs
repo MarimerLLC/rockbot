@@ -233,6 +233,59 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task Cancel_StopsTheThreadsRunningRun_AndTheStreamEndsStopped()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        _model.Before = () => { inModel.TrySetResult(); return release.Task; };
+        _model.Delay = TimeSpan.FromSeconds(30); // the cancelled turn fails here, not in the script
+        _model.ReplyText("never answers");
+        using var client = AuthorizedClient();
+
+        var run = RunAsync(client, "thread-stop", "hi");
+        await inModel.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the turn is held in the model call
+        using var cancel = await client.PostAsync("/agui/threads/thread-stop/cancel",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+
+        Assert.AreEqual(HttpStatusCode.OK, cancel.StatusCode);
+        Assert.IsTrue(JsonNode.Parse(await cancel.Content.ReadAsStringAsync())!["stopped"]!.GetValue<bool>());
+        release.SetResult();
+
+        var events = await run;
+        Assert.AreEqual("CUSTOM", (string?)events[^2]["type"]);
+        Assert.AreEqual("rockbot.stopped", (string?)events[^2]["name"]);
+        Assert.AreEqual("The user stopped the run.", (string?)events[^2]["value"]!["reason"]);
+        Assert.AreEqual("RUN_FINISHED", (string?)events[^1]["type"]);
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-stop/messages");
+        Assert.IsNotNull(history);
+        Assert.AreEqual("assistant", (string?)history[^1]!["role"]);
+        Assert.AreEqual("Stopped: the user stopped this run.", (string?)history[^1]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task Cancel_WhenNothingRuns_SaysStoppedFalse()
+    {
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui/threads/idle-thread/cancel",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        Assert.IsFalse(JsonNode.Parse(await response.Content.ReadAsStringAsync())!["stopped"]!.GetValue<bool>());
+    }
+
+    [TestMethod]
+    public async Task ACancelWithoutTheToken_IsRefused()
+    {
+        using var client = _factory.CreateClient();
+
+        using var response = await client.PostAsync("/agui/threads/any-thread/cancel",
+            new StringContent("{}", Encoding.UTF8, "application/json"));
+
+        Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TestMethod]
     public async Task Notify_ReplaysAfterLastEventId_ThenStreamsNewOnes()
     {
         var notifier = _factory.Services.GetRequiredService<Notifier>();

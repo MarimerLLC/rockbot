@@ -10,6 +10,8 @@ const store = {
   del: k => localStorage.removeItem("rockbot." + k),
 };
 const state = { thread: null, threads: [], models: [], defaultModel: null, sending: false, feed: [], feedLast: 0, feedAbort: null, quietUntil: 0 };
+// The thread whose run the Stop button stops, while a message is being sent (#988).
+let stopThread = null;
 
 // ---- HTTP ---------------------------------------------------------------------------------
 
@@ -378,6 +380,12 @@ $("composer").addEventListener("submit", async e => {
   box.append(status);
   box.scrollTop = box.scrollHeight;
 
+  // The run is going: the Stop button can stop it (#988). It targets this thread even if another
+  // is opened meanwhile, and hides when the run ends (below).
+  stopThread = thread.id;
+  $("stop").hidden = false;
+  $("stop").disabled = false;
+
   const forwardedProps = { model: thread.model };
   if (paths.length) forwardedProps.attachments = paths;
   const input = {
@@ -434,11 +442,27 @@ $("composer").addEventListener("submit", async e => {
     status.remove();
     state.sending = false;
     $("send").disabled = false;
+    stopThread = null; // the run ended (or failed): the Stop button goes with it
+    $("stop").hidden = true;
     // The Host closes the run just after its last event.
     setTimeout(() => loadThreads().catch(() => {}), 1500);
     // Its own run is on screen already: the thread list's refresh below shouldn't reload it.
     state.quietUntil = Date.now() + 3000;
     if (state.thread === thread) loadThreadApprovals();
+  }
+});
+
+// The Stop button (#988): asks the Host to stop the run the sending thread is working on. The
+// run's end — a "Stopped: …" note — then arrives through the stream above, and hides the button.
+$("stop").addEventListener("click", async () => {
+  const thread = stopThread;
+  if (!thread) return;
+  $("stop").disabled = true; // one ask per run; the run's end (or an error) decides what happens next
+  try {
+    await apiJson(`/agui/threads/${encodeURIComponent(thread)}/cancel`, { method: "POST", json: {} });
+  } catch (error) {
+    if (!(error instanceof Unauthorized)) alert(error.message || error);
+    $("stop").disabled = false;
   }
 });
 
