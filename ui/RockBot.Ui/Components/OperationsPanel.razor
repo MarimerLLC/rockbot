@@ -1,0 +1,188 @@
+@* The Operations panel (UI.4b), in the activity panel's place and style: what runs in the
+    background — MCP tasks, A2A messages, watches and the questions they ask — as the plain
+    client's Operations tab shows it (src/RockBot.Host/ui/app.js's loadOperations), with its
+    wording, then the Servers section its Servers tab has (loadServers). A running question gets
+    the question's form; anything else running a Cancel button with an inline confirm. The answers,
+    cancels and sign-ins are the page's; the panel says what they asked for. *@
+
+@using RockBot.Ui.Services
+
+<Panel Id="rb-operations-panel" Label="Operations" Heading="Operations" CloseLabel="Close operations"
+       OnClose="OnClose">
+    <label class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="rb-ops-all" checked="@ShowFinished"
+               @onchange="e => OnShowFinished.InvokeAsync(e.Value is true)" />
+        <span class="form-check-label">Show finished</span>
+    </label>
+
+    @if (Operations.Count == 0)
+    {
+        <p class="activity-empty">@QuestionText.NothingRunning</p>
+    }
+    @foreach (var op in Operations)
+    {
+        var state = CardStates.TryGetValue(op.Id, out var card) ? card : null;
+        var running = op.Status == "running";
+        <article class="activity-card" @key="op.Id">
+            <h4 class="activity-card-name">@QuestionText.Describe(op)</h4>
+            <p class="activity-card-meta">
+                <span>@QuestionText.MetaPrefix(op, at => ApprovalText.When(at, DisplayZone))</span>
+                @if (op.Session is { Length: > 0 } session)
+                {
+                    <span aria-hidden="true">·</span>
+                    <button type="button" class="activity-link" @onclick="() => OnOpenSession.InvokeAsync(session)">
+                        @(SessionLabel is null ? session : SessionLabel(session))
+                    </button>
+                }
+                <span aria-hidden="true">·</span>
+                <span>@op.Id</span>
+            </p>
+
+            @if (op.Kind == "question" && running)
+            {
+                @* The question itself, form and all, as app.js's loadOperations puts it on the
+                   card (without the card's own header: this card has one). *@
+                <QuestionCard Operation="op" ShowHeader="false" InPanel="true"
+                              Busy="@(state?.Busy ?? false)" Answered="@(state?.Answered)" Error="@(state?.Error)"
+                              OnAnswer="OnAnswer" />
+            }
+            else if (running)
+            {
+                @if (_confirmingCancel == op.Id)
+                {
+                    <p class="approval-muted">@QuestionText.CancelConfirm</p>
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                @onclick="() => ConfirmCancelAsync(op.Id)">Yes</button>
+                        <button type="button" class="btn btn-sm btn-link"
+                                @onclick="() => _confirmingCancel = null">No</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                @onclick="() => _confirmingCancel = op.Id">@QuestionText.CancelLabel(op)</button>
+                    </div>
+                }
+                @if (CancelErrors.TryGetValue(op.Id, out var cancelError))
+                {
+                    <div class="mcp-question-error small" role="alert">@cancelError</div>
+                }
+            }
+        </article>
+    }
+
+    <h3 class="activity-section-title">Servers</h3>
+    @if (SignInServers.Count == 0)
+    {
+        <p class="activity-empty">@QuestionText.NoServers</p>
+    }
+    @foreach (var server in SignInServers)
+    {
+        var starting = Starting.Contains(server.Name);
+        <article class="activity-card" @key="server.Name">
+            <h4 class="activity-card-name">@server.Name</h4>
+            <p class="activity-card-meta @(server.Connected ? "approval-ok" : "")">@QuestionText.SignInStateLine(server)</p>
+            @if (_confirmingSignOut == server.Name)
+            {
+                <p class="approval-muted">@QuestionText.SignOutConfirm(server.Name)</p>
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-sm btn-outline-danger"
+                            @onclick="() => ConfirmSignOutAsync(server.Name)">Yes</button>
+                    <button type="button" class="btn btn-sm btn-link"
+                            @onclick="() => _confirmingSignOut = null">No</button>
+                </div>
+            }
+            else
+            {
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-sm @(server.Connected ? "btn-outline-secondary" : "btn-primary")"
+                            disabled="@starting" @onclick="() => OnSignIn.InvokeAsync(server.Name)">
+                        @(starting ? "Starting…" : server.Connected ? "Sign in again" : "Sign in")
+                    </button>
+                    @if (server.State == "signed-in")
+                    {
+                        <button type="button" class="btn btn-sm btn-outline-secondary"
+                                @onclick="() => _confirmingSignOut = server.Name">Sign out</button>
+                    }
+                </div>
+            }
+            @if (SignInErrors.TryGetValue(server.Name, out var signInError))
+            {
+                <div class="mcp-question-error small" role="alert">@signInError</div>
+            }
+            @if (SignInNotices.TryGetValue(server.Name, out var notice))
+            {
+                @* Information, not an error: no role=alert, no error style. *@
+                <p class="approval-muted">@notice</p>
+            }
+        </article>
+    }
+</Panel>
+
+@code {
+    /// <summary>What the bridge lists: the running operations, or the newest finished ones too
+    /// with "Show finished" on (the page decides which list to fetch).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<Operation> Operations { get; set; } = [];
+
+    /// <summary>The question cards' state across refreshes, by operation id (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, QuestionCardState> CardStates { get; set; } = new Dictionary<string, QuestionCardState>();
+
+    /// <summary>Whether the finished operations are listed too.</summary>
+    [Parameter] public bool ShowFinished { get; set; }
+
+    [Parameter] public EventCallback<bool> OnShowFinished { get; set; }
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    /// <summary>The name a session goes by: the thread picker's label when it knows the session,
+    /// its id otherwise.</summary>
+    [Parameter] public Func<string, string>? SessionLabel { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public EventCallback<string> OnOpenSession { get; set; }
+
+    [Parameter] public EventCallback<QuestionAnswerRequest> OnAnswer { get; set; }
+
+    [Parameter] public EventCallback<string> OnCancel { get; set; }
+
+    /// <summary>Why a cancel failed, by operation id (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> CancelErrors { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>The MCP servers that use sign-in, as the bridge lists them.</summary>
+    [Parameter] public IReadOnlyList<McpSignInServer> SignInServers { get; set; } = [];
+
+    /// <summary>The servers whose sign-in is being started: their buttons wait.</summary>
+    [Parameter] public IReadOnlySet<string> Starting { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    [Parameter] public EventCallback<string> OnSignIn { get; set; }
+
+    [Parameter] public EventCallback<string> OnSignOut { get; set; }
+
+    /// <summary>Why a sign-in or a sign-out failed, by server name (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> SignInErrors { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>What a sign-in said without asking for anything, by server name (the page keeps
+    /// them): information, shown as a note rather than an error.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> SignInNotices { get; set; } = new Dictionary<string, string>();
+
+    // One confirm at a time, as the browser's confirm() the plain client uses allows; the panel
+    // keeps it while it is open, and it goes with the panel when it closes.
+    private string? _confirmingCancel;
+    private string? _confirmingSignOut;
+
+    private Task ConfirmCancelAsync(string id)
+    {
+        _confirmingCancel = null;
+        return OnCancel.InvokeAsync(id);
+    }
+
+    private Task ConfirmSignOutAsync(string name)
+    {
+        _confirmingSignOut = null;
+        return OnSignOut.InvokeAsync(name);
+    }
+}

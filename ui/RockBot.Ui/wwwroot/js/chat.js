@@ -398,6 +398,22 @@ window.chatHelpers = {
         }
     },
 
+    // Opens a URL in a new tab with no opener (the MCP sign-in link, UI.4b), as the plain
+    // client's signIn does: the tab's opener is nulled so the new tab can't reach this one.
+    // Returns whether the tab opened — a popup blocker can stop a window the script opens (the
+    // sign-in link is known only after a server round trip, outside the click), and then the
+    // page shows a link the user can click instead.
+    openTab: function (url) {
+        const tab = window.open(url, '_blank');
+        if (tab) {
+            try {
+                tab.opener = null;
+            } catch (e) {
+                // Cross-origin already: nothing to null.
+            }
+        }
+        return !!tab;
+    },
 
     // v2: keeps the transcript at its end while it grows, unless the reader has scrolled up.
     followEnd: function (selector) {

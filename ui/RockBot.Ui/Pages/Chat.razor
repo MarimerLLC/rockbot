@@ -85,6 +85,18 @@
                     <span class="activity-badge">@WaitingCount</span>
                 }
             </button>
+            @* Operations (UI.4b): the button opens the operations panel; the badge counts the
+               questions waiting for an answer, whatever session asked them (app.js's
+               refreshCounts). *@
+            <button type="button" class="icon-btn" @ref="_operationsButton" @onclick="ToggleOperationsAsync"
+                    title="Operations" aria-controls="rb-operations-panel" aria-expanded="@(_operationsOpen ? "true" : "false")"
+                    aria-label="@($"{WaitingQuestionCount} questions waiting")">
+                <RbIcon Name="list-tree" Size="15" />
+                @if (WaitingQuestionCount > 0)
+                {
+                    <span class="activity-badge">@WaitingQuestionCount</span>
+                }
+            </button>
             <ConnectionPill State="Feed.State" AppVersion="@UiVersion" />
             @* A form POST, guarded by antiforgery; shown only to a signed-in user (with Auth:Enabled=false
                the default policy lets everyone in and there is no logout endpoint). *@
@@ -106,6 +118,11 @@
         </div>
     </header>
 
+    @* The MCP sign-in prompts (UI.4b), under the header as v1's banner sits: the servers that
+       need a sign-in or are being signed in to, from the bridge's list. *@
+    <McpSignInBanner Servers="NeedingSignIn" Starting="_signInStarting" Errors="_signInErrors"
+                     Blocked="_signInBlocked" Notices="_signInNotices" OnSignIn="StartSignInAsync" />
+
     @if (_activityOpen)
     {
         @* In the page flow under the header: it pushes the messages down, never floats over them. *@
@@ -120,6 +137,18 @@
                         DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="@_ruleError"
                         OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
                         OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
+    }
+
+    @if (_operationsOpen)
+    {
+        @* The same place and style again; only one of the three panels is open at a time. *@
+        <OperationsPanel Operations="@(_showFinished ? _allOperations : _operations)" CardStates="_questionStates"
+                         ShowFinished="_showFinished"
+                         OnShowFinished="SetShowFinishedAsync" DisplayZone="_displayZone" SessionLabel="SessionLabel"
+                         OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
+                         OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
+                         SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
+                         OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
     }
 
     <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
@@ -241,6 +270,27 @@
                 }
             </div>
         }
+        @if (ThreadQuestions.Count > 0)
+        {
+            @* The open thread's waiting questions, under its messages next to the approval
+               cards (UI.4b), as the plain client's operations list shows them: the user answers
+               where the question was asked. *@
+            <div class="thread-approvals">
+                @foreach (var operation in ThreadQuestions)
+                {
+                    var state = _questionStates.TryGetValue(operation.Id, out var card) ? card : null;
+                    @* Keyed: the card keeps what the user typed when an earlier card goes. *@
+                    <div class="message-wrapper agent-message" @key="operation.Id">
+                        <CategoryAvatar Kind="agent" />
+                        <div class="message-bubble mcp-question-bubble">
+                            <QuestionCard Operation="operation"
+                                          Busy="@(state?.Busy ?? false)" Answered="@(state?.Answered)" Error="@(state?.Error)"
+                                          OnAnswer="AnswerQuestionAsync" />
+                        </div>
+                    </div>
+                }
+            </div>
+        }
     </div>
 
     <div class="composer">
@@ -343,8 +393,8 @@
 
     // ── Approvals (UI.4a) ──────────────────────────────────────────────────
 
-    /// <summary>How often the waiting calls are refreshed while the page is open, as the plain
-    /// client's refreshCounts interval does.</summary>
+    /// <summary>How often the waiting calls, the operations and the sign-in list are refreshed
+    /// while the page is open, as the plain client's refreshCounts interval does.</summary>
     private static readonly TimeSpan ApprovalPollInterval = TimeSpan.FromSeconds(30);
 
     // The waiting calls and the panel's rules. _approvals holds the renderable cards: what is
@@ -367,6 +417,51 @@
     // The ids decided or approved along with one on this page, with when: a refresh that was
     // already in flight when the decision went must not bring their cards back.
     private readonly Dictionary<string, DateTimeOffset> _settled = new(StringComparer.Ordinal);
+
+    // ── Questions, operations and sign-in (UI.4b) ─────────────────────────
+
+    /// <summary>How long a sign-in is watched for after it starts: the plain client's signIn
+    /// polls every 5 s for up to 5 minutes (60 tries) until the server is no longer pending.</summary>
+    private static readonly TimeSpan SignInPollInterval = TimeSpan.FromSeconds(5);
+    private const int SignInPollTries = 60;
+
+    // The operations as the bridge lists them: the running ones — whatever "Show finished" says,
+    // they feed the inline question cards and the header's badge — and, only when the panel asks
+    // for them (it is open and "Show finished" is ticked), the newest ended ones with them
+    // (?all=true&limit=50). _questionStates is the question cards' state by operation id, the
+    // page's like the approvals' _cards: an answer being sent, one that went through, or one
+    // that failed.
+    private IReadOnlyList<Operation> _operations = [];
+    private IReadOnlyList<Operation> _allOperations = [];
+    private readonly Dictionary<string, QuestionCardState> _questionStates = new(StringComparer.Ordinal);
+    private bool _operationsOpen;
+    private bool _showFinished;
+    private readonly Dictionary<string, string> _cancelErrors = new(StringComparer.Ordinal);
+    private ElementReference _operationsButton;
+
+    // The out-of-order guard: a refresh tags its operations fetch with the next number and
+    // applies the answer only if no newer refresh has been applied since. The running list and
+    // the panel's ended-ones list are fetched separately, so each has its own pair.
+    private int _operationsSequence;
+    private int _operationsApplied;
+    private int _allOperationsSequence;
+    private int _allOperationsApplied;
+
+    // The MCP servers that use sign-in, as the bridge lists them, and the page's state around
+    // them: which starts are going, why they or the sign-outs failed, the links the browser
+    // blocked the tab for, what a sign-in said without asking for anything, and which servers
+    // the last list showed as pending (a server no longer pending has settled: its link and
+    // error go with it).
+    private IReadOnlyList<McpSignInServer> _signInServers = [];
+    private readonly HashSet<string> _signInStarting = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _signInErrors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _signInBlocked = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _signInNotices = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _signInPending = new(StringComparer.OrdinalIgnoreCase);
+
+    // The sign-in watches, one per server: starting a sign-in to another server doesn't stop
+    // this one's, and a newer sign-in to the same server replaces its watch.
+    private readonly Dictionary<string, CancellationTokenSource> _signInPolls = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
     private static readonly string UiVersion =
@@ -821,7 +916,8 @@
             return;
         }
         _activityOpen = true;
-        _approvalsOpen = false; // only one of the two panels is open at a time
+        _approvalsOpen = false; // only one of the panels is open at a time
+        _operationsOpen = false;
         await MarkReadAsync(); // opening the panel reads everything it shows
         StateHasChanged();
     }
@@ -843,6 +939,10 @@
             _approvalsOpen = false;
             StateHasChanged();
             await _approvalsButton.FocusAsync();
+        }
+        else if (_operationsOpen)
+        {
+            await CloseOperationsAsync();
         }
         else if (_activityOpen)
         {
@@ -910,8 +1010,24 @@
     /// <summary>How many calls are waiting, whatever session they came from: the header's badge.</summary>
     private int WaitingCount => _approvals.Count(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided);
 
-    /// <summary>The 30 s poll of the waiting calls, as the plain client's refreshCounts interval
-    /// does. It runs off the circuit's thread and renders through it; it stops on dispose.</summary>
+    /// <summary>The open thread's waiting questions, under its messages next to the approval cards
+    /// (UI.4b), as the plain client's operations list shows them.</summary>
+    private IReadOnlyList<Operation> ThreadQuestions =>
+        [.. _operations.Where(o => o.Kind == "question" && o.Status == "running" && o.Session == _threadId)];
+
+    /// <summary>How many questions are waiting for an answer, whatever session asked them: the
+    /// header's badge (app.js's refreshCounts). A question answered here is no longer waiting,
+    /// even until the bridge's list drops it.</summary>
+    private int WaitingQuestionCount => _operations.Count(o => o.Kind == "question" && o.Status == "running"
+        && (!_questionStates.TryGetValue(o.Id, out var state) || state.Answered is null));
+
+    /// <summary>The sign-in servers the banner names: those that need a sign-in or are being
+    /// signed in to (QuestionText.NeedingSignIn).</summary>
+    private IReadOnlyList<McpSignInServer> NeedingSignIn => QuestionText.NeedingSignIn(_signInServers);
+
+    /// <summary>The 30 s poll of the waiting calls, the operations and the sign-in list, as the
+    /// plain client's refreshCounts interval does (UI.4b extends it; it is the one loop). It runs
+    /// off the circuit's thread and renders through it; it stops on dispose.</summary>
     private void StartApprovalPoll()
     {
         _approvalPoll = new CancellationTokenSource();
@@ -939,24 +1055,17 @@
         });
     }
 
-    /// <summary>The waiting calls, however often they are asked for: the page opens, every 30 s,
-    /// a feed notification settles, a run here ends, or a tool result says a call waits. A
-    /// failure is not the page's — the plain client's thread-approvals loader stays quiet too,
-    /// and the Approvals panel shows its own errors.</summary>
-    private async Task RefreshApprovalsAsync(CancellationToken token = default)
-    {
-        try
-        {
-            MergeApprovals(await Host.ListPendingApprovalsAsync(token));
-            StateHasChanged();
-        }
-        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
-        {
-        }
-    }
+    /// <summary>The waiting calls, the operations and the sign-in servers, however often they are
+    /// asked for: the page opens, every 30 s, a run here ends, or a tool result says a call waits
+    /// (UI.4b extends UI.4a's triggers to the operations and the sign-in list). A failure is not
+    /// the page's — the plain client's loaders stay quiet too, and the panels show their own
+    /// errors.</summary>
+    private async Task RefreshApprovalsAsync(CancellationToken token = default) =>
+        await RefreshWaitingAsync(token, signIn: true);
 
-    /// <summary>A feed notification: the waiting calls refresh once the burst settles, as the
-    /// other feed follow-ups do.</summary>
+    /// <summary>A feed notification: the waiting calls and the operations refresh once the burst
+    /// settles, as the other feed follow-ups do; the sign-in list waits for the page open and the
+    /// 30 s loop.</summary>
     private async Task RefreshApprovalsSoonAsync(CancellationToken token)
     {
         try
@@ -967,8 +1076,77 @@
         {
             return;
         }
-        await RefreshApprovalsAsync(token);
+        await RefreshWaitingAsync(token, signIn: false);
     }
+
+    /// <summary>The waiting calls, the running operations (the newest ended ones with them only
+    /// for the panel, while it is open and "Show finished" is ticked), and — when asked for — the
+    /// sign-in servers. One that fails is not the page's and doesn't take the others with it: the
+    /// plain client's loaders stay quiet too, and the panels show their own errors.</summary>
+    private async Task RefreshWaitingAsync(CancellationToken token, bool signIn)
+    {
+        try
+        {
+            MergeApprovals(await Host.ListPendingApprovalsAsync(token));
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
+        // The running list, whatever "Show finished" says: it feeds the inline question cards and
+        // the header's badge. A refresh already in flight when a newer one started must not
+        // overwrite its answer: each list applies its own tag, never an older one's.
+        var sequence = ++_operationsSequence;
+        try
+        {
+            var operations = await Host.ListOperationsAsync(ct: token);
+            if (sequence > _operationsApplied)
+            {
+                _operationsApplied = sequence;
+                _operations = operations;
+                // A question that left the list takes its card's state with it — the error or the
+                // answer goes then, not on every refresh: it lives until the question leaves the
+                // list or the user acts on it again.
+                foreach (var gone in _questionStates.Keys.Where(id => operations.All(o => o.Id != id)).ToList())
+                    _questionStates.Remove(gone);
+            }
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
+        // The ended ones join only for the panel, only while it asks for them.
+        if (_operationsOpen && _showFinished)
+        {
+            var allSequence = ++_allOperationsSequence;
+            try
+            {
+                var all = await Host.ListOperationsAsync(all: true, token);
+                if (allSequence > _allOperationsApplied)
+                {
+                    _allOperationsApplied = allSequence;
+                    _allOperations = all;
+                }
+            }
+            catch (Exception ex) when (IsQuietFailure(ex))
+            {
+            }
+        }
+        if (signIn)
+        {
+            try
+            {
+                var servers = await Host.ListSignInServersAsync(token);
+                _signInNotices.Clear(); // the "no sign-in needed" note is this moment's information
+                ApplySignInList(servers);
+            }
+            catch (Exception ex) when (IsQuietFailure(ex))
+            {
+            }
+        }
+        StateHasChanged();
+    }
+
+    private static bool IsQuietFailure(Exception ex) =>
+        ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex);
 
     /// <summary>Folds a fresh pending list into the cards: cards being decided stay as they are,
     /// decided ones stay until the next decision or another thread, and the others follow what is
@@ -1031,6 +1209,9 @@
                 state.Error = null;
             }
         }
+        // A question's card state is not cleared here: its error or answer lives until the
+        // question leaves the operations list (the refresh takes it then) or the user acts on
+        // it again (the next answer clears it), not on a thread change or a refresh.
     }
 
     /// <summary>The user decided a waiting call: send it, then show what came back — the outcome
@@ -1111,7 +1292,8 @@
             return;
         }
         _approvalsOpen = true;
-        _activityOpen = false; // only one of the two panels is open at a time
+        _activityOpen = false; // only one of the panels is open at a time
+        _operationsOpen = false;
         await LoadRulesAsync();
         await RefreshApprovalsAsync();
         StateHasChanged();
@@ -1122,6 +1304,35 @@
         _approvalsOpen = false;
         StateHasChanged();
         await _approvalsButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    private async Task ToggleOperationsAsync()
+    {
+        if (_operationsOpen)
+        {
+            await CloseOperationsAsync();
+            return;
+        }
+        _operationsOpen = true;
+        _activityOpen = false; // only one of the panels is open at a time
+        _approvalsOpen = false;
+        await RefreshApprovalsAsync(); // the plain client's Operations tab loads on opening
+        StateHasChanged();
+    }
+
+    private async Task CloseOperationsAsync()
+    {
+        _operationsOpen = false;
+        StateHasChanged();
+        await _operationsButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    /// <summary>"Show finished" on or off: the operations list is fetched again, the newest
+    /// finished ones included (app.js's ops-all).</summary>
+    private async Task SetShowFinishedAsync(bool showFinished)
+    {
+        _showFinished = showFinished;
+        await RefreshApprovalsAsync();
     }
 
     /// <summary>The panel's rules: the proposals and the rules in force. A failure shows in the
@@ -1171,6 +1382,214 @@
         StateHasChanged();
     }
 
+    // ── Questions, operations and sign-in (UI.4b) ─────────────────────────
+
+    /// <summary>The user answered a waiting question: send it, then show what came back — the
+    /// reason until the question leaves the list, or the error with the buttons back (app.js's
+    /// questionForm send()). Answering a task's question can take as long as the call does, so
+    /// the HostClient sends it through the stream client.</summary>
+    private async Task AnswerQuestionAsync(QuestionAnswerRequest request)
+    {
+        if (!_questionStates.TryGetValue(request.Id, out var state))
+        {
+            state = new QuestionCardState(); // a question that arrived since the last refresh
+            _questionStates[request.Id] = state;
+        }
+        if (state.Busy)
+            return; // already being answered
+        state.Busy = true;
+        state.Answered = null;
+        state.Error = null;
+        StateHasChanged();
+
+        try
+        {
+            var answer = await Host.AnswerOperationAsync(request.Id, request.Action, request.Content);
+            state.Answered = answer.Reason is { Length: > 0 } reason ? reason : QuestionText.AnsweredText;
+            // The answered question leaves the running list, as a cancelled operation does: the
+            // lists are fetched again so the card goes with it, not lingering on screen.
+            await RefreshApprovalsAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            state.Error = ex.Message;
+        }
+        finally
+        {
+            state.Busy = false; // the reason shows (or the error with the buttons back)
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>The user stopped a running operation (app.js's cancelOp): the bridge asks its
+    /// server to stop and tells the operation's session. The list is fetched again after.</summary>
+    private async Task CancelOperationAsync(string id)
+    {
+        _cancelErrors.Remove(id);
+        StateHasChanged();
+        try
+        {
+            await Host.CancelOperationAsync(id);
+            await RefreshApprovalsAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _cancelErrors[id] = ex.Message;
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>The user started the sign-in to a server (app.js's signIn): ask the bridge for
+    /// the link — it waits up to a minute for the server's authorization step, so the HostClient
+    /// sends it through the stream client — open it in a new tab with no opener, and watch the
+    /// list until the server is no longer pending.</summary>
+    private async Task StartSignInAsync(string server)
+    {
+        if (!_signInStarting.Add(server))
+            return; // already starting; a second click would replace the first sign-in
+        _signInErrors.Remove(server);
+        _signInBlocked.Remove(server);
+        _signInNotices.Remove(server);
+        StateHasChanged();
+
+        try
+        {
+            var start = await Host.StartSignInAsync(server);
+            // app.js's signIn reloads the servers list; it goes before this attempt's outcome is
+            // set, so a list showing the server no longer pending — it settled while the start
+            // was in flight — cannot take the error, the note or the blocked link with it: they
+            // are this attempt's own, until the watch or the next click takes them.
+            await RefreshSignInListAsync();
+            if (start.Error is { Length: > 0 } error)
+                _signInErrors[server] = error;
+            else if (start.AuthorizationUrl is not { Length: > 0 } url || !QuestionText.IsWebLink(url))
+                // app.js alerts it: information, not an error — the next list refresh takes it.
+                _signInNotices[server] = QuestionText.NoSignInNeeded;
+            else
+            {
+                // Opened by script, so a popup blocker can stop it; then a link takes its place.
+                var opened = await JS.InvokeAsync<bool>("chatHelpers.openTab", url);
+                if (!opened)
+                    _signInBlocked[server] = url;
+                StartSignInPoll(server);
+            }
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _signInErrors[server] = ex.Message;
+        }
+        finally
+        {
+            _signInStarting.Remove(server);
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>The user signed out of a server (app.js's signOut): the bridge deletes its tokens
+    /// for the server, which has to be signed in to again. The list is fetched after.</summary>
+    private async Task SignOutAsync(string server)
+    {
+        _signInErrors.Remove(server);
+        _signInNotices.Remove(server);
+        StateHasChanged();
+        try
+        {
+            await Host.SignOutAsync(server);
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _signInErrors[server] = ex.Message;
+        }
+        await RefreshSignInListAsync();
+        StateHasChanged();
+    }
+
+    /// <summary>The sign-in list, on its own: after a sign-in or a sign-out, and in the watch
+    /// below. A failure is not the page's — the 30 s loop tries again.</summary>
+    private async Task RefreshSignInListAsync(CancellationToken token = default)
+    {
+        try
+        {
+            ApplySignInList(await Host.ListSignInServersAsync(token));
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+        }
+    }
+
+    /// <summary>Applies a fresh sign-in list. A server the last list showed as pending and this
+    /// one shows no longer pending — its sign-in has settled, however it ended — takes the link
+    /// the browser blocked and the error behind it with it: they are that sign-in's leftovers,
+    /// and a stale link would offer to continue a sign-in that is over. Server names match
+    /// case-insensitively, as the dictionaries do.</summary>
+    private void ApplySignInList(IReadOnlyList<McpSignInServer> list)
+    {
+        _signInServers = list;
+        foreach (var server in _signInPending.ToList())
+        {
+            if (list.FirstOrDefault(s => string.Equals(s.Name, server, StringComparison.OrdinalIgnoreCase)) is { State: "pending" })
+                continue; // still pending: its sign-in goes on
+            _signInPending.Remove(server);
+            _signInBlocked.Remove(server);
+            _signInErrors.Remove(server);
+        }
+        foreach (var server in list)
+        {
+            if (server.State == "pending")
+                _signInPending.Add(server.Name);
+        }
+    }
+
+    /// <summary>Watches one sign-in until it settles (app.js's signIn poll): every 5 s for up to
+    /// 5 minutes, the list is read and shown; when the server is gone or no longer pending, the
+    /// watch ends. It runs off the circuit's thread and renders through it; a list that can't be
+    /// read is tried again on the next tick. It stops on dispose.</summary>
+    private void StartSignInPoll(string server)
+    {
+        // A newer sign-in to this server replaces its watch; the watches of the others go on.
+        if (_signInPolls.Remove(server, out var previous))
+            Stop(previous);
+        var poll = new CancellationTokenSource();
+        _signInPolls[server] = poll;
+        var token = poll.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                for (var tryNumber = 0; tryNumber < SignInPollTries; tryNumber++)
+                {
+                    await Task.Delay(SignInPollInterval, token);
+                    IReadOnlyList<McpSignInServer> list;
+                    try
+                    {
+                        list = await Host.ListSignInServersAsync(token);
+                    }
+                    catch (Exception ex) when (ex is OperationCanceledException or HostRefusedException || IsHostFailure(ex))
+                    {
+                        continue;
+                    }
+                    // Server names match case-insensitively, as the dictionaries do.
+                    var settled = list.FirstOrDefault(s => string.Equals(s.Name, server, StringComparison.OrdinalIgnoreCase))
+                        is not { State: "pending" };
+                    await InvokeAsync(() =>
+                    {
+                        if (_disposed)
+                            return;
+                        ApplySignInList(list); // the settled server's link and error go with it
+                        StateHasChanged();
+                    });
+                    if (settled)
+                        return;
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException or JSException
+                or InvalidOperationException or ObjectDisposedException)
+            {
+                // Cancelled on dispose, or the circuit is gone: the watch ends.
+            }
+        });
+    }
+
     public void Dispose()
     {
         _disposed = true;
@@ -1182,5 +1601,7 @@
         Stop(_feedRemember);
         Stop(_approvalsRefresh);
         Stop(_approvalPoll);
+        foreach (var poll in _signInPolls.Values)
+            Stop(poll);
     }
 }

@@ -70,6 +70,28 @@ public sealed record RuleInForce(string? Id, string Source, RuleDefinition Rule,
 public sealed record ApprovalDecisionResult(DecidedApproval Approval, ApprovalGrant? Grant = null, IReadOnlyList<string>? AlsoApproved = null, RuleProposal? Proposal = null);
 
 /// <summary>
+/// One operation as the bridge lists it (<c>GET /operations</c>): a background MCP task, an A2A
+/// message, a watch, or a question for the user. For a question, <see cref="Arguments"/> is the
+/// elicitation (<c>{ message, mode?, url?, requestedSchema? }</c>); an empty <see cref="Server"/>
+/// means the agent's own <c>ask_user</c> question.
+/// </summary>
+public sealed record Operation(
+    string Id, string Kind, string Status, string Server, string Tool, JsonElement Arguments,
+    string? Session, string Caller, DateTimeOffset Created, DateTimeOffset? Deadline, DateTimeOffset? Ended, string? Reason);
+
+/// <summary>What answering a question returned: the reason the question ended with ("answered",
+/// "the user declined", …), or null when the Host gave none.</summary>
+public sealed record OperationAnswer(string? Reason);
+
+/// <summary>One MCP server that uses OAuth sign-in, as the bridge lists it
+/// (<c>GET /mcp/signin</c>): <see cref="State"/> is "pending", "signed-in" or "sign-in-required".</summary>
+public sealed record McpSignInServer(string Name, string State, bool Connected, string? Message);
+
+/// <summary>What starting a sign-in returned: the link for the user to open, or why there is none
+/// (the server let the bridge in without one, or the start was refused).</summary>
+public sealed record McpSignInStart(string? AuthorizationUrl, string? Error);
+
+/// <summary>
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
 /// server: the browser talks only to the UI.
 /// </summary>
@@ -156,6 +178,54 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// <summary>Removes an accepted rule or a grant (the config's rules are changed in the config).</summary>
     public Task RemoveRuleAsync(string id, CancellationToken ct = default) =>
         SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"approvals/rules/{Uri.EscapeDataString(id)}"), ct);
+
+    /// <summary>The operations as the bridge lists them (<c>GET /operations</c>): what runs in the
+    /// background, newest first. <paramref name="all"/> also takes the ended ones
+    /// (<c>?all=true&amp;limit=50</c>, as app.js's loadOperations does with "Show finished").</summary>
+    public async Task<IReadOnlyList<Operation>> ListOperationsAsync(bool all = false, CancellationToken ct = default) =>
+        await ReadListAsync<Operation>(new HttpRequestMessage(HttpMethod.Get, all ? "operations?all=true&limit=50" : "operations"), ct);
+
+    /// <summary>
+    /// Stops a running operation (<c>POST /operations/{id}/cancel</c>): the bridge asks its server
+    /// to stop and tells the operation's session. A question is not cancelled this way — only the
+    /// user answers or declines it — so the cards only offer this for the operations that run.
+    /// Throws <see cref="HostRefusedException"/> when the operation has ended already or isn't
+    /// the caller's; the message is the Host's reason.
+    /// </summary>
+    public Task CancelOperationAsync(string id, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"operations/{Uri.EscapeDataString(id)}/cancel", new { }), ct);
+
+    /// <summary>
+    /// Answers a waiting question (<c>POST /operations/{id}/answer</c>): "accept" with the form's
+    /// content, or "decline". Throws <see cref="HostRefusedException"/> when the question has ended
+    /// already or the answer doesn't fit what was asked; the message is the Host's reason. Goes
+    /// through the stream client: answering a task's question updates the server's task, which can
+    /// take as long as a call does.
+    /// </summary>
+    public Task<OperationAnswer> AnswerOperationAsync(
+        string id, string action, IReadOnlyDictionary<string, JsonElement>? content, CancellationToken ct = default) =>
+        ReadStreamAsync<OperationAnswer>(PostRequest($"operations/{Uri.EscapeDataString(id)}/answer",
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["action"] = action, ["content"] = content }), ct);
+
+    /// <summary>The MCP servers that use OAuth sign-in, as the bridge lists them
+    /// (<c>GET /mcp/signin</c>).</summary>
+    public async Task<IReadOnlyList<McpSignInServer>> ListSignInServersAsync(CancellationToken ct = default) =>
+        await ReadListAsync<McpSignInServer>(new HttpRequestMessage(HttpMethod.Get, "mcp/signin"), ct);
+
+    /// <summary>
+    /// Starts the sign-in to an MCP server (<c>POST /mcp/signin/{server}</c>): the link for the
+    /// user to open, or <see cref="McpSignInStart.Error"/> when the start was refused. Goes through
+    /// the stream client: the bridge waits up to a minute for the server's authorization step.
+    /// </summary>
+    public Task<McpSignInStart> StartSignInAsync(string server, CancellationToken ct = default) =>
+        ReadStreamAsync<McpSignInStart>(new HttpRequestMessage(HttpMethod.Post, $"mcp/signin/{Uri.EscapeDataString(server)}"), ct);
+
+    /// <summary>Sends the user out of an MCP server (<c>POST /mcp/signout/{server}</c>): the
+    /// bridge deletes its tokens for the server, which has to be signed in to again. Throws
+    /// <see cref="HostRefusedException"/> when there is no such server; the message is the
+    /// bridge's reason.</summary>
+    public Task SignOutAsync(string server, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Post, $"mcp/signout/{Uri.EscapeDataString(server)}"), ct);
 
     private static HttpRequestMessage PostRequest(string uri, object body) =>
         new(HttpMethod.Post, uri) { Content = JsonContent.Create(body) };
