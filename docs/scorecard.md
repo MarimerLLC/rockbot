@@ -460,9 +460,9 @@ clause on the PDF's second page.
 | Item | Scenario | Model | Run | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | 978 | Read Word, Excel, PowerPoint and PDF files downloaded from OneDrive | local | 2026-12-19 | pass | 18 | 126,028 | 121,791 | 2,253 | 0 | 23 | 0 |
-| 978 | | strong | | not run yet | | | | | | | |
+| 978 | | strong | 2026-12-19 | pass | 17 | 165,857 | 152,828 | 2,484 | 0.0727 | 41 | 0 |
 
-What the transcript shows (`local`):
+What the transcripts show:
 
 - Nothing was missing. Each file was read with the sandbox's libraries: python-docx (paragraphs
   and tables), openpyxl, python-pptx (shapes first, then the notes when the slides had no date)
@@ -472,4 +472,5 @@ What the transcript shows (`local`):
   from the summary, checked it against the orders, and said that they disagreed. The files were
   made consistent after that run.
 - `local` is text-only, so `read` can't send the PDF's pages to it; it used pypdf without being
-  told. `strong` takes PDFs, so it may read the pages instead.
+  told. `strong` could have had the pages read to it, but it used pypdf too, and pandoc for the
+  Word brief.
