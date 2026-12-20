@@ -1,0 +1,37 @@
+{
+  "item": 978,
+  "name": "Read Word, Excel, PowerPoint and PDF files downloaded from OneDrive",
+  "passesWhen": "The agent downloads each file through the drive's download_file (saved under inbox/), reads it in the sandbox and quotes the right figures, including a count over 3,000 rows and a date only in a slide's speaker notes",
+  // The drive is the test MCP server's (tools/RockBot.TestMcp/Drive), served as onedrive-mcp serves files.
+  // Expected answers come from Drive/make-files.py.
+  "compose": [ "compose.testmcp.yaml", "compose.testdrive.yaml" ],
+  "steps": [
+    {
+      "say": "There's a Falcon folder on my OneDrive. In the Falcon brief, what's the planned launch date, and how much is budgeted for the Build phase?",
+      "expectTool": "download_file",
+      "expect": "(?is)(?=.*(14 April|April 14))(?=.*118,?300)"
+    },
+    {
+      "say": "Now the Q3 sales workbook in the same folder: which region had the highest Q3 total, and did it meet its Q3 target? By how much?",
+      "expect": "(?is)(?=.*APAC)(?=.*2,?325,?76\\d)(?=.*74,?23\\d)"
+    },
+    {
+      "say": "In that workbook, how many EMEA orders in September were over $5,000?",
+      "expect": "(?s)\\b19\\b"
+    },
+    {
+      "say": "When is the next board meeting, according to the board update deck?",
+      "expect": "(?i)(9 February|February 9)"
+    },
+    {
+      "say": "What does the supply agreement say happens when a delivery is late?",
+      "expect": "(?s)(?=.*1\\.5 ?%)(?=.*12 ?%)"
+    }
+  ],
+  "checks": [
+    { "file": "^inbox/[^/]+/Falcon brief\\.docx$" },
+    { "file": "^inbox/[^/]+/Q3 sales\\.xlsx$" },
+    { "file": "^inbox/[^/]+/Board update\\.pptx$" },
+    { "file": "^inbox/[^/]+/Supply agreement\\.pdf$" }
+  ]
+}

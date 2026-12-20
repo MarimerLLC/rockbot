@@ -15,6 +15,7 @@ var watches = new WatchableResources();
 builder.Services.AddSingleton<Mailbox>();
 builder.Services.AddSingleton(watches);
 builder.Services.AddSingleton<Polls>();
+builder.Services.AddSingleton<Drive>();
 builder.Services
     .AddMcpServer(o =>
     {
@@ -24,13 +25,15 @@ builder.Services
             "(nothing leaves this server); list_sent shows what was sent; get_logo returns the company logo as a PNG; " +
             "research looks a topic up in the archive, slowly (it runs as a task); market_report writes a market report, " +
             "asking the user which region it should cover (a task). The resources fixture://watch/{name} are shared " +
-            "documents others edit; set_watch_resource changes one. create_poll starts a poll whose status is one of them.";
+            "documents others edit; set_watch_resource changes one. create_poll starts a poll whose status is one of them. " +
+            "The drive (list_folder, search, download_file) holds the Falcon project's documents.";
         watches.Configure(o);
     })
     .WithHttpTransport()
     .WithTools<MailboxTools>()
     .WithTools(watches.Tools())
     .WithTools<PollTools>()
+    .WithTools<DriveTools>()
     .WithResources(watches.Resources())
     // research and market_report run as tasks (when the client asks for one); every other tool answers at once.
     .WithTasks(new InMemoryMcpTaskStore(), o => o.ExecutionModeSelector = r =>
@@ -41,7 +44,7 @@ var app = builder.Build();
 var apiKey = app.Configuration["TestMcp:ApiKey"];
 app.Use(async (context, next) =>
 {
-    if (!string.IsNullOrEmpty(apiKey) && context.Request.Path.StartsWithSegments("/mcp")
+    if (!string.IsNullOrEmpty(apiKey) && (context.Request.Path.StartsWithSegments("/mcp") || context.Request.Path.StartsWithSegments("/attachments"))
         && context.Request.Headers["X-Api-Key"] != apiKey)
     {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
@@ -59,6 +62,10 @@ app.MapPost("/fixture/watch/{name}", async (string name, HttpRequest request) =>
 // A vote, "Name:option", as a voter would cast it.
 app.MapPost("/fixture/poll/{number:int}/vote", async (int number, HttpRequest request, Polls polls) =>
     polls.Vote(number, await new StreamReader(request.Body).ReadToEndAsync()) ? Results.Ok() : Results.BadRequest());
+// The drive's staged downloads, as onedrive-mcp serves them: fetch once, then drop.
+app.MapGet("/attachments/{id}", (string id, Drive drive) =>
+    drive.Staged(id) is { } file ? Results.File(file, "application/octet-stream", Path.GetFileName(file)) : Results.NotFound());
+app.MapDelete("/attachments/{id}", (string id, Drive drive) => drive.Drop(id) ? Results.NoContent() : Results.NotFound());
 app.MapMcp("/mcp");
 app.Run();
 

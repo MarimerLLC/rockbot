@@ -30,6 +30,8 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
     private readonly string _bridgeToken = Token();
     private readonly string _sandboxToken = Token();
     private readonly string _bridgeSandboxToken = Token();
+    // The bridge's token on the sandbox's file API, for servers that move files (Bridge:Workspace).
+    private readonly string _sandboxBridgeToken = Token();
     private readonly int _port = FreePort();
     private readonly int _a2aPort = FreePort();
     private readonly string _a2aKey = Token();
@@ -356,6 +358,7 @@ public sealed class ComposeStack(string repositoryRoot, string dataDirectory, st
                 ["ROCKBOT_BRIDGE_HOST_TOKEN"] = _bridgeToken,
                 ["ROCKBOT_SANDBOX_TOKEN"] = _sandboxToken,
                 ["ROCKBOT_BRIDGE_SANDBOX_TOKEN"] = _bridgeSandboxToken,
+                ["ROCKBOT_SANDBOX_BRIDGE_TOKEN"] = _sandboxBridgeToken,
                 ["ROCKBOT_PORT"] = _port.ToString(),
                 ["ROCKBOT_NTFY_PORT"] = _ntfyPort.ToString(),
                 ["ROCKBOT_A2A_PORT"] = _a2aPort.ToString(),
