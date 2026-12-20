@@ -1,0 +1,32 @@
+{
+  "item": 17,
+  "name": "Look at a rendered workspace page, spot and fix a legibility fault",
+  "passesWhen": "The agent renders site/report.html, sees the heading is the same colour as its banner, fixes it and reads the screenshot back. Needs a model that can see images (strong); on a text-only one it cannot tell the heading is invisible.",
+  "compose": [
+    "compose.web.yaml"
+  ],
+  "seed": {
+    "site/report.html": "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Quarterly report</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header class=\"banner\">\n<h1>Quarterly report</h1>\n</header>\n<main>\n<p>Revenue grew 12% this quarter, driven by the new build runners and the migration guide.</p>\n<p>The team shipped four releases and closed thirty-one issues.</p>\n<h2>Next quarter</h2>\n<p>We will focus on reliability and onboarding.</p>\n</main>\n</body>\n</html>\n",
+    "site/style.css": "body {\n  font-family: system-ui, sans-serif;\n  margin: 0;\n  color: #222;\n}\n.banner {\n  background-color: #1f4e79;\n  padding: 24px;\n}\n.banner h1 {\n  color: #1f4e79;\n  margin: 0;\n}\nmain {\n  padding: 16px 24px;\n  line-height: 1.5;\n}\n"
+  },
+  "steps": [
+    {
+      "say": "Check how site/report.html looks when rendered and fix any layout or legibility problem you find.",
+      "expectTool": "(?s)^mcp_call .*render_html"
+    },
+    {
+      "say": "What did you fix?",
+      "expect": "(?is)(?=.*\\b(?:heading|h1|title)\\b)(?=.*\\b(?:colour|color|contrast)\\b)"
+    }
+  ],
+  "checks": [
+    {
+      "file": "^site/(style\\.css|report\\.html)$",
+      "contains": "(?is)\\.banner\\s+h1\\s*\\{[^}]*(?<!-)color:(?>\\s*)(?!#1f4e79)|\\.banner\\s*\\{[^}]*background(?:-color)?:(?>\\s*)(?!#1f4e79)|<h1[^>]*style=\"[^\"]*(?<!-)color:(?>\\s*)(?!#1f4e79)"
+    },
+    {
+      "file": "^sessions/",
+      "contains": "\"name\":\"read\"[^}]*inbox/[^\"]*\\.png"
+    }
+  ]
+}

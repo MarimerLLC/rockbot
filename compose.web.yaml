@@ -1,5 +1,6 @@
-# Adds the web MCP server (web_search, web_fetch, with a headless Chromium) as the bridge's "web"
-# server. Only the bridge reaches it; it reaches the internet. Set BRAVE_API_KEY in .env for search.
+# Adds the web MCP server (web_search, web_fetch, render_html, with a headless Chromium) as the
+# bridge's "web" server. Only the bridge reaches it; it reaches the internet. Set BRAVE_API_KEY in
+# .env for search. render_html screenshots workspace HTML files; the bridge sends them inline.
 #
 #   docker compose -f compose.yaml -f compose.web.yaml up -d --build
 services:
@@ -18,6 +19,9 @@ services:
     environment:
       Bridge__Servers__web__Url: http://web:8080/mcp
       Bridge__Servers__web__Headers__Authorization: Bearer ${WEB_MCP_API_KEY:-local-web-key}
+      # render_html takes workspace files; the web server has no staging endpoint, so they go inline.
+      Bridge__Servers__web__Files__Uploads__render_html: files
+      Bridge__Servers__web__Files__InlineMaxBytes: 20971520
     networks: [agent, egress, web]
 
 networks:

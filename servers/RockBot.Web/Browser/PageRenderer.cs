@@ -9,6 +9,15 @@ namespace RockBot.Web.Browser;
 /// <summary>A page as the browser left it.</summary>
 internal sealed record RenderedPage(string FinalUrl, int HttpStatus, string Title, string Html, bool ConsentDismissed);
 
+/// <summary>A local page as <see cref="PageRenderer.ScreenshotAsync"/> left it.</summary>
+/// <param name="Title">The page's title, as the browser saw it.</param>
+/// <param name="FullPageHeight">How tall the whole page is, in pixels.</param>
+/// <param name="Cut">True when the page was taller than the screenshot cap, so only the top is in the image.</param>
+/// <param name="NotGiven">Names the page asked for at the render origin that were not given, in order, without repeats.</param>
+/// <param name="Refused">Requests refused: to private or local addresses, or anything but GET and HEAD.</param>
+/// <param name="Png">The screenshot.</param>
+internal sealed record Screenshot(string Title, int FullPageHeight, bool Cut, IReadOnlyList<string> NotGiven, int Refused, byte[] Png);
+
 /// <summary>
 /// Loads one page in a throwaway Chromium context (no cookies or storage carry over), checks
 /// every request against the <see cref="NetworkGuard"/> and makes every connection through the
@@ -97,6 +106,162 @@ internal sealed class PageRenderer(WebOptions options, NetworkGuard guard, Guard
             _pages.Release();
         }
     }
+
+    /// <summary>The host given files are served at: nothing resolves there, so every request to it
+    /// is answered from the given bytes, and only a name that was given can be fetched.</summary>
+    internal const string RenderOriginHost = "render.invalid";
+
+    /// <summary>How tall a full-page screenshot may be, in pixels: the image height models accept.</summary>
+    internal const int MaxScreenshotHeight = 8_000;
+
+    /// <summary>
+    /// Screenshots a page made only of <paramref name="files"/>, served at a synthetic origin
+    /// (<c>https://render.invalid/</c>): a request for a given name is fulfilled from its bytes, and
+    /// every other request goes through the <see cref="NetworkGuard"/> and the <see cref="GuardProxy"/>
+    /// like <see cref="RenderAsync"/>'s, except that images and fonts are let through — a page is
+    /// looked at, not read. Private addresses are refused and counted. The whole page is captured,
+    /// capped at <see cref="MaxScreenshotHeight"/> px tall.
+    /// </summary>
+    public async Task<Screenshot> ScreenshotAsync(IReadOnlyDictionary<string, byte[]> files, string page,
+        int width, int height, bool fullPage, CancellationToken ct)
+    {
+        var dnsCache = new ConcurrentDictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var sync = new object();
+        var notGiven = new List<string>();
+        var notGivenSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var refused = 0;
+        var timeout = Math.Max(1_000, options.Browser.TimeoutMs);
+        await _pages.WaitAsync(ct);
+        try
+        {
+            var browser = await GetBrowserAsync(ct);
+            await using var context = await browser.NewContextAsync(new BrowserNewContextOptions
+            {
+                UserAgent = UserAgent,
+                Locale = "en-US",
+                ViewportSize = new ViewportSize { Width = width, Height = height },
+                ServiceWorkers = ServiceWorkerPolicy.Block,
+                AcceptDownloads = false,
+            });
+            context.SetDefaultTimeout(timeout);
+            await context.RouteAsync("**/*", async route =>
+            {
+                var request = route.Request;
+                if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var target))
+                {
+                    // Not a URL the guard can judge; the browser fails it as RenderAsync does.
+                    await route.AbortAsync("blockedbyclient");
+                    return;
+                }
+                if (target.Host.Equals(RenderOriginHost, StringComparison.OrdinalIgnoreCase))
+                {
+                    var name = NameOf(target);
+                    if (files.TryGetValue(name, out var bytes))
+                    {
+                        await route.FulfillAsync(new RouteFulfillOptions { BodyBytes = bytes, ContentType = ContentTypeOf(name) });
+                        return;
+                    }
+                    // The browser asks for it on its own, and a page can do nothing with the answer.
+                    if (!name.Equals("favicon.ico", StringComparison.OrdinalIgnoreCase))
+                        lock (sync)
+                        {
+                            if (notGivenSeen.Add(name))
+                                notGiven.Add(name.Length == 0 ? "/" : name);
+                        }
+                    await route.FulfillAsync(new RouteFulfillOptions { Status = 404, ContentType = "text/plain; charset=utf-8" });
+                    return;
+                }
+                // Only reads go out: the page's own script must not send the given files anywhere.
+                if (request.Method is not ("GET" or "HEAD") || !await guard.IsAllowedAsync(target, dnsCache, CancellationToken.None))
+                {
+                    lock (sync) refused++;
+                    logger.LogWarning("Blocked a {Method} request from {Page} to {Target}", request.Method, page, request.Url);
+                    await route.AbortAsync("blockedbyclient");
+                    return;
+                }
+                await route.ContinueAsync();
+            });
+
+            var browserPage = await context.NewPageAsync();
+            using var cancel = ct.Register(() => _ = browserPage.CloseAsync());
+            await browserPage.GotoAsync(PageUrl(page), new PageGotoOptions { WaitUntil = WaitUntilState.DOMContentLoaded, Timeout = timeout });
+            await SettleAsync(browserPage, LoadState.Load);
+            await SettleAsync(browserPage, LoadState.NetworkIdle);
+
+            var title = await browserPage.TitleAsync();
+            var tall = await browserPage.EvaluateAsync<int>(
+                "() => Math.max(document.documentElement?.scrollHeight ?? 0, document.body?.scrollHeight ?? 0)");
+            var wide = await browserPage.EvaluateAsync<int>(
+                "() => Math.max(document.documentElement?.scrollWidth ?? 0, document.body?.scrollWidth ?? 0)");
+            var cut = fullPage && tall > MaxScreenshotHeight;
+            // Clipped to the page's own width, so horizontal overflow (often the fault) stays in the picture.
+            var png = cut
+                ? await browserPage.ScreenshotAsync(new PageScreenshotOptions { FullPage = true, Clip = new Clip { X = 0, Y = 0, Width = Math.Max(width, wide), Height = MaxScreenshotHeight } })
+                : await browserPage.ScreenshotAsync(new PageScreenshotOptions { FullPage = fullPage });
+            lock (sync)
+            {
+                return new Screenshot(title, tall, cut, [.. notGiven], refused, png);
+            }
+        }
+        catch (PlaywrightException ex) when (!ct.IsCancellationRequested)
+        {
+            // Playwright errors carry a call log after the first line; the first line is the story.
+            throw new InvalidOperationException(ex.Message.Split('\n', 2)[0].Trim(), ex);
+        }
+        finally
+        {
+            _pages.Release();
+        }
+    }
+
+    /// <summary>The name a request for the render origin asks for: its path, unescaped, without the leading slash.</summary>
+    private static string NameOf(Uri url)
+    {
+        var path = url.AbsolutePath.TrimStart('/');
+        try
+        {
+            path = Uri.UnescapeDataString(path);
+        }
+        catch (UriFormatException)
+        {
+        }
+        return path;
+    }
+
+    /// <summary>The URL a given name is served at, every segment escaped, so names with spaces work.</summary>
+    private static string PageUrl(string name) =>
+        $"https://{RenderOriginHost}/{string.Join('/', name.Split('/', StringSplitOptions.RemoveEmptyEntries).Select(Uri.EscapeDataString))}";
+
+    /// <summary>The content type a given file is served with, from its extension.</summary>
+    internal static string ContentTypeOf(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".html" or ".htm" => "text/html; charset=utf-8",
+        ".css" => "text/css; charset=utf-8",
+        ".js" or ".mjs" => "text/javascript; charset=utf-8",
+        ".json" => "application/json; charset=utf-8",
+        ".xml" => "application/xml; charset=utf-8",
+        ".txt" => "text/plain; charset=utf-8",
+        ".csv" => "text/csv; charset=utf-8",
+        ".svg" => "image/svg+xml",
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".avif" => "image/avif",
+        ".ico" => "image/x-icon",
+        ".woff" => "font/woff",
+        ".woff2" => "font/woff2",
+        ".ttf" => "font/ttf",
+        ".otf" => "font/otf",
+        ".mp3" => "audio/mpeg",
+        ".wav" => "audio/wav",
+        ".ogg" => "audio/ogg",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        ".pdf" => "application/pdf",
+        ".wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    };
 
     // Best effort: pages that keep polling never go idle, and are taken as they stand.
     private async Task SettleAsync(IPage page, LoadState state)

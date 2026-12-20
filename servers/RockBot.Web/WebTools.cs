@@ -4,14 +4,15 @@ using System.ComponentModel;
 using System.Text;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using RockBot.Web.Browser;
 using RockBot.Web.Fetch;
 using RockBot.Web.Search;
 
 namespace RockBot.Web;
 
-/// <summary>The server's two tools: <c>web_search</c> and <c>web_fetch</c>.</summary>
+/// <summary>The server's three tools: <c>web_search</c>, <c>web_fetch</c> and <c>render_html</c>.</summary>
 [McpServerToolType]
-internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, WebOptions options, ILogger<WebTools> logger)
+internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, PageRenderer renderer, WebOptions options, ILogger<WebTools> logger)
 {
     [McpServerTool(Name = "web_search", Title = "Search the web", ReadOnly = true, OpenWorld = true, Idempotent = true)]
     [Description("Search the public web. Fast, read-only, no sign-in, no cost per call: try this first. " +
@@ -89,6 +90,153 @@ internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, WebOptio
         }
     }
 
+    /// <summary>Most files one <c>render_html</c> call may carry.</summary>
+    internal const int MaxRenderFiles = 50;
+
+    /// <summary>Most bytes the files of one <c>render_html</c> call may carry in all.</summary>
+    internal const long MaxRenderBytes = 20 * 1024 * 1024;
+
+    [McpServerTool(Name = "render_html", Title = "Render an HTML page", ReadOnly = true, OpenWorld = true, Idempotent = true)]
+    [Description("Render an HTML page in a headless browser and return a screenshot of it. " +
+                 "Pass the page and its assets as files: each item is {\"path\": \"<workspace path>\"}, and the file is sent " +
+                 "when the call runs; add \"name\" to keep folders for relative links " +
+                 "({\"path\": \"site/css/a.css\", \"name\": \"css/a.css\"}). Public URLs the page uses (scripts, fonts, images) " +
+                 "are fetched like web_fetch fetches pages (reads only: the page cannot send data out); private addresses are refused. Each file may be at most 20 MB. " +
+                 "The PNG is saved in the workspace: read it to look at it before telling the user the page is ready.")]
+    public async Task<CallToolResult> RenderHtmlAsync(
+        [Description("The page and its assets: items with a \"path\" (a workspace file, sent when the call runs), " +
+                     "each with an optional \"name\": the file's name, folders allowed so relative links resolve.")]
+        IReadOnlyList<RenderFile>? files = null,
+        [Description("Which file to open: one of the files' names. Default: the first .html or .htm item.")]
+        string? page = null,
+        [Description("The viewport's width in pixels, 320 to 1920. Default 1280.")]
+        int? width = null,
+        [Description("The viewport's height in pixels, 200 to 1080. Default 800.")]
+        int? height = null,
+        [Description("Capture the whole page, not only the viewport. Default true; the image is at most 8000 px tall.")]
+        bool? fullPage = null,
+        CancellationToken ct = default)
+    {
+        if (!renderer.IsEnabled)
+            return Error(PageFetcher.RenderUnavailable);
+        if (files is null or { Count: 0 })
+            return Error("Give the page and its assets as files.");
+        if (files.Count > MaxRenderFiles)
+            return Error($"Too many files: {files.Count}; at most {MaxRenderFiles} per call.");
+
+        var byName = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var names = new List<string>(files.Count);
+        var total = 0L;
+        for (var i = 0; i < files.Count; i++)
+        {
+            var item = files[i];
+            if (!string.IsNullOrWhiteSpace(item.AttachmentId))
+                return Error($"files[{i}] is a staged attachment: this server has no staging endpoint to fetch it from, " +
+                             "so pass the file itself — an item with \"path\" is sent when the call runs.");
+            var name = NormalizeName(item.Name);
+            if (name is null)
+                return Error($"files[{i}]: give it a usable \"name\": the file's name, folders allowed (\"css/a.css\"), " +
+                             "without \"..\" and not empty.");
+            if (item.Base64Content is null)
+                return Error($"files[{i}] ('{name}') has no content: an item with \"path\" is read from the workspace " +
+                             "when the call runs; this one arrived without its file.");
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(item.Base64Content);
+            }
+            catch (FormatException)
+            {
+                return Error($"files[{i}] ('{name}') is not valid base64.");
+            }
+            total += bytes.Length;
+            if (total > MaxRenderBytes)
+                return Error($"The files are too large: {total:N0} bytes in all; at most {MaxRenderBytes:N0} per call.");
+            if (!byName.TryAdd(name, bytes))
+                return Error($"files[{i}] duplicates '{name}': two files cannot share a name.");
+            names.Add(name);
+        }
+
+        string pageName;
+        if (!string.IsNullOrWhiteSpace(page))
+        {
+            var asked = NormalizeName(page);
+            if (asked is null)
+                return Error($"\"{page}\" is not a usable page name.");
+            if (!byName.ContainsKey(asked))
+                return Error($"\"{page}\" is not among the given files.");
+            pageName = asked;
+        }
+        else
+        {
+            pageName = names.FirstOrDefault(n => n.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ||
+                                                 n.EndsWith(".htm", StringComparison.OrdinalIgnoreCase)) ?? "";
+            if (pageName.Length == 0)
+                return Error("No .html or .htm file among the files: give the page to open with \"page\".");
+        }
+
+        try
+        {
+            var viewportWidth = Math.Clamp(width ?? 1280, 320, 1920);
+            var viewportHeight = Math.Clamp(height ?? 800, 200, 1080);
+            var shot = await renderer.ScreenshotAsync(byName, pageName, viewportWidth, viewportHeight, fullPage ?? true, ct);
+
+            var text = new StringBuilder()
+                .AppendLine($"Page: {pageName}")
+                .AppendLine($"Viewport: {viewportWidth}x{viewportHeight}");
+            if (!string.IsNullOrWhiteSpace(shot.Title))
+                text.AppendLine($"Title: {shot.Title}");
+            text.AppendLine($"Full-page height: {shot.FullPageHeight:N0} px");
+            if (shot.NotGiven.Count > 0)
+                text.AppendLine($"Not given: {string.Join(", ", shot.NotGiven)}; add {(shot.NotGiven.Count == 1 ? "it" : "them")} to files.");
+            if (shot.Refused > 0)
+                text.AppendLine($"Refused requests: {shot.Refused} (private or local addresses, or requests that send data).");
+            if (shot.Cut)
+                text.AppendLine($"Note: cut at {PageRenderer.MaxScreenshotHeight:N0} px: the page is {shot.FullPageHeight:N0} px tall, " +
+                                $"so only the top {PageRenderer.MaxScreenshotHeight:N0} px are shown.");
+            return new CallToolResult
+            {
+                Content =
+                [
+                    new TextContentBlock { Text = text.ToString().TrimEnd() },
+                    ImageContentBlock.FromBytes(shot.Png, "image/png"),
+                ],
+            };
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogInformation("Rendering {Page} failed: {Message}", pageName, ex.Message);
+            return Error($"Failed to render {pageName}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// A file name as the render origin serves it: backslashes to slashes, leading "./" and "/"
+    /// trimmed. Null when it is empty, has a ".." or an empty segment, or is otherwise unusable.
+    /// </summary>
+    internal static string? NormalizeName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            return null;
+        var clean = name.Trim().Replace('\\', '/');
+        while (true)
+        {
+            if (clean.StartsWith("./", StringComparison.Ordinal))
+                clean = clean[2..];
+            else if (clean.Length > 0 && clean[0] == '/')
+                clean = clean[1..];
+            else
+                break;
+        }
+        if (clean.Length == 0)
+            return null;
+        // "." segments are dropped, as the browser drops them from the URL it asks for.
+        var segments = clean.Split('/', StringSplitOptions.None).Where(s => s != ".").ToList();
+        if (segments.Count == 0 || segments.Any(s => s.Length == 0 || s == ".."))
+            return null;
+        return string.Join('/', segments);
+    }
+
     /// <summary>
     /// Where the content came from and, when the page was not actually read, a status line that
     /// says so in words the model can't mistake for page content.
@@ -130,3 +278,14 @@ internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, WebOptio
 
     private static CallToolResult Error(string text) => new() { Content = [new TextContentBlock { Text = text }], IsError = true };
 }
+
+/// <summary>
+/// One file of a <c>render_html</c> call, as the model or the bridge sends it. The bridge turns a
+/// <c>path</c> into <c>name</c> + <c>base64Content</c> before the call runs; this server never sees
+/// a workspace path of its own and has no staging endpoint, so an <c>attachmentId</c> is refused.
+/// </summary>
+/// <param name="Name">The file's name at the render origin; folders allowed, so relative links resolve.</param>
+/// <param name="Base64Content">The file's bytes, base64. What the bridge sends for a <c>path</c> item.</param>
+/// <param name="AttachmentId">A staged file's id. This server cannot fetch one, so it is refused.</param>
+/// <param name="Path">A workspace path, which the bridge replaces with <c>name</c> and content first.</param>
+internal sealed record RenderFile(string? Name, string? Base64Content, string? AttachmentId, string? Path);

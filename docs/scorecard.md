@@ -426,13 +426,14 @@ All three agreed on every fact: the same events and overlap, the same unread cou
 
 ### Not run on real data
 
-- **Items 8, 9, 10, 11, 13, 14, 17 and 19** need writes to real accounts, agents that aren't connected (research, Foragent, a second A2A agent), inbound A2A exposed beyond the cluster, or a planted email. They passed on test servers in phases 2–4.
+- **Items 8, 9, 10, 11, 13, 14 and 19** need writes to real accounts, agents that aren't connected (research, Foragent, a second A2A agent), inbound A2A exposed beyond the cluster, or a planted email. They passed on test servers in phases 2–4.
 - **Items 2 and 5** passed there too, and real accounts would add nothing.
 - **Item 12** is SocialAgent over A2A. Mini's SocialAgent agent is `writes`, so every message needs approval during the read-only stretch. The social task above used SocialAgent's read-only MCP tools instead.
 - **Still to come:**
   - Item 6, a schedule in local time: the briefing schedules fire from Monday, 2026-12-14, 10:00 America/Chicago.
   - Item 7, the silent token refresh: wait for scheduler's first token to expire.
   - Item 15, a push to the phone: the test message reached the ntfy topic, and the user still has to confirm the phone received it.
+  - Item 17, checking a rendered page: the scenario is `scenarios/item17-render.json` (#970), not yet run.
   - Item 21, the briefing: stage 5.3.
 
 ## Vision (#968)

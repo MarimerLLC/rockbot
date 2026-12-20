@@ -9,7 +9,7 @@ those pods:
 | `host` (the agent) | tokens only | the bridge and the sandbox |
 | `sandbox` (model-written code) | tokens only | the bridge (MCP search and call) |
 | `bridge` | every key, the OAuth tokens, the operations ledger | the world |
-| `web` (web_search, web_fetch, headless Chromium) | its Brave key only | the public internet, not the cluster |
+| `web` (web_search, web_fetch, render_html, headless Chromium) | its Brave key only | the public internet, not the cluster |
 
 `40-network-policy.yaml` enforces the last column; the cluster's network plugin must enforce
 NetworkPolicy (k3s does). No pod mounts a service-account token. Only the Host is exposed,
@@ -56,8 +56,16 @@ are environment variable names; the `rockbot-v2-*` token values are random strin
 To give the agent the web server, add it to `bridge.json`:
 
 ```json
-"web": { "Url": "http://web:8080/mcp", "Headers": { "Authorization": "Bearer <Web__ApiKey>" } }
+"web": {
+  "Url": "http://web:8080/mcp",
+  "Headers": { "Authorization": "Bearer <Web__ApiKey>" },
+  "Files": { "Uploads": { "render_html": "files" }, "InlineMaxBytes": 20971520 }
+}
 ```
+
+`render_html` screenshots workspace HTML files. The web server has no staging endpoint, so the
+bridge sends the files inline (`InlineMaxBytes`); it needs the bridge's `Bridge__Workspace__Token`
+to read them from the sandbox.
 
 The bridge rereads `bridge.json` when the Secret changes. The kubelet takes a minute or two to
 update a mounted Secret.
