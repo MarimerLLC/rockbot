@@ -3,12 +3,14 @@
 @rendermode InteractiveServer
 @attribute [Authorize]
 @implements IDisposable
+@using System.Reflection
 @using System.Text
 @using System.Text.Json
 @using Microsoft.AspNetCore.Authorization
 @using RockBot.Ui.Auth
 @inject HostClient Host
 @inject IJSRuntime JS
+@inject FeedService Feed
 
 @* The markup and classes follow v1's so its app.css applies; the state behind it is v2's threads. *@
 
@@ -28,13 +30,15 @@
                     @onchange="e => SelectThreadAsync(e.Value?.ToString())">
                 @if (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId))
                 {
-                    <option value="@_threadId">@_threadId</option>
+                    <option value="@_threadId" selected="true">@_threadId</option>
                 }
                 @if (_threads is not null)
                 {
                     @foreach (var thread in _threads.Threads)
                     {
-                        <option value="@thread.Id">@ThreadLabel(thread)</option>
+                        @* selected follows _threadId, so the picker keeps showing the open thread when
+                           the list re-renders (a new session arriving at the top must not take over). *@
+                        <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadLabel(thread)</option>
                     }
                 }
             </select>
@@ -49,7 +53,7 @@
                         @onchange="e => _model = e.Value?.ToString()">
                     @foreach (var model in _threads.Models)
                     {
-                        <option value="@model">@model</option>
+                        <option value="@model" selected="@(model == _model)">@model</option>
                     }
                 </select>
             }
@@ -60,6 +64,17 @@
                     title="Toggle dark/light mode" aria-label="@(_dark ? "Switch to light mode" : "Switch to dark mode")">
                 @(_dark ? "☀️" : "🌙")
             </button>
+            @* The feed: the button opens the activity panel (badge = what's unread), the pill says
+               where the feed stream stands with the Host. *@
+            <button type="button" class="icon-btn" @ref="_activityButton" @onclick="ToggleActivityAsync"
+                    title="Activity feed" aria-controls="rb-activity-panel" aria-expanded="@(_activityOpen ? "true" : "false")">
+                <RbIcon Name="activity" Size="15" />
+                @if (Feed.UnreadCount > 0)
+                {
+                    <span class="activity-badge" aria-label="@($"{Feed.UnreadCount} unread")">@Feed.UnreadCount</span>
+                }
+            </button>
+            <ConnectionPill State="Feed.State" AppVersion="@UiVersion" />
             @* A form POST, guarded by antiforgery; shown only to a signed-in user (with Auth:Enabled=false
                the default policy lets everyone in and there is no logout endpoint). *@
             <AuthorizeView>
@@ -79,6 +94,13 @@
             </AuthorizeView>
         </div>
     </header>
+
+    @if (_activityOpen)
+    {
+        @* In the page flow under the header: it pushes the messages down, never floats over them. *@
+        <ActivityPanel Notifications="Feed.Notifications" DisplayZone="_displayZone" SessionLabel="SessionLabel"
+                       OnClose="CloseActivityAsync" OnOpenSession="OpenSessionAsync" />
+    }
 
     <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
         @if (_error is not null)
@@ -140,6 +162,19 @@
                             </details>
                         </div>
                         break;
+                    case ItemKind.Event:
+                        @* An event the session took ("[Event: kind]"), not the user's words: folded
+                           like a tool card, as the plain client folds it. *@
+                        var eventMessage = item.Event!;
+                        <div class="message-wrapper agent-message tool-row" @key="item">
+                            <details class="tool-call-card">
+                                <summary>
+                                    <span class="tool-call-name">@eventMessage.Kind</span>: @Clip(eventMessage.Body.Split('\n')[0], 160)
+                                </summary>
+                                <pre class="tool-call-field">@Clip(eventMessage.Body, 8000)</pre>
+                            </details>
+                        </div>
+                        break;
                     default:
                         <div class="message-wrapper agent-message" @key="item">
                             <CategoryAvatar />
@@ -166,7 +201,10 @@
     </div>
 
     <div class="composer">
-        <form @onsubmit="SendAsync" @onsubmit:preventDefault="true" class="composer-row">
+        @* The composer stays in the DOM — its JS behaviour (Enter without a newline, the input
+           history) binds to the element once, on the first render — so a session that takes no
+           chat hides it rather than replacing it, as the plain client's composer does. *@
+        <form @onsubmit="SendAsync" @onsubmit:preventDefault="true" class="composer-row" hidden="@(!ComposerWritable)">
             <textarea class="form-control" placeholder="Type your message..." rows="1" aria-label="Message input"
                       @bind="_draft" @bind:event="oninput" @ref="_input" @onkeydown="HandleKeyDownAsync"
                       disabled="@_running"></textarea>
@@ -175,6 +213,11 @@
                 <RbIcon Name="send" Size="18" />
             </button>
         </form>
+        @if (!ComposerWritable)
+        {
+            @* A session that isn't the user's takes no chat: its replies go to the feed, as in the plain client. *@
+            <p class="composer-note">This session's replies go to the activity feed; it takes no chat.</p>
+        }
     </div>
 </div>
 
@@ -182,7 +225,15 @@
     private const string DefaultThread = "main";
     private const int RenderEveryMs = 80;
 
-    private enum ItemKind { User, Assistant, Tool, Notice, Error }
+    /// <summary>The feed's folding waits this long after a notification before reloading, so a burst
+    /// of them reloads once (the plain client's followThread does the same).</summary>
+    private const int FeedDebounceMs = 300;
+
+    /// <summary>The render and the browser's writes wait this long after the last notification of a
+    /// burst, so a replay of the recent past doesn't write and render once per item.</summary>
+    private const int FeedRememberDebounceMs = 200;
+
+    private enum ItemKind { User, Assistant, Tool, Event, Notice, Error }
 
     /// <summary>One entry of the transcript: a message, a tool call, or a note about the run.</summary>
     private sealed class Item(ItemKind kind, DateTimeOffset at)
@@ -194,6 +245,9 @@
         public string? ToolName { get; init; }
         public StringBuilder Args { get; } = new();
         public string? Result { get; set; }
+
+        /// <summary>Set when the message is an event the session took, not the user's words.</summary>
+        public EventMessage? Event { get; init; }
 
         private int _renderedLength = -1;
         private string _html = "";
@@ -223,11 +277,28 @@
     private bool _running;
     private bool _streamingText;
     private bool _dark;
+    private bool _activityOpen;
+    // Set in Dispose: the first render's awaits can outlive the page, and then subscribing to
+    // the feed — or starting its loop — would leak.
+    private bool _disposed;
     private ElementReference _input;
+    private ElementReference _activityButton;
     private CancellationTokenSource? _run;
     private DateTime _lastRender;
+    // The feed's debounced follow-ups: one timer for the open thread's history, one for the thread
+    // list, one for the render and the browser's writes.
+    private CancellationTokenSource? _historyReload;
+    private CancellationTokenSource? _threadListRefresh;
+    private CancellationTokenSource? _feedRemember;
+    // A feed reload of the open thread skipped because a run was streaming here: the run's end
+    // reloads the thread instead, so the notification isn't lost.
+    private bool _reloadAfterRun;
     // The browser's zone (the server's is not the user's); UTC until the first render reports it.
     private TimeZoneInfo _displayZone = TimeZoneInfo.Utc;
+
+    /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
+    private static readonly string UiVersion =
+        Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
 
     protected override async Task OnInitializedAsync() => await RefreshAsync();
 
@@ -245,6 +316,18 @@
         var zone = await JS.InvokeAsync<string?>("chatHelpers.getBrowserTimezone");
         if (!string.IsNullOrEmpty(zone) && TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var found))
             _displayZone = found;
+        // From here on the feed follows the Host, and its notifications fold into this page. The
+        // page reads the feed's place out of the browser and hands it to the loop; from then on the
+        // page is what remembers it — the loop runs off the circuit's thread, the browser isn't.
+        var (lastSeen, read) = await ReadFeedStorageAsync();
+        // The page can be disposed in the middle of the awaits above; then there is no one left to
+        // unsubscribe or stop, so subscribing and starting are skipped. No await sits between this
+        // check and them.
+        if (_disposed)
+            return;
+        Feed.OnNotification += OnFeedNotification;
+        Feed.OnChanged += OnFeedChanged;
+        Feed.Start(lastSeen, read);
         StateHasChanged();
     }
 
@@ -273,6 +356,9 @@
 
     private static Item FromHistory(HistoryMessage message)
     {
+        // An event the session took isn't the user's words: shown folded, not as a bubble.
+        if (message.Role == "user" && EventMessage.Parse(message.Text) is { } eventMessage)
+            return new Item(ItemKind.Event, message.At) { Event = eventMessage };
         var item = new Item(message.Role == "user" ? ItemKind.User : ItemKind.Assistant, message.At);
         item.Text.Append(message.Text);
         return item;
@@ -372,6 +458,20 @@
         catch (Exception ex) when (IsHostFailure(ex))
         {
         }
+        // A feed notification arrived during the run and its reload was skipped: show what it
+        // brought now, while the thread is still the open one.
+        if (_reloadAfterRun && threadId == _threadId)
+        {
+            _reloadAfterRun = false;
+            try
+            {
+                _items = (await Host.GetHistoryAsync(threadId)).Select(FromHistory).ToList();
+            }
+            catch (Exception ex) when (IsHostFailure(ex))
+            {
+                // The next notification (or the Refresh button) tries again.
+            }
+        }
         StateHasChanged();
         await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
     }
@@ -457,6 +557,8 @@
 
     private static string Short(string text) => text.Length > 4000 ? text[..4000] + "…" : text;
 
+    private static string Clip(string text, int max) => text.Length > max ? text[..max] + "…" : text;
+
     private static bool IsHostFailure(Exception ex) =>
         ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
 
@@ -478,5 +580,212 @@
     private static string ThreadLabel(ThreadInfo thread) =>
         (thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
 
-    public void Dispose() => _run?.Cancel();
+    // ── The feed (UI.3) ────────────────────────────────────────────────────
+
+    /// <summary>True while the open conversation takes chat: a user thread, or one the picker
+    /// doesn't know yet (a new conversation, or the list still loading).</summary>
+    private bool ComposerWritable =>
+        _threads?.Threads.FirstOrDefault(t => t.Id == _threadId)?.Kind is null or "user";
+
+    /// <summary>The name a feed card's session goes by: the picker's label when it knows the session.</summary>
+    private string SessionLabel(string sessionId) =>
+        _threads?.Threads.FirstOrDefault(t => t.Id == sessionId) is { } thread ? ThreadLabel(thread) : sessionId;
+
+    /// <summary>The feed's loop raised a notification: fold it into the open chat when it belongs
+    /// there, refresh the picker, and remember the feed's place — the folding, the remembering and
+    /// the render debounced after a burst's last notification, as the plain client does.</summary>
+    private void OnFeedNotification(Notification notification) => _ = InvokeAsync(() =>
+    {
+        try
+        {
+            // The render and the browser's writes wait this long after the last notification of a
+            // burst (the feed's replay is one), as the folding below does: the timer restarts.
+            _feedRemember?.Cancel();
+            var rememberToken = (_feedRemember = new CancellationTokenSource()).Token;
+            _ = RememberFeedSoonAsync(rememberToken);
+            if (notification.SessionId == _threadId)
+            {
+                _historyReload?.Cancel();
+                var token = (_historyReload = new CancellationTokenSource()).Token;
+                _ = ReloadOpenThreadAsync(notification.SessionId, token);
+            }
+            _threadListRefresh?.Cancel();
+            var listToken = (_threadListRefresh = new CancellationTokenSource()).Token;
+            _ = RefreshThreadListAsync(listToken);
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
+        {
+            // The browser or the circuit is gone; there is nothing left to fold into.
+        }
+    });
+
+    /// <summary>The feed's state or read point changed (the pill, the badge): re-render.</summary>
+    private void OnFeedChanged() => _ = InvokeAsync(() =>
+    {
+        try
+        {
+            StateHasChanged();
+        }
+        catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
+        {
+        }
+    });
+
+    /// <summary>The agent went on in the open conversation by itself (a schedule's reply, a
+    /// background result): show it once the stream has settled, keeping the scroll at the end when
+    /// it was there (the transcript's followEnd does that).</summary>
+    private async Task ReloadOpenThreadAsync(string threadId, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(FeedDebounceMs, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (threadId != _threadId)
+            return; // the reader moved on
+        if (_running)
+        {
+            _reloadAfterRun = true; // a run is streaming here: its end reloads the thread instead
+            return;
+        }
+        try
+        {
+            var history = await Host.GetHistoryAsync(threadId);
+            if (threadId != _threadId)
+                return; // the reader moved on while the history loaded
+            if (_running)
+            {
+                _reloadAfterRun = true; // a run started while the history loaded; its end reloads instead
+                return;
+            }
+            _items = history.Select(FromHistory).ToList();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (IsHostFailure(ex))
+        {
+            // The next notification (or the Refresh button) tries again.
+        }
+    }
+
+    /// <summary>Any notification: the picker may have gained a schedule's, a peer agent's or an
+    /// operation's session.</summary>
+    private async Task RefreshThreadListAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(FeedDebounceMs, token);
+            _threads = await Host.GetThreadsAsync();
+            StateHasChanged();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (IsHostFailure(ex))
+        {
+        }
+    }
+
+    /// <summary>A burst of notifications has settled: remember in the browser how far the feed has
+    /// come — and, with the panel open, that what arrived was read — and show it all. One write and
+    /// one render for the whole burst.</summary>
+    private async Task RememberFeedSoonAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(FeedRememberDebounceMs, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (_activityOpen)
+            await MarkReadAsync(); // the panel is open: what arrived is read as it arrives
+        await RememberFeedLastSeenAsync(); // the browser remembers how far the feed has come
+        StateHasChanged();
+    }
+
+    private async Task ToggleActivityAsync()
+    {
+        if (_activityOpen)
+        {
+            await CloseActivityAsync();
+            return;
+        }
+        _activityOpen = true;
+        await MarkReadAsync(); // opening the panel reads everything it shows
+        StateHasChanged();
+    }
+
+    private async Task CloseActivityAsync()
+    {
+        _activityOpen = false;
+        StateHasChanged();
+        await _activityButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    /// <summary>The notification's session opens in the chat, as in the plain client's feed.</summary>
+    private async Task OpenSessionAsync(string sessionId)
+    {
+        await CloseActivityAsync();
+        await SelectThreadAsync(sessionId);
+    }
+
+    /// <summary>The feed's place in this browser (chat.js), read once on the circuit's thread; a
+    /// storage that can't be read is a fresh browser's — nothing seen, nothing read — so the Host
+    /// replays the recent past.</summary>
+    private async Task<(long LastSeen, long Read)> ReadFeedStorageAsync()
+    {
+        try
+        {
+            var lastSeen = await JS.InvokeAsync<long>("chatHelpers.getFeedLast");
+            var read = await JS.InvokeAsync<long>("chatHelpers.getFeedRead");
+            return (lastSeen, read);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            return (0, 0);
+        }
+    }
+
+    /// <summary>Remembers in this browser how far the feed has come. The feed's loop runs off the
+    /// circuit's thread; the remembering happens here, on it, as the plain client's store.set does.
+    /// A write that fails only means the next session replays a little more.</summary>
+    private async Task RememberFeedLastSeenAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.setFeedLast", Feed.LastSeenId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    /// <summary>Reads everything the feed shows, and remembers the read point when it moved.</summary>
+    private async Task MarkReadAsync()
+    {
+        if (!Feed.MarkRead())
+            return;
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.setFeedRead", Feed.ReadId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        _run?.Cancel();
+        Feed.OnNotification -= OnFeedNotification;
+        Feed.OnChanged -= OnFeedChanged;
+        _historyReload?.Cancel();
+        _threadListRefresh?.Cancel();
+        _feedRemember?.Cancel();
+    }
 }

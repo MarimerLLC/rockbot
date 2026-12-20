@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -21,6 +23,12 @@ public sealed record ThreadList(string DefaultModel, IReadOnlyList<string> Model
 
 /// <summary>One message of a thread's history.</summary>
 public sealed record HistoryMessage(long Seq, string Role, string Text, DateTimeOffset At);
+
+/// <summary>
+/// One feed notification, as the Host stores it: output no client asked for (a schedule's reply,
+/// a finished operation, an event run), with the session it belongs to.
+/// </summary>
+public sealed record Notification(long Id, string SessionId, string RunId, string Kind, string Text, DateTimeOffset At);
 
 /// <summary>
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
@@ -104,6 +112,62 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     }
 
     /// <summary>
+    /// Follows the Host's notification feed (<c>GET /agui/notify</c>): it replays what came after
+    /// <paramref name="after"/> (as the plain client's <c>?after=</c> does), then follows live.
+    /// Events that aren't a <c>rockbot.notification</c> custom event are skipped. When the stream
+    /// opens, <paramref name="onStreamOpen"/> runs once, before the first notification is yielded.
+    /// Throws <see cref="HostRefusedException"/> (with the Host's status) when the Host refuses
+    /// the request; the feed's loop stops retrying on 401/403 and reconnects after 5 s otherwise.
+    /// </summary>
+    public async IAsyncEnumerable<Notification> FollowNotificationsAsync(
+        long after, [EnumeratorCancellation] CancellationToken ct = default, Action? onStreamOpen = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"agui/notify?after={after}");
+        request.Headers.Accept.ParseAdd("text/event-stream");
+        // The feed runs as long as the page does: no client timeout, only the caller's token.
+        var streams = streamFactory.CreateClient(StreamClientName);
+        using var response = await streams.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
+        onStreamOpen?.Invoke();
+
+        await using var body = await response.Content.ReadAsStreamAsync(ct);
+        await foreach (var data in ServerSentEvents.ReadDataAsync(body, ct))
+        {
+            JsonElement e;
+            try
+            {
+                using var document = JsonDocument.Parse(data);
+                e = document.RootElement.Clone();
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+            if (Str(e, "type") != "CUSTOM" || Str(e, "name") != "rockbot.notification"
+                || !e.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object)
+                continue;
+            if (!value.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number
+                || !id.TryGetInt64(out var notificationId))
+                continue;
+            yield return new Notification(
+                notificationId,
+                Str(value, "sessionId"),
+                Str(value, "runId"),
+                Str(value, "kind"),
+                Str(value, "text"),
+                value.TryGetProperty("at", out var at) && at.ValueKind == JsonValueKind.String
+                    && DateTimeOffset.TryParse(at.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)
+                        ? when : DateTimeOffset.UtcNow);
+        }
+    }
+
+    private static string Str(JsonElement e, string name) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v)
+            ? v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined ? "" : v.GetRawText()
+            : "";
+
+    /// <summary>
     /// Opens a workspace file's bytes, or returns null when it doesn't exist, the path is refused,
     /// or the Host can't be reached.
     /// </summary>
@@ -176,8 +240,13 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     }
 }
 
-/// <summary>The Host refused a request; the message is its reason.</summary>
-public sealed class HostRefusedException(string message) : Exception(message);
+/// <summary>
+/// The Host refused a request; the message is its reason and <see cref="StatusCode"/> its answer.
+/// </summary>
+public sealed class HostRefusedException(string message, HttpStatusCode statusCode = default) : Exception(message)
+{
+    public HttpStatusCode StatusCode { get; } = statusCode;
+}
 
 /// <summary>Reads the <c>data:</c> payloads of a server-sent event stream.</summary>
 public static class ServerSentEvents

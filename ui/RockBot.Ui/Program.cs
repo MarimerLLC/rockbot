@@ -17,6 +17,8 @@ builder.Services.AddHttpClient(HostClient.StreamClientName, http =>
     HostClient.Configure(http, hostConnection);
     http.Timeout = Timeout.InfiniteTimeSpan; // runs and downloads end with the caller's token
 });
+// One feed per circuit: the Chat page follows the Host's notifications through it (UI.3).
+builder.Services.AddScoped<FeedService>();
 
 // Persist the data-protection key ring when DataProtection:KeyRingPath is configured, so
 // antiforgery tokens and the sign-in cookie survive a restart.

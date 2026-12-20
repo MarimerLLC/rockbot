@@ -124,8 +124,9 @@ body.rb-snapshot .chat-snapshot {
     font-size: 0.875rem;
 }
 
-/* Header buttons: translucent on the blue bar. */
+/* Header buttons: translucent on the blue bar. Positioned so a badge can sit on its corner. */
 .icon-btn {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -158,6 +159,28 @@ body.rb-snapshot .chat-snapshot {
     padding: 0 var(--rb-space-3);
     font-size: 0.8rem;
     font-weight: var(--rb-weight-medium);
+}
+
+/* The activity button's unread count, on its corner as the activity slots' count is. */
+.activity-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 3px;
+    border-radius: 999px;
+    background: var(--rb-warning);
+    color: var(--rb-night);
+    font-size: 9px;
+    font-weight: var(--rb-weight-bold);
+    line-height: 15px;
+    text-align: center;
+    box-shadow: 0 0 0 1.5px var(--rb-primary);
+}
+
+body.dark-mode .activity-badge {
+    box-shadow: 0 0 0 1.5px var(--rb-header-dark);
 }
 
 /* Connection pill. A darker translucent fill (not the mock's lighter one) keeps the small white
@@ -202,6 +225,11 @@ body.rb-snapshot .chat-snapshot {
 
 .connection-dot.disconnected {
     background-color: var(--rb-danger-bg);
+}
+
+/* Between connections: the loop is opening or re-opening the feed's stream. */
+.connection-dot.reconnecting {
+    background-color: var(--rb-warning);
 }
 
 /* The version popover lives in the browser's top layer, so it is placed against the viewport:
@@ -1065,6 +1093,20 @@ button.activity-icon:not(.active):focus-visible,
     border-bottom: 1px solid var(--rb-border);
 }
 
+/* The feed panel's head: one label beside the close button, in the tab strip's place. */
+.activity-panel-heading {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+    padding: 0.6rem 0 0.5rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--rb-text-sm);
+    font-weight: var(--rb-weight-semi);
+    color: var(--rb-fg);
+}
+
 .activity-panel-tabs [role="tablist"] {
     display: flex;
     gap: 0.25rem;
@@ -1346,6 +1388,7 @@ button.activity-icon:not(.active):focus-visible,
 body.dark-mode .activity-panel { background: var(--rb-bg-dark-subtle); color: var(--rb-fg-dark); border-bottom-color: var(--rb-border-dark); }
 body.dark-mode .activity-panel-tabs { border-bottom-color: var(--rb-border-dark); }
 body.dark-mode .activity-tab { color: var(--rb-fg-dark-subtle); }
+body.dark-mode .activity-panel-heading { color: var(--rb-fg-dark); }
 body.dark-mode .activity-tab:hover,
 body.dark-mode .activity-tab[aria-selected="true"] { color: var(--rb-fg-dark); }
 body.dark-mode .activity-tab[aria-selected="true"] { border-bottom-color: var(--rb-link-dark); }
@@ -1468,6 +1511,14 @@ body.dark-mode .activity-card-body > .activity-card-result:first-child { border-
 
 .composer-cancel {
     min-width: 80px;
+}
+
+/* A read-only session's note where its composer would be. */
+.composer-note {
+    margin: 0;
+    padding: var(--rb-space-2) 0;
+    font-size: var(--rb-text-sm);
+    color: var(--rb-fg-muted);
 }
 
 /* Wide labels by default; icon-only when the composer itself is narrow. */
@@ -2032,6 +2083,10 @@ body.dark-mode .composer textarea::placeholder {
 body.dark-mode .composer {
     background-color: var(--rb-bg-dark-subtle);
     border-top-color: var(--rb-border-dark);
+}
+
+body.dark-mode .composer-note {
+    color: var(--rb-fg-dark-subtle);
 }
 
 body.dark-mode .btn-send {
