@@ -1,0 +1,65 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/McpSignInBanner.razor at ff6c5cc.
+   One prompt per OAuth-protected MCP server the user hasn't signed in to, under the header. "Sign
+   in" is the page's: it asks the bridge for the server's authorization URL and opens it in a new
+   tab with no opener (chat.js's openTab); when the browser blocks that tab, a link takes its place
+   and the user opens it with a click of their own. The server's name and message are text, never
+   markup. *@
+
+@using RockBot.Ui.Services
+
+@foreach (var server in Servers)
+{
+    var starting = Starting.Contains(server.Name);
+    <div class="mcp-signin-banner" role="alert">
+        <div>
+            @if (server.State == "pending" || server.Message is not { Length: > 0 })
+            {
+                <strong>@server.Name needs you to sign in.</strong>
+                <span class="mcp-signin-note">Its tools are unavailable until you do.</span>
+            }
+            else
+            {
+                <strong>Sign-in to @server.Name didn't finish.</strong>
+                <span class="mcp-signin-note">@server.Message</span>
+            }
+            @if (Errors.TryGetValue(server.Name, out var error))
+            {
+                <div class="mcp-signin-error">@error</div>
+            }
+        </div>
+        <div class="mcp-signin-actions">
+            @if (Blocked.TryGetValue(server.Name, out var url))
+            {
+                @* The tab the script opened was blocked: a link the user clicks instead. *@
+                <a class="btn btn-sm btn-warning" href="@url" target="_blank" rel="noopener noreferrer">
+                    Continue to sign-in <RbIcon Name="external-link" Size="13" />
+                </a>
+            }
+            else
+            {
+                <button class="btn btn-sm btn-warning" disabled="@starting"
+                        @onclick="() => OnSignIn.InvokeAsync(server.Name)">
+                    @(starting ? "Starting…" : "Sign in")
+                </button>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    /// <summary>The servers that need a sign-in or are being signed in to (the page filters them
+    /// out of the bridge's list).</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<McpSignInServer> Servers { get; set; } = [];
+
+    /// <summary>The servers whose sign-in is being started: their buttons wait.</summary>
+    [Parameter] public IReadOnlySet<string> Starting { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Why a sign-in failed, by server name (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> Errors { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>The sign-in links the browser blocked the tab for, by server name: shown as a
+    /// link the user can click.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> Blocked { get; set; } = new Dictionary<string, string>();
+
+    [Parameter] public EventCallback<string> OnSignIn { get; set; }
+}

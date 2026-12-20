@@ -1,0 +1,157 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/McpQuestionCard.razor and
+   McpUrlPromptCard.razor at ff6c5cc. A question the agent or an MCP server asks in a session, as a
+   card in the chat (the open thread's) or in the Operations panel: v1's question bubble and link
+   card, with the plain client's behaviour and wording (src/RockBot.Host/ui/app.js's questionForm).
+   The message, the fields and the link are the server's or the agent's text: rendered as text or
+   through SafeMarkdownRenderer, never as markup the question carries. The answer goes to the
+   page, which sends it to the Host. *@
+
+@using System.Text.Json
+@using RockBot.Ui.Services
+
+@{
+    var fromServer = Operation.Server.Length > 0;
+    var disabled = Busy || Answered is not null;
+}
+
+@if (ShowHeader)
+{
+    <div class="mcp-question-header">
+        <span class="category-badge mcp-question-badge">@(_model.IsUrlMode ? "Your turn" : "Question")</span>
+        <span class="mcp-question-server">@(fromServer ? Operation.Server : "the agent")</span>
+        @if (fromServer && Operation.Tool.Length > 0)
+        {
+            <span class="mcp-question-tool">· @Operation.Tool</span>
+        }
+    </div>
+}
+
+@if (fromServer && !_model.IsUrlMode)
+{
+    @* app.js's questionForm: the server's text follows, labelled as the server's. *@
+    <p class="text-muted small mb-1">@QuestionText.ServerTextNote</p>
+}
+
+@* The message: always in a form question (v1's card), only when there is one in a link question
+   (v1's link card). *@
+@if (!_model.IsUrlMode || _model.Message.Length > 0)
+{
+    <div class="mcp-question-message">@((MarkupString)SafeMarkdownRenderer.RenderSafe(_model.Message))</div>
+}
+
+@if (_model.IsUrlMode)
+{
+    @* v1's link card: the link opens only when the user clicks it, in a new tab with no opener;
+       anything that isn't an http(s) link is shown as text, never as a link (app.js). *@
+    @if (QuestionText.IsWebLink(_model.Url))
+    {
+        <p class="mcp-url-actions mb-2">
+            <a href="@_model.Url" target="_blank" rel="noopener noreferrer">Open: @_model.Url</a>
+        </p>
+    }
+    else if (_model.Url is { Length: > 0 } url)
+    {
+        <pre class="approval-args">@url</pre>
+    }
+
+    <div class="approval-actions">
+        <button type="button" class="btn btn-sm btn-primary" disabled="@disabled" @onclick="DoneAsync">Done</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@disabled" @onclick="DeclineAsync">Decline</button>
+        @if (Busy)
+        {
+            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span class="approval-status">@QuestionText.BusyText</span>
+        }
+    </div>
+}
+else
+{
+    <form class="mcp-question-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
+        <fieldset disabled="@disabled">
+            <QuestionFields Model="_model" IdPrefix="@IdPrefix" FromServer="fromServer" />
+        </fieldset>
+    </form>
+
+    <div class="approval-actions">
+        <button type="submit" class="btn btn-sm btn-primary" disabled="@disabled">Answer</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@disabled" @onclick="DeclineAsync">Decline</button>
+        @if (Busy)
+        {
+            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+            <span class="approval-status">@QuestionText.BusyText</span>
+        }
+    </div>
+}
+
+@if (Answered is { Length: > 0 } answered)
+{
+    @* What the Host answered with (app.js's send(): the reason, or "Answered."); the card stays
+       until the question leaves the list. *@
+    <div class="mcp-question-closed" role="status">@answered</div>
+}
+else if (!Busy && (_validationError is { } validationError || Error is not null))
+{
+    <div class="mcp-question-error small mt-1" role="alert">@(_validationError ?? Error)</div>
+}
+
+@code {
+    /// <summary>The waiting question this card answers.</summary>
+    [Parameter, EditorRequired] public Operation Operation { get; set; } = default!;
+
+    /// <summary>The Operations panel gives the card its own heading and meta line, so the card's
+    /// header stays out of it (the inline cards in the chat show it).</summary>
+    [Parameter] public bool ShowHeader { get; set; } = true;
+
+    /// <summary>An answer is being sent: the buttons and fields are off and the card says so.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>An answer went through: the reason the card shows, with the buttons off.</summary>
+    [Parameter] public string? Answered { get; set; }
+
+    /// <summary>Why the last answer failed (the Host's reason); the buttons come back with it.</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public EventCallback<QuestionAnswerRequest> OnAnswer { get; set; }
+
+    private QuestionFormModel _model = null!;
+    private string _modelFor = "";
+    private string? _validationError;
+
+    private string IdPrefix => $"question-{Operation.Id}";
+
+    protected override void OnParametersSet()
+    {
+        if (_model is null || _modelFor != Operation.Id)
+        {
+            _model = new QuestionFormModel(Operation.Arguments);
+            _modelFor = Operation.Id;
+            _validationError = null;
+        }
+    }
+
+    private Task SubmitAsync()
+    {
+        if (_model.IsUrlMode)
+            return AnswerAsync("accept", null);
+        var (content, error) = _model.BuildContent();
+        if (error is not null)
+        {
+            // app.js's questionForm: the error shows and nothing is sent.
+            _validationError = error;
+            return Task.CompletedTask;
+        }
+        return AnswerAsync("accept", content);
+    }
+
+    private Task DoneAsync() => AnswerAsync("accept", null);
+
+    private Task DeclineAsync() => AnswerAsync("decline", null);
+
+    private Task AnswerAsync(string action, IReadOnlyDictionary<string, JsonElement>? content)
+    {
+        if (Busy || Answered is not null)
+            return Task.CompletedTask;
+        _validationError = null;
+        return OnAnswer.InvokeAsync(new QuestionAnswerRequest(Operation.Id, action, content));
+    }
+}
