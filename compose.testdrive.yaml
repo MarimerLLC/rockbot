@@ -1,0 +1,18 @@
+# Adds the test MCP server's drive as the bridge's "onedrive" server, with file downloads set up
+# as for MarimerLLC/onedrive-mcp: download_file stages a file, and the bridge saves it under inbox/.
+# Use it with compose.testmcp.yaml, which runs the server:
+#
+#   docker compose -f compose.yaml -f compose.testmcp.yaml -f compose.testdrive.yaml up -d --build
+services:
+  bridge:
+    environment:
+      Bridge__Servers__onedrive__Url: http://testmcp:8080/mcp
+      Bridge__Servers__onedrive__Headers__X-Api-Key: ${TESTMCP_API_KEY:-test-mailbox-key}
+      Bridge__Servers__onedrive__AllowedTools__0: list_folder
+      Bridge__Servers__onedrive__AllowedTools__1: search
+      Bridge__Servers__onedrive__AllowedTools__2: download_file
+      Bridge__Servers__onedrive__Files__Downloads__download_file__mode: stash
+      # The same server is "mail" too; keep the drive's tools under one name.
+      Bridge__Servers__mail__DeniedTools__0: list_folder
+      Bridge__Servers__mail__DeniedTools__1: search
+      Bridge__Servers__mail__DeniedTools__2: download_file

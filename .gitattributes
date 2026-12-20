@@ -31,6 +31,9 @@ src/RockBot.Sandbox/rb/rb text eol=lf
 *.gif    binary
 *.ico    binary
 *.pdf    binary
+*.docx   binary
+*.xlsx   binary
+*.pptx   binary
 *.zip    binary
 *.gz     binary
 *.dll    binary

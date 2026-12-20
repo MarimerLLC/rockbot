@@ -5,4 +5,9 @@
     <PackageReference Include="ModelContextProtocol.Extensions.Tasks" Version="2.4.1" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The test drive's files (Drive.cs), made by Drive/make-files.py. -->
+    <None Include="Drive/**/*" Exclude="Drive/*.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

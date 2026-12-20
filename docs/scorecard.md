@@ -446,3 +446,30 @@ which the scenario's second step fails on. Run it with `-m strong`.
 
 A PDF looks the same way: `read` on one sends its pages to a model that takes PDFs, and says so
 when the current one does not. No scenario covers a PDF yet.
+
+## Office files (#978)
+
+`scenarios/office-files.json` reads a Word, an Excel, a PowerPoint and a PDF file end to end. The
+files sit on a test drive in the test MCP server (`tools/RockBot.TestMcp/Drive`, made by
+`make-files.py`; the content is made up), served the way onedrive-mcp serves them:
+`download_file` stages the file, and the bridge saves it under `inbox/` (`compose.testdrive.yaml`).
+The questions need the brief's budget table, a workbook's summary and targets, a count over its
+3,000 order rows (too many to read whole), a date that is only in a slide's speaker notes, and a
+clause on the PDF's second page.
+
+| Item | Scenario | Model | Run | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 978 | Read Word, Excel, PowerPoint and PDF files downloaded from OneDrive | local | 2026-12-19 | pass | 18 | 126,028 | 121,791 | 2,253 | 0 | 23 | 0 |
+| 978 | | strong | | not run yet | | | | | | | |
+
+What the transcript shows (`local`):
+
+- Nothing was missing. Each file was read with the sandbox's libraries: python-docx (paragraphs
+  and tables), openpyxl, python-pptx (shapes first, then the notes when the slides had no date)
+  and pypdf. No result was large: the model printed the first rows of each sheet and counted the
+  orders with a short script rather than reading them.
+- In a first run, the workbook's orders didn't add up to its summary sheet. The model answered
+  from the summary, checked it against the orders, and said that they disagreed. The files were
+  made consistent after that run.
+- `local` is text-only, so `read` can't send the PDF's pages to it; it used pypdf without being
+  told. `strong` takes PDFs, so it may read the pages instead.
