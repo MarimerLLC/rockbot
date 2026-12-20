@@ -26,6 +26,11 @@
             {
                 <div class="mcp-signin-error">@error</div>
             }
+            @if (Notices.TryGetValue(server.Name, out var notice))
+            {
+                @* Information, not an error: the note style, no error colour. *@
+                <div class="mcp-signin-note">@notice</div>
+            }
         </div>
         <div class="mcp-signin-actions">
             @if (Blocked.TryGetValue(server.Name, out var url))
@@ -60,6 +65,10 @@
     /// <summary>The sign-in links the browser blocked the tab for, by server name: shown as a
     /// link the user can click.</summary>
     [Parameter] public IReadOnlyDictionary<string, string> Blocked { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>What a sign-in said without asking for anything, by server name (the page keeps
+    /// them): information, shown as a note rather than an error.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> Notices { get; set; } = new Dictionary<string, string>();
 
     [Parameter] public EventCallback<string> OnSignIn { get; set; }
 }

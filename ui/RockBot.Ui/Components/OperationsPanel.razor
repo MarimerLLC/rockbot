@@ -42,7 +42,7 @@
             {
                 @* The question itself, form and all, as app.js's loadOperations puts it on the
                    card (without the card's own header: this card has one). *@
-                <QuestionCard Operation="op" ShowHeader="false"
+                <QuestionCard Operation="op" ShowHeader="false" InPanel="true"
                               Busy="@(state?.Busy ?? false)" Answered="@(state?.Answered)" Error="@(state?.Error)"
                               OnAnswer="OnAnswer" />
             }
@@ -112,6 +112,11 @@
             {
                 <div class="mcp-question-error small" role="alert">@signInError</div>
             }
+            @if (SignInNotices.TryGetValue(server.Name, out var notice))
+            {
+                @* Information, not an error: no role=alert, no error style. *@
+                <p class="approval-muted">@notice</p>
+            }
         </article>
     }
 </Panel>
@@ -159,6 +164,10 @@
 
     /// <summary>Why a sign-in or a sign-out failed, by server name (the page keeps it).</summary>
     [Parameter] public IReadOnlyDictionary<string, string> SignInErrors { get; set; } = new Dictionary<string, string>();
+
+    /// <summary>What a sign-in said without asking for anything, by server name (the page keeps
+    /// them): information, shown as a note rather than an error.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> SignInNotices { get; set; } = new Dictionary<string, string>();
 
     // One confirm at a time, as the browser's confirm() the plain client uses allows; the panel
     // keeps it while it is open, and it goes with the panel when it closes.

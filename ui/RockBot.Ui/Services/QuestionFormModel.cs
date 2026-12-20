@@ -49,6 +49,10 @@ public sealed class QuestionFormModel
     private readonly Dictionary<string, bool?> _flags = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _choices = new(StringComparer.Ordinal);
 
+    // Each choice field's options by the text they show, as the schema wrote them: the answer
+    // sends those values, a JSON number or boolean enum sending its number or boolean.
+    private readonly Dictionary<string, Dictionary<string, JsonElement>> _optionValues = new(StringComparer.Ordinal);
+
     public QuestionFormModel(JsonElement arguments)
     {
         Message = Str(arguments, "message");
@@ -102,9 +106,10 @@ public sealed class QuestionFormModel
 
     /// <summary>
     /// The answer as app.js's questionForm reads it: a JSON object keyed by the field names, each
-    /// value typed as the field takes (string, number, boolean or string array). An empty optional
-    /// field is left out; a required one left empty is an error — "{name} is required.", the first
-    /// found — and nothing is sent. Null content with the error when there is one.
+    /// value typed as the field takes (string, number, boolean or an array; the choices go as the
+    /// schema wrote them, a number or boolean enum sending its number or boolean). An empty
+    /// optional field is left out; a required one left empty is an error — "{name} is required.",
+    /// the first found — and nothing is sent. Null content with the error when there is one.
     /// </summary>
     public (Dictionary<string, JsonElement>? Content, string? Error) BuildContent()
     {
@@ -119,9 +124,24 @@ public sealed class QuestionFormModel
                     break;
 
                 case QuestionFieldKind.MultiChoice:
-                    // app.js sends the checked values as they are — an empty selection included.
+                    // app.js sends the checked values as they are — an empty selection included:
+                    // each checked option goes as the schema wrote it, not as the text it shows.
                     content[field.Name] = JsonSerializer.SerializeToElement(
-                        (field.Options ?? []).Where(option => IsChosen(field.Name, option)).ToList());
+                        (field.Options ?? []).Where(option => IsChosen(field.Name, option))
+                            .Select(option => OptionValue(field.Name, option)));
+                    break;
+
+                case QuestionFieldKind.Choices:
+                    // The chosen option goes as the schema wrote it: a number or boolean enum
+                    // sends a JSON number or boolean, not its text.
+                    var choice = GetText(field.Name);
+                    if (string.IsNullOrEmpty(choice))
+                    {
+                        if (field.Required)
+                            return (null, $"{field.Name} is required.");
+                        break;
+                    }
+                    content[field.Name] = OptionValue(field.Name, choice);
                     break;
 
                 case QuestionFieldKind.Number:
@@ -198,12 +218,17 @@ public sealed class QuestionFormModel
                     && definition.TryGetProperty("items", out var foundItems) && foundItems.ValueKind == JsonValueKind.Object
                         ? foundItems
                         : default;
-                fields.Add(new QuestionField(name, label, isRequired, QuestionFieldKind.MultiChoice, ChoiceValues(items)));
+                var entries = ChoiceValues(items);
+                fields.Add(new QuestionField(name, label, isRequired, QuestionFieldKind.MultiChoice,
+                    [.. entries.Select(entry => entry.Text)]));
+                SetOptionValues(name, entries);
                 _choices[name] = new HashSet<string>(StringComparer.Ordinal);
             }
-            else if (ChoiceValues(definition) is { Count: > 0 } choices)
+            else if (ChoiceValues(definition) is { Count: > 0 } entries)
             {
-                fields.Add(new QuestionField(name, label, isRequired, QuestionFieldKind.Choices, choices));
+                fields.Add(new QuestionField(name, label, isRequired, QuestionFieldKind.Choices,
+                    [.. entries.Select(entry => entry.Text)]));
+                SetOptionValues(name, entries);
                 _text[name] = null;
             }
             else if (type == "boolean")
@@ -228,12 +253,14 @@ public sealed class QuestionFormModel
     }
 
     /// <summary>A field's choices: its <c>enum</c> when it has one (even an empty one, as app.js's
-    /// <c>||</c> takes it), else the <c>const</c> of each <c>oneOf</c>/<c>anyOf</c> option.</summary>
-    private static IReadOnlyList<string> ChoiceValues(JsonElement definition)
+    /// <c>||</c> takes it), else the <c>const</c> of each <c>oneOf</c>/<c>anyOf</c> option. Each
+    /// choice carries the text it shows (app.js's reading of the value) and the schema's own
+    /// value, which the answer sends as it is written.</summary>
+    private static IReadOnlyList<(string Text, JsonElement Value)> ChoiceValues(JsonElement definition)
     {
         if (definition.ValueKind == JsonValueKind.Object && definition.TryGetProperty("enum", out var values)
             && values.ValueKind == JsonValueKind.Array)
-            return Consts(values.EnumerateArray());
+            return Entries(values.EnumerateArray());
 
         var options = default(JsonElement);
         if (definition.ValueKind == JsonValueKind.Object)
@@ -244,24 +271,41 @@ public sealed class QuestionFormModel
                 options = anyOf;
         }
         return options.ValueKind == JsonValueKind.Array
-            ? Consts(options.EnumerateArray().Where(option => option.ValueKind == JsonValueKind.Object
+            ? Entries(options.EnumerateArray().Where(option => option.ValueKind == JsonValueKind.Object
                 && option.TryGetProperty("const", out _)))
             : [];
 
-        static IReadOnlyList<string> Consts(IEnumerable<JsonElement> options)
+        static IReadOnlyList<(string Text, JsonElement Value)> Entries(IEnumerable<JsonElement> options)
         {
-            var values = new List<string>();
+            var entries = new List<(string Text, JsonElement Value)>();
             foreach (var option in options)
             {
                 var constant = option.ValueKind == JsonValueKind.Object && option.TryGetProperty("const", out var found)
                     ? found
                     : option;
                 if (ConstOf(constant) is { } text)
-                    values.Add(text);
+                    entries.Add((text, constant.Clone())); // kept beyond the schema: a copy of its own
             }
-            return values;
+            return entries;
         }
     }
+
+    /// <summary>A choice field's options by the text they show, as the schema wrote them.</summary>
+    private void SetOptionValues(string name, IReadOnlyList<(string Text, JsonElement Value)> entries)
+    {
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var (text, value) in entries)
+            values[text] = value;
+        _optionValues[name] = values;
+    }
+
+    /// <summary>An option's value as the schema wrote it: its <c>enum</c> entry or <c>const</c>
+    /// itself — a number or boolean goes as a JSON number or boolean, not as the text it shows.
+    /// A field the schema gave no choices for sends its text.</summary>
+    private JsonElement OptionValue(string name, string option) =>
+        _optionValues.TryGetValue(name, out var values) && values.TryGetValue(option, out var value)
+            ? value
+            : JsonSerializer.SerializeToElement(option);
 
     /// <summary>A schema value as the label or option app.js would show it.</summary>
     private static string? ConstOf(JsonElement value) => value.ValueKind switch

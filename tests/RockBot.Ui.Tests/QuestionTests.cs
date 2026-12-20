@@ -331,6 +331,27 @@ public sealed class QuestionTests
         Assert.HasCount(2, System.Text.RegularExpressions.Regex.Matches(html, ">Decline<"));
     }
 
+    [TestMethod]
+    public async Task TheAnswerButtonSitsInsideTheQuestionForm()
+    {
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        // The review's finding: the submit button sat outside the form, so a click never ran
+        // SubmitAsync — Answer did nothing. The Answer button submits the question's form: it
+        // sits inside it, and so does the busy line the form shows while the answer goes.
+        var forms = System.Text.RegularExpressions.Regex.Matches(html, "<form[^>]*mcp-question-form.*?</form>",
+            System.Text.RegularExpressions.RegexOptions.Singleline);
+        Assert.HasCount(2, forms, "the open thread's two questions");
+        foreach (System.Text.RegularExpressions.Match form in forms)
+        {
+            StringAssert.Contains(form.Value, "type=\"submit\"");
+            StringAssert.Contains(form.Value, ">Answer<");
+            StringAssert.Contains(form.Value, ">Decline<");
+        }
+    }
+
     // ── The form model (app.js's questionForm) ─────────────────────────
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
@@ -460,6 +481,71 @@ public sealed class QuestionTests
         Assert.IsNotNull(content);
         Assert.AreEqual(JsonValueKind.Array, content!["tags"].ValueKind);
         Assert.AreEqual(0, content["tags"].EnumerateArray().Count());
+    }
+
+    [TestMethod]
+    public void Content_NonStringChoicesGoAsTheSchemaWroteThem()
+    {
+        var model = new QuestionFormModel(Parse("""
+            {"requestedSchema":{"type":"object","properties":{
+              "level":{"type":"integer","enum":[1,2]},
+              "ratio":{"type":"number","enum":[0.5,2.5]},
+              "flag":{"type":"boolean","enum":[true,false]},
+              "shape":{"oneOf":[{"const":"circle"},{"const":4}]},
+              "tags":{"type":"array","items":{"enum":[1,5]}}}}}
+            """));
+
+        // The options show app.js's reading of the values as their text…
+        Assert.AreEqual("2", model.Fields.First(f => f.Name == "level").Options![1]);
+
+        // …but the answer sends the values themselves: a number or boolean enum (and const) goes
+        // as a JSON number or boolean, for single choice and multi choice alike.
+        model.SetText("level", "2");
+        model.SetText("ratio", "0.5");
+        model.SetText("flag", "false");
+        model.SetText("shape", "4");
+        model.SetChosen("tags", "1", true);
+        model.SetChosen("tags", "5", true);
+
+        var (content, error) = model.BuildContent();
+        Assert.IsNull(error);
+        Assert.IsNotNull(content);
+
+        Assert.AreEqual(JsonValueKind.Number, content!["level"].ValueKind);
+        Assert.AreEqual(2, content["level"].GetInt32());
+        Assert.AreEqual(JsonValueKind.Number, content["ratio"].ValueKind);
+        Assert.AreEqual(0.5, content["ratio"].GetDouble());
+        Assert.AreEqual(JsonValueKind.False, content["flag"].ValueKind);
+        Assert.IsFalse(content["flag"].GetBoolean());
+        Assert.AreEqual(JsonValueKind.Number, content["shape"].ValueKind);
+        Assert.AreEqual(4, content["shape"].GetInt32());
+        Assert.AreEqual(JsonValueKind.Array, content["tags"].ValueKind);
+        CollectionAssert.AreEqual(new[] { JsonValueKind.Number, JsonValueKind.Number },
+            content["tags"].EnumerateArray().Select(v => v.ValueKind).ToArray());
+        CollectionAssert.AreEqual(new[] { 1, 5 },
+            content["tags"].EnumerateArray().Select(v => v.GetInt32()).ToArray());
+
+        // A string enum still sends its strings, as it always did.
+        var strings = new QuestionFormModel(Parse("""
+            {"requestedSchema":{"type":"object","properties":{"level":{"type":"string","enum":["x","y"]}}}}
+            """));
+        strings.SetText("level", "y");
+        (content, error) = strings.BuildContent();
+        Assert.IsNull(error);
+        Assert.AreEqual(JsonValueKind.String, content!["level"].ValueKind);
+        Assert.AreEqual("y", content["level"].GetString());
+    }
+
+    [TestMethod]
+    public void Content_ARequiredChoiceLeftEmptyIsStillAnError()
+    {
+        var model = new QuestionFormModel(Parse("""
+            {"requestedSchema":{"type":"object","properties":{"level":{"type":"integer","enum":[1]}},
+             "required":["level"]}}
+            """));
+        var (content, error) = model.BuildContent();
+        Assert.IsNull(content);
+        Assert.AreEqual("level is required.", error);
     }
 
     // ── The text helpers (app.js's loadOperations, signIn, signOut) ────

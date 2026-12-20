@@ -66,21 +66,23 @@
 }
 else
 {
+    @* The Answer button submits the form: it sits inside it, so a click (or Enter in a field)
+       runs SubmitAsync. *@
     <form class="mcp-question-form" @onsubmit="SubmitAsync" @onsubmit:preventDefault="true">
         <fieldset disabled="@disabled">
             <QuestionFields Model="_model" IdPrefix="@IdPrefix" FromServer="fromServer" />
         </fieldset>
-    </form>
 
-    <div class="approval-actions">
-        <button type="submit" class="btn btn-sm btn-primary" disabled="@disabled">Answer</button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@disabled" @onclick="DeclineAsync">Decline</button>
-        @if (Busy)
-        {
-            <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-            <span class="approval-status">@QuestionText.BusyText</span>
-        }
-    </div>
+        <div class="approval-actions">
+            <button type="submit" class="btn btn-sm btn-primary" disabled="@disabled">Answer</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@disabled" @onclick="DeclineAsync">Decline</button>
+            @if (Busy)
+            {
+                <span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                <span class="approval-status">@QuestionText.BusyText</span>
+            }
+        </div>
+    </form>
 }
 
 @if (Answered is { Length: > 0 } answered)
@@ -102,6 +104,11 @@ else if (!Busy && (_validationError is { } validationError || Error is not null)
     /// header stays out of it (the inline cards in the chat show it).</summary>
     [Parameter] public bool ShowHeader { get; set; } = true;
 
+    /// <summary>Where the card is hosted: the Operations panel's cards take a "panel-question-"
+    /// id prefix, so a question listed in the chat and in the panel doesn't repeat element ids
+    /// on the page; the inline cards keep "question-".</summary>
+    [Parameter] public bool InPanel { get; set; }
+
     /// <summary>An answer is being sent: the buttons and fields are off and the card says so.</summary>
     [Parameter] public bool Busy { get; set; }
 
@@ -117,7 +124,7 @@ else if (!Busy && (_validationError is { } validationError || Error is not null)
     private string _modelFor = "";
     private string? _validationError;
 
-    private string IdPrefix => $"question-{Operation.Id}";
+    private string IdPrefix => InPanel ? $"panel-question-{Operation.Id}" : $"question-{Operation.Id}";
 
     protected override void OnParametersSet()
     {
