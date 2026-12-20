@@ -433,6 +433,7 @@ All three agreed on every fact: the same events and overlap, the same unread cou
   - Item 6, a schedule in local time: the briefing schedules fire from Monday, 2026-12-14, 10:00 America/Chicago.
   - Item 7, the silent token refresh: wait for scheduler's first token to expire.
   - Item 15, a push to the phone: the test message reached the ntfy topic, and the user still has to confirm the phone received it.
+  - Item 17, checking a rendered page: the scenario is `scenarios/item17-render.json` (#970), not yet run.
   - Item 21, the briefing: stage 5.3.
 
 ## Vision (#968)

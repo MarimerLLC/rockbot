@@ -59,7 +59,7 @@ To give the agent the web server, add it to `bridge.json`:
 "web": {
   "Url": "http://web:8080/mcp",
   "Headers": { "Authorization": "Bearer <Web__ApiKey>" },
-  "Files": { "Uploads": { "render_html": "files" }, "InlineMaxBytes": 10485760 }
+  "Files": { "Uploads": { "render_html": "files" }, "InlineMaxBytes": 20971520 }
 }
 ```
 

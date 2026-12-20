@@ -96,12 +96,12 @@ internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, PageRend
     /// <summary>Most bytes the files of one <c>render_html</c> call may carry in all.</summary>
     internal const long MaxRenderBytes = 20 * 1024 * 1024;
 
-    [McpServerTool(Name = "render_html", Title = "Render an HTML page", ReadOnly = true, OpenWorld = false, Idempotent = true)]
+    [McpServerTool(Name = "render_html", Title = "Render an HTML page", ReadOnly = true, OpenWorld = true, Idempotent = true)]
     [Description("Render an HTML page in a headless browser and return a screenshot of it. " +
                  "Pass the page and its assets as files: each item is {\"path\": \"<workspace path>\"}, and the file is sent " +
                  "when the call runs; add \"name\" to keep folders for relative links " +
                  "({\"path\": \"site/css/a.css\", \"name\": \"css/a.css\"}). Public URLs the page uses (scripts, fonts, images) " +
-                 "are fetched like web_fetch fetches pages; private addresses are refused. " +
+                 "are fetched like web_fetch fetches pages (reads only: the page cannot send data out); private addresses are refused. Each file may be at most 20 MB. " +
                  "The PNG is saved in the workspace: read it to look at it before telling the user the page is ready.")]
     public async Task<CallToolResult> RenderHtmlAsync(
         [Description("The page and its assets: items with a \"path\" (a workspace file, sent when the call runs), " +
@@ -190,7 +190,7 @@ internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, PageRend
             if (shot.NotGiven.Count > 0)
                 text.AppendLine($"Not given: {string.Join(", ", shot.NotGiven)}; add {(shot.NotGiven.Count == 1 ? "it" : "them")} to files.");
             if (shot.Refused > 0)
-                text.AppendLine($"Refused requests: {shot.Refused} (private or local addresses).");
+                text.AppendLine($"Refused requests: {shot.Refused} (private or local addresses, or requests that send data).");
             if (shot.Cut)
                 text.AppendLine($"Note: cut at {PageRenderer.MaxScreenshotHeight:N0} px: the page is {shot.FullPageHeight:N0} px tall, " +
                                 $"so only the top {PageRenderer.MaxScreenshotHeight:N0} px are shown.");
@@ -230,10 +230,11 @@ internal sealed class WebTools(BraveSearch search, PageFetcher fetcher, PageRend
         }
         if (clean.Length == 0)
             return null;
-        foreach (var segment in clean.Split('/', StringSplitOptions.None))
-            if (segment.Length == 0 || segment == "..")
-                return null;
-        return clean;
+        // "." segments are dropped, as the browser drops them from the URL it asks for.
+        var segments = clean.Split('/', StringSplitOptions.None).Where(s => s != ".").ToList();
+        if (segments.Count == 0 || segments.Any(s => s.Length == 0 || s == ".."))
+            return null;
+        return string.Join('/', segments);
     }
 
     /// <summary>

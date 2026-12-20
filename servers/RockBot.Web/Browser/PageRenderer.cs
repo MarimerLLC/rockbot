@@ -14,7 +14,7 @@ internal sealed record RenderedPage(string FinalUrl, int HttpStatus, string Titl
 /// <param name="FullPageHeight">How tall the whole page is, in pixels.</param>
 /// <param name="Cut">True when the page was taller than the screenshot cap, so only the top is in the image.</param>
 /// <param name="NotGiven">Names the page asked for at the render origin that were not given, in order, without repeats.</param>
-/// <param name="Refused">Requests the guard refused: to private or local addresses.</param>
+/// <param name="Refused">Requests refused: to private or local addresses, or anything but GET and HEAD.</param>
 /// <param name="Png">The screenshot.</param>
 internal sealed record Screenshot(string Title, int FullPageHeight, bool Cut, IReadOnlyList<string> NotGiven, int Refused, byte[] Png);
 
@@ -171,10 +171,11 @@ internal sealed class PageRenderer(WebOptions options, NetworkGuard guard, Guard
                     await route.FulfillAsync(new RouteFulfillOptions { Status = 404, ContentType = "text/plain; charset=utf-8" });
                     return;
                 }
-                if (!await guard.IsAllowedAsync(target, dnsCache, CancellationToken.None))
+                // Only reads go out: the page's own script must not send the given files anywhere.
+                if (request.Method is not ("GET" or "HEAD") || !await guard.IsAllowedAsync(target, dnsCache, CancellationToken.None))
                 {
                     lock (sync) refused++;
-                    logger.LogWarning("Blocked a request from {Page} to {Target}", page, request.Url);
+                    logger.LogWarning("Blocked a {Method} request from {Page} to {Target}", request.Method, page, request.Url);
                     await route.AbortAsync("blockedbyclient");
                     return;
                 }
@@ -190,9 +191,12 @@ internal sealed class PageRenderer(WebOptions options, NetworkGuard guard, Guard
             var title = await browserPage.TitleAsync();
             var tall = await browserPage.EvaluateAsync<int>(
                 "() => Math.max(document.documentElement?.scrollHeight ?? 0, document.body?.scrollHeight ?? 0)");
+            var wide = await browserPage.EvaluateAsync<int>(
+                "() => Math.max(document.documentElement?.scrollWidth ?? 0, document.body?.scrollWidth ?? 0)");
             var cut = fullPage && tall > MaxScreenshotHeight;
+            // Clipped to the page's own width, so horizontal overflow (often the fault) stays in the picture.
             var png = cut
-                ? await browserPage.ScreenshotAsync(new PageScreenshotOptions { FullPage = true, Clip = new Clip { X = 0, Y = 0, Width = width, Height = MaxScreenshotHeight } })
+                ? await browserPage.ScreenshotAsync(new PageScreenshotOptions { FullPage = true, Clip = new Clip { X = 0, Y = 0, Width = Math.Max(width, wide), Height = MaxScreenshotHeight } })
                 : await browserPage.ScreenshotAsync(new PageScreenshotOptions { FullPage = fullPage });
             lock (sync)
             {

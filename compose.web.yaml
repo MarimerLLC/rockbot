@@ -21,7 +21,7 @@ services:
       Bridge__Servers__web__Headers__Authorization: Bearer ${WEB_MCP_API_KEY:-local-web-key}
       # render_html takes workspace files; the web server has no staging endpoint, so they go inline.
       Bridge__Servers__web__Files__Uploads__render_html: files
-      Bridge__Servers__web__Files__InlineMaxBytes: 10485760
+      Bridge__Servers__web__Files__InlineMaxBytes: 20971520
     networks: [agent, egress, web]
 
 networks:
