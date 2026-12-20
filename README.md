@@ -120,6 +120,7 @@ dotnet run --project src/RockBot.Cli -- --thread demo                    # REPL
 dotnet run --project src/RockBot.Cli -- --thread demo -p "Hello"         # one message
 dotnet run --project src/RockBot.Cli -- --thread demo -p "Summarize" --attach report.pdf
 dotnet run --project src/RockBot.Cli -- listen                           # notifications
+dotnet run --project src/RockBot.Cli -- stop demo                        # stop demo's run
 ```
 
 Or open the Host in a browser (`http://127.0.0.1:5295/` with Compose) and give it the same

@@ -10,6 +10,8 @@ const store = {
   del: k => localStorage.removeItem("rockbot." + k),
 };
 const state = { thread: null, threads: [], models: [], defaultModel: null, sending: false, feed: [], feedLast: 0, feedAbort: null, quietUntil: 0 };
+// The thread whose run the Stop button stops, while a message is being sent (#988).
+let stopThread = null;
 
 // ---- HTTP ---------------------------------------------------------------------------------
 
@@ -240,6 +242,7 @@ async function openThread(thread) {
   const writable = thread.kind === "user";
   if (writable && state.models.includes(thread.model)) $("model").value = thread.model;
   $("composer").hidden = !writable;
+  $("stop-note").hidden = true; // the notice belonged to the thread being sent to; a new thread resets it
   $("composer-note").hidden = writable;
   $("composer-note").textContent = writable ? "" : "This session's replies go to the feed; it takes no chat.";
   $("messages").replaceChildren(el("p", { class: "muted" }, "Loading…"));
@@ -378,6 +381,15 @@ $("composer").addEventListener("submit", async e => {
   box.append(status);
   box.scrollTop = box.scrollHeight;
 
+  // The run is going: the Stop button can stop it (#988) — only for the user thread being sent
+  // to, as the composer is: schedules, A2A, background runs and operations sessions hand their
+  // outcome on. It targets this thread even if another is opened meanwhile, and hides when the
+  // run ends (below).
+  stopThread = thread.kind === "user" ? thread.id : null;
+  $("stop-note").hidden = true;
+  $("stop").hidden = stopThread === null;
+  $("stop").disabled = false;
+
   const forwardedProps = { model: thread.model };
   if (paths.length) forwardedProps.attachments = paths;
   const input = {
@@ -434,11 +446,37 @@ $("composer").addEventListener("submit", async e => {
     status.remove();
     state.sending = false;
     $("send").disabled = false;
+    stopThread = null; // the run ended (or failed): the Stop button goes with it
+    $("stop").hidden = true;
+    $("stop-note").hidden = true;
     // The Host closes the run just after its last event.
     setTimeout(() => loadThreads().catch(() => {}), 1500);
     // Its own run is on screen already: the thread list's refresh below shouldn't reload it.
     state.quietUntil = Date.now() + 3000;
     if (state.thread === thread) loadThreadApprovals();
+  }
+});
+
+// The Stop button (#988): asks the Host to stop the run the sending thread is working on. The
+// run's end — a "Stopped: …" note — then arrives through the stream above, and hides the button.
+// An answer of "nothing was running" brings the button back, with a short notice beside it.
+$("stop").addEventListener("click", async () => {
+  const thread = stopThread;
+  if (!thread) return;
+  $("stop").disabled = true; // one ask per run; the run's end (or the answer) decides what happens next
+  try {
+    const body = await apiJson(`/agui/threads/${encodeURIComponent(thread)}/cancel`, { method: "POST", json: {} });
+    if (body?.stopped === false) {
+      // Nothing was running yet: the button comes back, and says why beside it.
+      $("stop").disabled = false;
+      $("stop-note").textContent = "Nothing to stop yet.";
+      $("stop-note").hidden = false;
+    } else {
+      $("stop-note").hidden = true; // a stop went through: the run's end shows it
+    }
+  } catch (error) {
+    if (!(error instanceof Unauthorized)) alert(error.message || error);
+    $("stop").disabled = false;
   }
 });
 

@@ -10,8 +10,8 @@ namespace RockBot.Host;
 
 /// <summary>
 /// The AG-UI channel: <c>POST /agui</c> puts a message in a thread's inbox and streams the run that takes it as server-sent
-/// events; <c>GET /agui/threads</c> lists the threads a client may show and <c>GET /agui/threads/{id}/messages</c>
-/// returns one's history.
+/// events; <c>GET /agui/threads</c> lists the threads a client may show, <c>GET /agui/threads/{id}/messages</c>
+/// returns one's history, and <c>POST /agui/threads/{id}/cancel</c> stops the run a thread is working on.
 /// </summary>
 public static class AgUiEndpoints
 {
@@ -35,8 +35,17 @@ public static class AgUiEndpoints
         app.MapPost("/agui", RunAsync);
         app.MapGet("/agui/threads", ThreadsAsync);
         app.MapGet("/agui/threads/{threadId}/messages", HistoryAsync);
+        app.MapPost("/agui/threads/{threadId}/cancel", CancelAsync);
         app.MapGet("/agui/notify", NotifyAsync);
     }
+
+    /// <summary>
+    /// Stops the run a thread is working on (#988): the kernel cancels its turn, closes the run and
+    /// notes the stop, so the thread's stream ends with <c>rockbot.stopped</c>. Only a user
+    /// thread's open run can be stopped; the body says whether a run was actually stopped.
+    /// </summary>
+    private static async Task<IResult> CancelAsync(string threadId, SessionRunner runner, CancellationToken ct) =>
+        Results.Ok(new { stopped = await runner.CancelTurnAsync(threadId, ct) });
 
     private static async Task RunAsync(
         HttpContext context, SessionRunner runner, KernelStore store, KernelOptions options, IModelCatalog models,

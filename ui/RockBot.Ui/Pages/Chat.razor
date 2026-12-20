@@ -305,6 +305,18 @@
                     disabled="@(string.IsNullOrWhiteSpace(_draft) || _running)">
                 <RbIcon Name="send" Size="18" />
             </button>
+            @if (ShowStop)
+            {
+                @* While a run goes in this user thread — this page streaming it, or the thread list
+                   saying it is working — the Stop button shows beside Send (v1's cancel look and
+                   its icon): it asks the Host to stop the run, and the stream then ends with the
+                   "Stopped: …" note. *@
+                <button type="button" class="btn-ghost composer-cancel" @onclick="StopRunAsync"
+                        title="Stop" aria-label="Stop" disabled="@_stopRequested">
+                    <span class="label-wide">Stop</span>
+                    <RbIcon Name="x" Size="18" Class="label-narrow" />
+                </button>
+            }
         </form>
         @if (!ComposerWritable)
         {
@@ -325,6 +337,12 @@
     /// <summary>The render and the browser's writes wait this long after the last notification of a
     /// burst, so a replay of the recent past doesn't write and render once per item.</summary>
     private const int FeedRememberDebounceMs = 200;
+
+    /// <summary>How long and how often the thread list is watched after a stop this page isn't
+    /// streaming (#988): until the thread is no longer working — so its history can reload with the
+    /// "Stopped" note — or up to 60 s, whichever comes first.</summary>
+    private static readonly TimeSpan StopPollInterval = TimeSpan.FromSeconds(2);
+    private const int StopPollTries = 30;
 
     private enum ItemKind { User, Assistant, Tool, Event, Notice, Error }
 
@@ -369,6 +387,12 @@
     private string _draft = "";
     private bool _running;
     private bool _streamingText;
+    // The Stop button's own guard: set when its call goes, so a second click doesn't repeat it,
+    // until the run's end (or the call's end, when this page isn't streaming the run) clears it.
+    private bool _stopRequested;
+    // The watch of the thread list after a stop this page isn't streaming (#988): it ends when
+    // the thread is no longer working, or with a thread change or the dispose.
+    private CancellationTokenSource? _stopPoll;
     private bool _dark;
     private bool _activityOpen;
     // Set in Dispose: the first render's awaits can outlive the page, and then subscribing to
@@ -619,6 +643,7 @@
                 _running = false;
                 _streamingText = false;
                 _run = null;
+                _stopRequested = false; // the run's end clears the Stop button's guard
             }
             run.Dispose();
         }
@@ -630,6 +655,19 @@
         }
         catch (Exception ex) when (IsHostFailure(ex))
         {
+        }
+        // The run this page streamed has ended, but the Host's worker is still finishing the turn
+        // (closing the run, mirroring, handing on), so the list may still say the thread is
+        // working. Treat the open thread as not running, or the Stop button would stay after the
+        // run; a later run shows up through the feed, the 30 s poll or the next send.
+        var threads = _threads;
+        if (threads is not null && threadId == _threadId &&
+            threads.Threads.FirstOrDefault(t => t.Id == threadId) is { Running: true })
+        {
+            _threads = threads with
+            {
+                Threads = [.. threads.Threads.Select(t => t.Id == threadId ? t with { Running = false } : t)]
+            };
         }
         // The run ended: its calls may have come to wait for approval (or run on past it).
         await RefreshApprovalsAsync();
@@ -649,6 +687,101 @@
         }
         StateHasChanged();
         await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
+    }
+
+    /// <summary>The Stop button (#988): asks the Host to stop the run the open user thread is
+    /// working on. While this page streams the run, the stop arrives as the run's end — the
+    /// "Stopped: …" note — and the guard clears with it. When another client started the run, the
+    /// thread list is watched until the thread is no longer working, then its history reloads to
+    /// show the note. An answer of "nothing was running" shows a short notice in the transcript
+    /// and brings the button back.</summary>
+    private async Task StopRunAsync()
+    {
+        if (_stopRequested)
+            return;
+        var threadId = _threadId;
+        _stopRequested = true;
+        StateHasChanged();
+        try
+        {
+            if (await Host.StopRunAsync(threadId))
+            {
+                if (!_running)
+                    StartStopPoll(threadId); // another client's run: watch for its end, then reload
+            }
+            else
+            {
+                _items ??= [];
+                _items.Add(Note(ItemKind.Notice, "Nothing to stop yet."));
+            }
+        }
+        catch (HostRefusedException ex)
+        {
+            _items ??= [];
+            _items.Add(Note(ItemKind.Error, ex.Message));
+        }
+        catch (Exception ex) when (IsHostFailure(ex) || ex is IOException)
+        {
+            _items ??= [];
+            _items.Add(Note(ItemKind.Error, $"Can't reach RockBot's Host: {ex.Message}"));
+        }
+        finally
+        {
+            // This page isn't streaming the run's end: a watch that started owns the guard until
+            // the thread is no longer working; otherwise the button comes back at once.
+            if (!_running && _stopPoll is null)
+                _stopRequested = false;
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>Starts the watch of the thread list for a stopped thread this page isn't streaming (#988).</summary>
+    private void StartStopPoll(string threadId)
+    {
+        Stop(_stopPoll);
+        _stopPoll = new CancellationTokenSource();
+        _ = WatchStoppedAsync(threadId, _stopPoll, _stopPoll.Token);
+    }
+
+    /// <summary>Watches the thread list until the stopped thread is no longer working, then shows its
+    /// history — the "Stopped" note is in it — and the list (#988). The watch ends with a thread
+    /// change or the dispose; after 60 s it gives up. Either way the Stop button comes back, unless
+    /// a newer watch has taken over.</summary>
+    private async Task WatchStoppedAsync(string threadId, CancellationTokenSource poll, CancellationToken token)
+    {
+        try
+        {
+            for (var i = 0; i < StopPollTries; i++)
+            {
+                await Task.Delay(StopPollInterval, token);
+                var threads = await Host.GetThreadsAsync(token);
+                if (threadId != _threadId || _disposed)
+                    return; // the reader moved on, or the page is gone
+                if (threads.Threads.FirstOrDefault(t => t.Id == threadId)?.Running != true)
+                {
+                    _threads = threads;
+                    _items = (await Host.GetHistoryAsync(threadId, token)).Select(FromHistory).ToList();
+                    break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException or JSException or ObjectDisposedException
+            or HostRefusedException || IsHostFailure(ex))
+        {
+            // Cancelled on a thread change or the dispose, or the Host refused or is unreachable:
+            // the watch ends; the thread's own refreshes show its end.
+        }
+        finally
+        {
+            // A newer watch took over: its guard and button stay as they are.
+            if (ReferenceEquals(_stopPoll, poll))
+            {
+                _stopPoll = null;
+                _stopRequested = false; // the watch ended: the Stop button comes back
+                if (threadId == _threadId && !_disposed)
+                    StateHasChanged();
+            }
+        }
     }
 
     /// <summary>Folds one AG-UI event into the transcript; false when it changes nothing shown.</summary>
@@ -753,6 +886,9 @@
         _run = null;
         _running = false;
         _streamingText = false;
+        Stop(_stopPoll); // the stopped thread's watch ends with the thread it watched (#988)
+        _stopPoll = null; // nulled at once: a newer watch must never stop a source already disposed
+        _stopRequested = false;
     }
 
     /// <summary>Stops and disposes a debounced follow-up's or poll's timer, so swapping one
@@ -778,6 +914,19 @@
     /// doesn't know yet (a new conversation, or the list still loading).</summary>
     private bool ComposerWritable =>
         _threads?.Threads.FirstOrDefault(t => t.Id == _threadId)?.Kind is null or "user";
+
+    /// <summary>True while a run goes on in the open user conversation — this page streaming it, or
+    /// the thread list saying it is working (another client started it) — so a Stop button shows
+    /// beside Send (#988). Only user threads can be stopped: schedules, A2A, background runs and
+    /// operations sessions hand their outcome on.</summary>
+    private bool ShowStop
+    {
+        get
+        {
+            var thread = _threads?.Threads.FirstOrDefault(t => t.Id == _threadId);
+            return (thread?.Kind is null or "user") && (_running || thread?.Running == true);
+        }
+    }
 
     /// <summary>The name a feed card's session goes by: the picker's label when it knows the session.</summary>
     private string SessionLabel(string sessionId) =>
@@ -1027,7 +1176,8 @@
 
     /// <summary>The 30 s poll of the waiting calls, the operations and the sign-in list, as the
     /// plain client's refreshCounts interval does (UI.4b extends it; it is the one loop). It runs
-    /// off the circuit's thread and renders through it; it stops on dispose.</summary>
+    /// off the circuit's thread and renders through it; it stops on dispose. The thread list rides
+    /// along, so a stale Running flag from any source clears within 30 s.</summary>
     private void StartApprovalPoll()
     {
         _approvalPoll = new CancellationTokenSource();
@@ -1041,7 +1191,11 @@
                 {
                     try
                     {
-                        await InvokeAsync(() => RefreshApprovalsAsync(token));
+                        await InvokeAsync(async () =>
+                        {
+                            await RefreshApprovalsAsync(token);
+                            await RefreshThreadListForPollAsync(token);
+                        });
                     }
                     catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException or ObjectDisposedException)
                     {
@@ -1053,6 +1207,23 @@
             {
             }
         });
+    }
+
+    /// <summary>The 30 s poll re-reads the thread list beside the waiting calls: a stale Running
+    /// flag from any source — the Host's worker still finishing a turn whose stream ended here, or
+    /// another client's run ending — clears within 30 s. The picker's selection follows _threadId,
+    /// so the re-rendered list keeps showing the open thread. A failure is not the page's: the
+    /// next tick tries again.</summary>
+    private async Task RefreshThreadListForPollAsync(CancellationToken token)
+    {
+        try
+        {
+            _threads = await Host.GetThreadsAsync();
+            StateHasChanged();
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
     }
 
     /// <summary>The waiting calls, the operations and the sign-in servers, however often they are
@@ -1603,5 +1774,6 @@
         Stop(_approvalPoll);
         foreach (var poll in _signInPolls.Values)
             Stop(poll);
+        Stop(_stopPoll);
     }
 }

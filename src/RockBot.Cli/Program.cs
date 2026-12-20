@@ -21,6 +21,7 @@ app.Configure(c =>
     c.AddCommand<RuleCommand>("rule").WithDescription("Accept or dismiss a proposed rule, or remove one you accepted.");
     c.AddCommand<OperationsCommand>("ops").WithDescription("List calls running in the background, questions waiting for you, and watches.");
     c.AddCommand<CancelCommand>("cancel").WithDescription("Stop a call running in the background or a watch, or decline a question.");
+    c.AddCommand<StopCommand>("stop").WithDescription("Stop the run a thread is working on.");
     c.AddCommand<AnswerCommand>("answer").WithDescription("Answer a question an MCP server or the agent asks you.");
     c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
     c.AddCommand<SchedulesCommand>("schedules").WithDescription("List the schedules: when each fires and what it does.");

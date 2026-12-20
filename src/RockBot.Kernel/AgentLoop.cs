@@ -58,14 +58,20 @@ public sealed class AgentLoop
 
     /// <summary>
     /// Runs one turn for the session on its pending inputs (or, after a restart, on where the cut
-    /// short run left off). Cancelling <paramref name="ct"/> leaves the run open, to resume.
+    /// short run left off). Cancelling the shutdown leaves the run open, to resume; a turn's own
+    /// cancel — the user's Stop — closes it here, even when it lands after the turn's work.
     /// </summary>
     /// <param name="handOn">
     /// Receives the run's outcome before the run is closed, so an outcome a restart interrupts is
     /// handed on again by the resumed run rather than lost.
     /// </param>
+    /// <param name="shutdown">
+    /// The shutdown's token: when it cancels, the run stays open for a restart to resume. A caller
+    /// that passes none keeps the old behaviour: <paramref name="ct"/>'s cancel leaves the run open.
+    /// </param>
     public async Task<TurnResult> RunTurnAsync(
-        string sessionId, Func<TurnEvent, ValueTask> emit, CancellationToken ct, Func<TurnResult, Task>? handOn = null)
+        string sessionId, Func<TurnEvent, ValueTask> emit, CancellationToken ct, Func<TurnResult, Task>? handOn = null,
+        CancellationToken shutdown = default)
     {
         var session = await _store.GetSessionAsync(sessionId, ct)
             ?? throw new InvalidOperationException($"No session '{sessionId}'.");
@@ -87,7 +93,11 @@ public sealed class AgentLoop
         finally
         {
             metrics.End(outcome);
-            if (!ct.IsCancellationRequested)
+            // The run stays open only when the shutdown cancels it, so a restart resumes it; a
+            // turn's own cancel — the user's Stop, #988 — closes it here, even when the stop lands
+            // after the turn's work. Without a shutdown token, ct's cancel is the reason to keep it.
+            var leaveOpen = (shutdown == default ? ct : shutdown).IsCancellationRequested;
+            if (!leaveOpen)
             {
                 await _store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
                 await _mirror.SyncAsync(sessionId, CancellationToken.None);
