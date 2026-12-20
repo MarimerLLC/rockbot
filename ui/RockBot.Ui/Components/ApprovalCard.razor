@@ -94,7 +94,11 @@
                         : $"Approve, and allow {Approval.Tool} here for {ApprovalText.RepeatMinutes} min")
                 </button>
             }
-            @if (!_editing)
+            @if (_editing)
+            {
+                <button type="button" class="btn btn-sm btn-link" @onclick="CancelEdit">Cancel edit</button>
+            }
+            else
             {
                 <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="StartEdit">Edit arguments</button>
             }
@@ -168,6 +172,13 @@
     {
         _editing = true;
         _editJson = Pretty;
+        _editError = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        _editJson = null;
         _editError = null;
     }
 

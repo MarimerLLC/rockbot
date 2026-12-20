@@ -86,9 +86,13 @@ public static class ApprovalText
     /// <summary>Cuts what's too long, as app.js's short() does.</summary>
     public static string Short(string text, int max) => text.Length > max ? text[..max] + "…" : text;
 
-    /// <summary>A time as the rest of the UI shows it, in the browser's zone.</summary>
+    /// <summary>A time as the rest of the UI shows it, in the browser's zone. The sentinel times
+    /// (MinValue and MaxValue) can't be shifted into every zone — the shift can leave
+    /// DateTimeOffset's range — so those are shown as they come.</summary>
     public static string When(DateTimeOffset at, TimeZoneInfo zone) =>
-        TimeZoneInfo.ConvertTime(at, zone).ToString("MMM d, h:mm tt", CultureInfo.InvariantCulture);
+        (at == DateTimeOffset.MinValue || at == DateTimeOffset.MaxValue
+            ? at
+            : TimeZoneInfo.ConvertTime(at, zone)).ToString("MMM d, h:mm tt", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The top-level arguments the user changed in the editor: new or changed values, null for
@@ -151,12 +155,17 @@ public static class ApprovalText
 
     /// <summary>Where a rule in force comes from, as the plain client writes it (app.js's what):
     /// a grant is for one session until a time, the config's rule comes from the bridge's config,
-    /// the user's accepted ones carry the time they were accepted.</summary>
+    /// the user's accepted ones carry the time they were accepted. A rule that carries no time
+    /// says so without one, rather than showing a sentinel time.</summary>
     public static string RuleSource(RuleInForce rule, Func<DateTimeOffset, string> when) => rule.Source switch
     {
-        "grant" => $"for session {rule.Session}, until {when(rule.Expires ?? DateTimeOffset.MinValue)}",
+        "grant" => rule.Expires is { } expires
+            ? $"for session {rule.Session}, until {when(expires)}"
+            : $"for session {rule.Session}",
         "config" => "from the bridge's config",
-        _ => $"accepted {when(rule.Created ?? DateTimeOffset.MinValue)}",
+        _ => rule.Created is { } created
+            ? $"accepted {when(created)}"
+            : "accepted",
     };
 
     /// <summary>The outcome of a decision the Host answered, as the card writes it: what ran,

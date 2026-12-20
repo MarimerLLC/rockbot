@@ -127,12 +127,13 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             body["repeatMinutes"] = minutes;
         if (arguments is { } given)
             body["arguments"] = given;
-        return await ReadAsync<ApprovalDecisionResult>(PostRequest($"approvals/{Uri.EscapeDataString(id)}/approve", body), ct);
+        // The call runs — and the siblings a grant runs — before this answers: no client timeout.
+        return await ReadStreamAsync<ApprovalDecisionResult>(PostRequest($"approvals/{Uri.EscapeDataString(id)}/approve", body), ct);
     }
 
     /// <summary>Rejects a waiting call, with an optional reason for the agent.</summary>
     public async Task<ApprovalDecisionResult> RejectAsync(string id, string? reason, CancellationToken ct = default) =>
-        await ReadAsync<ApprovalDecisionResult>(
+        await ReadStreamAsync<ApprovalDecisionResult>(
             PostRequest($"approvals/{Uri.EscapeDataString(id)}/reject", new Dictionary<string, object?>(StringComparer.Ordinal) { ["reason"] = reason }), ct);
 
     /// <summary>The rule proposals the bridge makes after the user keeps approving the same call.</summary>
@@ -162,6 +163,20 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     private async Task<T> ReadAsync<T>(HttpRequestMessage request, CancellationToken ct)
     {
         using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<T>(ct)
+            ?? throw new InvalidOperationException("The Host returned no answer.");
+    }
+
+    /// <summary>Like <see cref="ReadAsync"/>, but through the stream client: no client timeout,
+    /// only the caller's token, as <see cref="RunAsync"/>'s. A decision goes through it: approving
+    /// runs the call — and the siblings a grant runs — before it answers, so it can take as long
+    /// as a run does.</summary>
+    private async Task<T> ReadStreamAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    {
+        var streams = streamFactory.CreateClient(StreamClientName);
+        using var response = await streams.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
             throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
         return await response.Content.ReadFromJsonAsync<T>(ct)

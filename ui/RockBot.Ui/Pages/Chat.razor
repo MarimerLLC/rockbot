@@ -228,11 +228,11 @@
             @foreach (var approval in ThreadApprovals)
             {
                 var state = _cards.TryGetValue(approval.Id, out var card) ? card : null;
-                <div class="message-wrapper agent-message">
+                @* Keyed: the card keeps its state (edit mode, reason) when an earlier card goes. *@
+                <div class="message-wrapper agent-message" @key="approval.Id">
                     <CategoryAvatar Kind="agent" />
                     <div class="message-bubble mcp-question-bubble">
-                        @* Keyed: the card keeps its state (edit mode, reason) as the list shifts. *@
-                        <ApprovalCard @key="approval.Id" Approval="approval"
+                        <ApprovalCard Approval="approval"
                                       Siblings="ApprovalText.SiblingsOf(approval, ThreadPendingApprovals)"
                                       DisplayZone="_displayZone"
                                       Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
@@ -349,8 +349,8 @@
     private static readonly TimeSpan ApprovalPollInterval = TimeSpan.FromSeconds(30);
 
     // The waiting calls and the panel's rules. _approvals holds the renderable cards: what is
-    // waiting now, plus the cards being decided and the decided ones (which stay until the thread
-    // reloads). _cards holds each of those cards' state, by approval id.
+    // waiting now, plus the cards being decided and the decided ones (which stay until the next
+    // decision or another thread). _cards holds each of those cards' state, by approval id.
     private IReadOnlyList<PendingApproval> _approvals = [];
     private readonly Dictionary<string, ApprovalCardState> _cards = new(StringComparer.Ordinal);
     private IReadOnlyList<RuleProposal> _proposals = [];
@@ -360,6 +360,14 @@
     private string? _ruleError;
     private CancellationTokenSource? _approvalPoll;
     private Task? _approvalPollLoop;
+
+    /// <summary>How long an id decided here is remembered: after it, the bridge's pending list is
+    /// trusted again, so a refresh older than it may bring a card back.</summary>
+    private static readonly TimeSpan SettledForgetTime = TimeSpan.FromMinutes(2);
+
+    // The ids decided or approved along with one on this page, with when: a refresh that was
+    // already in flight when the decision went must not bring their cards back.
+    private readonly Dictionary<string, DateTimeOffset> _settled = new(StringComparer.Ordinal);
 
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
     private static readonly string UiVersion =
@@ -412,7 +420,6 @@
             // The waiting calls, whatever the run does: they belong to sessions, not to this
             // transcript. A failure here is not the page's (the next refresh tries again).
             await RefreshApprovalsAsync();
-            ClearSettledCards(); // the thread reloads: the decided cards and errors go with it
             if (_running)
                 return; // the transcript on screen is ahead of the history until the run ends
             var history = await Host.GetHistoryAsync(_threadId);
@@ -442,6 +449,7 @@
         _threadId = threadId;
         _items = null;
         _model = null; // the picked thread's own
+        ClearSettledCards(); // another thread: the decided cards and errors go with it
         await RefreshAsync();
         await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
     }
@@ -576,11 +584,16 @@
                 Last(items, ItemKind.Tool, Str(e, "toolCallId"))?.Args.Append(Str(e, "delta"));
                 return true;
             case "TOOL_CALL_RESULT":
+                var content = Str(e, "content");
                 if (Last(items, ItemKind.Tool, Str(e, "toolCallId")) is { } call)
-                    call.Result = Str(e, "content");
+                    call.Result = content;
                 // A call waiting for the user's approval: show its card right away, while the run
-                // is still going (the plain client's loadThreadApprovals does the same).
-                if (Str(e, "content").Contains("waiting-for-approval", StringComparison.Ordinal))
+                // is still going (the plain client's loadThreadApprovals does the same). The
+                // kernel carries the bridge's text — "...so it waits for the user's approval as
+                // <id>...." (src/RockBot.Bridge/Mcp/McpGateway.cs) — and the error code stays
+                // matched too.
+                if (content.Contains("waits for the user's approval as", StringComparison.Ordinal)
+                    || content.Contains("waiting-for-approval", StringComparison.Ordinal))
                     _ = RefreshApprovalsAsync();
                 return true;
             case "CUSTOM" when Str(e, "name") == "rockbot.stopped":
@@ -648,6 +661,14 @@
         _streamingText = false;
     }
 
+    /// <summary>Stops and disposes a debounced follow-up's or poll's timer, so swapping one
+    /// doesn't leave the old CancellationTokenSource undisposed.</summary>
+    private static void Stop(CancellationTokenSource? source)
+    {
+        source?.Cancel();
+        source?.Dispose();
+    }
+
     private async Task ToggleDarkModeAsync()
     {
         _dark = !_dark;
@@ -673,24 +694,27 @@
     /// the render debounced after a burst's last notification, as the plain client does.</summary>
     private void OnFeedNotification(Notification notification) => _ = InvokeAsync(() =>
     {
+        if (_disposed)
+            return; // the page was disposed before this was folded in: its timers are disposed,
+                    // and there is nothing left to fold into.
         try
         {
             // The render and the browser's writes wait this long after the last notification of a
             // burst (the feed's replay is one), as the folding below does: the timer restarts.
-            _feedRemember?.Cancel();
+            Stop(_feedRemember);
             var rememberToken = (_feedRemember = new CancellationTokenSource()).Token;
             _ = RememberFeedSoonAsync(rememberToken);
             if (notification.SessionId == _threadId)
             {
-                _historyReload?.Cancel();
+                Stop(_historyReload);
                 var token = (_historyReload = new CancellationTokenSource()).Token;
                 _ = ReloadOpenThreadAsync(notification.SessionId, token);
             }
-            _threadListRefresh?.Cancel();
+            Stop(_threadListRefresh);
             var listToken = (_threadListRefresh = new CancellationTokenSource()).Token;
             _ = RefreshThreadListAsync(listToken);
             // The waiting calls may have moved with it (an outcome arrived, a run asked).
-            _approvalsRefresh?.Cancel();
+            Stop(_approvalsRefresh);
             var approvalsToken = (_approvalsRefresh = new CancellationTokenSource()).Token;
             _ = RefreshApprovalsSoonAsync(approvalsToken);
         }
@@ -743,7 +767,8 @@
                 return;
             }
             _items = history.Select(FromHistory).ToList();
-            ClearSettledCards(); // the thread reloads: the decided cards go with it
+            // A decided card's outcome stays: it goes with the next decision or another thread,
+            // not with this reload.
             StateHasChanged();
         }
         catch (Exception ex) when (IsHostFailure(ex))
@@ -947,10 +972,17 @@
     }
 
     /// <summary>Folds a fresh pending list into the cards: cards being decided stay as they are,
-    /// decided ones stay until the thread reloads, and the others follow what is waiting now
-    /// (app.js's loadThreadApprovals keeps the busy cards).</summary>
+    /// decided ones stay until the next decision or another thread, and the others follow what is
+    /// waiting now (app.js's loadThreadApprovals keeps the busy cards).</summary>
     private void MergeApprovals(IReadOnlyList<PendingApproval> fresh)
     {
+        // Ids decided here are remembered only while a refresh in flight can still bring them
+        // back; after that the bridge's list is trusted again.
+        var now = DateTimeOffset.UtcNow;
+        foreach (var id in _settled.Keys.ToList())
+            if (now - _settled[id] >= SettledForgetTime)
+                _settled.Remove(id);
+
         var merged = new List<PendingApproval>(_approvals.Count + fresh.Count);
         foreach (var approval in _approvals)
         {
@@ -969,15 +1001,20 @@
         }
         foreach (var approval in fresh)
         {
+            // Decided here, or approved along with one: a refresh that was already in flight when
+            // the decision went must not bring the card back.
+            if (_settled.ContainsKey(approval.Id))
+                continue;
             if (merged.All(m => m.Id != approval.Id))
                 merged.Add(approval);
         }
         _approvals = merged;
     }
 
-    /// <summary>A thread reload: a decided card's outcome goes with the old transcript, and a
-    /// failed decision's error clears so the buttons come back fresh. A card being decided
-    /// stays: its decision finishes and shows.</summary>
+    /// <summary>Another thread opened or a new one started: a decided card's outcome goes with the
+    /// old transcript, and a failed decision's error clears so the buttons come back fresh. A card
+    /// being decided stays: its decision finishes and shows. A feed reload does not clear the
+    /// decided cards: their outcomes stay until the next decision or another thread.</summary>
     private void ClearSettledCards()
     {
         foreach (var id in _cards.Keys.ToList())
@@ -998,8 +1035,9 @@
     }
 
     /// <summary>The user decided a waiting call: send it, then show what came back — the outcome
-    /// until the thread reloads, or the error with the buttons back. Calls approved along with
-    /// this one under a grant are decided too: their cards go (app.js's decide()).</summary>
+    /// until the next decision or another thread, or the error with the buttons back. Calls
+    /// approved along with this one under a grant are decided too: their cards go (app.js's
+    /// decide()).</summary>
     private async Task DecideAsync(ApprovalDecisionRequest request)
     {
         if (!_cards.TryGetValue(request.Id, out var state))
@@ -1024,22 +1062,46 @@
             state.Outcome = request.Approve
                 ? ApprovalText.OutcomeFrom(decision, _displayZone)
                 : new ApprovalOutcome(false, ApprovalText.RejectedText, null, "", false);
+            // The ids decided here — this one and the ones approved along with it under a grant —
+            // are settled: a refresh that was already in flight must not bring their cards back.
+            var settled = DateTimeOffset.UtcNow;
+            _settled[request.Id] = settled;
             foreach (var also in decision.AlsoApproved ?? [])
             {
+                _settled[also] = settled;
                 _cards.Remove(also);
                 _approvals = [.. _approvals.Where(a => a.Id != also)];
             }
+            // The previous decision's outcome goes with the next decision made here.
+            ClearOtherDecidedCards(request.Id);
         }
         catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
         {
-            state.Busy = false;
             state.Error = ex.Message;
+        }
+        finally
+        {
+            state.Busy = false; // the outcome shows (or the error with the buttons back), not the busy line
         }
         StateHasChanged();
 
         // The panel's rules move with a decision: a rule proposal may have come with it.
         if (_approvalsOpen)
             await LoadRulesAsync();
+    }
+
+    /// <summary>The decided cards other than this one's go: only the latest outcome stays on the
+    /// cards, until the next decision or another thread.</summary>
+    private void ClearOtherDecidedCards(string keepId)
+    {
+        foreach (var id in _cards.Keys.ToList())
+        {
+            if (id != keepId && _cards[id].Decided)
+            {
+                _cards.Remove(id);
+                _approvals = [.. _approvals.Where(a => a.Id != id)];
+            }
+        }
     }
 
     private async Task ToggleApprovalsAsync()
@@ -1113,13 +1175,13 @@
     public void Dispose()
     {
         _disposed = true;
-        _run?.Cancel();
+        Stop(_run);
         Feed.OnNotification -= OnFeedNotification;
         Feed.OnChanged -= OnFeedChanged;
-        _historyReload?.Cancel();
-        _threadListRefresh?.Cancel();
-        _feedRemember?.Cancel();
-        _approvalsRefresh?.Cancel();
-        _approvalPoll?.Cancel();
+        Stop(_historyReload);
+        Stop(_threadListRefresh);
+        Stop(_feedRemember);
+        Stop(_approvalsRefresh);
+        Stop(_approvalPoll);
     }
 }

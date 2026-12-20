@@ -472,6 +472,22 @@ public sealed class ApprovalTests
                 Created: new DateTimeOffset(2026, 12, 19, 10, 0, 0, TimeSpan.Zero)), when));
     }
 
+    [TestMethod]
+    public void RuleSource_WithoutATime_LeavesItOut()
+    {
+        Func<DateTimeOffset, string> when = at => at.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+
+        // A grant without a time, and an accepted rule without its time: the time is left out,
+        // not shown as the DateTimeOffset.MinValue fallback used to be.
+        Assert.AreEqual("for session main",
+            ApprovalText.RuleSource(new RuleInForce("g1", "grant", new RuleDefinition(Server: "github", Tool: "create_issue"),
+                Session: "main", Expires: null), when));
+
+        Assert.AreEqual("accepted",
+            ApprovalText.RuleSource(new RuleInForce("r1", "accepted", new RuleDefinition(Server: "gitlab", Tool: "merge"),
+                Created: null), when));
+    }
+
     // ── Outcomes (app.js's decide) ─────────────────────────────────────
 
     private static readonly DateTimeOffset Then = new(2026, 12, 20, 15, 4, 5, TimeSpan.Zero);
@@ -563,6 +579,20 @@ public sealed class ApprovalTests
     public void When_ShowsTheTimeInTheGivenZone()
     {
         Assert.AreEqual("Dec 20, 3:04 PM", ApprovalText.When(Then, TimeZoneInfo.Utc));
+    }
+
+    [TestMethod]
+    public void When_TheSentinelTimes_AreShownAsTheyCome()
+    {
+        // MinValue and MaxValue can't be shifted into every zone — the shift can leave
+        // DateTimeOffset's range — so they're shown as they come, in any zone.
+        var behind = TimeZoneInfo.CreateCustomTimeZone("behind", TimeSpan.FromHours(-5), "behind", "behind");
+        var ahead = TimeZoneInfo.CreateCustomTimeZone("ahead", TimeSpan.FromHours(5.5), "ahead", "ahead");
+
+        Assert.AreEqual("Jan 1, 12:00 AM", ApprovalText.When(DateTimeOffset.MinValue, behind));
+        Assert.AreEqual("Jan 1, 12:00 AM", ApprovalText.When(DateTimeOffset.MinValue, TimeZoneInfo.Utc));
+        Assert.AreEqual("Dec 31, 11:59 PM", ApprovalText.When(DateTimeOffset.MaxValue, ahead));
+        Assert.AreEqual("Dec 31, 11:59 PM", ApprovalText.When(DateTimeOffset.MaxValue, TimeZoneInfo.Utc));
     }
 
     [TestMethod]
