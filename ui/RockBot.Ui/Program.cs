@@ -20,6 +20,11 @@ builder.Services.AddHttpClient(HostClient.StreamClientName, http =>
 // One feed per circuit: the Chat page follows the Host's notifications through it (UI.3).
 builder.Services.AddScoped<FeedService>();
 
+// The UI's own settings (Ui:MaxUploadBytes, UI.5b): the cap one attached file may have, defaulting
+// to the Host's own cap so the page refuses what the Host would refuse anyway.
+var uiOptions = builder.Configuration.GetSection("Ui").Get<UiOptions>() ?? new UiOptions();
+builder.Services.AddSingleton(uiOptions);
+
 // Persist the data-protection key ring when DataProtection:KeyRingPath is configured, so
 // antiforgery tokens and the sign-in cookie survive a restart.
 builder.Services.AddRockBotDataProtection(builder.Configuration);

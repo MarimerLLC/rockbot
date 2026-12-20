@@ -100,6 +100,14 @@ public sealed record WorkspaceFile(string Name, bool Directory, long? Size = nul
 /// <summary>A workspace directory's listing (<c>GET /workspace/files?path=</c>).</summary>
 public sealed record WorkspaceListing(string Path, IReadOnlyList<WorkspaceFile> Entries);
 
+/// <summary>One file to upload to the Host's workspace (<c>POST /workspace/uploads</c>): its name
+/// as the picker gave it, and its bytes.</summary>
+public sealed record UploadFile(string Name, Stream Content);
+
+/// <summary>One file an upload stored, as the Host answers it (<c>POST /workspace/uploads</c>):
+/// where it landed, what it is called, and how many bytes it has.</summary>
+public sealed record UploadedFile(string Path, string Name, long Size);
+
 /// <summary>Model calls added up over a period or for one model, as the Host's usage report
 /// carries it. <see cref="FallbackCalls"/> and <see cref="FallbackCost"/> are the calls that
 /// answered as a fallback standing in for another model, and what they cost.</summary>
@@ -274,6 +282,47 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
         await ReadAsync<WorkspaceListing>(
             new HttpRequestMessage(HttpMethod.Get, $"workspace/files?path={Uri.EscapeDataString(path)}"), ct);
 
+    /// <summary>
+    /// Uploads files to the Host's workspace (<c>POST /workspace/uploads</c>, multipart with one
+    /// <c>file</c> part per file keeping each file's name, as app.js's submit appends them) and
+    /// returns where each landed. The run then sends the paths as <c>forwardedProps.attachments</c>.
+    /// Goes through the stream client: a big file has no client timeout, only the caller's token.
+    /// Throws <see cref="HostRefusedException"/> when the Host refuses (a file over its cap, a name
+    /// it can't store); the message is its reason — the upload endpoint answers refusals in plain
+    /// text, and app.js shows those words, so they come through as they are.
+    /// </summary>
+    public async Task<IReadOnlyList<UploadedFile>> UploadAsync(IReadOnlyList<UploadFile> files, CancellationToken ct = default)
+    {
+        if (files.Count == 0)
+            return [];
+        using var form = new MultipartFormDataContent();
+        foreach (var file in files)
+        {
+            // One part per file, named "file" as app.js appends them, with the file's own name.
+            form.Add(new StreamContent(file.Content), "file", file.Name);
+        }
+        var streams = streamFactory.CreateClient(StreamClientName);
+        using var response = await streams.SendAsync(
+            new HttpRequestMessage(HttpMethod.Post, "workspace/uploads") { Content = form }, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await UploadErrorOfAsync(response, ct), response.StatusCode);
+        var result = await response.Content.ReadFromJsonAsync<UploadResult>(ct)
+            ?? throw new InvalidOperationException("The Host returned no answer.");
+        return result.Files;
+    }
+
+    private sealed record UploadResult(IReadOnlyList<UploadedFile> Files);
+
+    /// <summary>The upload endpoint's refusal: the Host answers it in plain text (its
+    /// <c>Results.Text</c> words, which app.js shows), so the body comes through as it is; a JSON
+    /// problem's reason still comes first, as everywhere.</summary>
+    private static async Task<string> UploadErrorOfAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
+        return JsonReasonOf(body)
+            ?? (body.Trim() is { Length: > 0 } text ? text : $"The Host answered {(int)response.StatusCode}.");
+    }
+
     /// <summary>The usage report (<c>GET /usage</c>), as the plain client's Usage tab reads it:
     /// <paramref name="runs"/> recent runs (the Host clamps it to 1 to 500).</summary>
     public async Task<UsageReport> GetUsageAsync(int runs = 30, CancellationToken ct = default) =>
@@ -372,12 +421,20 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// <summary>
     /// Sends a message to a thread and yields the AG-UI events of the run that takes it, as JSON
     /// objects (the <c>type</c> property names the event). <paramref name="model"/> is the alias
-    /// the thread uses from this message on. Throws <see cref="HostRefusedException"/> when the
-    /// Host refuses the message.
+    /// the thread uses from this message on; <paramref name="attachments"/> are the workspace
+    /// paths of files the message carries (as app.js sends them), left out when there are none.
+    /// Throws <see cref="HostRefusedException"/> when the Host refuses the message.
     /// </summary>
     public async IAsyncEnumerable<JsonElement> RunAsync(
-        string threadId, string text, string? model, [EnumeratorCancellation] CancellationToken ct = default)
+        string threadId, string text, string? model, IReadOnlyList<string>? attachments = null,
+        [EnumeratorCancellation] CancellationToken ct = default)
     {
+        // Only what was asked for goes: the model and the attachments, as app.js builds them.
+        var forwardedProps = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (model is not null)
+            forwardedProps["model"] = model;
+        if (attachments is { Count: > 0 })
+            forwardedProps["attachments"] = attachments;
         var input = new
         {
             threadId,
@@ -386,7 +443,7 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             tools = Array.Empty<object>(),
             context = Array.Empty<object>(),
             messages = new[] { new { id = Guid.NewGuid().ToString("N"), role = "user", content = text } },
-            forwardedProps = model is null ? (object)new { } : new { model },
+            forwardedProps,
         };
         using var request = new HttpRequestMessage(HttpMethod.Post, "agui") { Content = JsonContent.Create(input) };
         request.Headers.Accept.ParseAdd("text/event-stream");
@@ -504,21 +561,27 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     private static async Task<string> ErrorOfAsync(HttpResponseMessage response, CancellationToken ct)
     {
         var body = await response.Content.ReadAsStringAsync(ct);
+        return JsonReasonOf(body) ?? $"The Host answered {(int)response.StatusCode}.";
+    }
+
+    /// <summary>The reason out of an answer body, as app.js reads them: the Host's own refusals
+    /// say why in "error"; the ones it passes on from the bridge are problems carrying the reason
+    /// in "detail". Detail first, error. Null when the body carries neither.</summary>
+    private static string? JsonReasonOf(string body)
+    {
         try
         {
             var root = JsonDocument.Parse(body).RootElement;
-            // The Host's own refusals say why in "error"; the ones it passes on from the bridge are
-            // problems carrying the reason in "detail". As app.js reads them: detail first, error.
             foreach (var name in new[] { "detail", "error" })
             {
                 if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
-                    return value.GetString()!;
+                    return value.GetString();
             }
         }
         catch (JsonException)
         {
         }
-        return $"The Host answered {(int)response.StatusCode}.";
+        return null;
     }
 
     /// <summary>A response body that disposes its response with it.</summary>
