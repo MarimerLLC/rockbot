@@ -11,7 +11,8 @@ internal sealed class KernelFixture : IDisposable
     public KernelFixture(
         ScriptedChatClient? model = null, IEnumerable<AIFunction>? tools = null, string? databasePath = null, IChatClient? client = null,
         InMemorySandbox? sandbox = null, KernelOptions? options = null, int contextWindowTokens = 100_000, ModelPrice? price = null,
-        bool kernelTools = false, TimeProvider? time = null, Mcp.IOperationOwners? operations = null, ModelCatalog? models = null)
+        bool kernelTools = false, TimeProvider? time = null, Mcp.IOperationOwners? operations = null, ModelCatalog? models = null,
+        BackgroundSlots? slots = null)
     {
         Directory = databasePath is null
             ? Path.Combine(Path.GetTempPath(), "rockbot-tests", Guid.NewGuid().ToString("N"))
@@ -40,7 +41,7 @@ internal sealed class KernelFixture : IDisposable
             NullLogger<AgentLoop>.Instance,
             Time);
         Notifier = new Notifier(Store);
-        Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance, operations);
+        Runner = new SessionRunner(Store, Loop, Notifier, NullLogger<SessionRunner>.Instance, operations, slots: slots);
         Scheduler = new Scheduler(Store, Runner, NullLogger<Scheduler>.Instance, Time, Sandbox);
     }
 

@@ -64,6 +64,8 @@ builder.Services.AddSingleton<Compactor>();
 builder.Services.AddSingleton<HistoryMirror>();
 builder.Services.AddSingleton<AgentLoop>();
 builder.Services.AddSingleton<Notifier>();
+// The slots the runner's background turns take (#976); the runner is built below with it.
+builder.Services.AddSingleton(sp => new BackgroundSlots(sp.GetRequiredService<KernelOptions>()));
 builder.Services.AddSingleton(sp => new A2AInbound(McpBridge(sp)));
 builder.Services.AddSingleton<SessionRunner>(sp => ActivatorUtilities.CreateInstance<SessionRunner>(sp,
     // A background run hands its operations to its parent when it ends; without a bridge there are none.

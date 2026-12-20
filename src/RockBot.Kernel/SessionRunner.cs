@@ -13,13 +13,16 @@ namespace RockBot.Kernel;
 /// </summary>
 public sealed class SessionRunner(
     KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null,
-    Mcp.A2AInbound? inbound = null)
+    Mcp.A2AInbound? inbound = null, BackgroundSlots? slots = null)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
     private readonly Dictionary<string, (Task Task, bool WokenAgain)> _workers = [];
     private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
     private readonly CancellationTokenSource _stopping = new();
+
+    /// <summary>The slots the runner's background turns take, or null when there are no limits.</summary>
+    public BackgroundSlots? Slots => slots;
 
     /// <summary>Wakes every session with pending inputs or a run that a restart cut short.</summary>
     public async Task StartAsync(CancellationToken ct)
@@ -87,7 +90,20 @@ public sealed class SessionRunner(
                 var session = await store.GetSessionAsync(sessionId, ct);
                 if (session is not null && (session.OpenRun is not null || await store.HasPendingAsync(sessionId, ct)))
                 {
-                    await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct, r => HandOnAsync(session, r));
+                    // A background turn holds a slot while it runs, waiting for one when the caps are
+                    // full — it is never dropped, and a stop cancels the wait. Other sessions never
+                    // wait. The session's next turn takes a slot again.
+                    var background = slots is not null && BackgroundSlots.Counts(session.Kind) ? slots : null;
+                    if (background is not null)
+                        await background.AcquireAsync(session.Model, ct);
+                    try
+                    {
+                        await loop.RunTurnAsync(sessionId, e => BroadcastAsync(sessionId, e), ct, r => HandOnAsync(session, r));
+                    }
+                    finally
+                    {
+                        background?.Release(session.Model);
+                    }
                     continue;
                 }
 

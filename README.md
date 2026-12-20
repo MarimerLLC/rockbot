@@ -197,6 +197,16 @@ answered, along with the alias it stood in for. `rockbot usage` and the web clie
 tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
 AG-UI event, say when a fallback answered.
 
+### Background runs
+
+A background run (`spawn`) or a schedule fire gets its own session. A run that finds no slot
+free is queued and starts when one frees — a schedule fire is never refused, it just waits.
+In the Host's `Kernel` settings:
+
+- `Kernel:MaxConcurrentBackgroundRuns` (3; 0 or less: no limit): background turns running at once.
+- `Kernel:MaxConcurrentRunsPerModel` (none; e.g. `{ "local": 2 }`): an extra cap for one model alias.
+- `Kernel:MaxWaitingBackgroundRuns` (10; 0 or less: no limit): turns waiting before `spawn` refuses.
+
 ### MCP servers
 
 The agent reaches MCP servers only through the bridge, with the `mcp_search` and `mcp_call`
