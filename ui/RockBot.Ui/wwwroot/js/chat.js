@@ -236,10 +236,15 @@ window.rbSnapshot = (function () {
             if (action === '/auth/logout') {
                 signedOut = true;
                 clear();
-                // The per-thread transcript cache (UI.5b) goes with it: the page wrote it under
-                // chatHelpers, which exists by the time a form can be submitted.
-                if (window.chatHelpers && window.chatHelpers.clearTranscriptCache)
-                    window.chatHelpers.clearTranscriptCache();
+                // The per-user transcript cache and saved responses (UI.5b) go with it, for the
+                // user the page registered: chatHelpers exists by the time a form can be
+                // submitted.
+                if (window.chatHelpers) {
+                    if (window.chatHelpers.clearTranscriptCache)
+                        window.chatHelpers.clearTranscriptCache();
+                    if (window.chatHelpers.clearSavedResponses)
+                        window.chatHelpers.clearSavedResponses();
+                }
             }
         }, true);
     }
@@ -309,7 +314,24 @@ function writeFeedId(key, id) {
     }
 }
 
+// The user this browser's transcript cache and saved responses (UI.5b) are keyed by: the
+// signed-in user's email, or "anonymous" while the page hasn't registered one yet (the
+// circuit's first render — or while auth is off). Keyed per user so a different user on this
+// browser never sees them; the page registers it before it reads or writes the storage, and
+// sign-out clears the registered user's keys.
+let storageUser = 'anonymous';
+
+function storageKey(prefix, user) {
+    return 'rockbot.' + prefix + '.' + (user || storageUser);
+}
+
 window.chatHelpers = {
+    // The user the per-user storage keys are for (UI.5b): the page registers it on the
+    // circuit's first render. The page passes it to the reads and writes below as well;
+    // sign-out's cleanup uses the registered one.
+    setStorageUser: function (user) {
+        storageUser = (typeof user === 'string' && user) ? user : 'anonymous';
+    },
     setPageTitle: function (title) {
         document.title = title;
     },
@@ -359,20 +381,21 @@ window.chatHelpers = {
     },
 
     // The transcript cache (UI.5b): the last transcript this browser showed for each thread, as
-    // JSON the page writes and reads, so a page open or a thread switch shows it at once until the
-    // Host's history arrives. Storage can be unavailable (private windows, blocked site data):
-    // reading then gives nothing, and the page simply waits for the Host. Cleared on sign-out.
-    getTranscriptCache: function () {
+    // JSON the page writes and reads under the user's key, so a page open or a thread switch
+    // shows it at once until the Host's history arrives. Storage can be unavailable (private
+    // windows, blocked site data): reading then gives nothing, and the page simply waits for the
+    // Host. Cleared on sign-out.
+    getTranscriptCache: function (user) {
         try {
-            return window.localStorage.getItem('rockbot.transcriptCache');
+            return window.localStorage.getItem(storageKey('transcriptCache', user));
         } catch (e) {
             return null;
         }
     },
 
-    setTranscriptCache: function (json) {
+    setTranscriptCache: function (user, json) {
         try {
-            window.localStorage.setItem('rockbot.transcriptCache', json);
+            window.localStorage.setItem(storageKey('transcriptCache', user), json);
         } catch (e) {
             // Not remembered; the page still shows the Host's history.
         }
@@ -380,28 +403,36 @@ window.chatHelpers = {
 
     clearTranscriptCache: function () {
         try {
-            window.localStorage.removeItem('rockbot.transcriptCache');
+            window.localStorage.removeItem(storageKey('transcriptCache'));
         } catch (e) {
             // Nothing to clear.
         }
     },
 
     // The responses this browser saved from agent reply bubbles (UI.5b), as JSON the page writes
-    // and reads. They are this browser's copies, not the Host's; storage can be unavailable, and
-    // reading then gives nothing.
-    getSavedResponses: function () {
+    // and reads under the user's key. They are this browser's copies, not the Host's; storage can
+    // be unavailable, and reading then gives nothing. Cleared on sign-out.
+    getSavedResponses: function (user) {
         try {
-            return window.localStorage.getItem('rockbot.savedResponses');
+            return window.localStorage.getItem(storageKey('savedResponses', user));
         } catch (e) {
             return null;
         }
     },
 
-    setSavedResponses: function (json) {
+    setSavedResponses: function (user, json) {
         try {
-            window.localStorage.setItem('rockbot.savedResponses', json);
+            window.localStorage.setItem(storageKey('savedResponses', user), json);
         } catch (e) {
             // Not remembered; the page still shows what it saved.
+        }
+    },
+
+    clearSavedResponses: function () {
+        try {
+            window.localStorage.removeItem(storageKey('savedResponses'));
+        } catch (e) {
+            // Nothing to clear.
         }
     },
 

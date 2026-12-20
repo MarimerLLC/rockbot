@@ -21,6 +21,10 @@ public sealed class Item(ItemKind kind, DateTimeOffset at)
     /// <summary>Set when the message is an event the session took, not the user's words.</summary>
     public EventMessage? Event { get; init; }
 
+    /// <summary>Set when the item was added as part of a run this page streamed: the Save
+    /// button waits for the run's end on those, so a half-finished reply is not saved.</summary>
+    public bool FromRun { get; set; }
+
     private int _renderedLength = -1;
     private string _html = "";
 

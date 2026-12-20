@@ -307,6 +307,20 @@ public sealed class Ui5bHelperTests
         Assert.AreEqual("Saved response", SavedResponses.DisplayLabel(Saved("a", text: "  \n ")), "and nothing to show says so");
     }
 
+    // ── StorageUser ──────────────────────────────────────────────────────
+
+    [TestMethod]
+    public void StorageUser_FromEmail_TheEmailOrAnonymous()
+    {
+        // UI.5b: the transcript cache and the saved responses are keyed by the signed-in user's
+        // email, or "anonymous" when no one is signed in (auth off), so a different user on this
+        // browser never sees them.
+        Assert.AreEqual("anonymous", StorageUser.FromEmail(null), "no one signed in");
+        Assert.AreEqual("anonymous", StorageUser.FromEmail("   "), "an empty email is no email");
+        Assert.AreEqual("alice@example.com", StorageUser.FromEmail("alice@example.com"));
+        Assert.AreEqual("alice@example.com", StorageUser.FromEmail("  Alice@Example.COM "), "trimmed and lowercased, as the allowlist compares emails");
+    }
+
     // ── ChatVisibility ───────────────────────────────────────────────────
 
     private static Item Of(ItemKind kind) => new(kind, DateTimeOffset.UtcNow);
