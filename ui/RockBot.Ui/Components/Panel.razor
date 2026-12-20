@@ -1,0 +1,53 @@
+@* Shared chrome for the panels docked in the page flow under the header (the activity feed and
+   the approvals, UI.4a): the head strip with the heading and the close button, and the scrolling
+   body. The look is v1's ActivityPanel's (Ported from MarimerLLC/rockbot
+   src/RockBot.UserProxy.Blazor/Components/ActivityPanel.razor at ff6c5cc): Escape closes, focus
+   starts at the close button, and closing returns it to the button that opened the panel. *@
+
+<section id="@Id" class="activity-panel" aria-label="@Label" @onkeydown="OnKeyDownAsync">
+    <div class="activity-panel-tabs">
+        <h2 class="activity-panel-heading">@Heading</h2>
+        <button type="button" class="activity-panel-close" title="Close" aria-label="@CloseLabel"
+                @ref="_closeButton" @onclick="() => OnClose.InvokeAsync()">
+            <RbIcon Name="x" Size="14" />
+        </button>
+    </div>
+    <div class="activity-panel-body">
+        @ChildContent
+    </div>
+</section>
+
+@code {
+    /// <summary>The section's id, so the header button can point at it (aria-controls).</summary>
+    [Parameter, EditorRequired] public string Id { get; set; } = "";
+
+    /// <summary>The section's accessible name.</summary>
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+
+    /// <summary>The head's heading.</summary>
+    [Parameter, EditorRequired] public string Heading { get; set; } = "";
+
+    /// <summary>The close button's accessible name.</summary>
+    [Parameter, EditorRequired] public string CloseLabel { get; set; } = "";
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference _closeButton;
+
+    // The panel only exists while it is open, so its first render is the opening: focus starts
+    // at the close button, and Escape (@onkeydown above) works from the first keypress. Closing
+    // returns focus to the button that opened it.
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _closeButton.FocusAsync();
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await OnClose.InvokeAsync();
+    }
+}

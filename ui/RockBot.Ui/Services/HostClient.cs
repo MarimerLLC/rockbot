@@ -30,6 +30,45 @@ public sealed record HistoryMessage(long Seq, string Role, string Text, DateTime
 /// </summary>
 public sealed record Notification(long Id, string SessionId, string RunId, string Kind, string Text, DateTimeOffset At);
 
+/// <summary>A call the bridge's approval gate holds for the user's decision, as the Host lists it
+/// (<c>GET /approvals?state=pending</c>). <see cref="Arguments"/> are the call's arguments with
+/// secret-looking values hidden.</summary>
+public sealed record PendingApproval(
+    string Id, string Server, string Tool, string Effect, DateTimeOffset Created, string Caller, string? Session, JsonElement Arguments);
+
+/// <summary>One autonomy rule, as the bridge sends it: calls to <see cref="Tool"/> on
+/// <see cref="Server"/> run without asking when every argument named in <see cref="Arguments"/>
+/// matches its pattern. The bridge's rule objects keep their PascalCase names, as app.js reads
+/// them; everything around them is camelCase.</summary>
+public sealed record RuleDefinition(string? Name = null, string? Server = null, string? Tool = null, Dictionary<string, string>? Arguments = null);
+
+/// <summary>One piece of an approved call's result: text, or a binary piece the bridge saved.</summary>
+public sealed record ApprovalContentItem(string Type, string? Text = null);
+
+/// <summary>What an approved call did, as the Host's decision answer carries it.</summary>
+public sealed record ApprovalCallResult(bool IsError, string? Error = null, IReadOnlyList<ApprovalContentItem>? Content = null);
+
+/// <summary>The grant an approval with repeatMinutes made: the session may call the tool without
+/// asking until <see cref="Expires"/>.</summary>
+public sealed record ApprovalGrant(DateTimeOffset Expires);
+
+/// <summary>The decided call, as the decision answer carries it: the outcome the card shows.
+/// <see cref="OriginalArguments"/> are set when the user changed the arguments before approving,
+/// so the call ran with theirs.</summary>
+public sealed record DecidedApproval(string Tool, ApprovalCallResult? Result = null, JsonElement? OriginalArguments = null);
+
+/// <summary>A rule proposal: the user kept approving this server/tool's calls, so the bridge
+/// proposes a rule that would have let them through.</summary>
+public sealed record RuleProposal(string Key, string Server, string Tool, RuleDefinition Rule, int Approvals);
+
+/// <summary>A rule the gate uses: from the bridge's config (<see cref="Id"/> null; changed only
+/// there), one the user accepted, or a grant for one session until <see cref="Expires"/>.</summary>
+public sealed record RuleInForce(string? Id, string Source, RuleDefinition Rule, DateTimeOffset? Created = null, string? Session = null, DateTimeOffset? Expires = null);
+
+/// <summary>What deciding an approval did: the outcome, the grant it made (if any), the ids
+/// approved along with it under that grant, and the rule proposal it triggered (if any).</summary>
+public sealed record ApprovalDecisionResult(DecidedApproval Approval, ApprovalGrant? Grant = null, IReadOnlyList<string>? AlsoApproved = null, RuleProposal? Proposal = null);
+
 /// <summary>
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
 /// server: the browser talks only to the UI.
@@ -64,6 +103,99 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             return [];
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<HistoryMessage>>(ct) ?? [];
+    }
+
+    /// <summary>The approvals waiting for the user's decision, as the Host lists them
+    /// (<c>GET /approvals?state=pending</c>).</summary>
+    public async Task<IReadOnlyList<PendingApproval>> ListPendingApprovalsAsync(CancellationToken ct = default) =>
+        await ReadListAsync<PendingApproval>(new HttpRequestMessage(HttpMethod.Get, "approvals?state=pending"), ct);
+
+    /// <summary>
+    /// Approves a waiting call: it runs once, now. <paramref name="repeatMinutes"/> (1 to 240)
+    /// also lets the session repeat the tool that long — the grant — and runs the session's other
+    /// waiting calls of the tool; <paramref name="arguments"/> changes the call's arguments first:
+    /// the top-level keys to set, null removes one, keys left out keep their values. Throws
+    /// <see cref="HostRefusedException"/> when the Host refuses (the call was decided already, or
+    /// the edit doesn't fit the tool); the message is its reason.
+    /// </summary>
+    public async Task<ApprovalDecisionResult> ApproveAsync(string id, int? repeatMinutes, JsonElement? arguments, CancellationToken ct = default)
+    {
+        // Only what was asked for goes: the bridge keeps a key's real value when it isn't sent
+        // (hidden arguments included), as app.js sends the decision.
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal);
+        if (repeatMinutes is { } minutes)
+            body["repeatMinutes"] = minutes;
+        if (arguments is { } given)
+            body["arguments"] = given;
+        // The call runs — and the siblings a grant runs — before this answers: no client timeout.
+        return await ReadStreamAsync<ApprovalDecisionResult>(PostRequest($"approvals/{Uri.EscapeDataString(id)}/approve", body), ct);
+    }
+
+    /// <summary>Rejects a waiting call, with an optional reason for the agent.</summary>
+    public async Task<ApprovalDecisionResult> RejectAsync(string id, string? reason, CancellationToken ct = default) =>
+        await ReadStreamAsync<ApprovalDecisionResult>(
+            PostRequest($"approvals/{Uri.EscapeDataString(id)}/reject", new Dictionary<string, object?>(StringComparer.Ordinal) { ["reason"] = reason }), ct);
+
+    /// <summary>The rule proposals the bridge makes after the user keeps approving the same call.</summary>
+    public async Task<IReadOnlyList<RuleProposal>> ListProposalsAsync(CancellationToken ct = default) =>
+        await ReadListAsync<RuleProposal>(new HttpRequestMessage(HttpMethod.Get, "approvals/proposals"), ct);
+
+    /// <summary>Accepts a proposed rule: calls like it run without asking from now on.</summary>
+    public Task AcceptProposalAsync(string key, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"approvals/proposals/{Uri.EscapeDataString(key)}/accept", new { }), ct);
+
+    /// <summary>Dismisses a proposed rule.</summary>
+    public Task DismissProposalAsync(string key, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"approvals/proposals/{Uri.EscapeDataString(key)}/dismiss", new { }), ct);
+
+    /// <summary>Every rule the gate uses: the bridge config's, the ones the user accepted, and
+    /// the session grants.</summary>
+    public async Task<IReadOnlyList<RuleInForce>> ListRulesAsync(CancellationToken ct = default) =>
+        await ReadListAsync<RuleInForce>(new HttpRequestMessage(HttpMethod.Get, "approvals/rules"), ct);
+
+    /// <summary>Removes an accepted rule or a grant (the config's rules are changed in the config).</summary>
+    public Task RemoveRuleAsync(string id, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"approvals/rules/{Uri.EscapeDataString(id)}"), ct);
+
+    private static HttpRequestMessage PostRequest(string uri, object body) =>
+        new(HttpMethod.Post, uri) { Content = JsonContent.Create(body) };
+
+    private async Task<T> ReadAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<T>(ct)
+            ?? throw new InvalidOperationException("The Host returned no answer.");
+    }
+
+    /// <summary>Like <see cref="ReadAsync"/>, but through the stream client: no client timeout,
+    /// only the caller's token, as <see cref="RunAsync"/>'s. A decision goes through it: approving
+    /// runs the call — and the siblings a grant runs — before it answers, so it can take as long
+    /// as a run does.</summary>
+    private async Task<T> ReadStreamAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    {
+        var streams = streamFactory.CreateClient(StreamClientName);
+        using var response = await streams.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<T>(ct)
+            ?? throw new InvalidOperationException("The Host returned no answer.");
+    }
+
+    private async Task<IReadOnlyList<T>> ReadListAsync<T>(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<List<T>>(ct) ?? [];
+    }
+
+    private async Task SendAsync(HttpRequestMessage request, CancellationToken ct)
+    {
+        using var response = await http.SendAsync(request, ct);
+        if (!response.IsSuccessStatusCode)
+            throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
     }
 
     /// <summary>
@@ -203,8 +335,14 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
         var body = await response.Content.ReadAsStringAsync(ct);
         try
         {
-            if (JsonDocument.Parse(body).RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String)
-                return error.GetString()!;
+            var root = JsonDocument.Parse(body).RootElement;
+            // The Host's own refusals say why in "error"; the ones it passes on from the bridge are
+            // problems carrying the reason in "detail". As app.js reads them: detail first, error.
+            foreach (var name in new[] { "detail", "error" })
+            {
+                if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String)
+                    return value.GetString()!;
+            }
         }
         catch (JsonException)
         {

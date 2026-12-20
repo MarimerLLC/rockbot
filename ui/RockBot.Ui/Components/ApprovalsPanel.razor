@@ -1,0 +1,117 @@
+@* The approvals panel (UI.4a), in the activity panel's place and style: every waiting call as an
+   ApprovalCard (its session a button that opens it), then the rule proposals and the rules in
+   force — what the plain client's Approvals tab shows (src/RockBot.Host/ui/app.js's
+   loadApprovals/loadRules), with its wording. The decisions and the rule actions are the page's;
+   the panel says what they asked for and shows what came back. *@
+
+@using RockBot.Ui.Services
+
+<Panel Id="rb-approvals-panel" Label="Approvals" Heading="Approvals" CloseLabel="Close approvals"
+       OnClose="OnClose">
+    @if (Approvals.Count == 0)
+    {
+        <p class="activity-empty">Nothing is waiting for your approval.</p>
+    }
+    @foreach (var approval in Approvals)
+    {
+        var state = CardStates.TryGetValue(approval.Id, out var card) ? card : null;
+        <article class="activity-card" @key="approval.Id">
+            <ApprovalCard Approval="approval" Siblings="ApprovalText.SiblingsOf(approval, Pending)"
+                          DisplayZone="DisplayZone" ShowSession="true" SessionLabel="SessionLabel"
+                          OnOpenSession="OnOpenSession"
+                          Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
+                          Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="@(state?.Error)"
+                          OnDecide="OnDecide" />
+        </article>
+    }
+
+    @if (Proposals.Count > 0)
+    {
+        <h3 class="activity-section-title">Proposed rules</h3>
+        <p class="activity-empty">You kept approving these calls. Accept a rule to let calls like them run without asking.</p>
+        @foreach (var proposal in Proposals)
+        {
+            <article class="activity-card" @key="proposal.Key">
+                <h4 class="activity-card-name">@proposal.Server/@proposal.Tool, approved @proposal.Approvals times</h4>
+                <p class="activity-card-meta">@ApprovalText.RuleText(proposal.Rule)</p>
+                <pre class="approval-args">@ApprovalText.Pretty(proposal.Rule)</pre>
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@RuleBusy"
+                            @onclick="() => OnAcceptProposal.InvokeAsync(proposal.Key)">Accept rule</button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@RuleBusy"
+                            @onclick="() => OnDismissProposal.InvokeAsync(proposal.Key)">Dismiss</button>
+                </div>
+            </article>
+        }
+    }
+
+    @if (Rules.Count > 0)
+    {
+        <h3 class="activity-section-title">Rules in force</h3>
+        @foreach (var rule in Rules)
+        {
+            <article class="activity-card" @key="rule">
+                <h4 class="activity-card-name">@rule.Rule.Server/@rule.Rule.Tool</h4>
+                <p class="activity-card-meta">
+                    @ApprovalText.RuleText(rule.Rule) · @ApprovalText.RuleSource(rule, at => ApprovalText.When(at, DisplayZone))
+                </p>
+                @if (rule.Id is { Length: > 0 } id)
+                {
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-secondary" disabled="@RuleBusy"
+                                @onclick="() => OnRemoveRule.InvokeAsync(id)">Remove</button>
+                    </div>
+                }
+            </article>
+        }
+    }
+
+    @if (RuleError is { } ruleError)
+    {
+        <div class="mcp-question-error small" role="alert">@ruleError</div>
+    }
+</Panel>
+
+@code {
+    /// <summary>Every waiting call, any session.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<PendingApproval> Approvals { get; set; } = [];
+
+    /// <summary>The rule proposals the bridge makes.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<RuleProposal> Proposals { get; set; } = [];
+
+    /// <summary>The rules in force: the config's, the accepted ones, the grants.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<RuleInForce> Rules { get; set; } = [];
+
+    /// <summary>The cards' state across refreshes, by approval id (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, ApprovalCardState> CardStates { get; set; } = new Dictionary<string, ApprovalCardState>();
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    /// <summary>The name a session goes by: the thread picker's label when it knows the session,
+    /// its id otherwise.</summary>
+    [Parameter] public Func<string, string>? SessionLabel { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public EventCallback<string> OnOpenSession { get; set; }
+
+    [Parameter] public EventCallback<ApprovalDecisionRequest> OnDecide { get; set; }
+
+    [Parameter] public EventCallback<string> OnAcceptProposal { get; set; }
+
+    [Parameter] public EventCallback<string> OnDismissProposal { get; set; }
+
+    [Parameter] public EventCallback<string> OnRemoveRule { get; set; }
+
+    /// <summary>Those still waiting: a decided card's outcome stays on screen, but it no longer
+    /// counts as a sibling to approve along with (app.js counts the fresh pending list).</summary>
+    private IReadOnlyList<PendingApproval> Pending =>
+        [.. Approvals.Where(a => !CardStates.TryGetValue(a.Id, out var state) || !state.Decided)];
+
+    /// <summary>A rule action is being sent: the rule buttons wait while it goes.</summary>
+    [Parameter] public bool RuleBusy { get; set; }
+
+    /// <summary>Why a rule action or the panel's loading failed.</summary>
+    [Parameter] public string? RuleError { get; set; }
+}

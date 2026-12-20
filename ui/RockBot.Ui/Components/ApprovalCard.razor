@@ -1,0 +1,215 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/PendingActionCard.razor at ff6c5cc.
+   v1's card decides a call the agent's gate held on the bus; v2's decides one the bridge holds,
+   through the Host's /approvals endpoints (docs/web-ui-plan.md, UI.4a). Same look — the question
+   bubble's header and the buttons under it — with the plain client's behaviour and wording
+   (src/RockBot.Host/ui/app.js): approve runs the call once, "allow for a while" also grants the
+   session the tool and runs its other waiting calls of it, editing the arguments sends only what
+   changed, and rejecting asks for an optional reason on the card. The decision itself is the
+   page's: the card says what the user asked for and shows what came back. *@
+
+@using System.Text.Json
+@using RockBot.Ui.Services
+
+<div class="approval-card">
+    <div class="mcp-question-header">
+        <span class="category-badge mcp-question-badge">Approval</span>
+        <span class="mcp-question-server">@Approval.Server</span>
+        <span class="mcp-question-tool">· @Approval.Tool</span>
+    </div>
+    <div class="approval-meta">
+        <span>@Approval.Effect · @ApprovalText.When(Approval.Created, DisplayZone) · from @Approval.Caller</span>
+        @if (ShowSession && Approval.Session is { Length: > 0 } session)
+        {
+            <span aria-hidden="true">·</span>
+            <button type="button" class="activity-link" @onclick="() => OnOpenSession.InvokeAsync(session)">
+                @(SessionLabel is null ? session : SessionLabel(session))
+            </button>
+        }
+    </div>
+
+    @if (_editing)
+    {
+        @* Edit the arguments, then approve: only the changed top-level keys go, null for removed
+           ones; keys left as they were keep the bridge's real values, hidden ones included. *@
+        <label class="form-label small mb-1" for="@EditId">Arguments (JSON)</label>
+        <textarea id="@EditId" class="form-control form-control-sm font-monospace approval-args" rows="10"
+                  spellcheck="false" aria-invalid="@Invalid"
+                  @bind="_editJson" @bind:event="oninput"></textarea>
+        @if (_editError is { } editError)
+        {
+            <div class="mcp-question-error small" role="alert">@editError</div>
+        }
+    }
+    else
+    {
+        <pre class="approval-args">@ApprovalText.Short(Pretty, ApprovalText.MaxArgumentChars)</pre>
+    }
+
+    @if (Busy)
+    {
+        <div class="approval-actions">
+            <span class="approval-status" role="status">@ApprovalText.BusyText(Deciding)</span>
+        </div>
+    }
+    else if (Decided && Outcome is { } outcome)
+    {
+        @* The outcome as app.js's decide() writes it; the card stays until the thread reloads. *@
+        <div class="approval-outcome" role="status">
+            <p class="approval-headline @(outcome.IsError ? "approval-error" : "approval-ok")">@outcome.Headline</p>
+            @if (outcome.GrantLine is { } grantLine)
+            {
+                <p class="approval-muted">@grantLine</p>
+            }
+            @if (outcome.ResultText.Length > 0)
+            {
+                <details>
+                    <summary>Result</summary>
+                    <pre>@ApprovalText.Short(outcome.ResultText, ApprovalText.MaxResultChars)</pre>
+                </details>
+            }
+            @if (outcome.HasProposal)
+            {
+                <p class="approval-muted">You keep approving this call: the Approvals tab proposes a rule you can accept.</p>
+            }
+        </div>
+    }
+    else if (_rejecting)
+    {
+        <label class="form-label small mb-1" for="@RejectId">Reason (optional)</label>
+        <input id="@RejectId" class="form-control form-control-sm mb-2" @bind="_reason" maxlength="500" />
+        <div class="approval-actions">
+            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="ConfirmRejectAsync">Confirm reject</button>
+            <button type="button" class="btn btn-sm btn-link" @onclick="CancelReject">Cancel</button>
+        </div>
+    }
+    else
+    {
+        <div class="approval-actions">
+            <button type="button" class="btn btn-sm btn-primary" @onclick="() => ApproveAsync(null)">Approve (runs once)</button>
+            @if (CanRepeat)
+            {
+                <button type="button" class="btn btn-sm btn-outline-primary" @onclick="() => ApproveAsync(ApprovalText.RepeatMinutes)">
+                    @(Siblings > 1
+                        ? $"Approve all {Siblings}, and allow {Approval.Tool} here for {ApprovalText.RepeatMinutes} min"
+                        : $"Approve, and allow {Approval.Tool} here for {ApprovalText.RepeatMinutes} min")
+                </button>
+            }
+            @if (_editing)
+            {
+                <button type="button" class="btn btn-sm btn-link" @onclick="CancelEdit">Cancel edit</button>
+            }
+            else
+            {
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="StartEdit">Edit arguments</button>
+            }
+            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => _rejecting = true">Reject</button>
+        </div>
+    }
+    @if (!Busy && !Decided && Error is { } error)
+    {
+        <div class="mcp-question-error small mt-1" role="alert">@error</div>
+    }
+</div>
+
+@code {
+    /// <summary>The waiting call this card decides.</summary>
+    [Parameter, EditorRequired] public PendingApproval Approval { get; set; } = default!;
+
+    /// <summary>How many waiting calls share its slot (the page counts them): approving one with
+    /// a grant runs them all, so the button says how many.</summary>
+    [Parameter] public int Siblings { get; set; } = 1;
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    /// <summary>The approvals panel shows the session as a button that opens it; the inline cards
+    /// are the open thread's, so theirs doesn't (ShowSession off, and the callback unset).</summary>
+    [Parameter] public bool ShowSession { get; set; }
+
+    /// <summary>The name a session goes by: the thread picker's label when it knows the session,
+    /// its id otherwise.</summary>
+    [Parameter] public Func<string, string>? SessionLabel { get; set; }
+
+    [Parameter] public EventCallback<string> OnOpenSession { get; set; }
+
+    /// <summary>A decision is being sent: the buttons are off and the card says so.</summary>
+    [Parameter] public bool Busy { get; set; }
+
+    /// <summary>The decision being sent approves (rather than rejects), for the card's line.</summary>
+    [Parameter] public bool Deciding { get; set; }
+
+    /// <summary>The decision went through: the outcome shows, and the card stays until the thread
+    /// reloads.</summary>
+    [Parameter] public bool Decided { get; set; }
+
+    [Parameter] public ApprovalOutcome? Outcome { get; set; }
+
+    /// <summary>Why the last decision failed; the buttons come back with it.</summary>
+    [Parameter] public string? Error { get; set; }
+
+    [Parameter] public EventCallback<ApprovalDecisionRequest> OnDecide { get; set; }
+
+    private bool _editing;
+    private string? _editJson;
+    private string? _editError;
+    private bool _rejecting;
+    private string? _reason;
+    private string? _pretty;
+
+    // The arguments as pretty JSON, computed once per card: the list re-renders on every feed
+    // event, and re-indenting the same arguments each time is waste.
+    private string Pretty => _pretty ??= ApprovalText.PrettyArguments(Approval.Arguments);
+
+    private string EditId => $"approval-{Approval.Id}-edit";
+    private string RejectId => $"approval-{Approval.Id}-reason";
+    private string Invalid => _editError is null ? "false" : "true";
+
+    /// <summary>The session may repeat the tool: a grant is for the Host's calls in a session
+    /// (app.js: a.session && a.caller === "host").</summary>
+    private bool CanRepeat => Approval.Session is { Length: > 0 } && Approval.Caller == "host";
+
+    private void StartEdit()
+    {
+        _editing = true;
+        _editJson = Pretty;
+        _editError = null;
+    }
+
+    private void CancelEdit()
+    {
+        _editing = false;
+        _editJson = null;
+        _editError = null;
+    }
+
+    private void CancelReject()
+    {
+        _rejecting = false;
+        _reason = null;
+    }
+
+    private Task ApproveAsync(int? repeatMinutes)
+    {
+        // An edit sends only what changed; invalid JSON shows an error under the card and sends
+        // nothing (app.js's changedArguments).
+        if (_editing)
+        {
+            var (changes, error) = ApprovalText.ChangedArguments(Approval.Arguments, _editJson ?? "");
+            if (error is not null)
+            {
+                _editError = error;
+                return Task.CompletedTask;
+            }
+            _editError = null;
+            return OnDecide.InvokeAsync(new ApprovalDecisionRequest(Approval.Id, Approve: true, repeatMinutes, changes, null));
+        }
+        return OnDecide.InvokeAsync(new ApprovalDecisionRequest(Approval.Id, Approve: true, repeatMinutes, null, null));
+    }
+
+    private Task ConfirmRejectAsync()
+    {
+        _rejecting = false;
+        return OnDecide.InvokeAsync(new ApprovalDecisionRequest(Approval.Id, Approve: false, null, null,
+            string.IsNullOrWhiteSpace(_reason) ? null : _reason.Trim()));
+    }
+}

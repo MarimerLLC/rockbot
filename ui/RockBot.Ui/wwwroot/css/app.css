@@ -2757,3 +2757,84 @@ body.dark-mode .info-state.bad .info-state-dot { background: var(--rb-danger-fg-
     background: #fff;
 }
 .message-content img { max-width: 100%; height: auto; }
+
+/* ── Approvals (UI.4a; the question card's look, the plain client's behaviour) ───────────────
+   A card deciding one call the bridge's gate holds: inline under the open thread's messages in
+   the question bubble (mcp-question-* above), or as an activity card in the approvals panel.
+   Only the meta line, the arguments, the buttons and the outcome are new; the rest is the
+   question card's and the activity panel's. */
+
+/* The open thread's waiting calls, as the plain client's thread-approvals box holds them:
+   they scroll in their own strip, the composer stays put. */
+.thread-approvals {
+    flex: 0 0 auto;
+    max-height: 45vh;
+    overflow-y: auto;
+    padding: var(--rb-space-2) var(--rb-space-4);
+    background-color: var(--rb-bg-muted);
+}
+
+/* The card's meta line: the effect, when, and from whom — muted, like the card's header. */
+.approval-meta {
+    margin-bottom: 0.4rem;
+    color: var(--rb-fg-muted-on-tint);
+    font-size: var(--rb-text-sm);
+    overflow-wrap: anywhere;
+}
+
+/* The arguments as pretty JSON: a code surface that scrolls rather than stretching the card.
+   The editor takes the same shape (Bootstrap's form-control on top of it). */
+.approval-args {
+    max-height: 16rem;
+    margin: 0 0 0.5rem;
+    padding: 0.5rem 0.6rem;
+    overflow: auto;
+    border: 1px solid var(--rb-border);
+    border-radius: var(--rb-radius-sm);
+    background-color: var(--rb-bg-code);
+    color: var(--rb-fg);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.approval-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+/* The card's line while a decision goes, and the outcome's muted lines. */
+.approval-status,
+.approval-muted {
+    color: var(--rb-fg-muted-on-tint);
+    font-size: var(--rb-text-sm);
+}
+
+/* The outcome, as app.js's decide() colours it: ok green, error red. */
+.approval-outcome p { margin: 0 0 0.35rem; }
+.approval-outcome details { margin-top: 0.35rem; }
+.approval-outcome details summary { cursor: pointer; }
+.approval-outcome details pre {
+    margin: 0.35rem 0 0;
+    max-height: 16rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.approval-ok { color: var(--rb-success-fg); }
+.approval-error { color: var(--rb-danger-fg); }
+
+body.dark-mode .thread-approvals { background-color: var(--rb-bg-dark-muted); }
+body.dark-mode .approval-meta,
+body.dark-mode .approval-status,
+body.dark-mode .approval-muted { color: var(--rb-fg-dark-subtle); }
+body.dark-mode .approval-args {
+    border-color: var(--rb-border-dark-muted);
+    background-color: var(--rb-code-bg-dark);
+    color: var(--rb-code-fg-dark);
+}
+body.dark-mode .approval-ok { color: var(--rb-success); }
+body.dark-mode .approval-error { color: var(--rb-danger-fg-dark); }
