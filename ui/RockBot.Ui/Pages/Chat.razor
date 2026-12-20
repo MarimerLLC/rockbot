@@ -117,7 +117,7 @@
     {
         @* The same place and style as the activity panel; only one of the two is open at a time. *@
         <ApprovalsPanel Approvals="_approvals" Proposals="_proposals" Rules="_rules" CardStates="_cards"
-                        DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="_ruleError"
+                        DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="@_ruleError"
                         OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
                         OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
     }
@@ -218,31 +218,30 @@
                 </div>
             </div>
         }
-    </div>
-
-    @if (ThreadApprovals.Count > 0)
-    {
-        @* The open thread's waiting calls, under its messages, as the plain client's
-           thread-approvals box holds them (UI.4a): the user decides where they were asked. *@
-        <div class="thread-approvals">
-            @foreach (var approval in ThreadApprovals)
-            {
-                var state = _cards.TryGetValue(approval.Id, out var card) ? card : null;
-                @* Keyed: the card keeps its state (edit mode, reason) when an earlier card goes. *@
-                <div class="message-wrapper agent-message" @key="approval.Id">
-                    <CategoryAvatar Kind="agent" />
-                    <div class="message-bubble mcp-question-bubble">
-                        <ApprovalCard Approval="approval"
-                                      Siblings="ApprovalText.SiblingsOf(approval, ThreadPendingApprovals)"
-                                      DisplayZone="_displayZone"
-                                      Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
-                                      Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="state?.Error"
-                                      OnDecide="DecideAsync" />
+        @if (ThreadApprovals.Count > 0)
+        {
+            @* The open thread's waiting calls, under its messages, as the plain client's
+               thread-approvals box holds them (UI.4a): the user decides where they were asked. *@
+            <div class="thread-approvals">
+                @foreach (var approval in ThreadApprovals)
+                {
+                    var state = _cards.TryGetValue(approval.Id, out var card) ? card : null;
+                    @* Keyed: the card keeps its state (edit mode, reason) when an earlier card goes. *@
+                    <div class="message-wrapper agent-message" @key="approval.Id">
+                        <CategoryAvatar Kind="agent" />
+                        <div class="message-bubble mcp-question-bubble">
+                            <ApprovalCard Approval="approval"
+                                          Siblings="ApprovalText.SiblingsOf(approval, ThreadPendingApprovals)"
+                                          DisplayZone="_displayZone"
+                                          Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
+                                          Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="@(state?.Error)"
+                                          OnDecide="DecideAsync" />
+                        </div>
                     </div>
-                </div>
-            }
-        </div>
-    }
+                }
+            </div>
+        }
+    </div>
 
     <div class="composer">
         @* The composer stays in the DOM — its JS behaviour (Enter without a newline, the input

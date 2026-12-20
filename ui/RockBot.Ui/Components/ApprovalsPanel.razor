@@ -20,7 +20,7 @@
                           DisplayZone="DisplayZone" ShowSession="true" SessionLabel="SessionLabel"
                           OnOpenSession="OnOpenSession"
                           Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
-                          Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="state?.Error"
+                          Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="@(state?.Error)"
                           OnDecide="OnDecide" />
         </article>
     }
