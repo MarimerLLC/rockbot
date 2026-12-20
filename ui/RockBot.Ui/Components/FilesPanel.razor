@@ -24,8 +24,10 @@
                 @* A copy per crumb, so each button navigates to its own folder, not the last one. *@
                 var crumb = under = FilesText.Join(under, part);
                 <span aria-hidden="true"> / </span>
-                @* Keyed by the part: the crumbs keep their place when the folder changes. *@
-                <button type="button" class="activity-link" @key="part" @onclick="() => LoadAsync(crumb)">@part</button>
+                @* Keyed by the folder it leads to — the cumulative path, never the part alone:
+                   same-named parts (docs/docs) would collide as keys. The crumbs keep their place
+                   when the folder changes. *@
+                <button type="button" class="activity-link" @key="crumb" @onclick="() => LoadAsync(crumb)">@part</button>
             }
         </nav>
         <label class="form-check files-hidden-check">
@@ -44,9 +46,10 @@
     {
         <p class="activity-empty">Loading…</p>
     }
-    else if (_entries.Count == 0)
+    else if (FilesText.VisibleEntries(_entries, _showHidden).Count == 0)
     {
-        @* The plain client's empty line (app.js's loadFiles). *@
+        @* The plain client's empty line (app.js's loadFiles) — asked of the visible entries, so a
+            folder of only dotfiles is empty too while "Show hidden" is off. *@
         <p class="activity-empty">Nothing here yet.</p>
     }
     else

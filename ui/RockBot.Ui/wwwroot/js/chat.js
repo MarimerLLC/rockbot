@@ -536,6 +536,20 @@ window.chatHelpers = {
         element._draft = '';
     },
 
+    // The More menu (UI.5a): the arrow keys move between its items (Chat.razor's keydown
+    // handler does that), so the page must not scroll with them; and focus leaving the menu
+    // closes it, through Chat.razor's close — which keeps it shut when the menu was already
+    // closed, so Tabbing past the More button on its own doesn't pull focus back.
+    watchMoreMenu: function (menu, closer) {
+        menu.addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+        });
+        menu.addEventListener('focusout', function (e) {
+            if (!e.relatedTarget || !menu.contains(e.relatedTarget))
+                closer.invokeMethodAsync('CloseMoreMenu').catch(function () { });
+        });
+    },
+
     focusInputOnWindowFocus: function (element) {
         const focusable = 'input, textarea, button, select, a[href], [tabindex]:not([tabindex="-1"])';
         let activatedByInteractiveClick = false;

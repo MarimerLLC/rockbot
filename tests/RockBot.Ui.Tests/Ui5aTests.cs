@@ -99,6 +99,7 @@ public sealed class Ui5aHostTests
         {
             "report.html" => Results.Bytes("<h1>hi</h1>"u8.ToArray(), "application/octet-stream", "report.html"),
             "docs/a b.pdf" => Results.Bytes("%PDF"u8.ToArray(), "application/octet-stream", "a b.pdf"),
+            "docs\\." => Results.Bytes("%PDF"u8.ToArray(), "application/octet-stream", "a b.pdf"),
             _ => Results.NotFound(),
         });
         _host.MapGet("/usage", (HttpContext context) =>
@@ -292,6 +293,26 @@ public sealed class Ui5aHostTests
         CollectionAssert.AreEqual("<h1>hi</h1>"u8.ToArray(), bytes);
         Assert.DoesNotContain(Token, Encoding.UTF8.GetString(bytes), "the token never echoes back");
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"), "the Host is called with the token");
+        // The raw route's headers: the bytes are not to be sniffed into a page, nor cached.
+        // (.NET's HttpClient reorders Cache-Control's directives while parsing the response,
+        // so the two are compared as a set.)
+        Assert.AreEqual("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        CollectionAssert.AreEqual(
+            new[] { "no-cache", "private" },
+            response.Headers.GetValues("Cache-Control").Single().Split(',', StringSplitOptions.TrimEntries).Order(StringComparer.Ordinal).ToArray());
+    }
+
+    [TestMethod]
+    public async Task Download_APathWithNoFileNameOfItsOwn_SavesAsDownload()
+    {
+        // "docs\." carries no file name (GetFileName gives "."), so the save is named
+        // "download" rather than with an empty or a dot name. The backslash goes percent-encoded:
+        // a Uri would otherwise normalise it away with the trailing dot.
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/workspace/download/docs%5C.");
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
+        StringAssert.Contains(response.Content.Headers.ContentDisposition!.ToString(), "download");
     }
 
     [TestMethod]

@@ -61,10 +61,10 @@ public static class WorkspaceRaw
     /// they are. Same path handling as <see cref="MapWorkspaceRaw"/> — the Host refuses what it
     /// refuses, a missing file is a 404 — but the browser is told to save it rather than show it,
     /// so a file the model wrote never runs in the UI's page. This is what the Files panel's
-    /// Download link points at.
+    /// Download link points at. A path with no file name of its own saves as "download".
     /// </summary>
     public static void MapWorkspaceDownload(this WebApplication app) =>
-        app.MapGet("/workspace/download/{**path}", async (string? path, HostClient host, CancellationToken ct) =>
+        app.MapGet("/workspace/download/{**path}", async (string? path, HostClient host, HttpContext context, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(path))
                 return Results.BadRequest();
@@ -72,7 +72,13 @@ public static class WorkspaceRaw
             if (content is null)
                 return Results.NotFound();
 
+            // The raw route's headers: the bytes are not to be sniffed into a page, nor cached.
+            var headers = context.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.CacheControl = "private, no-cache";
             var name = Path.GetFileName(path.Replace('\\', '/').TrimEnd('/'));
+            if (name.Length == 0 || name == ".")
+                name = "download";
             return Results.Stream(content, "application/octet-stream", name);
         }).RequireAuthorization();
 }

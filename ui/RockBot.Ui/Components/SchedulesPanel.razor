@@ -63,6 +63,9 @@
                         <span>Model</span>
                         <select class="form-select" value="@_editModel"
                                 @change="e => _editModel = e.Value?.ToString() ?? """>
+                            @* The schedule's own model may not be among the thread list's aliases;
+                               "(unchanged)" is what the form holds then, and sends nothing. *@
+                            <option value="">(unchanged)</option>
                             @foreach (var model in Models)
                             {
                                 <option value="@model" selected="@(model == _editModel)">@model</option>
@@ -145,7 +148,8 @@
 
     // The card being edited and what the form holds (app.js's editSchedule); the "At" field starts
     // empty — giving it is what makes a schedule one-shot — and the Model field starts at the
-    // schedule's own, so an untouched form sends nothing.
+    // schedule's own when the thread lists it, else at "(unchanged)", so an untouched form sends
+    // nothing either way.
     private Schedule? _editing;
     private string _editPrompt = "";
     private string _editCron = "";
@@ -222,7 +226,9 @@
         _editCron = schedule.Cron ?? "";
         _editAt = "";
         _editZone = schedule.TimeZone;
-        _editModel = schedule.Model ?? "";
+        // The schedule's own model, only when the select lists it; a model the thread doesn't offer
+        // starts at "(unchanged)", and Save sends a model only when a listed one is chosen.
+        _editModel = schedule.Model is { } model && Models.Contains(model) ? model : "";
         _saveError = null;
     }
 
@@ -297,6 +303,7 @@
     private async Task ConfirmCancelAsync(string id)
     {
         Stop(_cancelReset);
+        _cancelReset = null; // nulled at once: a later Cancel or the Dispose must never stop a source already disposed
         _confirmingCancel = null;
         if (_busy is not null)
             return; // another action is going; the confirm is spent

@@ -53,6 +53,12 @@
             else
             {
                 var usage = _usage;
+                @if (_error is { Length: > 0 } error)
+                {
+                    @* A refresh that failed keeps the figures on screen, and says they couldn't be
+                       refreshed; the refresh button tries again. *@
+                    <div class="mcp-question-error small" role="alert">@error The figures couldn't be refreshed.</div>
+                }
                 <h3 class="activity-section-title">Totals</h3>
                 <div class="info-table-wrap">
                     <table class="info-table">

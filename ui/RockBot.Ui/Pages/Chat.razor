@@ -17,7 +17,7 @@
 <PageTitle>RockBot</PageTitle>
 
 <div class="chat-container d-flex flex-column">
-    <header class="chat-header">
+    <header class="chat-header" inert="@(_infoOpen ? "true" : null)">
         <h1 class="chat-title">
             <img class="brand-mark" src="@Assets["images/rockbot-mark-64.png"]"
                  srcset="@Assets["images/rockbot-mark-64.png"] 1x, @Assets["images/rockbot-mark-128.png"] 2x"
@@ -101,7 +101,7 @@
                buttons, so they live behind this one; the menu is a role=menu of role=menuitem
                buttons, with arrow keys and Escape. Activity, Approvals and Operations stay direct
                buttons. *@
-            <div class="more-menu" @onkeydown="OnMoreKeyDownAsync">
+            <div class="more-menu" @ref="_moreMenu" @onkeydown="OnMoreKeyDownAsync">
                 <button type="button" class="icon-btn" @ref="_moreButton" @onclick="ToggleMoreAsync"
                         title="More" aria-label="More" aria-haspopup="menu"
                         aria-expanded="@(_moreOpen ? "true" : "false")">
@@ -149,50 +149,57 @@
         </div>
     </header>
 
-    @* The MCP sign-in prompts (UI.4b), under the header as v1's banner sits: the servers that
-       need a sign-in or are being signed in to, from the bridge's list. *@
-    <McpSignInBanner Servers="NeedingSignIn" Starting="_signInStarting" Errors="_signInErrors"
-                     Blocked="_signInBlocked" Notices="_signInNotices" OnSignIn="StartSignInAsync" />
+    @* The page's middle — the sign-in banner and whichever panel is open — in an inert wrapper
+       of its own: with the agent info dialog open, the header, this, the transcript and the
+       composer are all inert, so the modal is all clicks and focus can reach (UI.5a). The
+       wrapper is a flex column so the banner and the panel keep their place in the page flow,
+       as they had as the container's own children. *@
+    <div class="d-flex flex-column" inert="@(_infoOpen ? "true" : null)">
+        @* The MCP sign-in prompts (UI.4b), under the header as v1's banner sits: the servers that
+           need a sign-in or are being signed in to, from the bridge's list. *@
+        <McpSignInBanner Servers="NeedingSignIn" Starting="_signInStarting" Errors="_signInErrors"
+                         Blocked="_signInBlocked" Notices="_signInNotices" OnSignIn="StartSignInAsync" />
 
-    @if (_activityOpen)
-    {
-        @* In the page flow under the header: it pushes the messages down, never floats over them. *@
-        <ActivityPanel Notifications="Feed.Notifications" DisplayZone="_displayZone" SessionLabel="SessionLabel"
-                       OnClose="CloseActivityAsync" OnOpenSession="OpenSessionAsync" />
-    }
+        @if (_activityOpen)
+        {
+            @* In the page flow under the header: it pushes the messages down, never floats over them. *@
+            <ActivityPanel Notifications="Feed.Notifications" DisplayZone="_displayZone" SessionLabel="SessionLabel"
+                           OnClose="CloseActivityAsync" OnOpenSession="OpenSessionAsync" />
+        }
 
-    @if (_approvalsOpen)
-    {
-        @* The same place and style as the activity panel; only one of the two is open at a time. *@
-        <ApprovalsPanel Approvals="_approvals" Proposals="_proposals" Rules="_rules" CardStates="_cards"
-                        DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="@_ruleError"
-                        OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
-                        OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
-    }
+        @if (_approvalsOpen)
+        {
+            @* The same place and style as the activity panel; only one of the two is open at a time. *@
+            <ApprovalsPanel Approvals="_approvals" Proposals="_proposals" Rules="_rules" CardStates="_cards"
+                            DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="@_ruleError"
+                            OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
+                            OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
+        }
 
-    @if (_operationsOpen)
-    {
-        @* The same place and style again; only one of the three panels is open at a time. *@
-        <OperationsPanel Operations="@(_showFinished ? _allOperations : _operations)" CardStates="_questionStates"
-                         ShowFinished="_showFinished"
-                         OnShowFinished="SetShowFinishedAsync" DisplayZone="_displayZone" SessionLabel="SessionLabel"
-                         OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
-                         OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
-                         SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
-                         OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
-    }
+        @if (_operationsOpen)
+        {
+            @* The same place and style again; only one of the three panels is open at a time. *@
+            <OperationsPanel Operations="@(_showFinished ? _allOperations : _operations)" CardStates="_questionStates"
+                             ShowFinished="_showFinished"
+                             OnShowFinished="SetShowFinishedAsync" DisplayZone="_displayZone" SessionLabel="SessionLabel"
+                             OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
+                             OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
+                             SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
+                             OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
+        }
 
-    @if (_filesOpen)
-    {
-        @* The Files panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
-        <FilesPanel DisplayZone="_displayZone" OnClose="CloseFilesAsync" />
-    }
+        @if (_filesOpen)
+        {
+            @* The Files panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
+            <FilesPanel DisplayZone="_displayZone" OnClose="CloseFilesAsync" />
+        }
 
-    @if (_schedulesOpen)
-    {
-        @* The Schedules panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
-        <SchedulesPanel Models="@(_threads?.Models ?? [])" DisplayZone="_displayZone" OnClose="CloseSchedulesAsync" />
-    }
+        @if (_schedulesOpen)
+        {
+            @* The Schedules panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
+            <SchedulesPanel Models="@(_threads?.Models ?? [])" DisplayZone="_displayZone" OnClose="CloseSchedulesAsync" />
+        }
+    </div>
 
     @if (_infoOpen)
     {
@@ -202,7 +209,7 @@
                          DisplayZone="_displayZone" OnClose="CloseInfoDialog" />
     }
 
-    <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
+    <div class="chat-messages flex-grow-1" role="log" aria-live="polite" inert="@(_infoOpen ? "true" : null)">
         @if (_error is not null)
         {
             <div class="message-wrapper agent-message">
@@ -541,13 +548,17 @@
 
     // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
 
-    // The More menu: open state, the button it hangs from, the three menu items, and which one
-    // has focus (arrow keys move it, Escape closes the menu and returns focus to the button).
+    // The More menu: open state, the menu itself — the button it hangs from, the three menu
+    // items, and which one has focus (arrow keys move it, Escape closes the menu and returns
+    // focus to the button) — the DotNet reference chat.js holds to close the menu when focus
+    // leaves it, and the flag that starts focus at the first item when the menu opens.
     private bool _moreOpen;
+    private ElementReference _moreMenu;
     private ElementReference _moreButton;
     private ElementReference _filesMenuItem;
     private ElementReference _schedulesMenuItem;
     private ElementReference _infoMenuItem;
+    private DotNetObjectReference<Chat>? _moreMenuRef;
     private int _moreItemIndex;
     private bool _focusMoreItem;
 
@@ -557,9 +568,11 @@
     private bool _filesOpen;
     private bool _schedulesOpen;
 
-    // The agent info dialog (v1's modal): open state, and the flag that returns focus to the More
-    // button once the render that lifts the composer's inert has landed (v1's pattern).
+    // The agent info dialog (v1's modal): open state, where it was opened from — the More menu
+    // or the connection pill, and focus returns there on close — and the flag that returns
+    // focus once the render that lifts the inert has landed (v1's pattern).
     private bool _infoOpen;
+    private bool _infoFromMenu;
     private bool _focusInfoButton;
 
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
@@ -589,7 +602,10 @@
                 _focusInfoButton = false;
                 try
                 {
-                    await _moreButton.FocusAsync(); // focus returns once the dialog's inert has lifted
+                    if (_infoFromMenu)
+                        await _moreButton.FocusAsync(); // opened from the More menu: focus returns to its button
+                    else
+                        await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".conn-pill"); // or from the pill
                 }
                 catch (JSException)
                 {
@@ -601,6 +617,10 @@
         }
         await JS.InvokeVoidAsync("chatHelpers.preventEnterNewline", _input);
         await JS.InvokeVoidAsync("chatHelpers.initInputHistory", _input);
+        // The More menu's keys (UI.5a): chat.js watches the menu — the arrow keys must not scroll
+        // the page, and focus leaving the menu closes it — through this page's close method.
+        _moreMenuRef = DotNetObjectReference.Create(this);
+        await JS.InvokeVoidAsync("chatHelpers.watchMoreMenu", _moreMenu, _moreMenuRef);
         await JS.InvokeVoidAsync("chatHelpers.followEnd", ".chat-messages");
         _dark = await JS.InvokeAsync<bool>("chatHelpers.isDarkMode");
         var zone = await JS.InvokeAsync<string?>("chatHelpers.getBrowserTimezone");
@@ -1888,6 +1908,12 @@
         await _moreButton.FocusAsync(); // focus goes back to the button that opened the menu
     }
 
+    /// <summary>chat.js reports focus leaving the More menu: the menu closes, as Escape and a
+    /// click on the backdrop close it. With the menu already shut there is nothing to close,
+    /// and Tabbing past the button on its own must not pull focus back to it.</summary>
+    [JSInvokable]
+    public Task CloseMoreMenu() => _moreOpen ? InvokeAsync(CloseMoreAsync) : Task.CompletedTask;
+
     /// <summary>The menu's keys (UI.5a): Escape closes it; the arrow keys move between the items,
     /// wrapping. With the menu closed, Down or Up on the button opens it.</summary>
     private async Task OnMoreKeyDownAsync(KeyboardEventArgs e)
@@ -1960,26 +1986,34 @@
     }
 
     /// <summary>The agent info dialog opens from the More menu or from the connection pill's
-    /// popover link; it is a modal on top of whatever is behind it, not a panel among panels.</summary>
+    /// popover link; it is a modal on top of whatever is behind it, not a panel among panels.
+    /// Where it was opened from is remembered, so closing it returns focus there.</summary>
     private async Task OpenInfoFromMenuAsync()
     {
         _moreOpen = false;
+        _infoFromMenu = true; // opened from the More menu: focus returns to its button on close
         _infoOpen = true;
         StateHasChanged();
     }
 
-    private void OpenInfoDialog() => _infoOpen = true;
+    private void OpenInfoDialog()
+    {
+        _infoFromMenu = false; // opened from the connection pill: focus returns to the pill
+        _infoOpen = true;
+    }
 
     private void CloseInfoDialog()
     {
         _infoOpen = false;
-        // Focus goes back to the More button once the render that lifts inert has landed.
+        // Focus goes back to where the dialog was opened from — the More button or the pill —
+        // once the render that lifts inert has landed.
         _focusInfoButton = true;
     }
 
     public void Dispose()
     {
         _disposed = true;
+        _moreMenuRef?.Dispose(); // chat.js can no longer call into the page
         Stop(_run);
         Feed.OnNotification -= OnFeedNotification;
         Feed.OnChanged -= OnFeedChanged;
