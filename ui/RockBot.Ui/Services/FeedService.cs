@@ -93,10 +93,13 @@ public sealed class FeedService : IDisposable
     {
         if (_loop is not null)
             return;
+        // What is remembered is the newer of the two; the replay starts fifty before the read
+        // point, so unread notifications just before it replay and count too (the plain client's
+        // start does the same).
         _lastSeen = Math.Max(lastSeenId, readId);
         _read = readId;
         _cts = new CancellationTokenSource();
-        _loop = Task.Run(() => RunAsync(_cts.Token));
+        _loop = Task.Run(() => RunAsync(_cts.Token, Math.Max(0, readId - ResumeMargin)));
     }
 
     /// <summary>Reading everything the feed shows: true when the read point moved (the badge goes
@@ -112,10 +115,8 @@ public sealed class FeedService : IDisposable
         return true;
     }
 
-    private async Task RunAsync(CancellationToken ct)
+    private async Task RunAsync(CancellationToken ct, long after)
     {
-        var after = Math.Max(0, Interlocked.Read(ref _lastSeen) - ResumeMargin);
-
         while (!ct.IsCancellationRequested)
         {
             SetState(FeedState.Reconnecting);

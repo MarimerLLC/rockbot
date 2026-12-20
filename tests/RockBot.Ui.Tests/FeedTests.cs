@@ -119,6 +119,27 @@ public sealed class FeedTests
     }
 
     [TestMethod]
+    public async Task FeedService_Start_ReplaysFromFiftyBeforeTheReadPoint_NotFromTheLastSeen()
+    {
+        using var scope = _ui.Services.CreateScope();
+        using var feed = scope.ServiceProvider.GetRequiredService<FeedService>();
+        // The reader last saw 100 but read only 90: the replay starts at 40, not at 50, so the
+        // ten unread between the two replay and count.
+        feed.Start(lastSeenId: 100, readId: 90);
+
+        // The loop flies to the Host on its own thread; wait for its request.
+        string? query = null;
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (query is null && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(25);
+            _queries.TryDequeue(out query);
+        }
+        StringAssert.Contains(query, "after=40");
+        Assert.AreEqual(100L, feed.LastSeenId, "what is remembered stays the newer of the two");
+    }
+
+    [TestMethod]
     public void EventMessage_SplitsTheEventTheSessionTook()
     {
         Assert.AreEqual(new EventMessage("schedule", "The report is ready."),
