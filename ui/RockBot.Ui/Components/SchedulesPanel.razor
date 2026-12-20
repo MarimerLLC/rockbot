@@ -62,7 +62,7 @@
                     <label class="schedule-field">
                         <span>Model</span>
                         <select class="form-select" value="@_editModel"
-                                @change="e => _editModel = e.Value?.ToString() ?? """>
+                                @onchange='e => _editModel = e.Value?.ToString() ?? ""'>
                             @* The schedule's own model may not be among the thread list's aliases;
                                "(unchanged)" is what the form holds then, and sends nothing. *@
                             <option value="">(unchanged)</option>
