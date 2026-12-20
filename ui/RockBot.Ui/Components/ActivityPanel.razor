@@ -1,0 +1,93 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/ActivityPanel.razor at ff6c5cc.
+   v1's panel is tabs of what the bus says about what the agent is doing; v2's lists the feed's
+   notifications — what the Host stored for clients that weren't listening (a schedule's reply, a
+   finished operation, an event run). Same look: docked in the page flow under the header, cards
+   with the kind as the badge, Escape closes it, focus starts at the close button. *@
+
+@using RockBot.Ui.Services
+
+<section id="rb-activity-panel" class="activity-panel" aria-label="Activity feed" @onkeydown="OnKeyDownAsync">
+    <div class="activity-panel-tabs">
+        <h2 class="activity-panel-heading">Activity</h2>
+        <button type="button" class="activity-panel-close" title="Close" aria-label="Close activity feed"
+                @ref="_closeButton" @onclick="() => OnClose.InvokeAsync()">
+            <RbIcon Name="x" Size="14" />
+        </button>
+    </div>
+    <div class="activity-panel-body">
+        @if (Notifications.Count == 0)
+        {
+            <p class="activity-empty">Nothing yet.</p>
+        }
+        @foreach (var notification in Notifications)
+        {
+            var time = TimeZoneInfo.ConvertTime(notification.At, DisplayZone).ToString("MMM d, h:mm tt");
+            <article class="activity-card @CardKind(notification.Kind)" @key="notification.Id">
+                <div class="activity-card-head-static">
+                    <span class="category-badge">@notification.Kind</span>
+                    <button type="button" class="activity-link" @onclick="() => OnOpenSession.InvokeAsync(notification.SessionId)">
+                        @SessionName(notification.SessionId)
+                    </button>
+                    <span class="activity-card-time">@time</span>
+                </div>
+                <div class="activity-card-body">
+                    <div class="message-content">@((MarkupString)Text(notification))</div>
+                </div>
+            </article>
+        }
+    </div>
+</section>
+
+@code {
+    /// <summary>The feed so far, newest first.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<Notification> Notifications { get; set; } = [];
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    /// <summary>The name a session goes by: the thread picker's label when it knows the session,
+    /// its id otherwise.</summary>
+    [Parameter] public Func<string, string>? SessionLabel { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public EventCallback<string> OnOpenSession { get; set; }
+
+    private ElementReference _closeButton;
+
+    // A notification's text as sanitized HTML, rendered once per notification: the page re-renders
+    // on every keystroke and feed event, and re-sanitizing a full feed each time is waste.
+    private readonly Dictionary<long, string> _rendered = [];
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // The panel only exists while it is open, so its first render is the opening: focus starts
+        // at the close button, and Escape (@onkeydown above) works from the first keypress. Closing
+        // returns focus to the button that opened it.
+        if (firstRender)
+            await _closeButton.FocusAsync();
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await OnClose.InvokeAsync();
+    }
+
+    private string SessionName(string sessionId) => SessionLabel is null ? sessionId : SessionLabel(sessionId);
+
+    private string Text(Notification notification)
+    {
+        if (!_rendered.TryGetValue(notification.Id, out var html))
+            _rendered[notification.Id] = html = SafeMarkdownRenderer.RenderSafe(notification.Text);
+        return html;
+    }
+
+    /// <summary>The card's tint: the same colours as the panel's tabs and the header's slots.</summary>
+    private static string CardKind(string kind) => kind switch
+    {
+        "schedule" => "scheduled",
+        "a2a" => "a2a",
+        _ => "",
+    };
+}

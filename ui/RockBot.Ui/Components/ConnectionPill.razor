@@ -1,0 +1,43 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/ConnectionPill.razor at ff6c5cc.
+   v1's pill reports the message bus; v2's reports the Host's feed: "Connected" while the feed stream
+   is open, "Reconnecting…" while the loop retries, "Disconnected" if the Host refused it (401/403).
+   The agent row and the "Agent info" link are UI.5's and are left out here. The popover is the
+   browser's own (popover/popovertarget): light dismiss and Escape come free. *@
+
+<button type="button" class="conn-pill" popovertarget="rb-version-popover"
+        title="@($"{StateText} · UI v{AppVersion}")">
+    <span class="connection-dot @DotClass" aria-hidden="true"></span>
+    <span class="status-text">@StateText</span>
+    <RbIcon Name="chevron-down" Size="12" Class="conn-pill-chev" />
+</button>
+<div id="rb-version-popover" class="conn-popover" popover role="dialog" aria-label="Version info">
+    <div class="conn-popover-row">
+        <span class="conn-popover-label">Host</span>
+        <span class="conn-popover-val">@StateText</span>
+    </div>
+    <div class="conn-popover-row">
+        <span class="conn-popover-label">UI</span>
+        <span class="conn-popover-val">v@(AppVersion)</span>
+    </div>
+</div>
+
+@code {
+    /// <summary>Where the feed loop is with the Host.</summary>
+    [Parameter, EditorRequired] public FeedState State { get; set; }
+
+    [Parameter, EditorRequired] public string AppVersion { get; set; } = "";
+
+    private string StateText => State switch
+    {
+        FeedState.Connected => "Connected",
+        FeedState.Refused => "Disconnected",
+        _ => "Reconnecting…",
+    };
+
+    private string DotClass => State switch
+    {
+        FeedState.Connected => "connected",
+        FeedState.Refused => "disconnected",
+        _ => "reconnecting",
+    };
+}

@@ -49,6 +49,7 @@ public sealed class ChatPageTests
             {
                 new { seq = 1L, role = "user", text = "What is on today?", at = DateTimeOffset.UtcNow },
                 new { seq = 2L, role = "assistant", text = "**Two** meetings.", at = DateTimeOffset.UtcNow },
+                new { seq = 3L, role = "user", text = "[Event: watch]\nThe gate opened at dawn.", at = DateTimeOffset.UtcNow },
             })
             : Results.NotFound());
         _host.MapPost("/agui", async (HttpContext context) =>
@@ -110,6 +111,35 @@ public sealed class ChatPageTests
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
         Assert.IsGreaterThanOrEqualTo(2, _authorizations.Count);
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
+    }
+
+    [TestMethod]
+    public async Task ThePage_HostsTheConnectionPillAndTheActivityButton()
+    {
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        // The pill starts reconnecting (the feed loop begins with the circuit) and offers the
+        // version popover; the activity button opens the feed's panel.
+        StringAssert.Contains(html, "conn-pill");
+        StringAssert.Contains(html, "Reconnecting");
+        StringAssert.Contains(html, "rb-version-popover");
+        StringAssert.Contains(html, "Activity feed");
+        StringAssert.Contains(html, "rb-activity-panel");
+    }
+
+    [TestMethod]
+    public async Task AnEventMessageInHistory_ShowsFolded_NotAsTheUsersWords()
+    {
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        // The kind and the first line fold into the summary, the body sits in a pre, both as the
+        // tool cards are — not in a user bubble.
+        StringAssert.Contains(html, ">watch</span>: The gate opened at dawn.");
+        StringAssert.Contains(html, "<pre class=\"tool-call-field\">The gate opened at dawn.</pre>");
     }
 
     [TestMethod]

@@ -285,9 +285,45 @@ window.rbSnapshot = (function () {
 
 window.rbSnapshot.start();
 
+// The feed's place in this browser (the plain client's feedLast / feedRead): the last
+// notification id seen and the last one read. Storage can be unavailable (private windows,
+// blocked site data): reading then gives 0, as a fresh browser's does.
+function readFeedId(key) {
+    try {
+        const n = Number(window.localStorage.getItem(key));
+        return Number.isFinite(n) && n > 0 ? n : 0;
+    } catch (e) {
+        return 0;
+    }
+}
+
+function writeFeedId(key, id) {
+    try {
+        window.localStorage.setItem(key, String(id));
+    } catch (e) {
+        // Not remembered; the feed still works for this page.
+    }
+}
+
 window.chatHelpers = {
     setPageTitle: function (title) {
         document.title = title;
+    },
+
+    getFeedLast: function () {
+        return readFeedId('rockbot.feedLast');
+    },
+
+    setFeedLast: function (id) {
+        writeFeedId('rockbot.feedLast', id);
+    },
+
+    getFeedRead: function () {
+        return readFeedId('rockbot.feedRead');
+    },
+
+    setFeedRead: function (id) {
+        writeFeedId('rockbot.feedRead', id);
     },
 
     endRestore: function (caughtUp, onlyIfComplete) {
