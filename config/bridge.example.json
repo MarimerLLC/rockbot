@@ -24,6 +24,14 @@
           "Downloads": { "download_file": { "mode": "stash" } }
         }
       },
+      "web": {
+        "Url": "http://web:8080/mcp",
+        "Headers": { "Authorization": "Bearer the server's key" },
+        "Files": {
+          "Uploads": { "render_html": "files" },
+          "InlineMaxBytes": 10485760
+        }
+      },
       "aggregator": {
         "Url": "https://aggregator.example.com/mcp",
         "TrustAnnotations": false,

@@ -102,7 +102,7 @@ public sealed class WebServerTests
         return new WebTools(
             new BraveSearch(factory, options, NullLogger<BraveSearch>.Instance) { Endpoint = $"{_base}/search" },
             new PageFetcher(factory, renderer, options, NullLogger<PageFetcher>.Instance) { GitHubApi = _base },
-            options, NullLogger<WebTools>.Instance);
+            renderer, options, NullLogger<WebTools>.Instance);
     }
 
     private static string TextOf(CallToolResult result) => string.Join("\n", result.Content.OfType<TextContentBlock>().Select(t => t.Text));
@@ -278,5 +278,104 @@ public sealed class WebServerTests
         using var asked = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
         asked.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(60));
         Assert.AreEqual(TimeSpan.FromSeconds(8), BraveSearch.RetryDelay(asked, 1, options, DateTimeOffset.UtcNow));
+    }
+
+    [TestMethod]
+    public void Render_file_names_are_normalised_and_bad_ones_refused()
+    {
+        Assert.AreEqual("css/a.css", WebTools.NormalizeName("css/a.css"));
+        Assert.AreEqual("css/a.css", WebTools.NormalizeName("./css/a.css"));
+        Assert.AreEqual("css/a.css", WebTools.NormalizeName("/css/a.css"));
+        Assert.AreEqual("css/a.css", WebTools.NormalizeName(@"css\a.css"));
+        Assert.AreEqual("a.css", WebTools.NormalizeName("././a.css"));
+        Assert.AreEqual("site/a.css", WebTools.NormalizeName("  site/a.css  "));
+        foreach (var bad in new string?[] { null, "", "   ", "/", "//", "./", "..", "../a.css", "css/..", "css//a.css" })
+            Assert.IsNull(WebTools.NormalizeName(bad), bad ?? "(null)");
+    }
+
+    [TestMethod]
+    public async Task Render_html_refuses_bad_files_before_it_renders()
+    {
+        var tools = Tools(o => o.Browser.Enabled = true);
+        static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s));
+
+        var none = await tools.RenderHtmlAsync(null);
+        Assert.IsTrue(none.IsError);
+        StringAssert.Contains(TextOf(none), "Give the page and its assets as files.");
+
+        var staged = await tools.RenderHtmlAsync([new RenderFile("a.html", null, "att-1", null)]);
+        Assert.IsTrue(staged.IsError);
+        StringAssert.Contains(TextOf(staged), "staged attachment");
+
+        var noContent = await tools.RenderHtmlAsync([new RenderFile("a.html", null, null, null)]);
+        Assert.IsTrue(noContent.IsError);
+        StringAssert.Contains(TextOf(noContent), "has no content");
+
+        var badBase64 = await tools.RenderHtmlAsync([new RenderFile("a.html", "@@not-base64@@", null, null)]);
+        Assert.IsTrue(badBase64.IsError);
+        StringAssert.Contains(TextOf(badBase64), "not valid base64");
+
+        var duplicate = await tools.RenderHtmlAsync(
+            [new RenderFile("a.html", B64("<html></html>"), null, null), new RenderFile("a.html", B64("<html></html>"), null, null)]);
+        Assert.IsTrue(duplicate.IsError);
+        StringAssert.Contains(TextOf(duplicate), "duplicates");
+
+        var tooMany = await tools.RenderHtmlAsync(Enumerable.Range(0, WebTools.MaxRenderFiles + 1)
+            .Select(i => new RenderFile($"f{i}.html", B64("<html></html>"), null, null)).ToList());
+        Assert.IsTrue(tooMany.IsError);
+        StringAssert.Contains(TextOf(tooMany), "Too many files");
+
+        var noPage = await tools.RenderHtmlAsync([new RenderFile("style.css", B64("body{}"), null, null)]);
+        Assert.IsTrue(noPage.IsError);
+        StringAssert.Contains(TextOf(noPage), "No .html or .htm");
+    }
+
+    [TestMethod]
+    public async Task Render_html_screenshots_a_page_and_reports_what_was_not_given()
+    {
+        var html = "<!doctype html><html><head><title>Render test page</title>" +
+                   "<link rel=\"stylesheet\" href=\"style.css\"></head><body>" +
+                   "<h1 class=\"x\">Hello</h1><img src=\"missing.png\"></body></html>";
+        var result = await Tools(o => o.Browser.Enabled = true).RenderHtmlAsync(
+            [
+                new RenderFile("report.html", Convert.ToBase64String(Encoding.UTF8.GetBytes(html)), null, null),
+                new RenderFile("style.css", Convert.ToBase64String(Encoding.UTF8.GetBytes(".x{color:red}")), null, null),
+            ]);
+        var text = TextOf(result);
+        if (text.Contains("Executable doesn't exist"))
+            Assert.Inconclusive("Chromium for this Playwright version isn't installed here.");
+
+        Assert.IsFalse(result.IsError ?? false, text);
+        var png = result.Content.OfType<ImageContentBlock>().Single();
+        Assert.AreEqual("image/png", png.MimeType);
+        Assert.IsGreaterThan(0, png.DecodedData.Length);
+        StringAssert.Contains(text, "report.html");
+        StringAssert.Contains(text, "Render test page");
+        StringAssert.Contains(text, "Not given");
+        StringAssert.Contains(text, "missing.png");
+    }
+
+    [TestMethod]
+    public async Task Render_html_caps_a_very_tall_page_at_the_image_height_limit()
+    {
+        var html = "<!doctype html><html><head><title>Tall</title></head><body>" +
+                   "<div style=\"height:10000px\"></div></body></html>";
+        var result = await Tools(o => o.Browser.Enabled = true).RenderHtmlAsync(
+            [new RenderFile("tall.html", Convert.ToBase64String(Encoding.UTF8.GetBytes(html)), null, null)]);
+        var text = TextOf(result);
+        if (text.Contains("Executable doesn't exist"))
+            Assert.Inconclusive("Chromium for this Playwright version isn't installed here.");
+
+        Assert.IsFalse(result.IsError ?? false, text);
+        StringAssert.Contains(text, "cut at 8,000");
+        var png = result.Content.OfType<ImageContentBlock>().Single();
+        Assert.AreEqual(PageRenderer.MaxScreenshotHeight, PngHeight(png.DecodedData));
+    }
+
+    // The PNG's height, from the IHDR chunk: signature (8) + length (4) + "IHDR" (4), then width (4) + height (4).
+    private static int PngHeight(ReadOnlyMemory<byte> png)
+    {
+        var b = png.Span;
+        return b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23];
     }
 }
