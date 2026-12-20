@@ -55,4 +55,24 @@ public static class WorkspaceRaw
                 headers.ContentSecurityPolicy = policy;
             return Results.Stream(content, type);
         }).RequireAuthorization();
+
+    /// <summary>
+    /// <c>GET /workspace/download/{path}</c>: a workspace file's bytes as a download, whatever
+    /// they are. Same path handling as <see cref="MapWorkspaceRaw"/> — the Host refuses what it
+    /// refuses, a missing file is a 404 — but the browser is told to save it rather than show it,
+    /// so a file the model wrote never runs in the UI's page. This is what the Files panel's
+    /// Download link points at.
+    /// </summary>
+    public static void MapWorkspaceDownload(this WebApplication app) =>
+        app.MapGet("/workspace/download/{**path}", async (string? path, HostClient host, CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return Results.BadRequest();
+            var content = await host.OpenWorkspaceFileAsync(path, ct);
+            if (content is null)
+                return Results.NotFound();
+
+            var name = Path.GetFileName(path.Replace('\\', '/').TrimEnd('/'));
+            return Results.Stream(content, "application/octet-stream", name);
+        }).RequireAuthorization();
 }

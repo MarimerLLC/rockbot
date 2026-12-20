@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Net.Http.Json;
 
 namespace RockBot.Ui.Services;
@@ -90,6 +91,46 @@ public sealed record McpSignInServer(string Name, string State, bool Connected, 
 /// <summary>What starting a sign-in returned: the link for the user to open, or why there is none
 /// (the server let the bridge in without one, or the start was refused).</summary>
 public sealed record McpSignInStart(string? AuthorizationUrl, string? Error);
+
+/// <summary>One entry of a workspace directory, as the Host lists it
+/// (<c>GET /workspace/files</c>): a file's <see cref="Size"/> and <see cref="Modified"/>, or a
+/// directory's name.</summary>
+public sealed record WorkspaceFile(string Name, bool Directory, long? Size = null, DateTimeOffset? Modified = null);
+
+/// <summary>A workspace directory's listing (<c>GET /workspace/files?path=</c>).</summary>
+public sealed record WorkspaceListing(string Path, IReadOnlyList<WorkspaceFile> Entries);
+
+/// <summary>Model calls added up over a period or for one model, as the Host's usage report
+/// carries it. <see cref="FallbackCalls"/> and <see cref="FallbackCost"/> are the calls that
+/// answered as a fallback standing in for another model, and what they cost.</summary>
+public sealed record UsageTotals(
+    string Model, long Calls, long InputTokens, long CachedInputTokens, long OutputTokens, double Cost,
+    long FallbackCalls = 0, double FallbackCost = 0);
+
+/// <summary>One usage period (24h, 7d, 30d): what it added up, and the fires a gate skipped, so
+/// no model call was made (#971).</summary>
+public sealed record UsagePeriod(string Name, UsageTotals Total, long SkippedFires);
+
+/// <summary>One run's model calls added up, as the usage report's recent runs carry it.</summary>
+public sealed record UsageRun(
+    string RunId, string SessionId, string Model, DateTimeOffset Started, DateTimeOffset Ended,
+    long Calls, long InputTokens, long CachedInputTokens, long OutputTokens, double Cost);
+
+/// <summary>The usage report (<c>GET /usage</c>): the period totals, the calls per model since
+/// <see cref="Since"/>, and the recent runs.</summary>
+public sealed record UsageReport(
+    DateTimeOffset Since, IReadOnlyList<UsagePeriod> Periods, IReadOnlyList<UsageTotals> Models, IReadOnlyList<UsageRun> Runs);
+
+/// <summary>One schedule, as the Host lists it (<c>GET /schedules</c>): when it fires, in which
+/// zone, what it does, and its state. <see cref="Model"/> is the model of the schedule's
+/// session.</summary>
+public sealed record Schedule(
+    string Id, string SessionId, string? Cron, DateTimeOffset? NextFire, string TimeZone, string Prompt, string? Model,
+    bool Enabled, bool Paused, string? Gate, int MaxSkips, int Skips);
+
+/// <summary>The fields a schedule PATCH may carry; the ones it omits stay as they are. app.js's
+/// saveSchedule sends only the fields that changed and are not empty.</summary>
+public sealed record ScheduleUpdate(string? Prompt = null, string? Cron = null, string? At = null, string? TimeZone = null, string? Model = null);
 
 /// <summary>
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
@@ -226,6 +267,53 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// bridge's reason.</summary>
     public Task SignOutAsync(string server, CancellationToken ct = default) =>
         SendAsync(new HttpRequestMessage(HttpMethod.Post, $"mcp/signout/{Uri.EscapeDataString(server)}"), ct);
+
+    /// <summary>A workspace directory's listing (<c>GET /workspace/files?path=</c>), as the
+    /// Files panel reads it.</summary>
+    public async Task<WorkspaceListing> ListWorkspaceFilesAsync(string path, CancellationToken ct = default) =>
+        await ReadAsync<WorkspaceListing>(
+            new HttpRequestMessage(HttpMethod.Get, $"workspace/files?path={Uri.EscapeDataString(path)}"), ct);
+
+    /// <summary>The usage report (<c>GET /usage</c>), as the plain client's Usage tab reads it:
+    /// <paramref name="runs"/> recent runs (the Host clamps it to 1 to 500).</summary>
+    public async Task<UsageReport> GetUsageAsync(int runs = 30, CancellationToken ct = default) =>
+        await ReadAsync<UsageReport>(new HttpRequestMessage(HttpMethod.Get, $"usage?runs={runs}"), ct);
+
+    /// <summary>The schedules (<c>GET /schedules</c>). <paramref name="all"/> also takes the ended
+    /// and cancelled ones (<c>?all=true</c>), as app.js's "Show ended" does.</summary>
+    public async Task<IReadOnlyList<Schedule>> ListSchedulesAsync(bool all = false, CancellationToken ct = default) =>
+        await ReadListAsync<Schedule>(new HttpRequestMessage(HttpMethod.Get, all ? "schedules?all=true" : "schedules"), ct);
+
+    /// <summary>Changes a schedule (<c>PATCH /schedules/{id}</c>): only the fields the body carries
+    /// change, the rest stay as they are (app.js's saveSchedule). Throws
+    /// <see cref="HostRefusedException"/> carrying the message to show on bad input, or an id that
+    /// is not an active schedule.</summary>
+    public Task PatchScheduleAsync(string id, ScheduleUpdate update, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(new HttpMethod("PATCH"), $"schedules/{Uri.EscapeDataString(id)}")
+        {
+            // The web defaults: camelCase, and the nulls left out, so only the changed fields go.
+            Content = JsonContent.Create(update, options: WebJson),
+        }, ct);
+
+    /// <summary>Pauses a schedule: it stops firing until resumed.</summary>
+    public Task PauseScheduleAsync(string id, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"schedules/{Uri.EscapeDataString(id)}/pause", new { }), ct);
+
+    /// <summary>Resumes a paused schedule: its skips reset, and its next fire is recomputed from
+    /// now. A one-shot whose time has passed needs a new <c>at</c> first.</summary>
+    public Task ResumeScheduleAsync(string id, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"schedules/{Uri.EscapeDataString(id)}/resume", new { }), ct);
+
+    /// <summary>Cancels a schedule: it never fires again. Its session and its history stay.</summary>
+    public Task CancelScheduleAsync(string id, CancellationToken ct = default) =>
+        SendAsync(PostRequest($"schedules/{Uri.EscapeDataString(id)}/cancel", new { }), ct);
+
+    /// <summary>The JSON options a schedule PATCH is written with: camelCase property names, and
+    /// the null fields left out, so the body carries only what changed (app.js's saveSchedule).</summary>
+    private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
 
     private static HttpRequestMessage PostRequest(string uri, object body) =>
         new(HttpMethod.Post, uri) { Content = JsonContent.Create(body) };

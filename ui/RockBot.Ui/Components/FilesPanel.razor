@@ -1,0 +1,199 @@
+@* The Files panel (UI.5a), in the activity panel's place and style: the workspace, a directory at
+    a time, as the plain client's Files tab shows it (src/RockBot.Host/ui/app.js's loadFiles), with
+    its wording: the breadcrumb, the entry table, the Download link per file, "Show hidden" and
+    "Reload". A name the browser can show (an image, a PDF, an SVG, an HTML file) also links to the
+    UI's own /workspace/raw in a new tab; downloads go through the UI's own /workspace/download,
+    which fetches the bytes from the Host, so the token never reaches the browser. The last folder
+    is remembered in this browser, as app.js's filesPath does. The listing is the panel's own: it
+    reads the Host and the browser when it opens and after every move, like the plain client's
+    Files tab does. *@
+
+@using RockBot.Ui.Services
+@using System.Text.Json
+@implements IDisposable
+@inject HostClient Host
+@inject IJSRuntime JS
+
+<Panel Id="rb-files-panel" Label="Files" Heading="Files" CloseLabel="Close files" OnClose="OnClose">
+    <div class="files-bar">
+        <nav class="files-path" aria-label="Workspace folder">
+            <button type="button" class="activity-link" @onclick="() => LoadAsync(WorkspaceRoot)">workspace</button>
+            @{ var under = WorkspaceRoot; }
+            @foreach (var part in BreadcrumbParts)
+            {
+                @* A copy per crumb, so each button navigates to its own folder, not the last one. *@
+                var crumb = under = FilesText.Join(under, part);
+                <span aria-hidden="true"> / </span>
+                @* Keyed by the part: the crumbs keep their place when the folder changes. *@
+                <button type="button" class="activity-link" @key="part" @onclick="() => LoadAsync(crumb)">@part</button>
+            }
+        </nav>
+        <label class="form-check files-hidden-check">
+            <input class="form-check-input" type="checkbox" id="rb-files-hidden" checked="@_showHidden"
+                   @onchange="e => ToggleHiddenAsync(e.Value is true)" />
+            <span class="form-check-label">Show hidden</span>
+        </label>
+        <button type="button" class="activity-link files-reload" @onclick="() => LoadAsync(_path)">Reload</button>
+    </div>
+
+    @if (_error is { Length: > 0 } error)
+    {
+        <div class="mcp-question-error small" role="alert">@error</div>
+    }
+    else if (_entries is null)
+    {
+        <p class="activity-empty">Loading…</p>
+    }
+    else if (_entries.Count == 0)
+    {
+        @* The plain client's empty line (app.js's loadFiles). *@
+        <p class="activity-empty">Nothing here yet.</p>
+    }
+    else
+    {
+        <div class="info-table-wrap files-table-wrap">
+            <table class="info-table files-table">
+                <thead>
+                    <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col" class="num">Size</th>
+                        <th scope="col">Modified</th>
+                        <th scope="col"><span class="visually-hidden">Actions</span></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var entry in FilesText.VisibleEntries(_entries, _showHidden))
+                    {
+                        var path = FilesText.Join(_path, entry.Name);
+                        <tr @key="entry.Name">
+                            <td>
+                                @if (entry.Directory)
+                                {
+                                    <button type="button" class="activity-link" @onclick="() => LoadAsync(path)">@entry.Name/</button>
+                                }
+                                else if (FilesText.IsPreviewable(entry.Name))
+                                {
+                                    <a href="@FilesText.RawUrl(path)" target="_blank" rel="noopener noreferrer">@entry.Name</a>
+                                }
+                                else
+                                {
+                                    @entry.Name
+                                }
+                            </td>
+                            <td class="num">@FilesText.FormatSize(entry.Size)</td>
+                            <td>@(entry.Modified is { } modified ? ApprovalText.When(modified, DisplayZone) : "")</td>
+                            <td>
+                                @if (!entry.Directory)
+                                {
+                                    <a class="btn btn-sm btn-outline-secondary" href="@FilesText.DownloadUrl(path)">Download</a>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</Panel>
+
+@code {
+    /// <summary>The workspace root, as the Host lists it (app.js's loadFiles default).</summary>
+    private const string WorkspaceRoot = ".";
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<string> BreadcrumbParts => FilesText.BreadcrumbParts(_path);
+
+    private string _path = WorkspaceRoot;
+    private IReadOnlyList<WorkspaceFile>? _entries;
+    private bool _showHidden;
+    private string? _error;
+    private bool _disposed;
+
+    // The out-of-order guard (app.js's filesSeq): a later click owns the view, so an older answer
+    // — or its error — is dropped.
+    private int _sequence;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _path = await ReadStoredPathAsync();
+        await LoadAsync(_path);
+    }
+
+    /// <summary>The folder this browser last listed successfully (chat.js, as app.js's filesPath);
+    /// a storage that can't be read is a fresh browser's — the workspace root.</summary>
+    private async Task<string> ReadStoredPathAsync()
+    {
+        try
+        {
+            var path = await JS.InvokeAsync<string?>("chatHelpers.getFilesPath");
+            return string.IsNullOrWhiteSpace(path) ? WorkspaceRoot : path;
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            return WorkspaceRoot;
+        }
+    }
+
+    private async Task LoadAsync(string path)
+    {
+        var sequence = ++_sequence;
+        _path = path;
+        _error = null;
+        StateHasChanged(); // the breadcrumb moves at once, as app.js's does
+        try
+        {
+            var listing = await Host.ListWorkspaceFilesAsync(path);
+            if (sequence != _sequence || _disposed)
+                return; // a later click owns the view, or the panel is gone
+            _entries = listing.Entries;
+            await RememberPathAsync(path); // app.js remembers the folder it listed
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            if (sequence != _sequence || _disposed)
+                return;
+            _entries = null;
+            _error = ex.Message;
+            if (path != WorkspaceRoot)
+                await ForgetPathAsync(); // app.js drops a folder it can't list
+        }
+    }
+
+    private async Task ToggleHiddenAsync(bool showHidden)
+    {
+        _showHidden = showHidden;
+        await LoadAsync(_path); // app.js reloads the folder with the new setting
+    }
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+
+    private async Task RememberPathAsync(string path)
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.setFilesPath", path);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            // Not remembered; the folder still lists for this page.
+        }
+    }
+
+    private async Task ForgetPathAsync()
+    {
+        try
+        {
+            await JS.InvokeVoidAsync("chatHelpers.clearFilesPath");
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    public void Dispose() => _disposed = true;
+}

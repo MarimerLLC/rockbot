@@ -326,6 +326,34 @@ window.chatHelpers = {
         writeFeedId('rockbot.feedRead', id);
     },
 
+    // The last workspace folder the Files panel (UI.5a) listed successfully, as the plain
+    // client's filesPath does: the panel opens there. Storage can be unavailable (private
+    // windows, blocked site data): reading then gives the workspace root, and the folder
+    // lasts the page only.
+    getFilesPath: function () {
+        try {
+            return window.localStorage.getItem('rockbot.filesPath') || '.';
+        } catch (e) {
+            return '.';
+        }
+    },
+
+    setFilesPath: function (path) {
+        try {
+            window.localStorage.setItem('rockbot.filesPath', path);
+        } catch (e) {
+            // Not remembered; the folder still lists for this page.
+        }
+    },
+
+    clearFilesPath: function () {
+        try {
+            window.localStorage.removeItem('rockbot.filesPath');
+        } catch (e) {
+            // Nothing to clear.
+        }
+    },
+
     endRestore: function (caughtUp, onlyIfComplete) {
         return window.rbSnapshot.endRestore(!!caughtUp, !!onlyIfComplete);
     },

@@ -1,0 +1,338 @@
+@* The Schedules panel (UI.5a), in the activity panel's place and style: the schedules as the
+    plain client's Schedules tab shows them (src/RockBot.Host/ui/app.js's loadSchedules and
+    scheduleCard), with its wording — the timing, zone, state, model, gate and the prompt capped at
+    300 — plus "Show ended", Pause/Resume, Edit and Cancel. Cancel is two clicks that ask again
+    after four seconds (app.js's confirmCancel), not the browser's confirm; the edit form is
+    app.js's editSchedule, and its save sends only the fields that changed and are not empty
+    (app.js's saveSchedule), with the error under the form while it stays open. The lists and the
+    actions are the panel's own: it reads the Host when it opens and after every action, like the
+    plain client's Schedules tab does. *@
+
+@using RockBot.Ui.Services
+@using System.Text.Json
+@implements IDisposable
+@inject HostClient Host
+
+<Panel Id="rb-schedules-panel" Label="Schedules" Heading="Schedules" CloseLabel="Close schedules" OnClose="OnClose">
+    <label class="form-check mb-2">
+        <input class="form-check-input" type="checkbox" id="rb-schedules-all" checked="@_showEnded"
+               @onchange="e => ToggleShowEndedAsync(e.Value is true)" />
+        <span class="form-check-label">Show ended</span>
+    </label>
+
+    @if (_error is { Length: > 0 } error)
+    {
+        <div class="mcp-question-error small" role="alert">@error</div>
+    }
+    else if (_schedules is null)
+    {
+        <p class="activity-empty">Loading…</p>
+    }
+    else
+    {
+        @if (_schedules.Count == 0)
+        {
+            @* The plain client's empty line (app.js's loadSchedules). *@
+            <p class="activity-empty">There are no schedules.</p>
+        }
+        @foreach (var schedule in _schedules)
+        {
+            @if (_editing?.Id == schedule.Id)
+            {
+                @* The edit form, in the card's place (app.js's editSchedule). *@
+                <article class="activity-card" @key="schedule.Id">
+                    <h4 class="activity-card-name">@schedule.Id — edit</h4>
+                    <label class="schedule-field">
+                        <span>Prompt</span>
+                        <textarea class="form-control" rows="3" @bind="_editPrompt" @bind:event="oninput"></textarea>
+                    </label>
+                    <label class="schedule-field">
+                        <span>Cron (repeating)</span>
+                        <input class="form-control" type="text" @bind="_editCron" @bind:event="oninput" />
+                    </label>
+                    <label class="schedule-field">
+                        <span>At (once; giving it makes the schedule one-shot)</span>
+                        <input class="form-control" type="text" placeholder="e.g. 2026-12-24T09:00"
+                               @bind="_editAt" @bind:event="oninput" />
+                    </label>
+                    <label class="schedule-field">
+                        <span>Time zone (IANA id, or local)</span>
+                        <input class="form-control" type="text" @bind="_editZone" @bind:event="oninput" />
+                    </label>
+                    <label class="schedule-field">
+                        <span>Model</span>
+                        <select class="form-select" value="@_editModel"
+                                @change="e => _editModel = e.Value?.ToString() ?? """>
+                            @foreach (var model in Models)
+                            {
+                                <option value="@model" selected="@(model == _editModel)">@model</option>
+                            }
+                        </select>
+                    </label>
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-primary" disabled="@(_busy is not null)"
+                                @onclick="() => SaveAsync(schedule)">Save</button>
+                        <button type="button" class="btn btn-sm" disabled="@(_busy is not null)"
+                                @onclick="BackAsync">Back</button>
+                    </div>
+                    @if (_saveError is { Length: > 0 } saveError)
+                    {
+                        @* app.js's saveSchedule keeps the form open with the error under it. *@
+                        <div class="mcp-question-error small" role="alert">@saveError</div>
+                    }
+                </article>
+            }
+            else
+            {
+                <article class="activity-card" @key="schedule.Id">
+                    <h4 class="activity-card-name">@schedule.Id</h4>
+                    <p class="activity-card-meta">@ScheduleText.Meta(schedule, DisplayZone)</p>
+                    <div class="activity-card-body">@ScheduleText.Prompt(schedule)</div>
+                    @if (schedule.Enabled)
+                    {
+                        <div class="approval-actions">
+                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                    disabled="@(_busy == schedule.Id)"
+                                    @onclick="() => ScheduleActionAsync(schedule)">
+                                @(schedule.Paused ? "Resume" : "Pause")
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary"
+                                    disabled="@(_busy == schedule.Id)" @onclick="() => StartEdit(schedule)">Edit</button>
+                            @if (_confirmingCancel == schedule.Id)
+                            {
+                                @* app.js's confirmCancel: the same button, asking again. *@
+                                <button type="button" class="btn btn-sm btn-outline-danger"
+                                        disabled="@(_busy == schedule.Id)"
+                                        @onclick="() => ConfirmCancelAsync(schedule.Id)">@ScheduleText.CancelConfirm</button>
+                            }
+                            else
+                            {
+                                <button type="button" class="btn btn-sm btn-outline-danger"
+                                        disabled="@(_busy == schedule.Id)" @onclick="() => AskCancel(schedule.Id)">Cancel</button>
+                            }
+                        </div>
+                    }
+                    @if (_errors.TryGetValue(schedule.Id, out var actionError))
+                    {
+                        <div class="mcp-question-error small" role="alert">@actionError</div>
+                    }
+                </article>
+            }
+        }
+    }
+</Panel>
+
+@code {
+    /// <summary>The model aliases the edit form's Model select offers, as the thread list has
+    /// them.</summary>
+    [Parameter] public IReadOnlyList<string> Models { get; set; } = [];
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private IReadOnlyList<Schedule>? _schedules;
+    private bool _showEnded;
+    private string? _error;
+    private bool _disposed;
+
+    // One action at a time (app.js disables the button it clicked; the whole panel waits here),
+    // and the errors of the last actions, by schedule id — app.js alerts them, the v2 panels show
+    // them on the card until the next try.
+    private string? _busy;
+    private readonly Dictionary<string, string> _errors = new(StringComparer.Ordinal);
+
+    // The card being edited and what the form holds (app.js's editSchedule); the "At" field starts
+    // empty — giving it is what makes a schedule one-shot — and the Model field starts at the
+    // schedule's own, so an untouched form sends nothing.
+    private Schedule? _editing;
+    private string _editPrompt = "";
+    private string _editCron = "";
+    private string _editAt = "";
+    private string _editZone = "";
+    private string _editModel = "";
+    private string? _saveError;
+
+    // The cancel confirm (app.js's confirmCancel): the button asks again after four seconds. One
+    // confirm at a time, as the operations panel's is; the timer goes with it and with the panel.
+    private string? _confirmingCancel;
+    private CancellationTokenSource? _cancelReset;
+
+    // The out-of-order guard: only the newest list is applied.
+    private int _sequence;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var sequence = ++_sequence;
+        try
+        {
+            var schedules = await Host.ListSchedulesAsync(_showEnded);
+            if (sequence != _sequence || _disposed)
+                return; // a newer list owns the view, or the panel is gone
+            _schedules = schedules;
+            _error = null;
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            if (sequence != _sequence || _disposed)
+                return;
+            _schedules = null;
+            _error = ex.Message;
+        }
+    }
+
+    private async Task ToggleShowEndedAsync(bool showEnded)
+    {
+        _showEnded = showEnded;
+        await LoadAsync(); // app.js reloads with the new setting
+    }
+
+    /// <summary>Pause or resume (app.js's scheduleAction): the Host acts, the list is fetched
+    /// again; the error stays on the card until the next try.</summary>
+    private async Task ScheduleActionAsync(Schedule schedule)
+    {
+        if (_busy is not null)
+            return; // another action is going
+        _busy = schedule.Id;
+        _errors.Remove(schedule.Id);
+        StateHasChanged();
+        try
+        {
+            await (schedule.Paused ? Host.ResumeScheduleAsync(schedule.Id) : Host.PauseScheduleAsync(schedule.Id));
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _errors[schedule.Id] = ex.Message;
+        }
+        finally
+        {
+            _busy = null; // the buttons come back whichever way it went
+        }
+        StateHasChanged();
+    }
+
+    private void StartEdit(Schedule schedule)
+    {
+        _editing = schedule;
+        _editPrompt = schedule.Prompt;
+        _editCron = schedule.Cron ?? "";
+        _editAt = "";
+        _editZone = schedule.TimeZone;
+        _editModel = schedule.Model ?? "";
+        _saveError = null;
+    }
+
+    private async Task BackAsync()
+    {
+        _editing = null;
+        _saveError = null;
+        await LoadAsync(); // app.js's Back reloads the list
+    }
+
+    /// <summary>The save (app.js's saveSchedule): only the fields that changed and are not empty
+    /// go; nothing changed only reloads. The form stays open with the error under it while the
+    /// save fails, and goes with the reload when it goes through.</summary>
+    private async Task SaveAsync(Schedule schedule)
+    {
+        if (_busy is not null)
+            return; // another action is going
+        var form = new ScheduleForm(_editPrompt, _editCron, _editAt, _editZone, _editModel);
+        var update = ScheduleText.UpdateFrom(schedule, form);
+        if (update is null)
+        {
+            _editing = null;
+            await LoadAsync();
+            return;
+        }
+        _busy = schedule.Id;
+        _saveError = null;
+        StateHasChanged();
+        try
+        {
+            await Host.PatchScheduleAsync(schedule.Id, update);
+            _editing = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _saveError = ex.Message; // the form stays open with the error under it
+        }
+        finally
+        {
+            _busy = null;
+        }
+        StateHasChanged();
+    }
+
+    private void AskCancel(string id)
+    {
+        Stop(_cancelReset);
+        _confirmingCancel = id;
+        _cancelReset = new CancellationTokenSource();
+        var token = _cancelReset.Token;
+        _ = ResetConfirmSoonAsync(id, token);
+    }
+
+    private async Task ResetConfirmSoonAsync(string id, CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(ScheduleText.CancelConfirmTime, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return; // answered or replaced: the button keeps its new state
+        }
+        if (_confirmingCancel == id && !_disposed)
+        {
+            _confirmingCancel = null;
+            StateHasChanged(); // it asks again, as app.js's timeout does
+        }
+    }
+
+    private async Task ConfirmCancelAsync(string id)
+    {
+        Stop(_cancelReset);
+        _confirmingCancel = null;
+        if (_busy is not null)
+            return; // another action is going; the confirm is spent
+        _busy = id;
+        _errors.Remove(id);
+        StateHasChanged();
+        try
+        {
+            await Host.CancelScheduleAsync(id);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _errors[id] = ex.Message;
+        }
+        finally
+        {
+            _busy = null;
+        }
+        StateHasChanged();
+    }
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+
+    /// <summary>Stops and disposes the confirm's timer, so asking again on another card doesn't
+    /// leave the old CancellationTokenSource undisposed.</summary>
+    private static void Stop(CancellationTokenSource? source)
+    {
+        source?.Cancel();
+        source?.Dispose();
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Stop(_cancelReset);
+    }
+}

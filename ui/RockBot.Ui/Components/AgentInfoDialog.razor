@@ -1,0 +1,236 @@
+@* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/AgentInfoDialog.razor at ff6c5cc.
+   v1's dialog asks the agent itself over the bus; v2's reads the Host instead (UI.5a): the model
+   aliases the thread list offers, with the default marked, the usage the plain client's Usage tab
+   shows (src/RockBot.Host/ui/app.js's loadUsage), with its columns and money format, and the
+   servers that need a sign-in. The modal is v1's: the overlay, Escape, focus starting in the
+   dialog, and a click outside closing it. *@
+
+@using System.Globalization
+@using RockBot.Ui.Services
+@using System.Text.Json
+@inject HostClient Host
+
+<div class="modal-overlay" @onclick="OnClose">
+    <div class="info-modal" role="dialog" aria-modal="true" aria-labelledby="rb-info-title" tabindex="-1"
+         @ref="_dialog" @onkeydown="OnKeyDownAsync" @onclick:stopPropagation="true">
+        <div class="info-modal-head">
+            <h2 id="rb-info-title" class="info-modal-title">Agent info</h2>
+            <button type="button" class="row-icon-btn" title="Refresh" aria-label="Refresh agent info"
+                    disabled="@_loading" @onclick="LoadAsync">
+                <RbIcon Name="refresh-cw" Size="14" Class="@(_loading ? "info-spin" : null)" />
+            </button>
+            <button type="button" class="row-icon-btn" title="Close" aria-label="Close agent info" @onclick="OnClose">
+                <RbIcon Name="x" Size="15" />
+            </button>
+        </div>
+
+        <div class="info-panel" aria-busy="@(_loading ? "true" : "false")">
+            @if (Models.Count > 0)
+            {
+                <h3 class="activity-section-title">Models</h3>
+                <ol class="info-models">
+                    @foreach (var model in Models)
+                    {
+                        <li class="info-model" @key="model">
+                            <div class="info-model-id"><code>@model</code></div>
+                            @if (model == DefaultModel)
+                            {
+                                <div class="info-model-tags"><span class="info-tag">default</span></div>
+                            }
+                        </li>
+                    }
+                </ol>
+            }
+
+            @if (_loading && _usage is null)
+            {
+                <p class="activity-empty">Asking the Host…</p>
+            }
+            else if (_usage is null)
+            {
+                <p class="info-unavailable">@(_error ?? "The Host didn't answer.")</p>
+            }
+            else
+            {
+                var usage = _usage;
+                <h3 class="activity-section-title">Totals</h3>
+                <div class="info-table-wrap">
+                    <table class="info-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Period</th>
+                                <th scope="col" class="num">Calls</th>
+                                <th scope="col" class="num">Input</th>
+                                <th scope="col" class="num">Cached</th>
+                                <th scope="col" class="num">Output</th>
+                                <th scope="col" class="num">Cost</th>
+                                <th scope="col" class="num">Skipped fires</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var period in usage.Periods)
+                            {
+                                <tr @key="period.Name">
+                                    <th scope="row">@period.Name</th>
+                                    <td class="num">@Num(period.Total.Calls)</td>
+                                    <td class="num">@Num(period.Total.InputTokens)</td>
+                                    <td class="num">@Num(period.Total.CachedInputTokens)</td>
+                                    <td class="num">@Num(period.Total.OutputTokens)</td>
+                                    <td class="num">@Money(period.Total.Cost)</td>
+                                    <td class="num">@Num(period.SkippedFires)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3 class="activity-section-title">By model, since @ApprovalText.When(usage.Since, DisplayZone)</h3>
+                <div class="info-table-wrap">
+                    <table class="info-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Model</th>
+                                <th scope="col" class="num">Calls</th>
+                                <th scope="col" class="num">Input</th>
+                                <th scope="col" class="num">Cached</th>
+                                <th scope="col" class="num">Output</th>
+                                <th scope="col" class="num">Cost</th>
+                                <th scope="col" class="num">As fallback</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var model in usage.Models)
+                            {
+                                <tr @key="model.Model">
+                                    <th scope="row"><code>@model.Model</code></th>
+                                    <td class="num">@Num(model.Calls)</td>
+                                    <td class="num">@Num(model.InputTokens)</td>
+                                    <td class="num">@Num(model.CachedInputTokens)</td>
+                                    <td class="num">@Num(model.OutputTokens)</td>
+                                    <td class="num">@Money(model.Cost)</td>
+                                    <td class="num">@(model.FallbackCalls > 0 ? $"{Num(model.FallbackCalls)} calls, {Money(model.FallbackCost)}" : "")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3 class="activity-section-title">Recent runs</h3>
+                <div class="info-table-wrap">
+                    <table class="info-table">
+                        <thead>
+                            <tr>
+                                <th scope="col">Session</th>
+                                <th scope="col">Model</th>
+                                <th scope="col">Ended</th>
+                                <th scope="col" class="num">Calls</th>
+                                <th scope="col" class="num">Input</th>
+                                <th scope="col" class="num">Output</th>
+                                <th scope="col" class="num">Cost</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var run in usage.Runs)
+                            {
+                                <tr @key="run.RunId">
+                                    <td>@(SessionLabel is null ? run.SessionId : SessionLabel(run.SessionId))</td>
+                                    <td><code>@run.Model</code></td>
+                                    <td>@ApprovalText.When(run.Ended, DisplayZone)</td>
+                                    <td class="num">@Num(run.Calls)</td>
+                                    <td class="num">@Num(run.InputTokens)</td>
+                                    <td class="num">@Num(run.OutputTokens)</td>
+                                    <td class="num">@Money(run.Cost)</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+
+            <h3 class="activity-section-title">Sign-in</h3>
+            @if (SignInServers.Count == 0)
+            {
+                <p class="activity-empty">@QuestionText.NoServers</p>
+            }
+            @foreach (var server in SignInServers)
+            {
+                <div class="info-model" @key="server.Name">
+                    <div class="info-row-head">
+                        <code class="info-row-name">@server.Name</code>
+                    </div>
+                    <div class="info-muted">@QuestionText.SignInStateLine(server)</div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    /// <summary>The model aliases the thread list offers; <see cref="DefaultModel"/> is the one a
+    /// new conversation starts on, and the one marked here.</summary>
+    [Parameter] public IReadOnlyList<string> Models { get; set; } = [];
+
+    [Parameter] public string? DefaultModel { get; set; }
+
+    /// <summary>The servers that need a sign-in, as the page's banner has them.</summary>
+    [Parameter] public IReadOnlyList<McpSignInServer> SignInServers { get; set; } = [];
+
+    /// <summary>The name a run's session goes by: the thread picker's label when it knows the
+    /// session, its id otherwise.</summary>
+    [Parameter] public Func<string, string>? SessionLabel { get; set; }
+
+    /// <summary>Times show in the browser's zone, as the transcript's do.</summary>
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _dialog;
+    private bool _loading;
+    private UsageReport? _usage;
+    private string? _error;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _dialog.FocusAsync(); // focus starts in the dialog, as v1's does
+    }
+
+    /// <summary>The usage report (app.js's loadUsage asks for the same 30 recent runs). A failure
+    /// shows in the dialog; the refresh button tries again.</summary>
+    private async Task LoadAsync()
+    {
+        if (_loading)
+            return;
+        _loading = true;
+        StateHasChanged();
+        try
+        {
+            _usage = await Host.GetUsageAsync(runs: 30);
+            _error = null;
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+            await OnClose.InvokeAsync();
+    }
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+
+    // app.js's loadUsage formats: money to four decimals, numbers with thousands separators.
+    private static string Money(double cost) => "$" + cost.ToString("F4", CultureInfo.InvariantCulture);
+
+    private static string Num(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+}

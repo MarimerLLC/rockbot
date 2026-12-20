@@ -97,7 +97,38 @@
                     <span class="activity-badge">@WaitingQuestionCount</span>
                 }
             </button>
-            <ConnectionPill State="Feed.State" AppVersion="@UiVersion" />
+            @* More (UI.5a): Files, Schedules and Agent info would crowd the header as three more
+               buttons, so they live behind this one; the menu is a role=menu of role=menuitem
+               buttons, with arrow keys and Escape. Activity, Approvals and Operations stay direct
+               buttons. *@
+            <div class="more-menu" @onkeydown="OnMoreKeyDownAsync">
+                <button type="button" class="icon-btn" @ref="_moreButton" @onclick="ToggleMoreAsync"
+                        title="More" aria-label="More" aria-haspopup="menu"
+                        aria-expanded="@(_moreOpen ? "true" : "false")">
+                    <RbIcon Name="more-horizontal" Size="15" />
+                </button>
+                @if (_moreOpen)
+                {
+                    @* A transparent backdrop: a click anywhere else closes the menu, as the
+                       browser's own menus do. *@
+                    <div class="more-menu-backdrop" aria-hidden="true" @onclick="CloseMoreAsync"></div>
+                    <div class="more-menu-list" role="menu" aria-label="More">
+                        <button type="button" role="menuitem" class="more-menu-item" @ref="_filesMenuItem"
+                                @onfocus="() => _moreItemIndex = 0" @onclick="OpenFilesFromMenuAsync">
+                            <RbIcon Name="folder" Size="14" /> Files
+                        </button>
+                        <button type="button" role="menuitem" class="more-menu-item" @ref="_schedulesMenuItem"
+                                @onfocus="() => _moreItemIndex = 1" @onclick="OpenSchedulesFromMenuAsync">
+                            <RbIcon Name="calendar" Size="14" /> Schedules
+                        </button>
+                        <button type="button" role="menuitem" class="more-menu-item" @ref="_infoMenuItem"
+                                @onfocus="() => _moreItemIndex = 2" @onclick="OpenInfoFromMenuAsync">
+                            <RbIcon Name="info" Size="14" /> Agent info
+                        </button>
+                    </div>
+                }
+            </div>
+            <ConnectionPill State="Feed.State" AppVersion="@UiVersion" OnShowDetails="OpenInfoDialog" />
             @* A form POST, guarded by antiforgery; shown only to a signed-in user (with Auth:Enabled=false
                the default policy lets everyone in and there is no logout endpoint). *@
             <AuthorizeView>
@@ -149,6 +180,26 @@
                          OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
                          SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
                          OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
+    }
+
+    @if (_filesOpen)
+    {
+        @* The Files panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
+        <FilesPanel DisplayZone="_displayZone" OnClose="CloseFilesAsync" />
+    }
+
+    @if (_schedulesOpen)
+    {
+        @* The Schedules panel (UI.5a), opened from the More menu; only one panel is open at a time. *@
+        <SchedulesPanel Models="@(_threads?.Models ?? [])" DisplayZone="_displayZone" OnClose="CloseSchedulesAsync" />
+    }
+
+    @if (_infoOpen)
+    {
+        @* The agent info dialog (UI.5a): v1's modal, on top of whatever is open behind it. *@
+        <AgentInfoDialog Models="@(_threads?.Models ?? [])" DefaultModel="@_threads?.DefaultModel"
+                         SignInServers="NeedingSignIn" SessionLabel="SessionLabel"
+                         DisplayZone="_displayZone" OnClose="CloseInfoDialog" />
     }
 
     <div class="chat-messages flex-grow-1" role="log" aria-live="polite">
@@ -293,7 +344,8 @@
         }
     </div>
 
-    <div class="composer">
+    @* inert is a boolean attribute; the null leaves it out entirely while the dialog is closed. *@
+    <div class="composer" inert="@(_infoOpen ? "true" : null)">
         @* The composer stays in the DOM — its JS behaviour (Enter without a newline, the input
            history) binds to the element once, on the first render — so a session that takes no
            chat hides it rather than replacing it, as the plain client's composer does. *@
@@ -487,6 +539,29 @@
     // this one's, and a newer sign-in to the same server replaces its watch.
     private readonly Dictionary<string, CancellationTokenSource> _signInPolls = new(StringComparer.OrdinalIgnoreCase);
 
+    // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
+
+    // The More menu: open state, the button it hangs from, the three menu items, and which one
+    // has focus (arrow keys move it, Escape closes the menu and returns focus to the button).
+    private bool _moreOpen;
+    private ElementReference _moreButton;
+    private ElementReference _filesMenuItem;
+    private ElementReference _schedulesMenuItem;
+    private ElementReference _infoMenuItem;
+    private int _moreItemIndex;
+    private bool _focusMoreItem;
+
+    // The Files and Schedules panels: open state only — each panel reads the Host and the browser
+    // itself when it opens and after every move. Closing one returns focus to the More button
+    // that opened it.
+    private bool _filesOpen;
+    private bool _schedulesOpen;
+
+    // The agent info dialog (v1's modal): open state, and the flag that returns focus to the More
+    // button once the render that lifts the composer's inert has landed (v1's pattern).
+    private bool _infoOpen;
+    private bool _focusInfoButton;
+
     /// <summary>The UI's version for the connection pill: the assembly's informational version.</summary>
     private static readonly string UiVersion =
         Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
@@ -497,6 +572,30 @@
     {
         if (!firstRender)
         {
+            if (_focusMoreItem)
+            {
+                _focusMoreItem = false;
+                try
+                {
+                    await FocusMoreItemAsync(); // the menu opened: focus starts at its first item
+                }
+                catch (JSException)
+                {
+                    // The menu went before the render landed: nothing to focus.
+                }
+            }
+            else if (_focusInfoButton && !_infoOpen)
+            {
+                _focusInfoButton = false;
+                try
+                {
+                    await _moreButton.FocusAsync(); // focus returns once the dialog's inert has lifted
+                }
+                catch (JSException)
+                {
+                    // The header went before the render landed: focus stays where the browser puts it.
+                }
+            }
             await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", false);
             return;
         }
@@ -1067,6 +1166,8 @@
         _activityOpen = true;
         _approvalsOpen = false; // only one of the panels is open at a time
         _operationsOpen = false;
+        _filesOpen = false;
+        _schedulesOpen = false;
         await MarkReadAsync(); // opening the panel reads everything it shows
         StateHasChanged();
     }
@@ -1465,6 +1566,8 @@
         _approvalsOpen = true;
         _activityOpen = false; // only one of the panels is open at a time
         _operationsOpen = false;
+        _filesOpen = false;
+        _schedulesOpen = false;
         await LoadRulesAsync();
         await RefreshApprovalsAsync();
         StateHasChanged();
@@ -1487,6 +1590,8 @@
         _operationsOpen = true;
         _activityOpen = false; // only one of the panels is open at a time
         _approvalsOpen = false;
+        _filesOpen = false;
+        _schedulesOpen = false;
         await RefreshApprovalsAsync(); // the plain client's Operations tab loads on opening
         StateHasChanged();
     }
@@ -1759,6 +1864,117 @@
                 // Cancelled on dispose, or the circuit is gone: the watch ends.
             }
         });
+    }
+
+    // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
+
+    private async Task ToggleMoreAsync()
+    {
+        if (_moreOpen)
+        {
+            await CloseMoreAsync();
+            return;
+        }
+        _moreOpen = true;
+        _moreItemIndex = 0;
+        _focusMoreItem = true;
+        StateHasChanged();
+    }
+
+    private async Task CloseMoreAsync()
+    {
+        _moreOpen = false;
+        StateHasChanged();
+        await _moreButton.FocusAsync(); // focus goes back to the button that opened the menu
+    }
+
+    /// <summary>The menu's keys (UI.5a): Escape closes it; the arrow keys move between the items,
+    /// wrapping. With the menu closed, Down or Up on the button opens it.</summary>
+    private async Task OnMoreKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (!_moreOpen)
+        {
+            if (e.Key is "ArrowDown" or "ArrowUp")
+                await ToggleMoreAsync();
+            return;
+        }
+        if (e.Key == "Escape")
+        {
+            await CloseMoreAsync();
+            return;
+        }
+        var step = e.Key switch { "ArrowDown" => 1, "ArrowUp" => -1, _ => 0 };
+        if (step == 0)
+            return;
+        _moreItemIndex = (_moreItemIndex + step + 3) % 3;
+        try
+        {
+            await FocusMoreItemAsync();
+        }
+        catch (JSException)
+        {
+            // The menu went before the render landed: nothing to focus.
+        }
+    }
+
+    private async Task FocusMoreItemAsync()
+    {
+        var item = _moreItemIndex switch { 0 => _filesMenuItem, 1 => _schedulesMenuItem, _ => _infoMenuItem };
+        await item.FocusAsync();
+    }
+
+    private async Task OpenFilesFromMenuAsync()
+    {
+        _moreOpen = false;
+        _filesOpen = true;
+        _activityOpen = false; // only one of the panels is open at a time
+        _approvalsOpen = false;
+        _operationsOpen = false;
+        _schedulesOpen = false;
+        StateHasChanged();
+    }
+
+    private async Task OpenSchedulesFromMenuAsync()
+    {
+        _moreOpen = false;
+        _schedulesOpen = true;
+        _activityOpen = false; // only one of the panels is open at a time
+        _approvalsOpen = false;
+        _operationsOpen = false;
+        _filesOpen = false;
+        StateHasChanged();
+    }
+
+    private async Task CloseFilesAsync()
+    {
+        _filesOpen = false;
+        StateHasChanged();
+        await _moreButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    private async Task CloseSchedulesAsync()
+    {
+        _schedulesOpen = false;
+        StateHasChanged();
+        await _moreButton.FocusAsync(); // focus goes back to the button that opened the panel
+    }
+
+    /// <summary>The agent info dialog opens from the More menu or from the connection pill's
+    /// popover link; it is a modal on top of whatever is behind it, not a panel among panels.</summary>
+    private async Task OpenInfoFromMenuAsync()
+    {
+        _moreOpen = false;
+        _infoOpen = true;
+        StateHasChanged();
+    }
+
+    private void OpenInfoDialog() => _infoOpen = true;
+
+    private void CloseInfoDialog()
+    {
+        _infoOpen = false;
+        // Focus goes back to the More button once the render that lifts inert has landed.
+        _focusInfoButton = true;
     }
 
     public void Dispose()

@@ -1,8 +1,9 @@
 @* Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Components/ConnectionPill.razor at ff6c5cc.
    v1's pill reports the message bus; v2's reports the Host's feed: "Connected" while the feed stream
    is open, "Reconnecting…" while the loop retries, "Disconnected" if the Host refused it (401/403).
-   The agent row and the "Agent info" link are UI.5's and are left out here. The popover is the
-   browser's own (popover/popovertarget): light dismiss and Escape come free. *@
+   The agent row is v1's and is left out here; the "Agent info" link (UI.5a) opens the agent info
+   dialog. The popover is the browser's own (popover/popovertarget): light dismiss and Escape come
+   free. *@
 
 <button type="button" class="conn-pill" popovertarget="rb-version-popover"
         title="@($"{StateText} · UI v{AppVersion}")">
@@ -19,6 +20,14 @@
         <span class="conn-popover-label">UI</span>
         <span class="conn-popover-val">v@(AppVersion)</span>
     </div>
+    @if (OnShowDetails.HasDelegate)
+    {
+        @* popovertargetaction="hide" closes the popover natively; the click opens the dialog. *@
+        <button type="button" class="conn-popover-link" popovertarget="rb-version-popover" popovertargetaction="hide"
+                @onclick="OnShowDetails">
+            Agent info: models and pricing
+        </button>
+    }
 </div>
 
 @code {
@@ -26,6 +35,9 @@
     [Parameter, EditorRequired] public FeedState State { get; set; }
 
     [Parameter, EditorRequired] public string AppVersion { get; set; } = "";
+
+    /// <summary>Opens the agent info dialog (UI.5a); without it the popover has no link.</summary>
+    [Parameter] public EventCallback OnShowDetails { get; set; }
 
     private string StateText => State switch
     {
