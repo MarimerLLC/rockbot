@@ -23,6 +23,7 @@ public sealed class ChatPageTests
     private readonly ConcurrentQueue<string> _runBodies = new();
     private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
     private volatile bool _mainRunning; // whether the thread list says main is working
+    private volatile string? _extraUserThread; // when set, a user thread newer than main rides the list
 
     [TestInitialize]
     public async Task Init()
@@ -35,16 +36,21 @@ public sealed class ChatPageTests
             _authorizations.Enqueue(context.Request.Headers.Authorization.ToString());
             await next();
         });
-        _host.MapGet("/agui/threads", () => _brokenThreads is { } type ? Results.Text("<html>not json", type) : Results.Json(new
+        _host.MapGet("/agui/threads", () =>
         {
-            defaultModel = "strong",
-            models = new[] { "strong", "local" },
-            threads = new[]
+            if (_brokenThreads is { } type)
+                return Results.Text("<html>not json", type);
+            // The Host lists most recently active first; _extraUserThread rides the list as a user
+            // thread newer than main, when the test sets one.
+            var threads = new List<object>
             {
                 new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = _mainRunning },
                 new { id = "schedule-1", kind = "schedule", model = "local", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = true },
-            },
-        }));
+            };
+            if (_extraUserThread is { } extra)
+                threads.Insert(0, new { id = extra, kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow.AddMinutes(5), running = false });
+            return Results.Json(new { defaultModel = "strong", models = new[] { "strong", "local" }, threads });
+        });
         _host.MapGet("/agui/threads/{id}/messages", (string id) => id == "main"
             ? Results.Json(new[]
             {
@@ -52,7 +58,9 @@ public sealed class ChatPageTests
                 new { seq = 2L, role = "assistant", text = "**Two** meetings.", at = DateTimeOffset.UtcNow },
                 new { seq = 3L, role = "user", text = "[Event: watch]\nThe gate opened at dawn.", at = DateTimeOffset.UtcNow },
             })
-            : Results.NotFound());
+            : id == _extraUserThread
+                ? Results.Json(new[] { new { seq = 1L, role = "user", text = "The newest thread says hello.", at = DateTimeOffset.UtcNow } })
+                : Results.NotFound());
         _host.MapPost("/agui/threads/{id}/cancel", (string id) => Results.Json(new { stopped = id == "main" }));
         _host.MapPost("/agui", async (HttpContext context) =>
         {
@@ -113,6 +121,22 @@ public sealed class ChatPageTests
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
         Assert.IsGreaterThanOrEqualTo(2, _authorizations.Count);
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
+    }
+
+    [TestMethod]
+    public async Task ThePage_OpensTheNewestUserThread_NotAnOlderOne()
+    {
+        // The page opens the conversation the reader was last in — which the prerendered page
+        // cannot know (no localStorage there) — so it falls back to the newest user thread, not
+        // to the first one the list carries nor to a default named "main".
+        _extraUserThread = "recent";
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
+        StringAssert.Contains(html, "The newest thread says hello.", "the newest user thread opens");
+        Assert.DoesNotContain("What is on today?", html, "the older user thread's transcript stays shut");
     }
 
     [TestMethod]

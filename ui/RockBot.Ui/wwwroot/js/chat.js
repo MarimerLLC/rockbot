@@ -236,14 +236,16 @@ window.rbSnapshot = (function () {
             if (action === '/auth/logout') {
                 signedOut = true;
                 clear();
-                // The per-user transcript cache and saved responses (UI.5b) go with it, for the
-                // user the page registered: chatHelpers exists by the time a form can be
+                // The per-user transcript cache, saved responses and open thread go with it, for
+                // the user the page registered: chatHelpers exists by the time a form can be
                 // submitted.
                 if (window.chatHelpers) {
                     if (window.chatHelpers.clearTranscriptCache)
                         window.chatHelpers.clearTranscriptCache();
                     if (window.chatHelpers.clearSavedResponses)
                         window.chatHelpers.clearSavedResponses();
+                    if (window.chatHelpers.clearOpenThread)
+                        window.chatHelpers.clearOpenThread();
                 }
             }
         }, true);
@@ -404,6 +406,34 @@ window.chatHelpers = {
     clearTranscriptCache: function () {
         try {
             window.localStorage.removeItem(storageKey('transcriptCache'));
+        } catch (e) {
+            // Nothing to clear.
+        }
+    },
+
+    // The thread this browser last had open (the plain client's store.get("thread")): the chat page
+    // reopens it while the Host still carries it, else the newest user thread. Keyed per user like
+    // the transcript cache and the saved responses; storage can be unavailable, and reading then
+    // gives nothing. Cleared on sign-out.
+    getOpenThread: function (user) {
+        try {
+            return window.localStorage.getItem(storageKey('openThread', user));
+        } catch (e) {
+            return null;
+        }
+    },
+
+    setOpenThread: function (user, threadId) {
+        try {
+            window.localStorage.setItem(storageKey('openThread', user), threadId);
+        } catch (e) {
+            // Not remembered; the page still opens, on the newest user thread next time.
+        }
+    },
+
+    clearOpenThread: function () {
+        try {
+            window.localStorage.removeItem(storageKey('openThread'));
         } catch (e) {
             // Nothing to clear.
         }
