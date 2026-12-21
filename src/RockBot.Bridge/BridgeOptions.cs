@@ -228,6 +228,15 @@ public sealed class McpAutoWatch
 
     /// <summary>What the agent does on a change, quoted as the user's: this configuration is theirs.</summary>
     public string? Instructions { get; set; }
+
+    /// <summary>A yes/no question the decision model asks of each change; a confident no doesn't wake the session.</summary>
+    public string? Condition { get; set; }
+
+    /// <summary>How sure a no must be to skip a change (default 0.9).</summary>
+    public double? MinConfidence { get; set; }
+
+    /// <summary>Changes in a row that may be skipped before one wakes the session anyway (default 6; 0: no limit).</summary>
+    public int? MaxSkips { get; set; }
 }
 
 /// <summary>One MCP server the bridge connects to.</summary>

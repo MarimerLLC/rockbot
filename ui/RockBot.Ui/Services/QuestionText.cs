@@ -57,7 +57,10 @@ public static class QuestionText
     public static string Describe(Operation op) => op.Kind switch
     {
         "question" => op.Server.Length > 0 ? $"Question from {op.Server}/{op.Tool}" : "Question from the agent",
-        "watch" => $"Watch on {op.Server} {op.Tool}",
+        "watch" => $"Watch on {op.Server} {op.Tool}" + (op.Arguments.ValueKind == System.Text.Json.JsonValueKind.Object
+            && op.Arguments.TryGetProperty("Condition", out var condition) && condition.ValueKind == System.Text.Json.JsonValueKind.String
+                ? $", only when \"{condition.GetString()}\" ({(op.Arguments.TryGetProperty("Skipped", out var skipped) ? skipped.ToString() : "0")} changes skipped)"
+                : ""),
         "a2a" => $"Message to agent {op.Server}",
         _ => $"{op.Server}/{op.Tool}",
     };

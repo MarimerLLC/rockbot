@@ -88,12 +88,12 @@ public sealed class McpBridgeClient(HttpClient http, Uri baseAddress, string tok
 
     public async Task<string> WatchAsync(
         string action, string? server, string? uri, string? purpose, string? instructions, string? id, bool byUser, string session, string? run,
-        CancellationToken ct)
+        string? condition, double? minConfidence, int? maxSkips, CancellationToken ct)
     {
         try
         {
             return (await PostAsync<WatchAnswer>("operations/watch",
-                new { session, run, action, server, uri, purpose, instructions, id, by = byUser ? "user" : "agent" }, ct)).Message;
+                new { session, run, action, server, uri, purpose, instructions, id, by = byUser ? "user" : "agent", condition, minConfidence, maxSkips }, ct)).Message;
         }
         catch (McpBridgeException ex)
         {

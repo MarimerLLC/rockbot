@@ -39,7 +39,8 @@ internal sealed class OperationsCommand : AsyncCommand<OperationsCommand.Setting
                 var what = (string?)op["kind"] switch
                 {
                     "question" => (string?)op["server"] is { Length: > 0 } server ? $"question from {server}/{op["tool"]}" : "question from the agent",
-                    "watch" => $"watch on {op["server"]} {op["tool"]}",
+                    "watch" => $"watch on {op["server"]} {op["tool"]}" +
+                        ((string?)op["arguments"]?["Condition"] is { } condition ? $", only when \"{condition}\" ({op["arguments"]?["Skipped"]} changes skipped)" : ""),
                     "a2a" => $"message to agent {op["server"]}",
                     _ => $"{op["server"]}/{op["tool"]}",
                 };

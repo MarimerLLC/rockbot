@@ -2,7 +2,12 @@ using System.Text.RegularExpressions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using RockBot.Bridge.Mcp;
 using RockBot.Bridge.Operations;
 using RockBot.TestMcp;
@@ -55,6 +60,8 @@ public sealed class WatchTests
         _bridge?.Dispose();
         await _server.DisposeAsync();
         await _host.DisposeAsync();
+        if (_decider is not null)
+            await _decider.DisposeAsync();
         TestData.Delete(_data);
     }
 
@@ -352,6 +359,8 @@ public sealed class WatchTests
         _config.Set("Bridge:Servers:notes:AutoWatch:0:Uri", "fixture://watch/{name}");
         _config.Set("Bridge:Servers:notes:AutoWatch:0:Purpose", "a poll I organize");
         _config.Set("Bridge:Servers:notes:AutoWatch:0:Instructions", "tell me when everyone has voted");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:Condition", "Has everyone voted?");
+        _config.Set("Bridge:Servers:notes:AutoWatch:0:MaxSkips", "3");
         await StartBridgeAsync();
 
         // No session: nobody to tell, so no watch.
@@ -364,6 +373,7 @@ public sealed class WatchTests
             "s1 watches the poll");
         var list = (await WatchAsync(new { session = "s1", action = "list" })).Text;
         StringAssert.Contains(list, "at the user's request");
+        StringAssert.Contains(list, "told only when \"Has everyone voted?\" isn't a sure no (at least 0.9, at most 3 skipped in a row");
         await Until(() => Task.FromResult(_server.Watches.OpenStreams > 0), "the stream is open");
 
         // A second call doesn't set it again.
@@ -420,5 +430,100 @@ public sealed class WatchTests
         await EventAsync(TaskOperations.WatchEventKind, "votes: 10");
         await Task.Delay(300);
         Assert.AreEqual(1, Changes("s1"));
+    }
+
+    /// <summary>
+    /// A decision model that reads the poll: "everyone voted" is a sure yes, "maybe" an unsure no,
+    /// anything else a sure no. Returns how many times it was asked.
+    /// </summary>
+    private async Task<Func<int>> StartDeciderAsync()
+    {
+        var asked = 0;
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = ["--urls=http://127.0.0.1:0"] });
+        builder.Logging.ClearProviders();
+        var app = builder.Build();
+        app.MapPost("/{**path}", (System.Text.Json.Nodes.JsonObject body) =>
+        {
+            Interlocked.Increment(ref asked);
+            var state = (string?)body["state"] ?? "";
+            var p = state.Contains("everyone voted", StringComparison.Ordinal) ? 0.97 : state.Contains("maybe", StringComparison.Ordinal) ? 0.3 : 0.02;
+            return Microsoft.AspNetCore.Http.Results.Json(new { answers = new { answer = new { noul = p, type = "noul" } }, usage = new { input_tokens = 20, output_tokens = 1 } });
+        });
+        await app.StartAsync();
+        _decider = app;
+        var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        _config.Set("Bridge:Decision:Endpoint", url);
+        _config.Set("Bridge:Decision:ApiKey", "decision-key");
+        _config.Set("Bridge:Decision:Deployment", "decision-1");
+        return () => Volatile.Read(ref asked);
+    }
+
+    private WebApplication? _decider;
+
+    private async Task<string> SetWithConditionAsync(int maxSkips = 6)
+    {
+        var opened = _server.Watches.StreamsOpened;
+        var (status, text) = await WatchAsync(new
+        {
+            session = "s1", server = "notes", uri = Poll, instructions = "tell me the tally", by = "user",
+            condition = "Has everyone voted?", maxSkips,
+        });
+        Assert.AreEqual(HttpStatusCode.OK, status, text);
+        StringAssert.Contains(text, "told only when \"Has everyone voted?\"");
+        await Until(() => Task.FromResult(_server.Watches.StreamsOpened > opened && _server.Watches.OpenStreams > 0), "the stream is open");
+        await Task.Delay(300);
+        return text.Substring(text.IndexOf("op-", StringComparison.Ordinal), 11);
+    }
+
+    [TestMethod]
+    public async Task ACondition_SkipsSureNos_WakesOnYes_AndSaysWhatItSkipped()
+    {
+        var asked = await StartDeciderAsync();
+        await StartBridgeAsync();
+        var id = await SetWithConditionAsync();
+
+        _server.Watches.Set("poll", "votes: 1 (Dana)");
+        await Until(() => Task.FromResult(asked() >= 1), "the decision model is asked");
+        _server.Watches.Set("poll", "votes: 2 (Dana, Pat)");
+        await Until(() => Task.FromResult(asked() >= 2), "it is asked again");
+        await Task.Delay(300);
+        Assert.AreEqual(0, Changes(), "two sure nos wake nobody");
+        Assert.AreEqual(2, (await GetAsync(id)).Arguments.GetProperty("Skipped").GetInt32());
+
+        _server.Watches.Set("poll", "votes: 3, everyone voted");
+        var change = await EventAsync(TaskOperations.WatchEventKind, "everyone voted");
+        StringAssert.Contains(change.Text, "was judged yes (0.97)");
+        StringAssert.Contains(change.Text, "2 earlier changes were skipped");
+        Assert.AreEqual(0, (await GetAsync(id)).Arguments.GetProperty("Skips").GetInt32(), "the run of skips starts again");
+        var log = await File.ReadAllLinesAsync(Path.Combine(_data, "decisions.jsonl"));
+        Assert.AreEqual(3, log.Length);
+        StringAssert.Contains(log[0], "\"skipped\":true");
+        StringAssert.Contains(log[2], "\"skipped\":false");
+    }
+
+    [TestMethod]
+    public async Task AnUnsureNo_AndTheSkipCap_AndNoDecisionModel_AllWakeTheSession()
+    {
+        var asked = await StartDeciderAsync();
+        await StartBridgeAsync();
+        await SetWithConditionAsync(maxSkips: 1);
+
+        _server.Watches.Set("poll", "votes: 1, maybe Pat");
+        var unsure = await EventAsync(TaskOperations.WatchEventKind, "maybe Pat");
+        StringAssert.Contains(unsure.Text, "only at 0.7, under the 0.9 needed to skip");
+
+        _server.Watches.Set("poll", "votes: 2");
+        await Until(() => Task.FromResult(asked() >= 2), "the decision model is asked");
+        await Task.Delay(300);
+        Assert.AreEqual(1, Changes(), "the first sure no is skipped");
+        _server.Watches.Set("poll", "votes: 3");
+        var capped = await EventAsync(TaskOperations.WatchEventKind, "votes: 3");
+        StringAssert.Contains(capped.Text, "1 changes in a row were skipped, the most allowed");
+
+        _config.Set("Bridge:Decision:ApiKey", "");
+        _config.Reload();
+        _server.Watches.Set("poll", "votes: 4");
+        var unjudged = await EventAsync(TaskOperations.WatchEventKind, "votes: 4");
+        StringAssert.Contains(unjudged.Text, "couldn't be judged (no decision model is configured)");
     }
 }

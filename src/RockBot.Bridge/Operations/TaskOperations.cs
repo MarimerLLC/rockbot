@@ -29,7 +29,7 @@ public sealed record HandOverRequest(string? From, string? To);
 /// a restart of the bridge: the ledger says what to poll again.
 /// </summary>
 internal sealed partial class TaskOperations(
-    OperationStore store, McpServerConnections connections, A2A.A2AAgents agents, HostEvents events, PushService push, Mcp.McpUrlSteps urlSteps, IOptionsMonitor<BridgeOptions> options,
+    OperationStore store, McpServerConnections connections, A2A.A2AAgents agents, HostEvents events, PushService push, Mcp.McpUrlSteps urlSteps, DecisionModel decisions, IOptionsMonitor<BridgeOptions> options,
     TimeProvider time, IHostApplicationLifetime lifetime, ILogger<TaskOperations> logger) : BackgroundService
 {
     public const string EventKind = "operation-result";

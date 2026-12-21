@@ -71,7 +71,7 @@ meaning yes: it exits 10 (a gate's skip) when the answer is the second label wit
 `--min-confidence` (0.9), and 0 otherwise. When the model can't answer (not configured, failed,
 too much text) it prints `unsure 0`, gives the reason on stderr and exits 0, so the work goes on.
 
-The bridge holds the key and asks the model; the sandbox only has its `rb` token. Each call's
+A watch can use it too: a [condition](mcp-servers/watches.md#conditions-told-only-when-it-matters) lets a change wake the session only when it matters. The bridge holds the key and asks the model; the sandbox only has its `rb` token. Each call's
 usage is recorded under the alias `decide`, in `rockbot usage` and the day's spend, but the daily
 spend cap doesn't stop decisions: they are what lets a gate skip a run. In the bridge's settings:
 
