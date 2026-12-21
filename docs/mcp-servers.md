@@ -30,6 +30,12 @@ Each server takes `Url`, `TransportMode` (`auto`, `sse` or `streamable-http`), `
 the file without a restart, retries servers that are down every minute, and notices when a
 server's tools change.
 
+You can add servers from the web UI too: they are kept in `servers.json` under the bridge's data
+directory and merged into the same options, and the bridge picks them up without a restart. A
+name bridge.json or the environment defines wins: it stays read-only, and the UI marks it so. A
+key never leaves the bridge: once saved, the UI shows it — and any OAuth client secret — as
+`••••••`, and sending that mask back keeps the stored value.
+
 Scripts the agent writes reach the same servers from the sandbox with `rb`:
 
 ```bash
