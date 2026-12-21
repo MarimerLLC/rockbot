@@ -1,3 +1,9 @@
+---
+title: Parity scorecard
+parent: Project history
+nav_order: 6
+---
+
 # Parity scorecard
 
 Results of the parity checklist (RockBot's `design/mini-rockbot.md`) as each phase reaches its

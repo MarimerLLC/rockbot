@@ -10,8 +10,9 @@ sandboxed shell. The design, decisions and parity checklist are in `docs/design/
 read it before changing architecture. Plans are in `docs/`.
 
 RockBot v1 lives on the `rockbot-v1` branch (tag `v1-final`). Its NuGet packages (`release/v0.21.x`
-branches cut from it) and the rockbot.dev site come from there; changes to v1 are PRs into
-`rockbot-v1`.
+branches cut from it) come from there, and its docs stay in that branch's `docs/`; changes to v1
+are PRs into `rockbot-v1`. The rockbot.dev site (GitHub Pages, Jekyll with the just-the-docs
+theme) is built from `docs/` on `main`.
 
 ## Build and test
 

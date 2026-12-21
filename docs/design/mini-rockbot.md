@@ -1,3 +1,9 @@
+---
+title: "Mini-RockBot: the design"
+parent: Project history
+nav_order: 8
+---
+
 # Mini-RockBot: a minimal harness with RockBot's guarantees
 
 **Status: accepted for an experiment; phase 0 done, phase 1 starting (2026-12-11).** The build
