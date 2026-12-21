@@ -2,8 +2,9 @@
    v1's dialog asks the agent itself over the bus; v2's reads the Host instead (UI.5a): the model
    aliases the thread list offers, with the default marked, the usage the plain client's Usage tab
    shows (src/RockBot.Host/ui/app.js's loadUsage), with its columns and money format, and the
-   servers that need a sign-in. The modal is v1's: the overlay, Escape, focus starting in the
-   dialog, and a click outside closing it. *@
+   servers that need a sign-in. #981 adds v1's tab strip back — Info and Servers — the Servers tab
+   being the bridge's MCP servers and A2A agents (ServersPanel). The modal is v1's: the overlay,
+   Escape, focus starting in the dialog, and a click outside closing it. *@
 
 @using System.Globalization
 @using RockBot.Ui.Services
@@ -24,7 +25,28 @@
             </button>
         </div>
 
-        <div class="info-panel" aria-busy="@(_loading ? "true" : "false")">
+        <div class="info-tabs" role="tablist" aria-label="Agent info">
+            <button type="button" role="tab" id="rb-info-tab-info" class="activity-tab"
+                    aria-selected="@(_tab == Tab.Info ? "true" : "false")" aria-controls="rb-info-panel"
+                    tabindex="@(_tab == Tab.Info ? 0 : -1)" @onclick="() => _tab = Tab.Info">
+                Info
+            </button>
+            <button type="button" role="tab" id="rb-info-tab-servers" class="activity-tab"
+                    aria-selected="@(_tab == Tab.Servers ? "true" : "false")" aria-controls="rb-info-panel"
+                    tabindex="@(_tab == Tab.Servers ? 0 : -1)" @onclick="() => _tab = Tab.Servers">
+                Servers
+            </button>
+        </div>
+
+        <div class="info-panel" role="tabpanel" id="rb-info-panel"
+             aria-labelledby="@(_tab == Tab.Info ? "rb-info-tab-info" : "rb-info-tab-servers")"
+             aria-busy="@(_loading ? "true" : "false")">
+            @if (_tab == Tab.Servers)
+            {
+                <ServersPanel ReloadToken="_serversReload" />
+            }
+            else
+            {
             @if (Models.Count > 0)
             {
                 <h3 class="activity-section-title">Models</h3>
@@ -167,6 +189,7 @@
                     <div class="info-muted">@QuestionText.SignInStateLine(server)</div>
                 </div>
             }
+            } @* the Info tab's content ends here *@
         </div>
     </div>
 </div>
@@ -195,6 +218,14 @@
     private UsageReport? _usage;
     private string? _error;
 
+    /// <summary>The open tab: v1's dialog had one too; #981 adds the Servers tab to the Info one.</summary>
+    private enum Tab { Info, Servers }
+
+    private Tab _tab = Tab.Info;
+
+    /// <summary>Bumped by every refresh: the Servers tab reads its list again when it changes.</summary>
+    private int _serversReload;
+
     protected override Task OnInitializedAsync() => LoadAsync();
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -203,13 +234,15 @@
             await _dialog.FocusAsync(); // focus starts in the dialog, as v1's does
     }
 
-    /// <summary>The usage report (app.js's loadUsage asks for the same 30 recent runs). A failure
-    /// shows in the dialog; the refresh button tries again.</summary>
+    /// <summary>The usage report (app.js's loadUsage asks for the same 30 recent runs), and the
+    /// Servers tab's list with it. A failure shows in the dialog; the refresh button tries
+    /// again.</summary>
     private async Task LoadAsync()
     {
         if (_loading)
             return;
         _loading = true;
+        _serversReload++;
         StateHasChanged();
         try
         {

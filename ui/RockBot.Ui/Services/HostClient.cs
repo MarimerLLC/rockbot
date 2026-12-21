@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Net.Http.Json;
 
@@ -91,6 +92,17 @@ public sealed record McpSignInServer(string Name, string State, bool Connected, 
 /// <summary>What starting a sign-in returned: the link for the user to open, or why there is none
 /// (the server let the bridge in without one, or the start was refused).</summary>
 public sealed record McpSignInStart(string? AuthorizationUrl, string? Error);
+
+/// <summary>One MCP server or A2A agent the bridge lists (<c>GET /servers</c>): <see cref="Source"/>
+/// is "config" (defined in the bridge's configuration, read-only here) or "user" (added here),
+/// <see cref="Settings"/> the settings with every secret shown as the bridge's mask — property
+/// names as bridge.json writes them — and <see cref="Status"/> why it is not connected or usable,
+/// or null when it is fine.</summary>
+public sealed record ServerEntry(string Name, string Source, JsonElement Settings, string? Status);
+
+/// <summary>The bridge's servers as it lists them (<c>GET /servers</c>): its MCP servers and its
+/// A2A agents.</summary>
+public sealed record ServersView(IReadOnlyList<ServerEntry> Mcp, IReadOnlyList<ServerEntry> A2a);
 
 /// <summary>One entry of a workspace directory, as the Host lists it
 /// (<c>GET /workspace/files</c>): a file's <see cref="Size"/> and <see cref="Modified"/>, or a
@@ -275,6 +287,39 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// bridge's reason.</summary>
     public Task SignOutAsync(string server, CancellationToken ct = default) =>
         SendAsync(new HttpRequestMessage(HttpMethod.Post, $"mcp/signout/{Uri.EscapeDataString(server)}"), ct);
+
+    /// <summary>The MCP servers and A2A agents the bridge knows (<c>GET /servers</c>), as the
+    /// agent info dialog's Servers tab lists them.</summary>
+    public async Task<ServersView> ListServersAsync(CancellationToken ct = default) =>
+        await ReadAsync<ServersView>(new HttpRequestMessage(HttpMethod.Get, "servers"), ct);
+
+    /// <summary>Adds or replaces an MCP server (<c>PUT /servers/mcp/{name}</c>):
+    /// <paramref name="settings"/> goes as it is — the bridge keeps a stored secret whose value
+    /// comes back as its mask. Throws <see cref="HostRefusedException"/> carrying the bridge's
+    /// reason: a bad name, a name the configuration defines, a clash with an A2A agent's, or
+    /// settings it cannot use.</summary>
+    public Task SaveMcpServerAsync(string name, JsonObject settings, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Put, $"servers/mcp/{Uri.EscapeDataString(name)}")
+        {
+            Content = JsonContent.Create(settings),
+        }, ct);
+
+    /// <summary>Removes an MCP server (<c>DELETE /servers/mcp/{name}</c>); one the bridge's
+    /// configuration defines is refused.</summary>
+    public Task DeleteMcpServerAsync(string name, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"servers/mcp/{Uri.EscapeDataString(name)}"), ct);
+
+    /// <summary>Adds or replaces an A2A agent (<c>PUT /servers/a2a/{name}</c>), as
+    /// <see cref="SaveMcpServerAsync"/> does for MCP servers.</summary>
+    public Task SaveA2AAgentAsync(string name, JsonObject settings, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Put, $"servers/a2a/{Uri.EscapeDataString(name)}")
+        {
+            Content = JsonContent.Create(settings),
+        }, ct);
+
+    /// <summary>Removes an A2A agent (<c>DELETE /servers/a2a/{name}</c>).</summary>
+    public Task DeleteA2AAgentAsync(string name, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"servers/a2a/{Uri.EscapeDataString(name)}"), ct);
 
     /// <summary>A workspace directory's listing (<c>GET /workspace/files?path=</c>), as the
     /// Files panel reads it.</summary>

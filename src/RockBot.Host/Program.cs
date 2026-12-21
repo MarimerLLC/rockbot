@@ -136,6 +136,7 @@ app.Services.GetRequiredService<AgentLoop>();
 
 app.MapAgUi();
 app.MapSignIn();
+app.MapServers();
 app.MapApprovals();
 app.MapUsage();
 app.MapSchedules();
