@@ -12,11 +12,11 @@ using RockBot.Kernel.Workspace;
 namespace RockBot.Host.Tests;
 
 /// <summary>
-/// The browser client: its files come without the access token, nothing else does, and the
-/// thread list it shows has the user's chats and the sessions whose replies go to the feed.
+/// The Host asks every caller for the access token, and its thread list has the user's chats and
+/// the sessions whose replies go to the feed.
 /// </summary>
 [TestClass]
-public sealed class WebUiEndpointTests
+public sealed class HostAccessTests
 {
     private string _dataDirectory = null!;
     private WebApplicationFactory<Program> _factory = null!;
@@ -56,48 +56,21 @@ public sealed class WebUiEndpointTests
     }
 
     [TestMethod]
-    [DataRow("/", "text/html")]
-    [DataRow("/ui/app.js", "text/javascript")]
-    [DataRow("/ui/app.css", "text/css")]
-    [DataRow("/ui/rockbot-mark-64.png", "image/png")]
-    [DataRow("/favicon.ico", "image/x-icon")]
-    public async Task ClientFiles_AreServedWithoutTheToken_WithAStrictPolicy(string path, string type)
-    {
-        using var client = _factory.CreateClient();
-        using var response = await client.GetAsync(path);
-
-        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode);
-        Assert.AreEqual(type, response.Content.Headers.ContentType?.MediaType);
-        StringAssert.Contains(string.Join(";", response.Headers.GetValues("Content-Security-Policy")), "default-src 'none'");
-        Assert.IsGreaterThan(100, (await response.Content.ReadAsStringAsync()).Length);
-    }
-
-    [TestMethod]
-    public async Task TheClientPage_OffersAnAttachButton_AndAFilePicker()
-    {
-        using var client = _factory.CreateClient();
-
-        var page = await client.GetStringAsync("/");
-
-        StringAssert.Contains(page, "id=\"attach\"");
-        StringAssert.Contains(page, "Attach files");
-        StringAssert.Contains(page, "type=\"file\"");
-        StringAssert.Contains(page, "multiple");
-    }
-
-    [TestMethod]
     [DataRow("GET", "/agui/threads")]
+    [DataRow("GET", "/")]
     [DataRow("GET", "/index.html")]
-    [DataRow("GET", "/ui/other.js")]
+    [DataRow("GET", "/ui/app.js")]
+    [DataRow("GET", "/favicon.ico")]
     [DataRow("POST", "/")]
-    public async Task EverythingElse_StillNeedsTheToken(string method, string path)
+    public async Task EverythingButTheSignInCallback_NeedsTheToken(string method, string path)
     {
+        // The browser client has moved to the web UI (ui/RockBot.Ui): the Host serves no page, so
+        // its old paths are no longer let through without the token.
         using var client = _factory.CreateClient();
         using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path));
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
     }
-
     [TestMethod]
     public async Task Threads_ListsChatsAndFeedSessions_NewestFirst_WithTheModels()
     {

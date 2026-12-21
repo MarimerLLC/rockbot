@@ -12,9 +12,10 @@ those pods:
 | `web` (web_search, web_fetch, render_html, headless Chromium) | its Brave key only | the public internet, not the cluster |
 
 `40-network-policy.yaml` enforces the last column; the cluster's network plugin must enforce
-NetworkPolicy (k3s does). No pod mounts a service-account token. The Host and the web UI are
-exposed through tailscale Ingresses (`50-ingress.yaml`). Clients of the Host need its access
-token, but the UI holds that token itself, so by default anyone who can reach the UI on the
+NetworkPolicy (k3s does). No pod mounts a service-account token. Two tailscale Ingresses
+(`50-ingress.yaml`) expose them: `rockbot` serves the web UI, and passes `/mcp-oauth` to the Host
+for the browser's return from an MCP sign-in; `rockbothost-api` is the Host's API, for the CLI
+and AG-UI clients. Clients of the Host need its access token, but the UI holds that token itself, so by default anyone who can reach the UI on the
 tailnet can use the agent. Set `Auth__*` in the `rockbot-v2-ui` Secret to require a Google sign-in.
 
 - The Host admits connections from the `tailscale` namespace only. With another ingress
@@ -140,6 +141,9 @@ kubectl exec -n rockbot deploy/sandbox -- rb mcp search
 kubectl logs -n rockbot deploy/bridge | grep 'Connected to MCP server'
 ```
 
-Then use the CLI against the Ingress's address (`ROCKBOT_URL`, `ROCKBOT_TOKEN`), or
-`kubectl port-forward -n rockbot svc/host 5295:8080`. `rockbot signin <server>` opens
-the server's sign-in; the browser returns to `Host__OAuthRedirectUri`.
+Open the web UI at the `rockbot` Ingress's address. Use the CLI against the `rockbothost-api`
+Ingress's address (`ROCKBOT_URL`, `ROCKBOT_TOKEN`), or
+`kubectl port-forward -n rockbot svc/host 5295:8080`. `rockbot signin <server>` (or Sign in in
+the web UI) opens the server's sign-in; the browser returns to `Host__OAuthRedirectUri`, which
+must be `https://<the rockbot Ingress's address>/mcp-oauth/callback`: a sign-in the web UI starts
+reaches the Host by its in-cluster name, so the Host can't work the address out itself.

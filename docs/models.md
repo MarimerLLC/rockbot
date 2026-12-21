@@ -51,7 +51,7 @@ bearer token, which is what OpenRouter expects. A fallback's own `Fallbacks` are
 followed. The kernel skips a fallback when the daily spend cap stops it (caps apply to the
 model that actually runs), when its context window can't hold the prompt, or when it can't
 be shown a file the first model was shown. Each call's usage is recorded under the alias that
-answered, along with the alias it stood in for. `rockbot usage` and the web client's Usage
+answered, along with the alias it stood in for. `rockbot usage` and the web UI's usage
 tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
 AG-UI event, say when a fallback answered.
 

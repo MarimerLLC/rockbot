@@ -15,5 +15,5 @@ rockbot usage --days 30 --runs 50 --session cli
 
 `GET /usage` on the Host returns the same as JSON.
 
-The web client's Usage tab shows those calls and what they cost, including when a
+The web UI's usage view (Agent info) shows those calls and what they cost, including when a
 [fallback](models.md) answered for another model.

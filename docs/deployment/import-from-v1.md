@@ -42,7 +42,7 @@ and goes on when a directory is missing.
 
 ## Curation
 
-Then give v2 one run (a strong model), for example from the CLI or web client:
+Then give v2 one run (a strong model), for example from the CLI or web UI:
 
 > RockBot's knowledge has been copied into your workspace: see rockbot-import/README.md. Go
 > through memory/rockbot/ and keep what is still true and useful: merge it into your own memory
