@@ -10,6 +10,10 @@ Decision (Rocky, 2026-12-17, with the v2 swap): v2's main web UI is RockBot v1's
 UI, moved onto v2's Host. The plain client in `src/RockBot.Host/ui/` stays as a small fallback
 console until the Blazor UI has parity; whether to drop it then is a later call.
 
+Retired (Rocky, 2026-12-21): with parity reached, the plain client is removed and the Blazor UI
+takes over the Host's old address; the Host keeps `/mcp-oauth` there and gets its own address for
+the CLI (see `deploy/k8s/50-ingress.yaml`).
+
 ## What changes from v1
 
 v1's Blazor app talks to the agent over RabbitMQ through `RockBot.UserProxy`, and its
@@ -85,5 +89,4 @@ Each stage is checked live against a local Compose stack (Playwright, headless) 
 
 ## Open for later
 
-- Whether to retire the plain client once UI.5 lands.
 - Push and phone: unchanged (ntfy from the bridge).

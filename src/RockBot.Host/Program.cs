@@ -74,7 +74,7 @@ builder.Services.AddSingleton<SessionRunner>(sp => ActivatorUtilities.CreateInst
 builder.Services.AddSingleton(sp => new BridgeClient(CreateMcpBridge(sp)));
 // The user's location, from the bridge's source when it has one (#973).
 builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<UserLocation>(sp, McpBridge(sp) is { } source ? [source] : []));
-// The schedule commands the web client and the CLI call (#972); the model's schedule tool holds its own.
+// The schedule commands the web UI and the CLI call (#972); the model's schedule tool holds its own.
 builder.Services.AddSingleton(sp => new ScheduleCommands(
     sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<UserLocation>()));
 builder.Services.AddSingleton<Scheduler>();
@@ -108,13 +108,6 @@ app.Use(async (context, next) =>
         return;
     }
 
-    // The web client's own files hold no data; the calls it makes need the token.
-    if (WebUiEndpoints.IsPublic(context.Request))
-    {
-        await next(context);
-        return;
-    }
-
     // The browser's return from an OAuth sign-in carries no token; see SignInEndpoints.
     if (context.Request.Path.Equals(SignInEndpoints.CallbackPath, StringComparison.OrdinalIgnoreCase) && HttpMethods.IsGet(context.Request.Method))
     {
@@ -141,7 +134,6 @@ app.MapApprovals();
 app.MapUsage();
 app.MapSchedules();
 app.MapWorkspace();
-app.MapWebUi();
 app.Run();
 
 // The bridge's MCP and push endpoints, or null when no bridge is configured (then the agent has neither).

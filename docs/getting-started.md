@@ -42,26 +42,22 @@ dotnet run --project src/RockBot.Cli -- listen                           # notif
 dotnet run --project src/RockBot.Cli -- stop demo                        # stop demo's run
 ```
 
-## Or use the web client
+## Or use the web UI
 
-Or open the Host in a browser (`http://127.0.0.1:5295/` with Compose) and give it the same
-token. The web client chats (with the tool calls shown), lists threads (schedule sessions
-read-only), follows the notification feed, and handles approvals, operations and questions,
-MCP sign-ins and usage. Its Files tab browses the workspace and downloads files, such as Word
-documents and PDFs the agent made: the sandbox has pandoc and Python libraries for Word, Excel,
-PowerPoint and PDF baked in, since it has no internet to install them. The client is three
-files embedded in the Host ([`src/RockBot.Host/ui/`](https://github.com/MarimerLLC/rockbot/tree/main/src/RockBot.Host/ui)), plain
-JavaScript with no build step; the token stays in the browser's local storage.
+Open the web UI (`http://127.0.0.1:5290/`, the `ui` service with Compose). It is a Blazor
+Server app (`ui/RockBot.Ui`, with v1's look) that holds the Host's token itself, so the browser
+never sees it, and asks for no sign-in unless you turn on `Auth__*`. It chats (with the tool
+calls shown), lists conversations (schedule and agent sessions read-only), follows the
+notification feed, and handles approvals, operations and questions, MCP servers and their
+sign-ins, schedules and usage. Its Files panel browses the workspace and downloads files, such
+as Word documents and PDFs the agent made: the sandbox has pandoc and Python libraries for Word,
+Excel, PowerPoint and PDF baked in, since it has no internet to install them. The Host itself
+serves no page.
 
-Both clients can also hand files to the agent: the web client's 📎 button and the CLI's
+Both clients can also hand files to the agent: the web UI's attach button and the CLI's
 `--attach` upload files with `POST /workspace/uploads` (multipart, 50 MiB per file) and list
 their workspace paths in the message's `attachments` forwardedProp, where the agent reads
 them with its normal tools.
-
-The new web UI ([`ui/RockBot.Ui`](https://github.com/MarimerLLC/rockbot/tree/main/ui/RockBot.Ui), Blazor Server, with v1's look) runs as the `ui` service at
-`http://127.0.0.1:5290/`. It holds the Host's token itself, so the browser never sees it, and
-asks for no sign-in unless you turn on `Auth__*`. It is being ported in stages; see the
-[web UI plan](web-ui-plan.md).
 
 ## Data and settings
 

@@ -32,7 +32,7 @@ rockbot approve apr-1a2b3c4d --args changes.json     # {"to": "...", "cc": null}
 
 Only the keys you give change; the rest, hidden ones included, keep the agent's values. The bridge
 checks the result against the tool's input schema (types, required, enums, no unknown keys when
-the schema closes them) and refuses a misfit, leaving the call waiting. In the web client, "Edit
+the schema closes them) and refuses a misfit, leaving the call waiting. In the web UI, "Edit
 arguments" on the card does the same. A rule proposal counts an edited call with the arguments it
 ran with, yours.
 Autonomy rules are yours: the agent can't add or change one. Each names a server, a tool (or

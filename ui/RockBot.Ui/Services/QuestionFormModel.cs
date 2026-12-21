@@ -1,7 +1,7 @@
 // Ported from MarimerLLC/rockbot src/RockBot.UserProxy.Blazor/Services/McpQuestionFormModel.cs at ff6c5cc.
 // v1's model is built from the form the bus carries and checks the answer against the schema's own
 // limits; v2's is built from a question operation's elicitation (its arguments) and builds the
-// fields the way the plain client's questionForm does (src/RockBot.Host/ui/app.js): the same field
+// fields the way the plain client's questionForm does (src/RockBot.Host/ui/app.js at 3d02433, since retired): the same field
 // kinds, the same labels, the same reading of the values. The bridge checks the answer against the
 // server's schema again; these checks only spare the user a round trip.
 using System.Globalization;

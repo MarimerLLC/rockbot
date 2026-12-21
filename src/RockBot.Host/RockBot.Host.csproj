@@ -16,13 +16,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- The browser client, served by WebUiEndpoints. -->
-    <Content Remove="ui\**" />
-    <None Remove="ui\**" />
-    <EmbeddedResource Include="ui\**" LogicalName="ui/%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <ItemGroup>
     <InternalsVisibleTo Include="RockBot.Host.Tests" />
   </ItemGroup>
 

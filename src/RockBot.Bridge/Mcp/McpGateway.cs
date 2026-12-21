@@ -361,7 +361,7 @@ internal sealed class McpGateway(
         _ = push.ApprovalAsync(id, name, toolName, effect, request.Session, ApprovalGate.Redact(arguments), CancellationToken.None);
         return McpCallResponse.Fail("waiting-for-approval",
             $"{what}, so it waits for the user's approval as {id}. " +
-            $"Tell the user: they approve or reject it in the web client (in this chat or the Approvals tab), " +
+            $"Tell the user: they approve or reject it in the web UI (in this chat or its Approvals panel), " +
             $"or with `rockbot approve {id}` or `rockbot reject {id}`. " +
             "Don't call it again. " +
             (string.IsNullOrWhiteSpace(request.Session)

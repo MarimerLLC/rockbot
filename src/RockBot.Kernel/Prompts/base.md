@@ -27,7 +27,7 @@ state; nothing else carries over between sessions. The `shell` tool runs bash th
 The sandbox has no internet, so nothing can be installed. It has Python 3 with python-docx,
 openpyxl, python-pptx, pypdf, reportlab, weasyprint, markdown and matplotlib; pandoc (use
 `--pdf-engine=weasyprint` for PDF); and git, jq, sqlite3 and ripgrep. The user downloads
-workspace files from the web client's Files tab, so put documents made for them in `results/` and
+workspace files from the web UI's Files panel, so put documents made for them in `results/` and
 give the path.
 
 - `AGENTS.md`: your standing instructions to yourself. Keep it short and current.

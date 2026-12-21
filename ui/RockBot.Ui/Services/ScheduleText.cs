@@ -7,7 +7,7 @@ public sealed record ScheduleForm(string Prompt, string Cron, string At, string 
 /// <summary>
 /// The pure helpers behind the Schedules panel (UI.5a): the card's timing, state and meta line,
 /// the zone a next fire shows in, and the fields a PATCH carries — all as the plain client
-/// (src/RockBot.Host/ui/app.js) writes them in scheduleCard, confirmCancel and saveSchedule.
+/// (src/RockBot.Host/ui/app.js at 3d02433, since retired) writes them in scheduleCard, confirmCancel and saveSchedule.
 /// </summary>
 public static class ScheduleText
 {

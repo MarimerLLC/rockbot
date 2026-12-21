@@ -15,7 +15,7 @@ namespace RockBot.Ui.Tests;
 /// <summary>
 /// Approvals in the UI (UI.4a): HostClient's way to the Host's approval endpoints against a fake
 /// Host (the ChatPageTests/FeedTests pattern), and the pure helpers behind the cards — the wording
-/// and behaviour all as the plain client (src/RockBot.Host/ui/app.js) has them.
+/// and behaviour all as the plain client (src/RockBot.Host/ui/app.js at 3d02433, since retired) has them.
 /// </summary>
 [TestClass]
 public sealed class ApprovalTests
