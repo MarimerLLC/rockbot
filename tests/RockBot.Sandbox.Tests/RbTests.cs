@@ -24,6 +24,9 @@ public sealed class RbTests
     /// <summary>What the fake bridge answers to <c>/mcp/call</c>.</summary>
     private JsonObject _callReply = new() { ["isError"] = false, ["content"] = new JsonArray() };
 
+    /// <summary>What the fake bridge answers to <c>/decide</c>; null answers 503.</summary>
+    private JsonObject? _decideReply;
+
     [TestInitialize]
     public async Task Init()
     {
@@ -44,6 +47,13 @@ public sealed class RbTests
                      "tools":[{"server":"mail","name":"read_inbox","effect":"read-only","description":"Read the inbox.","inputSchema":{"type":"object"}}]}
                     """))
                 : Results.Json(_callReply);
+        });
+        _bridge.MapPost("/decide", async (HttpContext context) =>
+        {
+            var body = (await JsonNode.ParseAsync(context.Request.Body))!.AsObject();
+            lock (_requests)
+                _requests.Add(("decide", context.Request.Headers.Authorization.ToString(), body));
+            return _decideReply is null ? Results.StatusCode(503) : Results.Json(_decideReply);
         });
         _bridge.MapGet("/operations", (HttpContext context) =>
         {
@@ -237,6 +247,64 @@ public sealed class RbTests
 
         Assert.AreEqual(4, exit);
         StringAssert.Contains(stderr, "could not be reached");
+    }
+
+    [TestMethod]
+    public async Task Decide_SendsTheQuestionLabelsAndState_AndPrintsTheAnswer()
+    {
+        _decideReply = new JsonObject { ["label"] = "yes", ["confidence"] = 0.97 };
+
+        var (exit, stdout, _) = await RbAsync(["decide", "Does a person need a reply?", "yes", "no"], "From: Ana\nCan we meet?");
+
+        Assert.AreEqual(0, exit);
+        Assert.AreEqual("yes 0.97\n", stdout);
+        var body = _requests.Single().Body;
+        Assert.AreEqual("Does a person need a reply?", (string?)body["question"]);
+        CollectionAssert.AreEqual(new[] { "yes", "no" }, body["labels"]!.AsArray().Select(l => (string?)l).ToArray());
+        Assert.AreEqual("From: Ana\nCan we meet?", (string?)body["state"]);
+        Assert.AreEqual("s1", (string?)body["session"]);
+        Assert.AreEqual("r1", (string?)body["run"]);
+    }
+
+    [TestMethod]
+    public async Task Decide_ExitsTen_OnlyOnASureSecondLabel()
+    {
+        _decideReply = new JsonObject { ["label"] = "no", ["confidence"] = 0.95 };
+        var (sure, _, _) = await RbAsync(["decide", "Anything new?", "yes", "no"], "nothing");
+        _decideReply = new JsonObject { ["label"] = "no", ["confidence"] = 0.8 };
+        var (unsureNo, _, _) = await RbAsync(["decide", "Anything new?", "yes", "no"], "nothing");
+        var (lowerBar, _, _) = await RbAsync(["decide", "Anything new?", "yes", "no", "--min-confidence", "0.7"], "nothing");
+        _decideReply = new JsonObject { ["label"] = "billing", ["confidence"] = 0.99 };
+        var (choice, choiceOut, _) = await RbAsync(["decide", "Which team?", "support", "billing", "sales"], "invoice 42");
+
+        Assert.AreEqual((10, 0, 10, 0), (sure, unsureNo, lowerBar, choice));
+        Assert.AreEqual("billing 0.99\n", choiceOut);
+    }
+
+    [TestMethod]
+    public async Task Decide_IsUnsureNotFailing_WhenTheModelOrTheBridgeCantAnswer()
+    {
+        _decideReply = new JsonObject { ["label"] = null, ["confidence"] = 0, ["reason"] = "no decision model is configured" };
+        var (noModel, noModelOut, noModelErr) = await RbAsync(["decide", "Anything new?", "yes", "no"], "x");
+        _decideReply = null;
+        var (noBridge, noBridgeOut, _) = await RbAsync(["decide", "Anything new?", "yes", "no", "--json"], "x");
+
+        Assert.AreEqual((0, 0), (noModel, noBridge));
+        Assert.AreEqual("unsure 0\n", noModelOut);
+        StringAssert.Contains(noModelErr, "no decision model is configured");
+        Assert.AreEqual(0d, (double)JsonNode.Parse(noBridgeOut)!["confidence"]!);
+    }
+
+    [TestMethod]
+    public async Task Decide_RefusesBadUsage_WithoutAskingTheBridge()
+    {
+        var (oneLabel, _, _) = await RbAsync(["decide", "Anything new?", "yes"]);
+        var (twice, _, _) = await RbAsync(["decide", "Anything new?", "yes", "yes"]);
+        var (reserved, _, _) = await RbAsync(["decide", "Anything new?", "yes", "unsure"]);
+        var (badBar, _, _) = await RbAsync(["decide", "Anything new?", "yes", "no", "--min-confidence", "high"]);
+
+        Assert.AreEqual((2, 2, 2, 2), (oneLabel, twice, reserved, badBar));
+        Assert.AreEqual(0, _requests.Count);
     }
 
     private async Task<(int Exit, string Stdout, string Stderr)> RbAsync(string[] args, string? stdin = null)

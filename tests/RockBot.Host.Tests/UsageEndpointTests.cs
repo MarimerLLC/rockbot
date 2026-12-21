@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -16,6 +17,7 @@ namespace RockBot.Host.Tests;
 public sealed class UsageEndpointTests
 {
     private const string Token = "test-token";
+    private const string BridgeToken = "bridge-token";
 
     private string _dataDirectory = null!;
     private WebApplicationFactory<Program> _factory = null!;
@@ -31,6 +33,7 @@ public sealed class UsageEndpointTests
             b.UseSetting("Kernel:DefaultModel", "test");
             b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
             b.UseSetting("Sandbox:Token", "unused");
+            b.UseSetting("Bridge:Token", BridgeToken);
             b.ConfigureServices(s =>
             {
                 s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", new ScriptedChatClient(), 100_000)]));
@@ -82,5 +85,25 @@ public sealed class UsageEndpointTests
         using var response = await client.GetAsync("/usage");
 
         Assert.AreEqual(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task TheBridgesDecisions_AreRecorded_WithTheBridgesTokenOnly()
+    {
+        using var bridge = _factory.CreateClient();
+        bridge.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", BridgeToken);
+        using var user = _factory.CreateClient();
+        user.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+        var usage = new { session = "s1", run = (string?)null, model = "decide", inputTokens = 500, outputTokens = 1, cost = 0.00002 };
+
+        using var fromBridge = await bridge.PostAsJsonAsync("/internal/usage", usage);
+        using var fromUser = await user.PostAsJsonAsync("/internal/usage", usage);
+        using var negative = await bridge.PostAsJsonAsync("/internal/usage", usage with { cost = -1 });
+
+        Assert.AreEqual((HttpStatusCode.OK, HttpStatusCode.Unauthorized, HttpStatusCode.BadRequest), (fromBridge.StatusCode, fromUser.StatusCode, negative.StatusCode));
+        var report = JsonNode.Parse(await user.GetStringAsync("/usage"))!;
+        var run = report["runs"]!.AsArray().Single()!;
+        Assert.AreEqual(("decide-s1", "s1", "decide"), ((string?)run["runId"], (string?)run["sessionId"], (string?)run["model"]));
+        Assert.AreEqual(0.00002, (double)report["periods"]!.AsArray()[0]!["total"]!["cost"]!, 1e-12, "it counts toward the day's spend");
     }
 }

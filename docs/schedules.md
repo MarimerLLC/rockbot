@@ -19,3 +19,12 @@ rockbot schedule cancel schedule-1a2b3c4d   # it never fires again
 Updating keeps the schedule's id and its session's history; a paused schedule's missed fires are
 not caught up on resume. `GET /schedules`, `PATCH /schedules/{id}` and the pause, resume and
 cancel endpoints on the Host do the same over JSON.
+
+A schedule can have a gate: a command run in the workspace before each fire. Exit 10 means
+nothing new, and the model isn't called (up to `max_skips` fires in a row); exit 0 runs the fire
+with the gate's output. A gate can ask the [decision model](models.md#decision-model) a question
+a script can't settle:
+
+```bash
+rb mcp call mail list_unread '{}' | rb decide "Is any of this mail from a person and needs a reply?" yes no
+```

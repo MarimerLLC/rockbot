@@ -46,6 +46,9 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<TaskOperations>())
 builder.Services.AddSingleton<PushService>();
 builder.Services.AddHttpClient(PushService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddHttpClient(RockBot.Bridge.Location.UserLocationSource.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddSingleton<DecisionModel>();
+// Each call has its own timeout (Bridge:Decision:TimeoutSeconds).
+builder.Services.AddHttpClient(DecisionModel.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan);
 
 var app = builder.Build();
 
@@ -60,6 +63,8 @@ foreach (var (alias, model) in app.Services.GetRequiredService<Microsoft.Extensi
         string.IsNullOrWhiteSpace(model.Endpoint) ? "(default)" : model.Endpoint, string.IsNullOrWhiteSpace(model.ApiKey) ? "no key" : "key set");
 }
 
+if (app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Decision is { IsConfigured: true } decision)
+    app.Logger.LogInformation("Decision model: deployment '{Deployment}' at {Endpoint}, key set", decision.Deployment, decision.Endpoint);
 foreach (var (name, server) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Servers)
     app.Logger.LogInformation("MCP server '{Name}': {Headers} header(s){OAuth}", name, server.Headers.Count, server.UsesOAuth ? ", OAuth sign-in" : "");
 foreach (var (name, agent) in app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<BridgeOptions>>().Value.Agents)
@@ -75,6 +80,7 @@ app.MapApprovalEndpoints();
 app.MapOperationEndpoints();
 RockBot.Bridge.A2A.A2AEndpoints.MapA2AEndpoints(app);
 app.MapPushEndpoints();
+app.MapDecisionEndpoints();
 RockBot.Bridge.Location.UserLocationSource.MapLocationEndpoints(app);
 app.Run();
 
