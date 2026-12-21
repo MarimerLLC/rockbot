@@ -1,3 +1,9 @@
+---
+title: "Phase 3 plan: operations"
+parent: Project history
+nav_order: 5
+---
+
 # Phase 3 plan: operations
 
 **Status: plan, 2026-12-12.** Phase 3 of the design in RockBot's

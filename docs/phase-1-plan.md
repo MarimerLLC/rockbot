@@ -1,3 +1,9 @@
+---
+title: "Phase 1 plan: the kernel"
+parent: Project history
+nav_order: 3
+---
+
 # Phase 1 plan: the kernel
 
 **Status: plan, 2026-12-11.** Phase 1 of the design in RockBot's

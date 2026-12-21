@@ -1,3 +1,9 @@
+---
+title: "Phase 5 plan: side by side with RockBot"
+parent: Project history
+nav_order: 7
+---
+
 # Phase 5 plan: side by side with RockBot
 
 **Status: 5.1 and 5.2 done 2026-12-12 (results in the [scorecard](scorecard.md)); 5.3 runs from 2026-12-14.** Phase 5 of the design in RockBot's

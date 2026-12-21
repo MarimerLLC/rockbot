@@ -12,8 +12,10 @@ those pods:
 | `web` (web_search, web_fetch, render_html, headless Chromium) | its Brave key only | the public internet, not the cluster |
 
 `40-network-policy.yaml` enforces the last column; the cluster's network plugin must enforce
-NetworkPolicy (k3s does). No pod mounts a service-account token. Only the Host is exposed,
-through a tailscale Ingress (`50-ingress.yaml`); every client still needs its access token.
+NetworkPolicy (k3s does). No pod mounts a service-account token. The Host and the web UI are
+exposed through tailscale Ingresses (`50-ingress.yaml`). Clients of the Host need its access
+token, but the UI holds that token itself, so by default anyone who can reach the UI on the
+tailnet can use the agent. Set `Auth__*` in the `rockbot-v2-ui` Secret to require a Google sign-in.
 
 - The Host admits connections from the `tailscale` namespace only. With another ingress
   controller, change that rule in an overlay.

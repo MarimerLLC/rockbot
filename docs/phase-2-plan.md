@@ -1,3 +1,9 @@
+---
+title: "Phase 2 plan: the bridge"
+parent: Project history
+nav_order: 4
+---
+
 # Phase 2 plan: the bridge
 
 **Status: done, 2026-12-12** (planned 2026-12-11; results in [the scorecard](scorecard.md)). Phase 2 of the design in RockBot's

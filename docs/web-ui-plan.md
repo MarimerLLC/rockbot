@@ -1,3 +1,9 @@
+---
+title: Web UI plan
+parent: Project history
+nav_order: 9
+---
+
 # Web UI plan: RockBot v1's Blazor UI on v2's AG-UI Host
 
 Decision (Rocky, 2026-12-17, with the v2 swap): v2's main web UI is RockBot v1's Blazor Server

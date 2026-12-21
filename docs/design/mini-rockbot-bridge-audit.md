@@ -1,3 +1,9 @@
+---
+title: "Phase 0: the MCP bridge audit"
+parent: Project history
+nav_order: 2
+---
+
 # Mini-RockBot phase 0: MCP bridge audit
 
 **Status: findings for review.** This is phase 0 of [mini-RockBot](mini-rockbot.md): read

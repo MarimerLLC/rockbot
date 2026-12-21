@@ -1,3 +1,9 @@
+---
+title: "Phase 4 plan: A2A"
+parent: Project history
+nav_order: 6
+---
+
 # Phase 4 plan: A2A
 
 **Status: done, 2026-12-12** (all four stages; results in the [scorecard](scorecard.md)). Phase 4 of the design in RockBot's
