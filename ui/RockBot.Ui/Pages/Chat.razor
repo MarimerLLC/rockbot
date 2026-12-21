@@ -30,9 +30,9 @@
             <select id="thread-picker" class="form-select form-select-sm thread-picker" value="@_threadId"
                     disabled="@_uploading"
                     @onchange="e => SelectThreadAsync(e.Value?.ToString())">
-                @* The open thread the list doesn't know yet (a new conversation, or the list
-                   still loading); with no thread chosen at all — the list never loaded — the
-                   picker stays empty and the page shows its error. *@
+                @* The open thread the list doesn't know yet: a new conversation, or the fallback
+                   a load carried while the Host was unreachable. With no thread chosen at all the
+                   picker stays empty. *@
                 @if (_threadId.Length > 0 && (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId)))
                 {
                     <option value="@_threadId" selected="true">@_threadId</option>
@@ -555,14 +555,22 @@
 
     private ThreadList? _threads;
     private List<Item>? _items;
-    // The open conversation, empty until the page has one: the Host's thread list arrives with the
-    // first refresh, and ThreadChoice then picks the remembered thread, the newest user thread, or
-    // a new conversation. There is no default thread — a deployment has none named "main".
+    // The open conversation, empty until the page has one: the first refresh chooses it —
+    // ThreadChoice picks the remembered thread (the circuit's pass reads it), the newest user
+    // thread, or a new conversation. There is no default thread — a deployment has none named
+    // "main".
     private string _threadId = "";
     // The thread this browser last had open (chat.js, keyed per signed-in user like the transcript
-    // cache and the saved responses): read on the circuit's pass — the prerender pass has no
-    // JavaScript, so there it stays null and the page opens the newest user thread instead.
+    // cache and the saved responses): read at init — the circuit's pass reads it from localStorage;
+    // the prerender pass has no JavaScript, so there it stays null and the page opens the newest
+    // user thread.
     private string? _rememberedThread;
+    // True while the open thread is the page's own fallback — the remembered thread, or a new
+    // conversation's id — chosen because the Host's thread list couldn't be loaded. The list's
+    // arrival confirms the choice against it (ThreadChoice): the remembered thread stays while the
+    // Host still carries it, else the newest user thread takes over. The reader picking a thread
+    // or starting a new conversation ends it.
+    private bool _threadUnconfirmed;
     private string? _model;
     private string? _error;
     private string _draft = "";
@@ -818,11 +826,14 @@
             _storageUser = StorageUser.FromEmail(UserAllowlist.GetEmail(state.User));
         }
         // The thread this browser last had open, for the choice below. The prerender pass has no
-        // JavaScript: the read fails there and stays null, so the prerendered page opens the newest
-        // user thread; the circuit's pass reads it and opens the remembered one before its first
-        // render — no double load, and no switch afterwards.
-        _rememberedThread = await ReadOpenThreadAsync();
-        await RefreshAsync();
+        // JavaScript, so the read fails there: the prerendered page picks the newest user thread
+        // for the picker and loads no transcript — one loaded there would be replaced when the
+        // circuit's pass opens the remembered one, a visible switch. It renders the loading state
+        // instead; the circuit's pass that follows reads localStorage, chooses the thread
+        // (ThreadChoice) and loads it.
+        var (remembered, readable) = await ReadOpenThreadAsync();
+        _rememberedThread = remembered;
+        await RefreshAsync(readable);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
@@ -898,18 +909,39 @@
         StateHasChanged();
     }
 
-    private async Task RefreshAsync()
+    /// <summary>Loads the thread list, the waiting calls and the open conversation's history —
+    /// the Refresh button, the cache retry and a thread switch all want the transcript.</summary>
+    private Task RefreshAsync() => RefreshAsync(loadHistory: true);
+
+    /// <summary>Loads the thread list, the waiting calls, and — when <paramref name="loadHistory"/>
+    /// — the open conversation's history. The prerender pass passes false: it cannot read the
+    /// remembered thread (no JavaScript), and a transcript loaded there would be replaced by the
+    /// circuit's pass opening the remembered one — a visible switch; the loading state stays until
+    /// then (see <see cref="OnInitializedAsync"/>).</summary>
+    private async Task RefreshAsync(bool loadHistory)
     {
         try
         {
             _error = null;
             _threads = await Host.GetThreadsAsync();
             // The conversation to open, until the page has one (ThreadChoice): the thread this
-            // browser last had open while the Host still carries it, else the newest user thread,
-            // else a new conversation. When the list can't be loaded the page keeps no thread and
-            // shows its error, rather than opening an empty "main".
+            // browser last had open while the Host still carries it as a user thread, else the
+            // newest user thread, else a new conversation.
             if (_threadId.Length == 0)
                 _threadId = ThreadChoice.Choose(_threads.Threads, _rememberedThread) ?? ThreadChoice.NewThreadId();
+            // The list arrived after the page had fallen back on it (the Host was unreachable at
+            // the load): the choice is confirmed against the list — the remembered thread stays
+            // while the Host still carries it, else the newest user thread takes over. Only the
+            // page's own fallback is confirmed; a thread the reader picked or started stays.
+            else if (_threadUnconfirmed)
+            {
+                _threadUnconfirmed = false;
+                if (ThreadChoice.Choose(_threads.Threads, _rememberedThread) is { } confirmed && confirmed != _threadId)
+                {
+                    _threadId = confirmed;
+                    _model = null; // the confirmed thread's own model
+                }
+            }
             // The thread's model, unless a model was picked here that its next message will use.
             if (_model is null || !_threads.Models.Contains(_model))
             {
@@ -921,12 +953,22 @@
             await RefreshApprovalsAsync();
             if (_running)
                 return; // the transcript on screen is ahead of the history until the run ends
+            if (!loadHistory)
+                return; // the prerender pass: the circuit's pass loads the transcript
             var history = await Host.GetHistoryAsync(_threadId);
             await ShowHistoryAsync(_threadId, history);
         }
         catch (Exception ex) when (IsHostFailure(ex))
         {
             _error = $"Can't reach RockBot's Host: {ex.Message}";
+            // The page still needs a conversation to show — its cached transcript, the composer and
+            // the save flow all key off it: the remembered thread, else a new conversation's id,
+            // never "". The list's arrival confirms the choice against it (above).
+            if (_threadId.Length == 0)
+            {
+                _threadId = _rememberedThread ?? ThreadChoice.NewThreadId();
+                _threadUnconfirmed = true;
+            }
         }
     }
 
@@ -1083,6 +1125,7 @@
         Stop(_cacheRetry);
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
         _threadId = threadId;
+        _threadUnconfirmed = false; // the reader picked it: no fallback to confirm
         await RememberOpenThreadAsync(); // the next page open reopens it while the Host carries it
         _model = null; // the picked thread's own
         ClearSettledCards(); // another thread: the decided cards and errors go with it
@@ -1103,6 +1146,7 @@
         Stop(_cacheRetry);
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
         _threadId = ThreadChoice.NewThreadId();
+        _threadUnconfirmed = false; // the reader started it: no fallback to confirm
         // Remembered now: the Host makes the thread with its first message, and until then the
         // choice falls back when it doesn't find the id in the Host's list.
         await RememberOpenThreadAsync();
@@ -1116,19 +1160,20 @@
     }
 
     /// <summary>The thread this browser last had open (chat.js, keyed per signed-in user like the
-    /// transcript cache and the saved responses). The prerender pass has no JavaScript — the call
-    /// fails there — and a storage that can't be read is a fresh browser's: either way null, and
-    /// the page opens the newest user thread.</summary>
-    private async Task<string?> ReadOpenThreadAsync()
+    /// transcript cache and the saved responses), and whether the browser's storage was readable:
+    /// the read works on the circuit's pass, where localStorage is readable, and fails on the
+    /// prerender pass, which has no JavaScript. A storage that reads as empty on the circuit is a
+    /// fresh browser's: null, and the page opens the newest user thread.</summary>
+    private async Task<(string? ThreadId, bool Readable)> ReadOpenThreadAsync()
     {
         try
         {
             var threadId = await JS.InvokeAsync<string?>("chatHelpers.getOpenThread", _storageUser);
-            return string.IsNullOrWhiteSpace(threadId) ? null : threadId;
+            return (string.IsNullOrWhiteSpace(threadId) ? null : threadId, true);
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
         {
-            return null;
+            return (null, false); // the prerender pass has no JavaScript
         }
     }
 
@@ -1222,6 +1267,10 @@
     private async Task SendAsync()
     {
         if (_running || _uploading)
+            return;
+        // No conversation open yet (the prerender, or a load that hasn't chosen one): there is
+        // nowhere for the run to land; the draft stays typed.
+        if (_threadId.Length == 0)
             return;
         var text = _draft.Trim();
         List<StagedFile> staged = _staged.Count > 0 ? [.. _staged] : [];
@@ -1388,6 +1437,8 @@
     {
         if (_stopRequested)
             return;
+        if (_threadId.Length == 0)
+            return; // no conversation open: nothing to stop
         var threadId = _threadId;
         _stopRequested = true;
         StateHasChanged();
@@ -2497,6 +2548,8 @@
     {
         if (_savingItem is not { } item)
             return;
+        if (_threadId.Length == 0)
+            return; // no conversation open: the copy would carry no thread
         _savingItem = null;
         var saved = new SavedResponse(Guid.NewGuid().ToString("N"), _saveLabel.Trim(), item.Text.ToString(), _threadId, DateTimeOffset.UtcNow);
         _saveLabel = "";

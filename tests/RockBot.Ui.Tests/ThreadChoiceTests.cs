@@ -4,8 +4,8 @@ namespace RockBot.Ui.Tests;
 
 /// <summary>
 /// Which conversation the chat page opens (the plain client's start does the same): the thread this
-/// browser last had open while the Host's list still carries it, else the newest user thread, else a
-/// new conversation.
+/// browser last had open while the Host's list still carries it as a user thread, else the newest
+/// user thread, else a new conversation.
 /// </summary>
 [TestClass]
 public sealed class ThreadChoiceTests
@@ -29,6 +29,21 @@ public sealed class ThreadChoiceTests
         var threads = new[] { Thread("newer", lastActivity: now), Thread("older", lastActivity: now.AddHours(-2)) };
 
         Assert.AreEqual("newer", ThreadChoice.Choose(threads, "gone"), "a thread the Host no longer has falls back to the newest user thread");
+    }
+
+    [TestMethod]
+    public void Choose_RememberedThreadNotAUserThread_TheNewestUserThread()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var threads = new[]
+        {
+            Thread("newer", lastActivity: now),
+            Thread("s1", "schedule", lastActivity: now.AddHours(-1)),
+        };
+
+        Assert.AreEqual(
+            "newer", ThreadChoice.Choose(threads, "s1"),
+            "a remembered schedule thread is not the reader's conversation to reopen: the newest user thread is");
     }
 
     [TestMethod]

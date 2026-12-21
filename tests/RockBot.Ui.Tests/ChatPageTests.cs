@@ -11,7 +11,9 @@ using RockBot.Ui.Services;
 
 namespace RockBot.Ui.Tests;
 
-/// <summary>The UI against a fake Host: the page shows a thread's history, and the token stays on the server.</summary>
+/// <summary>The UI against a fake Host: the prerendered page shows the thread list and the loading
+/// state — the transcript loads on the circuit's pass, which this suite cannot run — and the token
+/// stays on the server.</summary>
 [TestClass]
 public sealed class ChatPageTests
 {
@@ -108,34 +110,40 @@ public sealed class ChatPageTests
     }
 
     [TestMethod]
-    public async Task ThePage_ShowsTheMainThreadsHistory_AndTheThreadList()
+    public async Task ThePrerenderedPage_ShowsTheThreadList_AndTheLoadingState_NotATranscript()
     {
+        // The prerender pass has no JavaScript: it cannot read the browser's remembered thread, so
+        // it picks the newest user thread for the picker and loads no transcript — one loaded
+        // there would be replaced when the circuit's pass opens the remembered one, a visible
+        // switch. The circuit's pass loads the history; this suite cannot run it.
         using var client = _ui.CreateClient();
         using var response = await client.GetAsync("/");
         var html = await response.Content.ReadAsStringAsync();
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
 
-        StringAssert.Contains(html, "What is on today?");
-        StringAssert.Contains(html, "<strong>Two</strong> meetings.");
         StringAssert.Contains(html, "schedule-1 (schedule)");
+        StringAssert.Contains(html, "Loading…");
+        Assert.DoesNotContain("What is on today?", html, "the transcript loads on the circuit's pass, not the prerender");
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
         Assert.IsGreaterThanOrEqualTo(2, _authorizations.Count);
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
     }
 
     [TestMethod]
-    public async Task ThePage_OpensTheNewestUserThread_NotAnOlderOne()
+    public async Task ThePrerenderedPage_PicksTheNewestUserThread_NotAnOlderOne()
     {
-        // The page opens the conversation the reader was last in — which the prerendered page
-        // cannot know (no localStorage there) — so it falls back to the newest user thread, not
-        // to the first one the list carries nor to a default named "main".
+        // The prerendered page cannot know the conversation the reader was last in (no
+        // localStorage there), so it picks the newest user thread — not the first one the list
+        // carries nor a default named "main" — for the picker; its transcript, like every
+        // transcript here, loads on the circuit's pass.
         _extraUserThread = "recent";
         using var client = _ui.CreateClient();
         using var response = await client.GetAsync("/");
         var html = await response.Content.ReadAsStringAsync();
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
-        StringAssert.Contains(html, "The newest thread says hello.", "the newest user thread opens");
+        StringAssert.Contains(html, "value=\"recent\"", "the newest user thread is the open one");
+        Assert.DoesNotContain("The newest thread says hello.", html, "its transcript loads on the circuit's pass, not the prerender");
         Assert.DoesNotContain("What is on today?", html, "the older user thread's transcript stays shut");
     }
 
@@ -153,19 +161,6 @@ public sealed class ChatPageTests
         StringAssert.Contains(html, "rb-version-popover");
         StringAssert.Contains(html, "Activity feed");
         StringAssert.Contains(html, "rb-activity-panel");
-    }
-
-    [TestMethod]
-    public async Task AnEventMessageInHistory_ShowsFolded_NotAsTheUsersWords()
-    {
-        using var client = _ui.CreateClient();
-        using var response = await client.GetAsync("/");
-        var html = await response.Content.ReadAsStringAsync();
-
-        // The kind and the first line fold into the summary, the body sits in a pre, both as the
-        // tool cards are — not in a user bubble.
-        StringAssert.Contains(html, ">watch</span>: The gate opened at dawn.");
-        StringAssert.Contains(html, "<pre class=\"tool-call-field\">The gate opened at dawn.</pre>");
     }
 
     [TestMethod]
