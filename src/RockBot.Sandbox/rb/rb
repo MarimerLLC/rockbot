@@ -9,6 +9,7 @@
   rb a2a send AGENT MESSAGE|- [--operation ID] [--json]
   rb ops list [--all] [--json]
   rb ops cancel ID
+  rb decide QUESTION LABEL LABEL [LABEL ...] [--min-confidence N] [--json] < STATE
 
 `call` prints the tool's text; files it returns (images, documents) are saved under inbox/ in the
 workspace and their paths printed. ARGUMENTS_JSON is a JSON object; `-` reads it from stdin.
@@ -20,12 +21,19 @@ publishes (files are saved like `call`'s), or, without a URI, the server's list 
 `prompt` prints a prompt a server offers, filled in with its arguments, or, without a NAME, the list. `ops` lists this session's
 operations, or stops one.
 
+`decide` asks a cheap decision model a question about STATE (stdin) and prints the label it picked
+and its confidence, 0 to 1. With two labels it is a yes/no question, the first label meaning yes:
+it exits 10 when the answer is the second label with at least --min-confidence (default 0.9), so a
+schedule's gate can skip a fire, and 0 otherwise. When the model can't answer (not configured,
+failed, the day's budget, too much state) it prints `unsure 0`, says why on stderr and exits 0:
+treat unsure as "go ahead". Each call costs a fraction of a cent.
+
 Exit codes: 0 done; 1 the tool or the bridge reported an error (printed to stderr); 2 bad usage;
 3 waiting for the user's approval (the id is printed; the result goes to the session);
 4 the bridge could not be reached; 5 started in the background (the operation id is printed).
 
 The bridge holds every credential. rb has a token for search, call, read, prompt and this session's operations
-only, and says which session and run it works for (ROCKBOT_SESSION and ROCKBOT_RUN, set by
+and decide only, and says which session and run it works for (ROCKBOT_SESSION and ROCKBOT_RUN, set by
 the shell tool).
 """
 import base64
@@ -241,6 +249,41 @@ def ops(args):
     fail(2, "usage: rb ops list [--all] [--json] | rb ops cancel ID")
 
 
+def decide(args):
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    min_confidence = 0.9
+    if "--min-confidence" in args:
+        i = args.index("--min-confidence")
+        try:
+            min_confidence = float(args[i + 1])
+        except (IndexError, ValueError):
+            fail(2, "rb: --min-confidence needs a number from 0 to 1.")
+        del args[i:i + 2]
+    question, labels = (args[0], args[1:]) if args else ("", [])
+    if not question.strip() or len(labels) < 2 or len(set(labels)) != len(labels) \
+            or any(not l.strip() or l == "unsure" for l in labels):
+        fail(2, "usage: rb decide QUESTION LABEL LABEL [LABEL ...] [--min-confidence N] [--json] < STATE "
+                "(two or more different labels, none of them 'unsure')")
+    state = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+    try:
+        result = bridge("/decide", {
+            "question": question, "labels": labels, "state": state,
+            "session": os.environ.get("ROCKBOT_SESSION"), "run": os.environ.get("ROCKBOT_RUN"),
+        })
+    except SystemExit:
+        # Unsure, never a failure: the caller goes on (bridge() already said why on stderr).
+        result = {"label": None, "confidence": 0, "reason": "the bridge did not answer"}
+    label, confidence = result.get("label"), result.get("confidence") or 0
+    if as_json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"{label or 'unsure'} {confidence:.3g}")
+        if label is None:
+            print(f"rb: unsure: {result.get('reason')}", file=sys.stderr)
+    return 10 if len(labels) == 2 and label == labels[1] and confidence >= min_confidence else 0
+
+
 def save(server, tool, n, item):
     ext = mimetypes.guess_extension(item.get("mimeType") or "") or os.path.splitext(item.get("uri") or "")[1] or ".bin"
     name = f"{slug(server)}-{slug(tool)}-{uuid.uuid4().hex[:8]}{'-' + str(n) if n else ''}{ext}"
@@ -260,6 +303,8 @@ def main(argv):
         return ops(argv[1:])
     if len(argv) >= 1 and argv[0] == "a2a":
         return a2a(argv[1:])
+    if len(argv) >= 1 and argv[0] == "decide":
+        return decide(argv[1:])
     if len(argv) < 2 or argv[0] != "mcp" or argv[1] not in ("search", "call", "read", "prompt"):
         fail(2, __doc__.strip())
     return {"search": search, "call": call, "read": read, "prompt": prompt}[argv[1]](argv[2:])

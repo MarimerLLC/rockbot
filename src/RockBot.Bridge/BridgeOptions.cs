@@ -121,6 +121,9 @@ public sealed class BridgeOptions
 
     /// <summary>The sandbox's file API, for servers that move files (<see cref="McpServerSettings.Files"/>).</summary>
     public WorkspaceSettings Workspace { get; set; } = new();
+
+    /// <summary>The cheap decision model behind <c>/decide</c> (<c>rb decide</c>).</summary>
+    public DecisionSettings Decision { get; set; } = new();
 }
 
 /// <summary>Where the bridge reads and saves workspace files, with a token that can do only that.</summary>

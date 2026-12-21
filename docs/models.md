@@ -55,6 +55,35 @@ answered, along with the alias it stood in for. `rockbot usage` and the web clie
 tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
 AG-UI event, say when a fallback answered.
 
+## Decision model
+
+`rb decide` asks a cheap decision model (Microsoft-Decision-1 on Microsoft Foundry, about $0.042
+per million input tokens, output free) a bounded question about some text, for scripts that triage
+many items and for schedule gates:
+
+```bash
+rb mcp call mail list_unread '{}' | rb decide "Is any of this mail from a person and needs a reply?" yes no
+rb decide "Which team should take this?" support billing sales < ticket.txt
+```
+
+It prints the label and its confidence (0 to 1). Two labels are a yes/no question, the first
+meaning yes: it exits 10 (a gate's skip) when the answer is the second label with at least
+`--min-confidence` (0.9), and 0 otherwise. When the model can't answer (not configured, failed,
+too much text) it prints `unsure 0`, gives the reason on stderr and exits 0, so the work goes on.
+
+The bridge holds the key and asks the model; the sandbox only has its `rb` token. Each call's
+usage is recorded under the alias `decide`, in `rockbot usage` and the day's spend, but the daily
+spend cap doesn't stop decisions: they are what lets a gate skip a run. In the bridge's settings:
+
+```jsonc
+"Bridge": { "Decision": {
+  "Endpoint": "https://<resource>.services.ai.azure.com",
+  "Deployment": "decision-1",
+  "ApiKey": "...",
+  // optional: "Path" ("/providers/microsoft/v1/systemone"), "TimeoutSeconds" (10),
+  // "InputPricePerMillion" (0.042), "MaxStateChars" (100000)
+} }
+```
 ## Background runs
 
 A background run (`spawn`) or a schedule fire gets its own session. A run that finds no slot

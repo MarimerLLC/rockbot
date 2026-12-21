@@ -90,12 +90,13 @@ if (string.IsNullOrWhiteSpace(accessToken))
     throw new InvalidOperationException("Host:AccessToken is not set. Set it with dotnet user-secrets or an environment variable.");
 
 var expected = Encoding.UTF8.GetBytes($"Bearer {accessToken}");
-// The bridge's events take the bridge's token, and only that (the bridge has no access token).
+// The bridge's events and usage take the bridge's token, and only that (the bridge has no access token).
 var bridgeToken = app.Configuration["Bridge:Token"];
 var expectedBridge = string.IsNullOrWhiteSpace(bridgeToken) ? null : Encoding.UTF8.GetBytes($"Bearer {bridgeToken}");
 app.Use(async (context, next) =>
 {
-    if (context.Request.Path.Equals(ApprovalEndpoints.EventsPath, StringComparison.OrdinalIgnoreCase))
+    if (context.Request.Path.Equals(ApprovalEndpoints.EventsPath, StringComparison.OrdinalIgnoreCase)
+        || context.Request.Path.Equals(UsageEndpoints.RecordPath, StringComparison.OrdinalIgnoreCase))
     {
         var presented = Encoding.UTF8.GetBytes(context.Request.Headers.Authorization.ToString());
         if (expectedBridge is null || !CryptographicOperations.FixedTimeEquals(presented, expectedBridge))
