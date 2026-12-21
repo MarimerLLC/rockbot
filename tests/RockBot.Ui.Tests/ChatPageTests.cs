@@ -130,7 +130,9 @@ public sealed class ChatPageTests
         var html = await response.Content.ReadAsStringAsync();
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
 
-        StringAssert.Contains(html, "schedule-1 (schedule)");
+        StringAssert.Contains(html, "label=\"Schedules\"");
+        StringAssert.Contains(html, "schedule-1 &#xB7; local &#xB7; ", "the schedule thread reads its name, model and last activity");
+        StringAssert.Contains(html, " &#xB7; working", "the running schedule thread says it is working");
         StringAssert.Contains(html, "Loading…");
         Assert.DoesNotContain("What is on today?", html, "the transcript loads on the circuit's pass, not the prerender");
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
@@ -159,16 +161,17 @@ public sealed class ChatPageTests
     [TestMethod]
     public async Task ThePrerenderedPage_LabelsAThread_WithItsTitle()
     {
-        // The picker's label is the conversation's title when it has one — the id only while it
-        // has none — and the kind suffix stays on the threads that aren't the user's.
+        // The picker's option reads the conversation's title when it has one — the id only while
+        // it has none — and the kind is the group's, not the option's.
         _mainTitle = "Trip plan";
         using var client = _ui.CreateClient();
         using var response = await client.GetAsync("/");
         var html = await response.Content.ReadAsStringAsync();
 
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
-        StringAssert.Contains(html, "Trip plan", "the titled thread shows its title, not its id");
-        StringAssert.Contains(html, "schedule-1 (schedule)", "the untitled thread keeps the id with its kind");
+        StringAssert.Contains(html, "Trip plan &#xB7; strong &#xB7; ", "the titled thread shows its title, not its id");
+        StringAssert.Contains(html, "schedule-1 &#xB7; local &#xB7; ", "the untitled thread keeps its id as its name");
+        Assert.DoesNotContain("(schedule)", html, "the group says the kind; the option doesn't repeat it");
         StringAssert.Contains(html, "value=\"main\"", "the open thread is still the one chosen");
     }
 
@@ -381,8 +384,11 @@ public sealed class ChatThreadNamingTests
         // form's AuthorizeView and the page's own auth state both read it from there.
         var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
 
-        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
-        Assert.Contains("schedule-1 (schedule)", cut.Markup);
+        // The fake Host's threads: main titled "Trip plan", last active Dec 20; schedule-1
+        // untitled, last active Dec 19 — both on the "strong" model, neither running, in UTC
+        // (the browser's zone report hasn't landed; bUnit's loose interop reports none).
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan · strong · 12/20/26 12:00 AM", cut.Markup));
+        Assert.Contains("schedule-1 · strong · 12/19/26 12:00 AM", cut.Markup);
     }
 
     [TestMethod]

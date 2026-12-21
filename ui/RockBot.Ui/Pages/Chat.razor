@@ -49,21 +49,25 @@
                 <select id="thread-picker" class="form-select form-select-sm thread-picker" value="@_threadId"
                         disabled="@_uploading"
                         @onchange="e => SelectThreadAsync(e.Value?.ToString())">
-                    @* The open thread the list doesn't know yet: a new conversation, or the fallback
-                       a load carried while the Host was unreachable. With no thread chosen at all the
-                       picker stays empty. *@
-                    @if (_threadId.Length > 0 && (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId)))
+                    @* Grouped by kind, as the plain client's sidebar groups them (ThreadListText).
+                       The open thread the list doesn't know yet — a new conversation, or the
+                       fallback a load carried while the Host was unreachable — rides the Chats
+                       group, the group made for it when the list carries none. With no thread
+                       chosen at all the picker stays empty. *@
+                    @foreach (var group in PickerGroups)
                     {
-                        <option value="@_threadId" selected="true">@_threadId</option>
-                    }
-                    @if (_threads is not null)
-                    {
-                        @foreach (var thread in _threads.Threads)
-                        {
-                            @* selected follows _threadId, so the picker keeps showing the open thread when
-                               the list re-renders (a new session arriving at the top must not take over). *@
-                            <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadLabel(thread)</option>
-                        }
+                        <optgroup label="@group.Label">
+                            @if (OpenThreadUnlisted && group.Label == ThreadListText.ChatsLabel)
+                            {
+                                <option value="@_threadId" selected="true">@_threadId</option>
+                            }
+                            @foreach (var thread in group.Threads)
+                            {
+                                @* selected follows _threadId, so the picker keeps showing the open thread when
+                                   the list re-renders (a new session arriving at the top must not take over). *@
+                                <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadListText.Label(thread, _displayZone)</option>
+                            }
+                        </optgroup>
                     }
                 </select>
                 @* Rename and Remove (conversation naming): the pencil swaps the picker for the
@@ -1900,19 +1904,38 @@
         await JS.InvokeVoidAsync("chatHelpers.setDarkMode", _dark);
     }
 
-    /// <summary>A thread's name: its title when it has one, else its id.</summary>
-    private static string DisplayName(ThreadInfo thread) =>
-        string.IsNullOrWhiteSpace(thread.Title) ? thread.Id : thread.Title;
+    // The open thread the list doesn't know yet: a new conversation, or the fallback a load
+    // carried while the Host was unreachable.
+    private bool OpenThreadUnlisted =>
+        _threadId.Length > 0 && (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId));
 
+    /// <summary>The picker's groups: the thread list's, as ThreadListText groups them, with the
+    /// Chats group made for the open thread the list doesn't know yet — it rides there, as the
+    /// plain client's new chat does, first since Chats leads the order. Nothing open and nothing
+    /// listed leaves the picker empty.</summary>
+    private IReadOnlyList<(string Label, IReadOnlyList<ThreadInfo> Threads)> PickerGroups
+    {
+        get
+        {
+            IReadOnlyList<(string Label, IReadOnlyList<ThreadInfo> Threads)> groups =
+                _threads is null ? [] : ThreadListText.Group(_threads.Threads);
+            if (OpenThreadUnlisted && !groups.Any(g => g.Label == ThreadListText.ChatsLabel))
+                groups = [(ThreadListText.ChatsLabel, []), .. groups];
+            return groups;
+        }
+    }
+
+    // The feed card's session label (the picker's own label is ThreadListText.Label): the feed
+    // has no groups, so the kind stays on the name there.
     private static string ThreadLabel(ThreadInfo thread) =>
-        (thread.Kind == "user" ? DisplayName(thread) : $"{DisplayName(thread)} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
+        (thread.Kind == "user" ? ThreadListText.DisplayName(thread) : $"{ThreadListText.DisplayName(thread)} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
 
     /// <summary>The name the Saved panel gives a response's thread: the picker's label when it
     /// knows the thread, the raw id otherwise. A saved response is a copy, not a live thread, so
     /// the working marker the picker adds is left off.</summary>
     private string SavedThreadLabel(string threadId) =>
         _threads?.Threads.FirstOrDefault(t => t.Id == threadId) is { } thread
-            ? thread.Kind == "user" ? DisplayName(thread) : $"{DisplayName(thread)} ({thread.Kind})"
+            ? thread.Kind == "user" ? ThreadListText.DisplayName(thread) : $"{ThreadListText.DisplayName(thread)} ({thread.Kind})"
             : threadId;
 
     // ── The feed (UI.3) ────────────────────────────────────────────────────
