@@ -387,6 +387,66 @@ public sealed class ServerAdminTests
     }
 
     [TestMethod]
+    public async Task AUrlHidingKeysInUserinfoAndFragment_StaysInStorageAndShowsMasked()
+    {
+        StartBridge();
+
+        const string real = "https://user:s3cret@mail.example/mcp?token=SECRET#section";
+        using (var added = await PutAsync(_http, "/servers/mcp/hidden", Body(new { Url = real })))
+            Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
+
+        // Every read shows the userinfo, the query and the fragment as the mask: none of the keys
+        // ever leaves the bridge.
+        var shown = (await GetServersAsync()).Mcp.Single(s => s.Name == "hidden").Settings.GetProperty("Url").GetString();
+        Assert.AreEqual("https://" + ServerAdminEndpoints.SecretMask + "@mail.example/mcp?"
+            + ServerAdminEndpoints.SecretMask + "#" + ServerAdminEndpoints.SecretMask, shown);
+        var raw = await _http.GetStringAsync("/servers");
+        Assert.DoesNotContain("s3cret", raw);
+        Assert.DoesNotContain("SECRET", raw);
+        Assert.DoesNotContain("section", raw);
+
+        // Sending it back unchanged keeps the stored URL, key and all.
+        using (var again = await PutAsync(_http, "/servers/mcp/hidden", Body(new { Url = shown })))
+            Assert.AreEqual(HttpStatusCode.OK, again.StatusCode);
+        StringAssert.Contains(File.ReadAllText(Path.Combine(_data, "servers.json")), "s3cret");
+
+        // A changed host with the masked userinfo is refused, like a masked header is when the URL
+        // moved: the mask only applies to the original URL, so it is not stored for a new one.
+        using var moved = await PutAsync(_http, "/servers/mcp/hidden",
+            Body(new { Url = "https://" + ServerAdminEndpoints.SecretMask + "@other.example/mcp?"
+                + ServerAdminEndpoints.SecretMask + "#" + ServerAdminEndpoints.SecretMask }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, moved.StatusCode);
+        StringAssert.Contains(await DetailAsync(moved), "type the URL again");
+
+        // The refused write left the store as it was, key and all.
+        StringAssert.Contains(File.ReadAllText(Path.Combine(_data, "servers.json")), "s3cret");
+    }
+
+    [TestMethod]
+    public async Task AFilesEndpointPathThatLeavesTheServer_IsRefused()
+    {
+        StartBridge();
+
+        // The staging path is resolved against the server's URL and carries its headers, so an
+        // absolute or protocol-relative one would send the server's key to another host: refused.
+        foreach (var path in new[] { "//evil.example/x", "https://evil.example/x", "http://evil.example/x",
+                     @"/attachments\evil", "/attachments?x=1", "/attachments#frag" })
+        {
+            using var refused = await PutAsync(_http, "/servers/mcp/files",
+                Body(new { Url = "http://127.0.0.1:9/mcp", Files = new { EndpointPath = path } }));
+            Assert.AreEqual(HttpStatusCode.BadRequest, refused.StatusCode);
+            StringAssert.Contains(await DetailAsync(refused), "must be a path on the server");
+        }
+
+        // A plain relative path is fine, and is what the store keeps.
+        using var ok = await PutAsync(_http, "/servers/mcp/files",
+            Body(new { Url = "http://127.0.0.1:9/mcp", Files = new { EndpointPath = "/staging" } }));
+        Assert.AreEqual(HttpStatusCode.OK, ok.StatusCode);
+        var entry = (await GetServersAsync()).Mcp.Single(s => s.Name == "files");
+        Assert.AreEqual("/staging", entry.Settings.GetProperty("Files").GetProperty("EndpointPath").GetString());
+    }
+
+    [TestMethod]
     public async Task ARemovedHeaderKey_IsGoneFromTheStore()
     {
         StartBridge();

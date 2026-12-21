@@ -161,6 +161,19 @@ public sealed class McpFileSettings
     /// </summary>
     public Dictionary<string, Dictionary<string, string>> Downloads { get; set; } = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Why these settings cannot be used, or null. The staging path stays on the server's own
+    /// origin: an absolute or protocol-relative path would carry the server's keys to another host,
+    /// so it is refused here (and again, in <c>McpFiles.SendServerAsync</c>, before any header is sent).
+    /// </summary>
+    internal string? Problem() =>
+        !EndpointPath.StartsWith('/') || EndpointPath.StartsWith("//", StringComparison.Ordinal)
+        || EndpointPath.Contains("://", StringComparison.Ordinal) || EndpointPath.Contains('\\')
+        || EndpointPath.Contains('?') || EndpointPath.Contains('#')
+        || !Uri.TryCreate(EndpointPath, UriKind.Relative, out _)
+            ? "its Files EndpointPath must be a path on the server, such as /attachments"
+        : null;
+
     internal bool Moves(string tool) => Uploads.ContainsKey(tool) || Downloads.ContainsKey(tool);
 }
 
@@ -313,7 +326,8 @@ public sealed class McpServerSettings
         // A static token beside OAuth would decide which credentials a request carries (lesson 13).
         : UsesOAuth && Headers.ContainsKey("Authorization") ? "it has both Auth \"oauth\" and an Authorization header"
         : UsesOAuth && OAuth.Problem() is { } oauth ? oauth
-        : null;
+        // A staging path that left the server's origin would carry its keys to another host.
+        : Files.Problem();
 
     internal static string Hash(string text) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 }

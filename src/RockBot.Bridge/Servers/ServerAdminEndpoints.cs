@@ -116,10 +116,16 @@ public static class ServerAdminEndpoints
         if (Normalize(body) is { } duplicate)
             return Results.Problem(duplicate, statusCode: StatusCodes.Status400BadRequest);
         var stored = TryGet(store.Servers, name);
-        // A write may send the URL back as every read shows it, the query masked: the stored
-        // URL — the key in it and all — is what the server keeps.
+        // A write may send the URL back as every read shows it — the userinfo, the query and the
+        // fragment masked — and the stored URL, the key in it and all, is what the server keeps.
+        // A mask anywhere else in the URL is a key that only applies to the original URL: it is
+        // refused rather than stored, so it can never travel to a destination the bridge cannot
+        // restore it for (a changed host, say), just as a masked header is not.
         if (stored is { } s && body.Url == ShownUrl(s.Url))
             body.Url = s.Url;
+        else if (body.Url is not null && body.Url.Contains(SecretMask, StringComparison.Ordinal))
+            return Results.Problem("type the URL again: it held a key that only applies to the original URL",
+                statusCode: StatusCodes.Status400BadRequest);
         if (RestoreSecrets(body, stored) is { } secret)
             return Results.Problem(secret, statusCode: StatusCodes.Status400BadRequest);
         if (body.Problem() is { } problem)
@@ -163,8 +169,13 @@ public static class ServerAdminEndpoints
         if (Normalize(body) is { } duplicate)
             return Results.Problem(duplicate, statusCode: StatusCodes.Status400BadRequest);
         var stored = TryGet(store.Agents, name);
+        // As for an MCP server: the URL may come back as every read shows it (userinfo, query and
+        // fragment masked) and keep its stored key; a mask anywhere else in it is refused.
         if (stored is { } s && body.Url == ShownUrl(s.Url))
             body.Url = s.Url;
+        else if (body.Url is not null && body.Url.Contains(SecretMask, StringComparison.Ordinal))
+            return Results.Problem("type the URL again: it held a key that only applies to the original URL",
+                statusCode: StatusCodes.Status400BadRequest);
         if (RestoreSecrets(body, stored) is { } secret)
             return Results.Problem(secret, statusCode: StatusCodes.Status400BadRequest);
         if (body.Problem() is { } problem)
@@ -323,11 +334,41 @@ public static class ServerAdminEndpoints
         return JsonSerializer.SerializeToElement(node);
     }
 
-    /// <summary>The URL as every read shows it: the query replaced by the mask, scheme, host
-    /// and path kept. A write that sends it back unchanged gets the stored URL again
+    /// <summary>The URL as every read shows it: the userinfo, the query and the fragment — the
+    /// parts where an endpoint can hide a key — each replaced by <see cref="SecretMask"/>, and the
+    /// scheme, host and path kept. A write that sends it back unchanged gets the stored URL again
     /// (<see cref="PutMcp"/>), key and all.</summary>
-    private static string? ShownUrl(string? url) =>
-        url is not null && url.Contains('?', StringComparison.Ordinal)
-            ? url[..url.IndexOf('?', StringComparison.Ordinal)] + "?" + SecretMask
-            : url;
+    private static string? ShownUrl(string? url)
+    {
+        if (url is null)
+            return null;
+        var head = url;
+        // The fragment is last and the query before it; mask each where it sits, keeping the mark.
+        var fragment = "";
+        var hash = head.IndexOf('#', StringComparison.Ordinal);
+        if (hash >= 0)
+        {
+            fragment = "#" + SecretMask;
+            head = head[..hash];
+        }
+        var query = "";
+        var question = head.IndexOf('?', StringComparison.Ordinal);
+        if (question >= 0)
+        {
+            query = "?" + SecretMask;
+            head = head[..question];
+        }
+        // What is left is scheme://authority[/path]: mask the userinfo, if the authority has one.
+        var scheme = head.IndexOf("://", StringComparison.Ordinal);
+        if (scheme >= 0)
+        {
+            var authorityStart = scheme + "://".Length;
+            var pathAt = head.IndexOf('/', authorityStart);
+            var authorityEnd = pathAt < 0 ? head.Length : pathAt;
+            var at = head.IndexOf('@', authorityStart);
+            if (at >= 0 && at < authorityEnd)
+                head = head[..authorityStart] + SecretMask + head[at..];
+        }
+        return head + query + fragment;
+    }
 }

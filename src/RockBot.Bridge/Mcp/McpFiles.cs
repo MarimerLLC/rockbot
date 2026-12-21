@@ -197,10 +197,21 @@ internal sealed class McpFiles(IHttpClientFactory httpFactory, IOptionsMonitor<B
         return SendAsync(request, ct);
     }
 
-    /// <summary>A request to the server's staging endpoint, with the server's own headers (its key).</summary>
+    /// <summary>A request to the server's staging endpoint, with the server's own headers (its key).
+    /// The target must stay on the server's own origin: a path that resolved to another host would
+    /// carry the key there, so such a request is refused before any header is attached.
+    /// <see cref="McpFileSettings.Problem"/> refuses such a path when it is saved; this is the
+    /// second gate, for settings that got here another way.</summary>
     private Task<HttpResponseMessage> SendServerAsync(HttpMethod method, McpServerSettings settings, string suffix, HttpContent? content, CancellationToken ct)
     {
-        var request = new HttpRequestMessage(method, new Uri(new Uri(settings.Url!), settings.Files.EndpointPath.TrimEnd('/') + suffix)) { Content = content };
+        var server = new Uri(settings.Url!);
+        var target = new Uri(server, settings.Files.EndpointPath.TrimEnd('/') + suffix);
+        if (!string.Equals(target.Scheme, server.Scheme, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(target.Host, server.Host, StringComparison.OrdinalIgnoreCase)
+            || target.Port != server.Port)
+            throw new HttpRequestException($"the Files EndpointPath '{settings.Files.EndpointPath}' leads to '{target.GetLeftPart(UriPartial.Authority)}', " +
+                $"another origin than the server's URL '{server.GetLeftPart(UriPartial.Authority)}', so the request was refused before any key was sent");
+        var request = new HttpRequestMessage(method, target) { Content = content };
         foreach (var (header, value) in settings.Headers)
             request.Headers.TryAddWithoutValidation(header, value);
         return SendAsync(request, ct);
