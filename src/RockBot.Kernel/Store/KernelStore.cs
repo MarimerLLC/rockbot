@@ -6,10 +6,14 @@ namespace RockBot.Kernel.Store;
 
 /// <summary>
 /// A session. <paramref name="Summary"/> stands for its compacted messages; <paramref name="OpenRun"/>
-/// is set while a run is going, so a run cut short by a restart is resumed.
+/// is set while a run is going, so a run cut short by a restart is resumed. <paramref name="Title"/>
+/// is the conversation's name — null while it has none, and then its id names it.
+/// <paramref name="ArchivedAt"/> is set once the conversation is removed: nothing is deleted, and
+/// the session stays readable by id, but <see cref="ListSessionsAsync"/> leaves it out.
 /// </summary>
 public sealed record SessionInfo(
-    string Id, string Kind, string? ParentId, string Model, DateTimeOffset CreatedAt, string? Summary = null, string? OpenRun = null);
+    string Id, string Kind, string? ParentId, string Model, DateTimeOffset CreatedAt, string? Summary = null, string? OpenRun = null,
+    string? Title = null, DateTimeOffset? ArchivedAt = null);
 
 public sealed record StoredMessage(long Sequence, ChatMessage Message, bool Compacted, DateTimeOffset CreatedAt);
 
@@ -136,9 +140,13 @@ public sealed partial class KernelStore
         """
         ALTER TABLE usage ADD COLUMN fallback_for TEXT NULL;
         """,
+        """
+        ALTER TABLE sessions ADD COLUMN title TEXT NULL;
+        ALTER TABLE sessions ADD COLUMN archived_at TEXT NULL;
+        """,
     ];
 
-    private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run";
+    private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";
 
     private readonly string _connectionString;
     private readonly TimeProvider _time;
@@ -179,7 +187,8 @@ public sealed partial class KernelStore
         return await reader.ReadAsync(ct) ? ReadSession(reader) : null;
     }
 
-    /// <summary>Sessions of the given kinds, most recently active first, with the time of their last message.</summary>
+    /// <summary>Sessions of the given kinds that are not archived, most recently active first, with
+    /// the time of their last message.</summary>
     public async Task<IReadOnlyList<(SessionInfo Session, DateTimeOffset LastActivity)>> ListSessionsAsync(
         IReadOnlyCollection<string> kinds, int limit, CancellationToken ct = default)
     {
@@ -188,7 +197,8 @@ public sealed partial class KernelStore
         var names = kinds.Select((_, i) => $"$k{i}").ToList();
         command.CommandText = $"""
             SELECT {SessionColumns}, COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at) AS last
-            FROM sessions s WHERE kind IN ({string.Join(", ", names)}) ORDER BY last DESC LIMIT $limit;
+            FROM sessions s WHERE kind IN ({string.Join(", ", names)}) AND s.archived_at IS NULL
+            ORDER BY last DESC LIMIT $limit;
             """;
         foreach (var (kind, i) in kinds.Select((k, i) => (k, i)))
             command.Parameters.AddWithValue($"$k{i}", kind);
@@ -196,7 +206,7 @@ public sealed partial class KernelStore
         var list = new List<(SessionInfo, DateTimeOffset)>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
-            list.Add((ReadSession(reader), DateTimeOffset.Parse(reader.GetString(7))));
+            list.Add((ReadSession(reader), DateTimeOffset.Parse(reader.GetString(9))));
         return list;
     }
 
@@ -232,6 +242,39 @@ public sealed partial class KernelStore
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$model", model);
         return await command.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <summary>The most characters a session title may carry; the web endpoint refuses a longer
+    /// one with a 400 rather than truncating it.</summary>
+    public const int MaxTitleChars = 100;
+
+    /// <summary>Sets a session's title — trimmed, and null or whitespace clears it —; false when
+    /// there is no such session. A title over <see cref="MaxTitleChars"/> characters is an
+    /// <see cref="ArgumentException"/>: the web endpoint refuses it before it gets here.</summary>
+    public async Task<bool> SetSessionTitleAsync(string id, string? title, CancellationToken ct = default)
+    {
+        var trimmed = title?.Trim();
+        if (trimmed is { Length: > MaxTitleChars })
+            throw new ArgumentException($"A title carries at most {MaxTitleChars} characters.", nameof(title));
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE sessions SET title = $title WHERE id = $id;";
+        var stored = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
+        command.Parameters.AddWithValue("$title", (object?)stored ?? DBNull.Value);
+        command.Parameters.AddWithValue("$id", id);
+        return await command.ExecuteNonQueryAsync(ct) > 0;
+    }
+
+    /// <summary>Archives a session — sets its <c>archived_at</c> to now —; false when there is no
+    /// such session. Nothing is deleted: the session, its messages, usage, attachments and inbox
+    /// stay, and <see cref="GetSessionAsync"/> still returns it; <see cref="ListSessionsAsync"/>
+    /// leaves it out. A message arriving later does not un-archive it.</summary>
+    public async Task<bool> ArchiveSessionAsync(string id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        return Convert.ToInt64(await Scalar(connection,
+            "UPDATE sessions SET archived_at = $now WHERE id = $id; SELECT changes();", ct, null,
+            ("$id", id), ("$now", Now()))) > 0;
     }
 
     /// <summary>Appends messages to a session, in order, in one transaction.</summary>
@@ -310,7 +353,9 @@ public sealed partial class KernelStore
         reader.GetString(3),
         DateTimeOffset.Parse(reader.GetString(4)),
         reader.IsDBNull(5) ? null : reader.GetString(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6));
+        reader.IsDBNull(6) ? null : reader.GetString(6),
+        reader.IsDBNull(7) ? null : reader.GetString(7),
+        reader.IsDBNull(8) ? null : DateTimeOffset.Parse(reader.GetString(8)));
 
     private static async Task Execute(SqliteConnection connection, string sql, CancellationToken ct, SqliteTransaction? tx = null)
     {

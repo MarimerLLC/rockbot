@@ -21,6 +21,8 @@ exists in v2. v2's Host speaks AG-UI and plain HTTP:
 | `POST /agui` (SSE) | a run: text, tool calls and results, `rockbot.stopped` |
 | `GET /agui/threads`, `/agui/threads/{id}/messages` | thread list and history |
 | `POST /agui/threads/{id}/cancel` | Stop: stops the run the thread is working on (#988) |
+| `PATCH /agui/threads/{id}` | Rename a conversation: sets or clears its title (the picker labels threads with their title, the id while they have none) |
+| `DELETE /agui/threads/{id}` | Remove a conversation: the Host archives it — it leaves the picker, nothing is deleted; 409 while its run is working or an active schedule owns it, and the header's pencil and trash buttons show that |
 | `GET /agui/notify` (SSE, `Last-Event-ID`) | the feed: `rockbot.notification` (schedules, watches, finished operations, event runs) |
 | `/approvals`, `/approvals/proposals`, `/approvals/rules` | waiting calls, approve (once or `repeatMinutes`), reject, rule proposals |
 | `/operations`, `/operations/{id}/cancel|answer` | MCP tasks, A2A tasks, watches, questions |
