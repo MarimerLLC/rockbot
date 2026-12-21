@@ -50,58 +50,74 @@ public sealed class ManagedServerStore
         get { lock (_gate) return new Dictionary<string, A2AAgentSettings>(_agents, StringComparer.OrdinalIgnoreCase); }
     }
 
-    /// <summary>Adds or replaces a server; true when it replaced one.</summary>
+    /// <summary>Adds or replaces a server; true when it replaced one. A failed save leaves the
+    /// snapshot untouched: the copy goes in only once the file is written.</summary>
     public bool SetServer(string name, McpServerSettings settings)
     {
         bool existed;
         lock (_gate)
         {
             existed = _servers.ContainsKey(name);
-            _servers[name] = settings;
-            Save();
+            var updated = new Dictionary<string, McpServerSettings>(_servers, StringComparer.OrdinalIgnoreCase) { [name] = settings };
+            Save(updated, _agents);
+            _servers = updated;
         }
         Changed?.Invoke();
         return existed;
     }
 
-    /// <summary>Removes a server; false when there was none.</summary>
+    /// <summary>Removes a server; false when there was none. A failed save leaves the snapshot
+    /// untouched, as <see cref="SetServer"/> does.</summary>
     public bool RemoveServer(string name)
     {
         bool removed;
         lock (_gate)
         {
-            removed = _servers.Remove(name);
+            removed = _servers.ContainsKey(name);
             if (removed)
-                Save();
+            {
+                var updated = new Dictionary<string, McpServerSettings>(_servers, StringComparer.OrdinalIgnoreCase);
+                updated.Remove(name);
+                Save(updated, _agents);
+                _servers = updated;
+            }
         }
         if (removed)
             Changed?.Invoke();
         return removed;
     }
 
-    /// <summary>Adds or replaces an agent; true when it replaced one.</summary>
+    /// <summary>Adds or replaces an agent; true when it replaced one. A failed save leaves the
+    /// snapshot untouched, as <see cref="SetServer"/> does.</summary>
     public bool SetAgent(string name, A2AAgentSettings settings)
     {
         bool existed;
         lock (_gate)
         {
             existed = _agents.ContainsKey(name);
-            _agents[name] = settings;
-            Save();
+            var updated = new Dictionary<string, A2AAgentSettings>(_agents, StringComparer.OrdinalIgnoreCase) { [name] = settings };
+            Save(_servers, updated);
+            _agents = updated;
         }
         Changed?.Invoke();
         return existed;
     }
 
-    /// <summary>Removes an agent; false when there was none.</summary>
+    /// <summary>Removes an agent; false when there was none. A failed save leaves the snapshot
+    /// untouched, as <see cref="SetServer"/> does.</summary>
     public bool RemoveAgent(string name)
     {
         bool removed;
         lock (_gate)
         {
-            removed = _agents.Remove(name);
+            removed = _agents.ContainsKey(name);
             if (removed)
-                Save();
+            {
+                var updated = new Dictionary<string, A2AAgentSettings>(_agents, StringComparer.OrdinalIgnoreCase);
+                updated.Remove(name);
+                Save(_servers, updated);
+                _agents = updated;
+            }
         }
         if (removed)
             Changed?.Invoke();
@@ -115,15 +131,28 @@ public sealed class ManagedServerStore
         try
         {
             var file = JsonSerializer.Deserialize<FileContents>(File.ReadAllText(_path), Json) ?? new FileContents();
-            _servers = file.Servers is { } servers ? new(servers, StringComparer.OrdinalIgnoreCase) : [];
-            _agents = file.Agents is { } agents ? new(agents, StringComparer.OrdinalIgnoreCase) : [];
-            // JSON gives Headers the default comparer; header names are not case-sensitive.
-            foreach (var server in _servers.Values)
-                server.Headers = new(server.Headers, StringComparer.OrdinalIgnoreCase);
-            foreach (var agent in _agents.Values)
-                agent.Headers = new(agent.Headers, StringComparer.OrdinalIgnoreCase);
+            _servers = new(StringComparer.OrdinalIgnoreCase);
+            _agents = new(StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, settings) in file.Servers ?? [])
+            {
+                // A null entry is nothing to load; a shape the bridge cannot use is the file's
+                // owner's to fix, and the message names the file.
+                if (settings is null)
+                    continue;
+                if (ServerAdminEndpoints.Normalize(settings) is { } problem)
+                    throw new InvalidOperationException($"the server '{name}' is not usable: {problem}");
+                _servers[name] = settings;
+            }
+            foreach (var (name, settings) in file.Agents ?? [])
+            {
+                if (settings is null)
+                    continue;
+                if (ServerAdminEndpoints.Normalize(settings) is { } problem)
+                    throw new InvalidOperationException($"the agent '{name}' is not usable: {problem}");
+                _agents[name] = settings;
+            }
         }
-        catch (JsonException ex)
+        catch (Exception ex)
         {
             // Failing loudly beats starting with nothing and overwriting the file on the first
             // change: the user's servers are here, and a typo is theirs to fix.
@@ -132,11 +161,12 @@ public sealed class ManagedServerStore
     }
 
     /// <summary>The caller holds the gate. Atomic, as the OAuth token store writes: a temporary
-    /// file renamed over the old one, so a crash mid-write cannot leave half a file behind.</summary>
-    private void Save()
+    /// file renamed over the old one, so a crash mid-write cannot leave half a file behind.
+    /// Writes what it is given, so the caller's snapshot changes only when this returns.</summary>
+    private void Save(Dictionary<string, McpServerSettings> servers, Dictionary<string, A2AAgentSettings> agents)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var json = JsonSerializer.Serialize(new FileContents { Servers = _servers, Agents = _agents }, Json);
+        var json = JsonSerializer.Serialize(new FileContents { Servers = servers, Agents = agents }, Json);
         var temp = _path + ".tmp";
         var options = new FileStreamOptions { Mode = FileMode.Create, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())

@@ -113,9 +113,14 @@ public static class ServerAdminEndpoints
         if (current.Agents.ContainsKey(name))
             return Results.Problem($"MCP server '{name}' cannot take a name an A2A agent already uses.",
                 statusCode: StatusCodes.Status409Conflict);
-        if (IgnoreHeaderCase(body.Headers, h => body.Headers = h) is { } duplicate)
+        if (Normalize(body) is { } duplicate)
             return Results.Problem(duplicate, statusCode: StatusCodes.Status400BadRequest);
-        if (RestoreSecrets(body, TryGet(store.Servers, name)) is { } secret)
+        var stored = TryGet(store.Servers, name);
+        // A write may send the URL back as every read shows it, the query masked: the stored
+        // URL — the key in it and all — is what the server keeps.
+        if (stored is { } s && body.Url == ShownUrl(s.Url))
+            body.Url = s.Url;
+        if (RestoreSecrets(body, stored) is { } secret)
             return Results.Problem(secret, statusCode: StatusCodes.Status400BadRequest);
         if (body.Problem() is { } problem)
             return Results.Problem($"MCP server '{name}' is not usable: {problem}.", statusCode: StatusCodes.Status400BadRequest);
@@ -129,9 +134,17 @@ public static class ServerAdminEndpoints
     {
         if (!IsValidName(name))
             return BadName(name);
+        var removed = store.RemoveServer(name);
         if (DefinedIn(configuration, "Bridge:Servers").Contains(name))
-            return ReadOnly(name, "MCP server");
-        if (!store.RemoveServer(name))
+        {
+            // The name is the configuration's, but the store may still hold an entry from an
+            // earlier life, shadowed by it: removing that is not editing the configuration,
+            // and the entry's secrets should not linger. Only a name the store does not hold
+            // is read-only.
+            if (!removed)
+                return ReadOnly(name, "MCP server");
+        }
+        else if (!removed)
             return Results.Problem($"There is no MCP server '{name}'.", statusCode: StatusCodes.Status404NotFound);
         logger.LogInformation("MCP server {Name} removed by the user", name);
         return Results.NoContent();
@@ -147,9 +160,12 @@ public static class ServerAdminEndpoints
         if (current.Servers.ContainsKey(name))
             return Results.Problem($"A2A agent '{name}' cannot take a name an MCP server already uses.",
                 statusCode: StatusCodes.Status409Conflict);
-        if (IgnoreHeaderCase(body.Headers, h => body.Headers = h) is { } duplicate)
+        if (Normalize(body) is { } duplicate)
             return Results.Problem(duplicate, statusCode: StatusCodes.Status400BadRequest);
-        if (RestoreSecrets(body, TryGet(store.Agents, name)) is { } secret)
+        var stored = TryGet(store.Agents, name);
+        if (stored is { } s && body.Url == ShownUrl(s.Url))
+            body.Url = s.Url;
+        if (RestoreSecrets(body, stored) is { } secret)
             return Results.Problem(secret, statusCode: StatusCodes.Status400BadRequest);
         if (body.Problem() is { } problem)
             return Results.Problem($"A2A agent '{name}' is not usable: {problem}.", statusCode: StatusCodes.Status400BadRequest);
@@ -163,9 +179,15 @@ public static class ServerAdminEndpoints
     {
         if (!IsValidName(name))
             return BadName(name);
+        var removed = store.RemoveAgent(name);
         if (DefinedIn(configuration, "Bridge:Agents").Contains(name))
-            return ReadOnly(name, "A2A agent");
-        if (!store.RemoveAgent(name))
+        {
+            // As for an MCP server: a shadowed entry the store still holds is removed, its
+            // secrets should not linger; only a name the store does not hold is read-only.
+            if (!removed)
+                return ReadOnly(name, "A2A agent");
+        }
+        else if (!removed)
             return Results.Problem($"There is no A2A agent '{name}'.", statusCode: StatusCodes.Status404NotFound);
         logger.LogInformation("A2A agent {Name} removed by the user", name);
         return Results.NoContent();
@@ -173,16 +195,42 @@ public static class ServerAdminEndpoints
 
     private static bool IsValidName(string name) => NamePattern.IsMatch(name);
 
-    /// <summary>JSON gives a body's Headers the default, case-sensitive comparer; header names are
-    /// not case-sensitive, and checks such as "OAuth with an Authorization header" rely on that.
-    /// Null when fine, otherwise the header named twice.</summary>
-    private static string? IgnoreHeaderCase(Dictionary<string, string> headers, Action<Dictionary<string, string>> set)
+    /// <summary>A JSON body or file can say <c>null</c> where the settings declare a collection or
+    /// an object, and the null would trip the bridge later: replace every null with the empty
+    /// default the settings declare. Headers also get the case-insensitive comparer header names
+    /// need — JSON gives the dictionary the default, case-sensitive one, and checks such as
+    /// "OAuth with an Authorization header" rely on that. Null when fine, otherwise the header
+    /// named twice. The store's <see cref="ManagedServerStore.Load"/> runs it too, on what it reads.</summary>
+    internal static string? Normalize(McpServerSettings settings)
     {
-        var fixedUp = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (key, value) in headers)
-            if (!fixedUp.TryAdd(key, value))
+        settings.Headers ??= [];
+        settings.AllowedTools ??= [];
+        settings.DeniedTools ??= [];
+        settings.ToolEffects ??= [];
+        settings.Files ??= new();
+        settings.Files.Uploads ??= [];
+        settings.Files.Downloads ??= [];
+        settings.AutoWatch ??= [];
+        settings.OAuth ??= new();
+        settings.OAuth.Scopes ??= [];
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in settings.Headers)
+            if (!headers.TryAdd(key, value))
                 return $"the header '{key}' is given more than once";
-        set(fixedUp);
+        settings.Headers = headers;
+        return null;
+    }
+
+    /// <summary>The same for an agent: its Headers never null, with the case-insensitive comparer
+    /// header names need. Null when fine, otherwise the header named twice.</summary>
+    internal static string? Normalize(A2AAgentSettings settings)
+    {
+        settings.Headers ??= [];
+        var headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in settings.Headers)
+            if (!headers.TryAdd(key, value))
+                return $"the header '{key}' is given more than once";
+        settings.Headers = headers;
         return null;
     }
 
@@ -200,23 +248,46 @@ public static class ServerAdminEndpoints
 
     /// <summary>Replaces every value that is the mask with the one stored for that header, or
     /// the OAuth client secret; null when fine, otherwise why a masked value has nothing stored
-    /// behind it. A header key the body does not carry is removed: the store keeps what the body
-    /// says, and nothing else.</summary>
+    /// behind it — or belongs to another destination. A mask never travels to a new URL: the
+    /// body's URL origin (scheme, host, port) must be the stored one's, and the client secret
+    /// only the same OAuth client's; otherwise the user types the secret again. A header key the
+    /// body does not carry is removed: the store keeps what the body says, and nothing else.</summary>
     private static string? RestoreSecrets(McpServerSettings body, McpServerSettings? stored)
     {
+        var maskedSecret = body.OAuth.ClientSecret == SecretMask;
+        if ((body.Headers.Values.Contains(SecretMask) || maskedSecret)
+            && stored is { } s && !string.Equals(Origin(body.Url), Origin(s.Url), StringComparison.Ordinal))
+            return "type the key again: the URL changed";
         if (RestoreHeaderSecrets(body.Headers, stored?.Headers) is { } secret)
             return secret;
-        if (body.OAuth.ClientSecret != SecretMask)
+        if (!maskedSecret)
             return null;
-        if (!string.IsNullOrEmpty(stored?.OAuth.ClientSecret))
-            body.OAuth.ClientSecret = stored!.OAuth.ClientSecret;
+        if (stored is null)
+            return "there is no stored OAuth client secret to keep";
+        if (!string.Equals(body.OAuth.ClientId, stored.OAuth.ClientId, StringComparison.Ordinal)
+            || !string.Equals(body.OAuth.ClientMetadataUrl, stored.OAuth.ClientMetadataUrl, StringComparison.Ordinal))
+            return "type the secret again: the OAuth client changed";
+        if (!string.IsNullOrEmpty(stored.OAuth.ClientSecret))
+            body.OAuth.ClientSecret = stored.OAuth.ClientSecret;
         else
             return "there is no stored OAuth client secret to keep";
         return null;
     }
 
-    private static string? RestoreSecrets(A2AAgentSettings body, A2AAgentSettings? stored) =>
-        RestoreHeaderSecrets(body.Headers, stored?.Headers);
+    private static string? RestoreSecrets(A2AAgentSettings body, A2AAgentSettings? stored)
+    {
+        if (body.Headers.Values.Contains(SecretMask) && stored is { } s
+            && !string.Equals(Origin(body.Url), Origin(s.Url), StringComparison.Ordinal))
+            return "type the key again: the URL changed";
+        return RestoreHeaderSecrets(body.Headers, stored?.Headers);
+    }
+
+    /// <summary>Where a secret goes: the URL's origin — scheme, host and port. Empty when the
+    /// URL is missing or not an http(s) URL, so it can never match a real origin.</summary>
+    private static string Origin(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? $"{uri.Scheme}://{uri.Host}:{uri.Port}"
+            : "";
 
     private static string? RestoreHeaderSecrets(Dictionary<string, string> headers, Dictionary<string, string>? stored)
     {
@@ -233,8 +304,9 @@ public static class ServerAdminEndpoints
         return null;
     }
 
-    /// <summary>The settings as everyone else sees them: every header value and the OAuth client
-    /// secret shown as <see cref="SecretMask"/>. Secrets never leave the bridge.</summary>
+    /// <summary>The settings as everyone else sees them: every header value, the OAuth client
+    /// secret, and a URL's query — where an endpoint can hide a key — shown as
+    /// <see cref="SecretMask"/>. Secrets never leave the bridge.</summary>
     private static JsonElement Masked<TSettings>(TSettings settings)
     {
         var node = JsonSerializer.SerializeToNode(settings, SettingsJson);
@@ -243,9 +315,19 @@ public static class ServerAdminEndpoints
             if (obj["Headers"] is JsonObject headers)
                 foreach (var header in headers.ToList())
                     headers[header.Key] = SecretMask;
+            if (obj["Url"] is JsonValue url && url.TryGetValue(out string? shown))
+                obj["Url"] = ShownUrl(shown);
             if (obj["OAuth"] is JsonObject oauth && oauth["ClientSecret"] is JsonValue secret && secret.TryGetValue(out string? _))
                 oauth["ClientSecret"] = SecretMask;
         }
         return JsonSerializer.SerializeToElement(node);
     }
+
+    /// <summary>The URL as every read shows it: the query replaced by the mask, scheme, host
+    /// and path kept. A write that sends it back unchanged gets the stored URL again
+    /// (<see cref="PutMcp"/>), key and all.</summary>
+    private static string? ShownUrl(string? url) =>
+        url is not null && url.Contains('?', StringComparison.Ordinal)
+            ? url[..url.IndexOf('?', StringComparison.Ordinal)] + "?" + SecretMask
+            : url;
 }

@@ -135,6 +135,73 @@ public sealed class ServerAdminTests
     }
 
     [TestMethod]
+    public void Load_SkipsNullEntries_AndThrowsNamingABadFile()
+    {
+        Directory.CreateDirectory(_data);
+
+        // A null entry is nothing to load: skipped, and the rest loads.
+        File.WriteAllText(Path.Combine(_data, "servers.json"),
+            """{"Servers": {"gone": null, "here": {"Url": "http://127.0.0.1:9/mcp", "Headers": null}}, "Agents": {"also-gone": null}}""");
+        var store = new ManagedServerStore(_data);
+        Assert.IsFalse(store.Servers.ContainsKey("gone"), "the null entry is skipped");
+        Assert.HasCount(1, store.Servers);
+        Assert.IsEmpty(store.Servers["here"].Headers);
+        Assert.IsEmpty(store.Agents);
+
+        // A header name given twice, in different cases: the file is unusable, and the message
+        // names the file.
+        File.WriteAllText(Path.Combine(_data, "servers.json"),
+            """{"Servers": {"dup": {"Url": "http://127.0.0.1:9/mcp", "Headers": {"X-Key": "a", "x-key": "b"}}}, "Agents": {}}""");
+        var ex = Assert.ThrowsExactly<InvalidOperationException>(() => { _ = new ManagedServerStore(_data); });
+        StringAssert.Contains(ex.Message, "servers.json");
+        StringAssert.Contains(ex.Message, "more than once");
+    }
+
+    [TestMethod]
+    public void AFailedSave_LeavesTheSnapshotUnchanged()
+    {
+        // The data directory is a file: every save fails before it writes anything.
+        File.WriteAllText(_data, "not a directory");
+        try
+        {
+            var store = new ManagedServerStore(_data);
+            Assert.IsEmpty(store.Servers);
+            Assert.ThrowsExactly<IOException>(() =>
+                store.SetServer("x", new McpServerSettings { Url = "http://127.0.0.1:9/mcp" }));
+            Assert.IsEmpty(store.Servers, "the snapshot is untouched after the failed save");
+            Assert.ThrowsExactly<IOException>(() =>
+                store.SetAgent("y", new A2AAgentSettings { Url = "http://127.0.0.1:9/a2a" }));
+            Assert.IsEmpty(store.Agents, "nor after the failed agent save");
+        }
+        finally
+        {
+            File.Delete(_data);
+        }
+
+        // Removing goes the same way: the snapshot holds the entry until the save succeeds, and
+        // keeps it when the save fails — a servers.json turned into a directory cannot be replaced.
+        Directory.CreateDirectory(_data);
+        File.WriteAllText(Path.Combine(_data, "servers.json"),
+            """{"Servers": {"x": {"Url": "http://127.0.0.1:9/mcp"}}, "Agents": {"y": {"Url": "http://127.0.0.1:9/a2a"}}}""");
+        var loaded = new ManagedServerStore(_data);
+        Assert.HasCount(1, loaded.Servers);
+        Assert.HasCount(1, loaded.Agents);
+        File.Delete(Path.Combine(_data, "servers.json"));
+        Directory.CreateDirectory(Path.Combine(_data, "servers.json"));
+        // What the failed save throws is the platform's: the point is the snapshot.
+        Exception? failure = null;
+        try { loaded.RemoveServer("x"); }
+        catch (Exception ex) { failure = ex; }
+        Assert.IsNotNull(failure, "the failed save surfaces");
+        Assert.HasCount(1, loaded.Servers, "the snapshot still holds x after the failed remove");
+        failure = null;
+        try { loaded.RemoveAgent("y"); }
+        catch (Exception ex) { failure = ex; }
+        Assert.IsNotNull(failure, "the failed save surfaces");
+        Assert.HasCount(1, loaded.Agents, "the snapshot still holds y after the failed remove");
+    }
+
+    [TestMethod]
     public async Task HeaderNames_AreNotCaseSensitive()
     {
         StartBridge();
@@ -270,6 +337,56 @@ public sealed class ServerAdminTests
     }
 
     [TestMethod]
+    public async Task AMaskNeverTravelsToANewDestination()
+    {
+        StartBridge();
+        using (var added = await PutAsync(_http, "/servers/mcp/mail",
+            Body(new { Url = "https://a.example/mcp", Headers = new Dictionary<string, string> { ["X-Api-Key"] = "the-key" } })))
+            Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
+
+        // The URL moved: the mask was stored for the old destination and must not follow it.
+        using var moved = await PutAsync(_http, "/servers/mcp/mail",
+            Body(new { Url = "https://b.example/mcp", Headers = new Dictionary<string, string> { ["X-Api-Key"] = ServerAdminEndpoints.SecretMask } }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, moved.StatusCode);
+        StringAssert.Contains(await DetailAsync(moved), "type the key again");
+
+        // The store still has the old entry.
+        var entry = (await GetServersAsync()).Mcp.Single(s => s.Name == "mail");
+        Assert.AreEqual("https://a.example/mcp", entry.Settings.GetProperty("Url").GetString());
+        Assert.AreEqual(ServerAdminEndpoints.SecretMask, entry.Settings.GetProperty("Headers").GetProperty("X-Api-Key").GetString());
+
+        // The same for the OAuth client secret: a new client must not inherit the stored one.
+        using (var client = await PutAsync(_http, "/servers/mcp/client",
+            Body(new { Url = "https://a.example/mcp", Auth = "oauth", OAuth = new { ClientId = "first", ClientSecret = "s3cret" } })))
+            Assert.AreEqual(HttpStatusCode.OK, client.StatusCode);
+        using var newClient = await PutAsync(_http, "/servers/mcp/client",
+            Body(new { Url = "https://a.example/mcp", Auth = "oauth", OAuth = new { ClientId = "second", ClientSecret = ServerAdminEndpoints.SecretMask } }));
+        Assert.AreEqual(HttpStatusCode.BadRequest, newClient.StatusCode);
+        StringAssert.Contains(await DetailAsync(newClient), "OAuth client");
+        var kept = (await GetServersAsync()).Mcp.Single(s => s.Name == "client");
+        Assert.AreEqual("first", kept.Settings.GetProperty("OAuth").GetProperty("ClientId").GetString());
+    }
+
+    [TestMethod]
+    public async Task AUrlQueryKey_StaysInStorageAndShowsMasked()
+    {
+        StartBridge();
+
+        using (var added = await PutAsync(_http, "/servers/mcp/queried", Body(new { Url = "https://x.example/mcp?key=SECRET" })))
+            Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
+
+        // Every read shows the query as the mask: the key never leaves the bridge.
+        var shown = (await GetServersAsync()).Mcp.Single(s => s.Name == "queried").Settings.GetProperty("Url").GetString();
+        Assert.AreEqual("https://x.example/mcp?" + ServerAdminEndpoints.SecretMask, shown);
+        Assert.DoesNotContain("SECRET", await _http.GetStringAsync("/servers"), "the key never leaves the bridge");
+
+        // Sending it back unchanged keeps the stored URL, key and all.
+        using (var again = await PutAsync(_http, "/servers/mcp/queried", Body(new { Url = shown })))
+            Assert.AreEqual(HttpStatusCode.OK, again.StatusCode);
+        StringAssert.Contains(File.ReadAllText(Path.Combine(_data, "servers.json")), "key=SECRET");
+    }
+
+    [TestMethod]
     public async Task ARemovedHeaderKey_IsGoneFromTheStore()
     {
         StartBridge();
@@ -285,6 +402,33 @@ public sealed class ServerAdminTests
         var headers = (await GetServersAsync()).Mcp.Single(s => s.Name == "leaky").Settings.GetProperty("Headers");
         Assert.IsFalse(headers.TryGetProperty("X-Api-Key", out _), "the removed header key is gone");
         Assert.IsTrue(headers.TryGetProperty("X-Other", out _), "the kept header key stays");
+    }
+
+    [TestMethod]
+    public async Task NullCollections_AreTreatedAsEmpty()
+    {
+        StartBridge();
+
+        // Every collection JSON can null out — the write is fine, and the entry is usable.
+        using var loose = await _http.PutAsync("/servers/mcp/loose",
+            new StringContent("""{"Url": "http://127.0.0.1:9/mcp", "Headers": null, "AllowedTools": null, "DeniedTools": null, "ToolEffects": null, "Files": null, "AutoWatch": null, "OAuth": null}""", Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.OK, loose.StatusCode);
+        using var nested = await _http.PutAsync("/servers/mcp/nested",
+            new StringContent("""{"Url": "http://127.0.0.1:9/mcp", "Files": {"Uploads": null, "Downloads": null}, "OAuth": {"Scopes": null}}""", Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.OK, nested.StatusCode);
+        using var looseAgent = await _http.PutAsync("/servers/a2a/loose-agent",
+            new StringContent("""{"Url": "http://127.0.0.1:9/a2a", "Headers": null}""", Encoding.UTF8, "application/json"));
+        Assert.AreEqual(HttpStatusCode.OK, looseAgent.StatusCode);
+
+        // The bridge still works: another server connects normally.
+        using (var added = await PutAsync(_http, "/servers/mcp/tidy", Body(new { Url = _server.Url })))
+            Assert.AreEqual(HttpStatusCode.OK, added.StatusCode);
+        await Until(async () =>
+        {
+            using var search = await _http.PostAsJsonAsync("/mcp/search", new { query = "note" });
+            var found = await search.Content.ReadFromJsonAsync<McpSearchResponse>();
+            return found!.Servers.Any(s => s.Name == "tidy" && s.Connected);
+        }, "tidy is connected");
     }
 
     [TestMethod]
@@ -335,13 +479,48 @@ public sealed class ServerAdminTests
 
         using var put = await PutAsync(_http, "/servers/mcp/notes", Body(new { Url = "http://other.example/mcp" }));
         Assert.AreEqual(HttpStatusCode.Conflict, put.StatusCode);
+        // Deleting removes the shadowed store entry, not the configuration's; only a name the
+        // store does not hold is read-only.
         using var delete = await _http.DeleteAsync("/servers/mcp/notes");
-        Assert.AreEqual(HttpStatusCode.Conflict, delete.StatusCode);
+        Assert.AreEqual(HttpStatusCode.NoContent, delete.StatusCode);
         // A name a server holds refuses an agent, and the reverse.
         using var agentOnServer = await PutAsync(_http, "/servers/a2a/notes", Body(new { Url = "http://127.0.0.1:9/a2a" }));
         Assert.AreEqual(HttpStatusCode.Conflict, agentOnServer.StatusCode);
         using var serverOnAgent = await PutAsync(_http, "/servers/mcp/helper", Body(new { Url = "http://127.0.0.1:9/mcp" }));
         Assert.AreEqual(HttpStatusCode.Conflict, serverOnAgent.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task DeletingAShadowedEntry_RemovesItFromTheStore()
+    {
+        _config.Set("Bridge:Servers:notes:Url", "http://config.example/mcp");
+        _config.Set("Bridge:Agents:helper:Url", "http://127.0.0.1:9/a2a");
+        // The store still holds both names from an earlier life, shadowed by the configuration.
+        Directory.CreateDirectory(_data);
+        File.WriteAllText(Path.Combine(_data, "servers.json"),
+            """{"Servers": {"notes": {"Url": "http://store.example/mcp", "Headers": {"X-Api-Key": "left-over-key"}}}, "Agents": {"helper": {"Url": "http://store.example/a2a"}}}""");
+        StartBridge();
+
+        // GET is unchanged: the configuration's entries are what the bridge sees.
+        var view = await GetServersAsync();
+        var notes = view.Mcp.Single(s => s.Name == "notes");
+        Assert.AreEqual("config", notes.Source);
+        Assert.AreEqual("http://config.example/mcp", notes.Settings.GetProperty("Url").GetString());
+
+        // The shadowed entries and their keys are removed from the store; the configuration's stay.
+        using var deleted = await _http.DeleteAsync("/servers/mcp/notes");
+        Assert.AreEqual(HttpStatusCode.NoContent, deleted.StatusCode);
+        using var deletedAgent = await _http.DeleteAsync("/servers/a2a/helper");
+        Assert.AreEqual(HttpStatusCode.NoContent, deletedAgent.StatusCode);
+        var saved = File.ReadAllText(Path.Combine(_data, "servers.json"));
+        Assert.DoesNotContain("left-over-key", saved, "the shadowed entry's key is gone");
+        Assert.DoesNotContain("store.example", saved, "the shadowed entries are gone");
+
+        // With the store empty, the names are the configuration's alone: nothing left to remove.
+        using var again = await _http.DeleteAsync("/servers/mcp/notes");
+        Assert.AreEqual(HttpStatusCode.Conflict, again.StatusCode);
+        using var againAgent = await _http.DeleteAsync("/servers/a2a/helper");
+        Assert.AreEqual(HttpStatusCode.Conflict, againAgent.StatusCode);
     }
 
     [TestMethod]
