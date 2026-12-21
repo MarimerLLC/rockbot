@@ -35,7 +35,7 @@ else if (_servers is { } servers)
     }
     @foreach (var entry in servers.Mcp)
     {
-        <div class="info-model" @key="entry.Name">
+        <div class="info-model" @key='"mcp:" + entry.Name'>
             <div class="info-row-head">
                 <code class="info-row-name">@entry.Name</code>
                 @if (entry.Source == "config")
@@ -78,7 +78,7 @@ else if (_servers is { } servers)
     }
     @foreach (var entry in servers.A2a)
     {
-        <div class="info-model" @key="entry.Name">
+        <div class="info-model" @key='"a2a:" + entry.Name'>
             <div class="info-row-head">
                 <code class="info-row-name">@entry.Name</code>
                 @if (entry.Source == "config")
