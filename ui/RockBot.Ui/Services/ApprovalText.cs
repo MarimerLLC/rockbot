@@ -30,7 +30,7 @@ public sealed class ApprovalCardState
 /// <summary>
 /// The pure helpers behind the approval cards and the approvals panel: the arguments a user
 /// changed, how many waiting calls share one's slot, the rules as words, and the outcome text —
-/// all as the plain client (src/RockBot.Host/ui/app.js) writes them.
+/// all as the plain client (src/RockBot.Host/ui/app.js at 3d02433, since retired) writes them.
 /// </summary>
 public static class ApprovalText
 {

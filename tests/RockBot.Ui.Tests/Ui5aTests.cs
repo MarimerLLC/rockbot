@@ -17,7 +17,7 @@ namespace RockBot.Ui.Tests;
 /// Files, usage and schedules in the UI (UI.5a): HostClient's way to the Host's workspace, usage
 /// and schedule endpoints, and the UI's own download endpoint, against a fake Host (the
 /// QuestionTests pattern); the pure helpers behind the panels — the wording and behaviour all as
-/// the plain client (src/RockBot.Host/ui/app.js) has them.
+/// the plain client (src/RockBot.Host/ui/app.js at 3d02433, since retired) has them.
 /// </summary>
 [TestClass]
 public sealed class Ui5aHostTests
@@ -337,7 +337,7 @@ public sealed class Ui5aHostTests
 /// <summary>
 /// The pure helpers behind the Files and Schedules panels (UI.5a): the size text, the breadcrumb's
 /// parts, the entry sort and hidden filter, the schedule's state wording and the fields a PATCH
-/// carries — all as the plain client (src/RockBot.Host/ui/app.js) writes them.
+/// carries — all as the plain client (src/RockBot.Host/ui/app.js at 3d02433, since retired) writes them.
 /// </summary>
 [TestClass]
 public sealed class Ui5aTextTests

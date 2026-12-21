@@ -5,7 +5,7 @@ namespace RockBot.Ui.Services;
 /// <summary>
 /// The pure helpers behind the Files panel (UI.5a): the size text, the breadcrumb's parts, the
 /// entry sort and hidden filter, and the download/raw URLs — all as the plain client
-/// (src/RockBot.Host/ui/app.js) writes them in loadFiles and formatSize.
+/// (src/RockBot.Host/ui/app.js at 3d02433, since retired) writes them in loadFiles and formatSize.
 /// </summary>
 public static class FilesText
 {

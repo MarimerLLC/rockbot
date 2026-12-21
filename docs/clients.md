@@ -23,6 +23,7 @@ downloads files, such as Word documents and PDFs the agent made: the sandbox has
 Python libraries for Word, Excel, PowerPoint and PDF baked in, since it has no internet to
 install them. The Host itself serves no page; it used to embed a plain JavaScript client, which
 the web UI replaced.
+
 ## The CLI
 
 [`src/RockBot.Cli`](https://github.com/MarimerLLC/rockbot/tree/main/src/RockBot.Cli) is the `rockbot` command line: chat, notifications, approvals, operations and

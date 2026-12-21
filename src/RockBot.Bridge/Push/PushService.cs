@@ -58,7 +58,7 @@ internal sealed class PushService(IHttpClientFactory clients, IOptionsMonitor<Br
         try
         {
             var text = $"{server}/{tool} ({effect}) waits for your approval{(session is null ? "" : $", from session {session}")}.";
-            var commands = $"\nDecide in the web client, or: rockbot approve {id}  ·  rockbot reject {id}";
+            var commands = $"\nDecide in the web UI, or: rockbot approve {id}  ·  rockbot reject {id}";
             if (Settings.IncludeArguments)
                 text += "\n" + Cut(JsonSerializer.Serialize(shownArguments), MaxBytes - 600);
             await TrySendAsync(ApprovalTopic, $"Approve {server}/{tool}?", text + commands, 4, ["lock"], ct);
@@ -121,7 +121,7 @@ internal sealed class PushService(IHttpClientFactory clients, IOptionsMonitor<Br
     /// <summary>Tells the user the bridge proposes a rule; they decide whether to add it.</summary>
     public Task ProposalAsync(string server, string tool, int approvals, string ruleJson, CancellationToken ct) =>
         TrySendAsync(ApprovalTopic, $"Rule proposed for {server}/{tool}",
-            $"You approved this {approvals} times. To let such calls run without asking, accept this rule in the web client's Approvals tab:\n{ruleJson}",
+            $"You approved this {approvals} times. To let such calls run without asking, accept this rule in the web UI's Approvals panel:\n{ruleJson}",
             3, ["bulb"], ct);
 
     /// <summary>The agent's <c>notify_user</c>: rate-limited, and the outcome said in words for the model.</summary>

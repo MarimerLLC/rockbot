@@ -1,7 +1,7 @@
 namespace RockBot.Ui.Services;
 
 /// <summary>
-/// Which conversation the chat page opens, as the plain client's start does (src/RockBot.Host/ui/app.js):
+/// Which conversation the chat page opens, as the plain client's start does (src/RockBot.Host/ui/app.js at 3d02433, since retired):
 /// the thread this browser last had open, while the Host's list still carries it as a user thread; else
 /// the newest user thread; else a new conversation. Pure helper — the page brings the thread list and the
 /// remembered id (chat.js, keyed per signed-in user like the transcript cache and the saved responses).

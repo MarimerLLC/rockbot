@@ -4,7 +4,7 @@ using RockBot.Kernel.Store;
 namespace RockBot.Host;
 
 /// <summary>
-/// Schedules over HTTP, for the CLI and the web client: list, update, pause, resume and cancel.
+/// Schedules over HTTP, for the CLI and the web UI: list, update, pause, resume and cancel.
 /// Creating stays with the model's <c>schedule</c> tool. The work is the kernel's
 /// <see cref="ScheduleCommands"/>, so all three behave the same; bad input is the message to show
 /// the user (400), and an id that is not an active schedule is 404.

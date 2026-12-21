@@ -74,7 +74,7 @@ builder.Services.AddSingleton<SessionRunner>(sp => ActivatorUtilities.CreateInst
 builder.Services.AddSingleton(sp => new BridgeClient(CreateMcpBridge(sp)));
 // The user's location, from the bridge's source when it has one (#973).
 builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<UserLocation>(sp, McpBridge(sp) is { } source ? [source] : []));
-// The schedule commands the web client and the CLI call (#972); the model's schedule tool holds its own.
+// The schedule commands the web UI and the CLI call (#972); the model's schedule tool holds its own.
 builder.Services.AddSingleton(sp => new ScheduleCommands(
     sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<UserLocation>()));
 builder.Services.AddSingleton<Scheduler>();

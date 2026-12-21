@@ -147,3 +147,7 @@ Ingress's address (`ROCKBOT_URL`, `ROCKBOT_TOKEN`), or
 the web UI) opens the server's sign-in; the browser returns to `Host__OAuthRedirectUri`, which
 must be `https://<the rockbot Ingress's address>/mcp-oauth/callback`: a sign-in the web UI starts
 reaches the Host by its in-cluster name, so the Host can't work the address out itself.
+
+Upgrading a cluster whose `rockbot` address served the Host and its old plain web client:
+point `ROCKBOT_URL` at `rockbothost-api` instead, and delete the old UI Ingress, which
+`kubectl apply` leaves in place: `kubectl delete ingress -n rockbot rockbot-v2-ui`.

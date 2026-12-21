@@ -26,7 +26,7 @@ public sealed class QuestionCardState
 /// <summary>
 /// The pure helpers behind the question cards and the Operations panel: what an operation is
 /// called and how its line reads, whether a link is safe to open, and the sign-in wording — all
-/// as the plain client (src/RockBot.Host/ui/app.js) writes them.
+/// as the plain client (src/RockBot.Host/ui/app.js at 3d02433, since retired) writes them.
 /// </summary>
 public static class QuestionText
 {

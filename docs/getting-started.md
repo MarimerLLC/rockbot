@@ -44,7 +44,7 @@ dotnet run --project src/RockBot.Cli -- stop demo                        # stop 
 
 ## Or use the web UI
 
-Or open the web UI (`http://127.0.0.1:5290/`, the `ui` service with Compose). It is a Blazor
+Open the web UI (`http://127.0.0.1:5290/`, the `ui` service with Compose). It is a Blazor
 Server app (`ui/RockBot.Ui`, with v1's look) that holds the Host's token itself, so the browser
 never sees it, and asks for no sign-in unless you turn on `Auth__*`. It chats (with the tool
 calls shown), lists conversations (schedule and agent sessions read-only), follows the
@@ -58,6 +58,8 @@ Both clients can also hand files to the agent: the web UI's attach button and th
 `--attach` upload files with `POST /workspace/uploads` (multipart, 50 MiB per file) and list
 their workspace paths in the message's `attachments` forwardedProp, where the agent reads
 them with its normal tools.
+
+## Data and settings
 
 `--output jsonl` prints the raw AG-UI events, one per line. The workspace and the agent's data
 are Docker volumes (`rockbot_workspace`, `rockbot_host-data`); set

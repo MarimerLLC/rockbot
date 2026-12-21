@@ -17,7 +17,7 @@ namespace RockBot.Ui.Tests;
 /// Questions, operations and MCP sign-in in the UI (UI.4b): HostClient's way to the Host's
 /// operation and sign-in endpoints against a fake Host (the ApprovalTests pattern), and the pure
 /// helpers behind the cards — the wording and behaviour all as the plain client
-/// (src/RockBot.Host/ui/app.js) has them.
+/// (src/RockBot.Host/ui/app.js at 3d02433, since retired) has them.
 /// </summary>
 [TestClass]
 public sealed class QuestionTests
