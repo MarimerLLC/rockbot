@@ -1928,7 +1928,7 @@
     // The feed card's session label (the picker's own label is ThreadListText.Label): the feed
     // has no groups, so the kind stays on the name there.
     private static string ThreadLabel(ThreadInfo thread) =>
-        (thread.Kind == "user" ? ThreadListText.DisplayName(thread) : $"{ThreadListText.DisplayName(thread)} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
+        (thread.Kind == "user" ? ThreadListText.DisplayName(thread) : $"{ThreadListText.DisplayName(thread)} ({thread.Kind})") + (thread.Running ? " · working" : "");
 
     /// <summary>The name the Saved panel gives a response's thread: the picker's label when it
     /// knows the thread, the raw id otherwise. A saved response is a copy, not a live thread, so

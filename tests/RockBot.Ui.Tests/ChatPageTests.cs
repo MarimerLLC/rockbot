@@ -387,8 +387,8 @@ public sealed class ChatThreadNamingTests
         // The fake Host's threads: main titled "Trip plan", last active Dec 20; schedule-1
         // untitled, last active Dec 19 — both on the "strong" model, neither running, in UTC
         // (the browser's zone report hasn't landed; bUnit's loose interop reports none).
-        cut.WaitForAssertion(() => Assert.Contains("Trip plan · strong · 12/20/26 12:00 AM", cut.Markup));
-        Assert.Contains("schedule-1 · strong · 12/19/26 12:00 AM", cut.Markup);
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan · strong · Dec 20, 12:00 AM", cut.Markup));
+        Assert.Contains("schedule-1 · strong · Dec 19, 12:00 AM", cut.Markup);
     }
 
     [TestMethod]

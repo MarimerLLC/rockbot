@@ -39,7 +39,7 @@ public static class ThreadListText
         }
         foreach (var kind in all.Select(t => t.Kind).Distinct(StringComparer.Ordinal)
                      .Where(kind => !Known.Any(known => known.Kind == kind)))
-            groups.Add((kind, [.. all.Where(t => t.Kind == kind)]));
+            groups.Add((string.IsNullOrWhiteSpace(kind) ? "Other" : kind, [.. all.Where(t => t.Kind == kind)]));
         return groups;
     }
 
@@ -51,7 +51,7 @@ public static class ThreadListText
         var parts = new List<string> { DisplayName(thread) };
         if (!string.IsNullOrEmpty(thread.Model))
             parts.Add(thread.Model);
-        parts.Add(TimeZoneInfo.ConvertTime(thread.LastActivity, zone).ToString("M/d/yy h:mm tt", CultureInfo.InvariantCulture));
+        parts.Add(TimeZoneInfo.ConvertTime(thread.LastActivity, zone).ToString("MMM d, h:mm tt", CultureInfo.InvariantCulture));
         if (thread.Running)
             parts.Add("working");
         return string.Join(" · ", parts);

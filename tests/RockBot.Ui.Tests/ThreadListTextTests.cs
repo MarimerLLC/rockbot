@@ -82,7 +82,7 @@ public sealed class ThreadListTextTests
     {
         var thread = Thread("t1", title: "Trip plan", running: true);
 
-        Assert.AreEqual("Trip plan · strong · 12/20/26 1:45 PM · working", ThreadListText.Label(thread, TimeZoneInfo.Utc));
+        Assert.AreEqual("Trip plan · strong · Dec 20, 1:45 PM · working", ThreadListText.Label(thread, TimeZoneInfo.Utc));
     }
 
     [TestMethod]
@@ -90,7 +90,7 @@ public sealed class ThreadListTextTests
     {
         var thread = Thread("t1", model: "");
 
-        Assert.AreEqual("t1 · 12/20/26 1:45 PM", ThreadListText.Label(thread, TimeZoneInfo.Utc),
+        Assert.AreEqual("t1 · Dec 20, 1:45 PM", ThreadListText.Label(thread, TimeZoneInfo.Utc),
             "a thread with no model reads its name and last activity, and one not running says no more");
     }
 
@@ -100,9 +100,9 @@ public sealed class ThreadListTextTests
         var east = TimeZoneInfo.CreateCustomTimeZone("Test +2", TimeSpan.FromHours(2), "Test +2", "Test +2");
         var west = TimeZoneInfo.CreateCustomTimeZone("Test -5", TimeSpan.FromHours(-5), "Test -5", "Test -5");
 
-        Assert.AreEqual("t1 · strong · 12/20/26 3:45 PM", ThreadListText.Label(Thread("t1"), east),
+        Assert.AreEqual("t1 · strong · Dec 20, 3:45 PM", ThreadListText.Label(Thread("t1"), east),
             "the browser's zone shifts the hour ahead of UTC");
-        Assert.AreEqual("t1 · strong · 12/20/26 8:45 AM", ThreadListText.Label(Thread("t1"), west),
+        Assert.AreEqual("t1 · strong · Dec 20, 8:45 AM", ThreadListText.Label(Thread("t1"), west),
             "and behind it");
     }
 }
