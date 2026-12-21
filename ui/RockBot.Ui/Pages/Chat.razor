@@ -209,6 +209,14 @@
        wrapper is a flex column so the banner and the panel keep their place in the page flow,
        as they had as the container's own children. *@
     <div class="d-flex flex-column" inert="@(_infoOpen ? "true" : null)">
+        @if (_threadActionError is not null)
+        {
+            @* A rename or remove the Host refused, where the reader is looking. *@
+            <div class="remove-confirm" role="alert">
+                <span class="remove-confirm-text">@_threadActionError</span>
+                <button type="button" class="btn btn-sm btn-secondary" @onclick="() => _threadActionError = null">Dismiss</button>
+            </div>
+        }
         @if (_confirmRemove)
         {
             @* The in-page confirmation for Remove (conversation removal): the page asks, Remove
@@ -627,6 +635,9 @@
     private ElementReference _renameButton;
     private ElementReference _renameInput;
     private bool _confirmRemove;
+    // A rename or remove the Host refused: shown in a bar under the header, where the reader is
+    // looking, not at the top of a transcript that may be scrolled far below it.
+    private string? _threadActionError;
     private string? _model;
     private string? _error;
     private string _draft = "";
@@ -1203,6 +1214,7 @@
             return;
         _renaming = false; // the rename input belonged to the old thread's picker
         _confirmRemove = false;
+        _threadActionError = null;
         StopFollowing();
         Stop(_cacheRetry);
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
@@ -1229,6 +1241,7 @@
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
         _renaming = false; // the rename input belonged to the old thread's picker
         _confirmRemove = false;
+        _threadActionError = null;
         _threadId = ThreadChoice.NewThreadId();
         _threadUnconfirmed = false; // the reader started it: no fallback to confirm
         // Remembered now: the Host makes the thread with its first message, and until then the
@@ -1301,6 +1314,7 @@
     /// A conversation the Host doesn't know yet has nothing to rename.</summary>
     private void StartRename()
     {
+        _threadActionError = null;
         if (!CanRenameThread)
             return;
         _renameTitle = _threads!.Threads.First(t => t.Id == _threadId).Title ?? "";
@@ -1354,7 +1368,7 @@
         }
         catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
         {
-            _error = ex.Message;
+            _threadActionError = ex.Message;
         }
         _focusRenameButton = true;
         StateHasChanged();
@@ -1364,6 +1378,7 @@
     /// dialog — before the Host archives the conversation.</summary>
     private void AskRemove()
     {
+        _threadActionError = null;
         if (!CanRemoveThread)
             return;
         _renaming = false; // one at a time
@@ -1398,13 +1413,13 @@
         }
         catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
         {
-            _error = ex.Message;
+            _threadActionError = ex.Message;
             StateHasChanged();
             return;
         }
         if (!removal.Removed)
         {
-            _error = removal.Error; // the Host's words: stop the run, or cancel the schedule, first
+            _threadActionError = removal.Error; // the Host's words: stop the run, or cancel the schedule, first
             StateHasChanged();
             return;
         }
