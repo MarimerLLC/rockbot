@@ -5,13 +5,14 @@ nav_order: 2
 
 # Getting started
 
-Run RockBot with Docker Compose. It runs as three containers:
+Run RockBot with Docker Compose. It runs as four containers:
 
 | Container | Holds | Network |
 |---|---|---|
 | `host` | The agent: kernel, model loop, AG-UI channel. **No credentials**, no Docker access | Reaches the bridge and the sandbox; its port is published on 127.0.0.1 for your clients |
 | `sandbox` | The model's shell and the workspace (`/work`). No credentials | Internal only: no route to the internet |
 | `bridge` | **Every key**: model provider keys, MCP server keys and OAuth tokens | The only container with a route out |
+| `ui` | The web UI. Holds the Host's access token | Reaches the Host; its port (5290) is published on 127.0.0.1 |
 
 The Host reaches the model provider through the bridge, which adds the key, so a bug in the agent
 cannot leak one. Only random tokens, scoped to each pair of containers, cross between them.
@@ -60,7 +61,7 @@ them with its normal tools.
 The new web UI ([`ui/RockBot.Ui`](https://github.com/MarimerLLC/rockbot/tree/main/ui/RockBot.Ui), Blazor Server, with v1's look) runs as the `ui` service at
 `http://127.0.0.1:5290/`. It holds the Host's token itself, so the browser never sees it, and
 asks for no sign-in unless you turn on `Auth__*`. It is being ported in stages; see the
-[web UI plan](web-ui-plan).
+[web UI plan](web-ui-plan.md).
 
 ## Data and settings
 
@@ -72,7 +73,7 @@ example with `chown 1654 <dir>`.
 
 ## Where next
 
-- [Models](models) — aliases, retries and fallbacks, background runs
-- [MCP servers](mcp-servers) — give the agent your mail, calendar and files
-- [Clients](clients) — the web UI and the CLI in detail
-- [Deployment](deployment) — from an IDE to Kubernetes
+- [Models](models.md) — aliases, retries and fallbacks, background runs
+- [MCP servers](mcp-servers.md) — give the agent your mail, calendar and files
+- [Clients](clients.md) — the web UI and the CLI in detail
+- [Deployment](deployment.md) — from an IDE to Kubernetes

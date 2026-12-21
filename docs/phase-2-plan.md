@@ -1,7 +1,7 @@
 ---
 title: "Phase 2 plan: the bridge"
 parent: Project history
-nav_order: 2
+nav_order: 4
 ---
 
 # Phase 2 plan: the bridge

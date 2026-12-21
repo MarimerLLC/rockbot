@@ -27,7 +27,7 @@ since it has no internet to install them.
 The new web UI ([`ui/RockBot.Ui`](https://github.com/MarimerLLC/rockbot/tree/main/ui/RockBot.Ui), Blazor Server, with v1's look) runs as the `ui` service at
 `http://127.0.0.1:5290/`. It holds the Host's token itself, so the browser never sees it, and
 asks for no sign-in unless you turn on `Auth__*`. It is being ported in stages; see the
-[web UI plan](web-ui-plan) for what changes from v1 and how the port is laid out.
+[web UI plan](web-ui-plan.md) for what changes from v1 and how the port is laid out.
 
 ## The CLI
 
@@ -47,11 +47,11 @@ dotnet run --project src/RockBot.Cli -- stop demo                        # stop 
 `--attach` uploads a file to the message; `--output jsonl` prints the raw AG-UI events, one per
 line. The rest of the commands cover what the other pages describe:
 
-- `rockbot approvals`, `approve`, `reject`, `rule` — [approvals](mcp-servers/approvals)
-- `rockbot ops`, `cancel`, `answer` — [operations](mcp-servers/operations) and [questions](mcp-servers/questions)
-- `rockbot signin`, `signout` — [OAuth sign-in](mcp-servers/oauth)
-- `rockbot schedules`, `schedule pause/resume/update/cancel` — [schedules](schedules)
-- `rockbot usage` — [usage](usage)
+- `rockbot approvals`, `approve`, `reject`, `rule` — [approvals](mcp-servers/approvals.md)
+- `rockbot ops`, `cancel`, `answer` — [operations](mcp-servers/operations.md) and [questions](mcp-servers/questions.md)
+- `rockbot signin`, `signout` — [OAuth sign-in](mcp-servers/oauth.md)
+- `rockbot schedules`, `schedule pause/resume/update/cancel` — [schedules](schedules.md)
+- `rockbot usage` — [usage](usage.md)
 
 ## Handing files to the agent
 

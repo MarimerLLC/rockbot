@@ -9,9 +9,8 @@ RockBot v2 began as Mini-RockBot, an experiment in a minimal harness: give a cap
 sandboxed shell and a workspace of files, and let it do the work a larger harness would put in
 code. What stays code is what keeps the agent safe, keeps it running when no model call is in
 flight, and keeps its state durable. The full design, its risks, its parity checklist and its
-decisions are in [Mini-RockBot: the design](design/mini-rockbot); phase 0, the audit of
-RockBot v1's MCP bridge that shaped it, is in [Phase 0: the MCP bridge
-audit](design/mini-rockbot-bridge-audit).
+decisions are in [Mini-RockBot: the design](design/mini-rockbot.md); phase 0, the audit of
+RockBot v1's MCP bridge that shaped it, is in [Phase 0: the MCP bridge audit](design/mini-rockbot-bridge-audit.md).
 
 ## Architecture
 
@@ -34,7 +33,7 @@ audit](design/mini-rockbot-bridge-audit).
 The agent runs as three containers — the Host (kernel), the sandbox and the bridge — with
 Docker Compose or on Kubernetes. The Host holds no credentials; the bridge holds every key and
 is the only container with a route out; the sandbox has no route to the internet at all. See
-[Getting started](getting-started) for how they fit together.
+[Getting started](getting-started.md) for how they fit together.
 
 ## Kernel
 
@@ -62,7 +61,7 @@ model's tool calls and for scripts in the sandbox alike. It connects to MCP serv
 sign-in and refresh, keeps resource-subscription streams open, and follows MCP and A2A tasks; it
 applies the approval gate to every call, whoever made it; it writes every remote piece of work to
 an operations ledger, so work outlives the run, the session and the pod; and it turns callbacks
-into inbox events. See [MCP servers](mcp-servers) and [A2A agents](a2a).
+into inbox events. See [MCP servers](mcp-servers.md) and [A2A agents](a2a.md).
 
 ## Sandbox and workspace
 
@@ -93,7 +92,8 @@ The model sees about ten tools:
 | `shell` | Run a command in the sandbox |
 | `read`, `write`, `edit` | Files in `/work`; dedicated tools because edits through a shell are error-prone |
 | `mcp_search`, `mcp_call` | Find and call MCP tools without going through a script |
-| `a2a_send` | Send to an A2A agent, or continue a task that is waiting for input |
+| `mcp_read`, `mcp_prompt` | Read an MCP server's resources; get a prompt an MCP server offers |
+| `a2a_send`, `a2a_reply` | Send to an A2A agent, or continue a task that is waiting for input; in a session another agent started, ask that agent for something before answering |
 | `spawn` | Start a background run with a prompt and a model; its result comes back as an event |
 | `ask_user`, `notify_user` | Ask a question that parks until answered; send an out-of-band notification |
 | `schedule` | Create, list, update, pause, resume, gate or cancel a schedule (cron or one-shot, in home or local time) |

@@ -1,7 +1,7 @@
 ---
 title: "Phase 1 plan: the kernel"
 parent: Project history
-nav_order: 1
+nav_order: 3
 ---
 
 # Phase 1 plan: the kernel

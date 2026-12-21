@@ -1,7 +1,7 @@
 ---
 title: "Mini-RockBot: the design"
 parent: Project history
-nav_order: 8
+nav_order: 1
 ---
 
 # Mini-RockBot: a minimal harness with RockBot's guarantees

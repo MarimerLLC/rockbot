@@ -1,7 +1,7 @@
 ---
 title: Web UI plan
 parent: Project history
-nav_order: 7
+nav_order: 9
 ---
 
 # Web UI plan: RockBot v1's Blazor UI on v2's AG-UI Host

@@ -12,8 +12,8 @@ description: "An autonomous, cloud-native personal agent."
 An autonomous, cloud-native personal agent.
 {: .fs-6 .fw-300 }
 
-[Get started](getting-started){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
-[Design](design){: .btn .fs-5 .mb-4 .mb-md-0 .mr-2 }
+[Get started](getting-started.md){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
+[Design](design.md){: .btn .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [View on GitHub](https://github.com/MarimerLLC/rockbot){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 ---
@@ -58,19 +58,19 @@ branch on GitHub.
 
 ## Documentation
 
-- [Getting started](getting-started) — run it with Docker Compose
-- [Models](models) — models, retries and fallbacks; background runs
-- [MCP servers](mcp-servers) — reaching servers through the bridge: the web, files, OAuth
+- [Getting started](getting-started.md) — run it with Docker Compose
+- [Models](models.md) — models, retries and fallbacks; background runs
+- [MCP servers](mcp-servers.md) — reaching servers through the bridge: the web, files, OAuth
   sign-in, approvals, operations, questions and watches
-- [A2A agents](a2a) — talking to other agents over A2A, and other agents asking RockBot
-- [Notifications and location](notifications-location) — push notifications; following your location
-- [Schedules](schedules) — scheduled tasks
-- [Usage](usage) — tokens and estimated cost per run
-- [Clients](clients) — the web UI and the CLI
-- [Deployment](deployment) — from an IDE to Kubernetes; telemetry; importing from v1
-- [Design](design) — the architecture and its principles
-- [Status](status) — status, roadmap and releases
-- [Project history](history) — the plans, the scorecard and the design documents
+- [A2A agents](a2a.md) — talking to other agents over A2A, and other agents asking RockBot
+- [Notifications and location](notifications-location.md) — push notifications; following your location
+- [Schedules](schedules.md) — scheduled tasks
+- [Usage](usage.md) — tokens and estimated cost per run
+- [Clients](clients.md) — the web UI and the CLI
+- [Deployment](deployment.md) — from an IDE to Kubernetes; telemetry; importing from v1
+- [Design](design.md) — the architecture and its principles
+- [Status](status.md) — status, roadmap and releases
+- [Project history](history.md) — the plans, the scorecard and the design documents
 
 ## Community
 

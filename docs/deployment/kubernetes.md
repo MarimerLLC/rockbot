@@ -9,7 +9,7 @@ nav_order: 1
 The manifests are in [`deploy/k8s/`](https://github.com/MarimerLLC/rockbot/tree/main/deploy/k8s);
 see also [deploy/k8s/README.md](https://github.com/MarimerLLC/rockbot/blob/main/deploy/k8s/README.md).
 
-The same three containers as `compose.yaml`, plus the web MCP server, in the `rockbot` namespace. They share it with the MCP servers and agents they call. Every
+The same containers as `compose.yaml` (host, sandbox, bridge and the web UI), plus the web MCP server, in the `rockbot` namespace. They share it with the MCP servers and agents they call. Every
 v2 resource carries the label `app.kubernetes.io/name: rockbot-v2`, and the network policies select only
 those pods:
 
@@ -18,11 +18,14 @@ those pods:
 | `host` (the agent) | tokens only | the bridge and the sandbox |
 | `sandbox` (model-written code) | tokens only | the bridge (MCP search and call) |
 | `bridge` | every key, the OAuth tokens, the operations ledger | the world |
+| `ui` (the web UI) | the Host's access token | the Host |
 | `web` (web_search, web_fetch, render_html, headless Chromium) | its Brave key only | the public internet, not the cluster |
 
 `40-network-policy.yaml` enforces the last column; the cluster's network plugin must enforce
-NetworkPolicy (k3s does). No pod mounts a service-account token. Only the Host is exposed,
-through a tailscale Ingress (`50-ingress.yaml`); every client still needs its access token.
+NetworkPolicy (k3s does). No pod mounts a service-account token. The Host and the web UI are
+exposed through tailscale Ingresses (`50-ingress.yaml`). Clients of the Host need its access
+token, but the UI holds that token itself, so by default anyone who can reach the UI on the
+tailnet can use the agent. Set `Auth__*` in the `rockbot-v2-ui` Secret to require a Google sign-in.
 
 - The Host admits connections from the `tailscale` namespace only. With another ingress
   controller, change that rule in an overlay.
@@ -105,7 +108,7 @@ To upgrade, push a new tag, change it in the overlay and apply again. The Deploy
 ## Telemetry
 
 The Host, the bridge and the web server can export traces, metrics and logs over OTLP; see
-[Telemetry](telemetry).
+[Telemetry](telemetry.md).
 
 ## 4. Check
 

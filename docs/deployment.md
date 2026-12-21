@@ -6,7 +6,7 @@ has_children: true
 
 # Deployment
 
-RockBot runs as a handful of containers. [Docker Compose](getting-started) is the simplest way;
+RockBot runs as a handful of containers. [Docker Compose](getting-started.md) is the simplest way;
 the pages here cover the rest.
 
 ## Running the Host from an IDE
@@ -24,8 +24,8 @@ the Host is not contained; use it for debugging.
 
 ## The child pages
 
-- [Kubernetes](deployment/kubernetes) — the same containers as Deployments, with a NetworkPolicy and a
+- [Kubernetes](deployment/kubernetes.md) — the same containers as Deployments, with a NetworkPolicy and a
   tailscale Ingress
-- [Telemetry](deployment/telemetry) — traces, metrics and logs over OTLP; the Grafana dashboard
-- [Importing from RockBot v1](deployment/import-from-v1) — a one-time copy of v1's knowledge into the
+- [Telemetry](deployment/telemetry.md) — traces, metrics and logs over OTLP; the Grafana dashboard
+- [Importing from RockBot v1](deployment/import-from-v1.md) — a one-time copy of v1's knowledge into the
   workspace

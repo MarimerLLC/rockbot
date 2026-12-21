@@ -44,10 +44,10 @@ made before `rb` existed lacks that token; add it with any random value (`openss
 
 ## What the children cover
 
-- [Web](mcp-servers/web) — search and read pages, through the web MCP server
-- [Files](mcp-servers/files) — servers that take and give files
-- [OAuth sign-in](mcp-servers/oauth) — servers that need you to sign in
-- [Approvals](mcp-servers/approvals) — a call that changes something waits for you
-- [Operations](mcp-servers/operations) — slow tools in the background
-- [Questions](mcp-servers/questions) — a server may ask you something during a call
-- [Watches](mcp-servers/watches) — told when an MCP resource changes
+- [Web](mcp-servers/web.md) — search and read pages, through the web MCP server
+- [Files](mcp-servers/files.md) — servers that take and give files
+- [OAuth sign-in](mcp-servers/oauth.md) — servers that need you to sign in
+- [Approvals](mcp-servers/approvals.md) — a call that changes something waits for you
+- [Operations](mcp-servers/operations.md) — slow tools in the background
+- [Questions](mcp-servers/questions.md) — a server may ask you something during a call
+- [Watches](mcp-servers/watches.md) — told when an MCP resource changes

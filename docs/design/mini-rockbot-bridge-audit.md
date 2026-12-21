@@ -1,7 +1,7 @@
 ---
 title: "Phase 0: the MCP bridge audit"
 parent: Project history
-nav_order: 9
+nav_order: 2
 ---
 
 # Mini-RockBot phase 0: MCP bridge audit

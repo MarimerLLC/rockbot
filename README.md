@@ -40,8 +40,9 @@ v1 on `main`.
 
 **RockBot v1**, the event-driven agent framework on a RabbitMQ message bus, lives on the
 [`rockbot-v1`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1) branch (tag `v1-final`).
-Its NuGet packages (`RockBot.*`) are released from that branch, and the
-[rockbot.dev](https://rockbot.dev) site is built from its `docs/` folder.
+Its NuGet packages (`RockBot.*`) are released from that branch, and its documentation is in
+that branch's [`docs/`](https://github.com/MarimerLLC/rockbot/tree/rockbot-v1/docs) folder. The
+[rockbot.dev](https://rockbot.dev) site documents v2 and is built from `docs/` on `main`.
 
 ## Community
 
@@ -608,7 +609,7 @@ Version 1.0.0 is in preview.
 
 A release is a branch `release/v<version>` pushed from `main`, where `<version>` matches
 `<Version>` in `Directory.Build.props` (bump that in a PR first). The `Release` workflow builds
-and tests, pushes `ghcr.io/marimerllc/rockbot-{host,bridge,sandbox,web}:<version>` and creates
+and tests, pushes `ghcr.io/marimerllc/rockbot-{host,bridge,sandbox,web,ui}:<version>` and creates
 the GitHub release `v<version>` (marked a pre-release when the version has a suffix such as
 `-preview.1`). Point the `images:` of your kustomize overlay or `ROCKBOT_IMAGE_TAG` at it.
 

@@ -1,7 +1,7 @@
 ---
 title: "Phase 3 plan: operations"
 parent: Project history
-nav_order: 3
+nav_order: 5
 ---
 
 # Phase 3 plan: operations

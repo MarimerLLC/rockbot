@@ -8,8 +8,7 @@ nav_order: 6
 
 A server may ask you something during a call (MCP elicitation), if its settings say
 `"Elicitation": "ask-user"`; without that the bridge doesn't tell the server it can ask. The
-question goes to your phone (when push is set up — see [Notifications and
-location](../notifications-location)) and to the session, as a question operation;
+question goes to your phone (when push is set up — see [Notifications and location](../notifications-location.md)) and to the session, as a question operation;
 the agent is told what is asked but can't answer it. A task's question survives a restart of the
 bridge; a plain call that asks one waits in the background and is reported lost if the bridge
 restarts first. The call's timeout doesn't count the time the question waits; a question nobody

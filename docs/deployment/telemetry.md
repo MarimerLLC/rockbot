@@ -41,7 +41,7 @@ reach ports 4317 and 4318 of any pod in the cluster; the sandbox sends nothing.
 A Grafana dashboard for all of it is in
 [`deploy/grafana/`](https://github.com/MarimerLLC/rockbot/tree/main/deploy/grafana)
 ([README](https://github.com/MarimerLLC/rockbot/blob/main/deploy/grafana/README.md)): `rockbot-v2.json` shows what a
-RockBot v2 instance sends with telemetry on (see [Kubernetes](kubernetes), Telemetry): runs, models and cost, tools, the bridge's calls to MCP servers
+RockBot v2 instance sends with telemetry on: runs, models and cost, tools, the bridge's calls to MCP servers
 and A2A agents, approvals, logs and traces.
 
 It expects the collector to send metrics to Prometheus, logs to Loki and traces to Tempo (for

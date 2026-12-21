@@ -20,5 +20,4 @@ the agent can grep it.
 docker compose -f compose.yaml -f compose.web.yaml up -d --build
 ```
 
-The web server is added to the bridge as its `web` server. See [Servers that take and give
-files](files) for how the bridge moves the files `render_html` screenshots back and forth.
+The web server is added to the bridge as its `web` server. See [Servers that take and give files](files.md) for how the bridge moves the files `render_html` screenshots back and forth.

@@ -1,7 +1,7 @@
 ---
 title: "Phase 5 plan: side by side with RockBot"
 parent: Project history
-nav_order: 5
+nav_order: 7
 ---
 
 # Phase 5 plan: side by side with RockBot
