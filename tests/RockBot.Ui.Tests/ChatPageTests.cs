@@ -11,7 +11,9 @@ using RockBot.Ui.Services;
 
 namespace RockBot.Ui.Tests;
 
-/// <summary>The UI against a fake Host: the page shows a thread's history, and the token stays on the server.</summary>
+/// <summary>The UI against a fake Host: the prerendered page shows the thread list and the loading
+/// state — the transcript loads on the circuit's pass, which this suite cannot run — and the token
+/// stays on the server.</summary>
 [TestClass]
 public sealed class ChatPageTests
 {
@@ -23,6 +25,7 @@ public sealed class ChatPageTests
     private readonly ConcurrentQueue<string> _runBodies = new();
     private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
     private volatile bool _mainRunning; // whether the thread list says main is working
+    private volatile string? _extraUserThread; // when set, a user thread newer than main rides the list
 
     [TestInitialize]
     public async Task Init()
@@ -35,16 +38,21 @@ public sealed class ChatPageTests
             _authorizations.Enqueue(context.Request.Headers.Authorization.ToString());
             await next();
         });
-        _host.MapGet("/agui/threads", () => _brokenThreads is { } type ? Results.Text("<html>not json", type) : Results.Json(new
+        _host.MapGet("/agui/threads", () =>
         {
-            defaultModel = "strong",
-            models = new[] { "strong", "local" },
-            threads = new[]
+            if (_brokenThreads is { } type)
+                return Results.Text("<html>not json", type);
+            // The Host lists most recently active first; _extraUserThread rides the list as a user
+            // thread newer than main, when the test sets one.
+            var threads = new List<object>
             {
                 new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = _mainRunning },
                 new { id = "schedule-1", kind = "schedule", model = "local", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = true },
-            },
-        }));
+            };
+            if (_extraUserThread is { } extra)
+                threads.Insert(0, new { id = extra, kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow.AddMinutes(5), running = false });
+            return Results.Json(new { defaultModel = "strong", models = new[] { "strong", "local" }, threads });
+        });
         _host.MapGet("/agui/threads/{id}/messages", (string id) => id == "main"
             ? Results.Json(new[]
             {
@@ -52,7 +60,9 @@ public sealed class ChatPageTests
                 new { seq = 2L, role = "assistant", text = "**Two** meetings.", at = DateTimeOffset.UtcNow },
                 new { seq = 3L, role = "user", text = "[Event: watch]\nThe gate opened at dawn.", at = DateTimeOffset.UtcNow },
             })
-            : Results.NotFound());
+            : id == _extraUserThread
+                ? Results.Json(new[] { new { seq = 1L, role = "user", text = "The newest thread says hello.", at = DateTimeOffset.UtcNow } })
+                : Results.NotFound());
         _host.MapPost("/agui/threads/{id}/cancel", (string id) => Results.Json(new { stopped = id == "main" }));
         _host.MapPost("/agui", async (HttpContext context) =>
         {
@@ -100,19 +110,41 @@ public sealed class ChatPageTests
     }
 
     [TestMethod]
-    public async Task ThePage_ShowsTheMainThreadsHistory_AndTheThreadList()
+    public async Task ThePrerenderedPage_ShowsTheThreadList_AndTheLoadingState_NotATranscript()
     {
+        // The prerender pass has no JavaScript: it cannot read the browser's remembered thread, so
+        // it picks the newest user thread for the picker and loads no transcript — one loaded
+        // there would be replaced when the circuit's pass opens the remembered one, a visible
+        // switch. The circuit's pass loads the history; this suite cannot run it.
         using var client = _ui.CreateClient();
         using var response = await client.GetAsync("/");
         var html = await response.Content.ReadAsStringAsync();
         Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
 
-        StringAssert.Contains(html, "What is on today?");
-        StringAssert.Contains(html, "<strong>Two</strong> meetings.");
         StringAssert.Contains(html, "schedule-1 (schedule)");
+        StringAssert.Contains(html, "Loading…");
+        Assert.DoesNotContain("What is on today?", html, "the transcript loads on the circuit's pass, not the prerender");
         Assert.DoesNotContain(Token, html, "the Host token never reaches the browser");
         Assert.IsGreaterThanOrEqualTo(2, _authorizations.Count);
         Assert.IsTrue(_authorizations.All(a => a == $"Bearer {Token}"));
+    }
+
+    [TestMethod]
+    public async Task ThePrerenderedPage_PicksTheNewestUserThread_NotAnOlderOne()
+    {
+        // The prerendered page cannot know the conversation the reader was last in (no
+        // localStorage there), so it picks the newest user thread — not the first one the list
+        // carries nor a default named "main" — for the picker; its transcript, like every
+        // transcript here, loads on the circuit's pass.
+        _extraUserThread = "recent";
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
+        StringAssert.Contains(html, "value=\"recent\"", "the newest user thread is the open one");
+        Assert.DoesNotContain("The newest thread says hello.", html, "its transcript loads on the circuit's pass, not the prerender");
+        Assert.DoesNotContain("What is on today?", html, "the older user thread's transcript stays shut");
     }
 
     [TestMethod]
@@ -129,19 +161,6 @@ public sealed class ChatPageTests
         StringAssert.Contains(html, "rb-version-popover");
         StringAssert.Contains(html, "Activity feed");
         StringAssert.Contains(html, "rb-activity-panel");
-    }
-
-    [TestMethod]
-    public async Task AnEventMessageInHistory_ShowsFolded_NotAsTheUsersWords()
-    {
-        using var client = _ui.CreateClient();
-        using var response = await client.GetAsync("/");
-        var html = await response.Content.ReadAsStringAsync();
-
-        // The kind and the first line fold into the summary, the body sits in a pre, both as the
-        // tool cards are — not in a user bubble.
-        StringAssert.Contains(html, ">watch</span>: The gate opened at dawn.");
-        StringAssert.Contains(html, "<pre class=\"tool-call-field\">The gate opened at dawn.</pre>");
     }
 
     [TestMethod]

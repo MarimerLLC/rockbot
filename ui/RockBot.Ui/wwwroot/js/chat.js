@@ -236,14 +236,16 @@ window.rbSnapshot = (function () {
             if (action === '/auth/logout') {
                 signedOut = true;
                 clear();
-                // The per-user transcript cache and saved responses (UI.5b) go with it, for the
-                // user the page registered: chatHelpers exists by the time a form can be
-                // submitted.
+                // The per-user transcript cache, saved responses and open thread go with it —
+                // every user's keys, not only the registered one's: chatHelpers exists by the
+                // time a form can be submitted.
                 if (window.chatHelpers) {
                     if (window.chatHelpers.clearTranscriptCache)
                         window.chatHelpers.clearTranscriptCache();
                     if (window.chatHelpers.clearSavedResponses)
                         window.chatHelpers.clearSavedResponses();
+                    if (window.chatHelpers.clearOpenThread)
+                        window.chatHelpers.clearOpenThread();
                 }
             }
         }, true);
@@ -318,11 +320,30 @@ function writeFeedId(key, id) {
 // signed-in user's email, or "anonymous" while the page hasn't registered one yet (the
 // circuit's first render — or while auth is off). Keyed per user so a different user on this
 // browser never sees them; the page registers it before it reads or writes the storage, and
-// sign-out clears the registered user's keys.
+// sign-out clears every user's keys.
 let storageUser = 'anonymous';
 
 function storageKey(prefix, user) {
     return 'rockbot.' + prefix + '.' + (user || storageUser);
+}
+
+// Removes every key a prefix carries — every user's, not only the registered one's: sign-out
+// takes the browser's copies of all of them, and the page may have registered a different user
+// than the one who last used this browser.
+function clearStorageKeys(prefix) {
+    try {
+        const full = 'rockbot.' + prefix + '.';
+        const keys = [];
+        for (let i = 0; i < window.localStorage.length; i++) {
+            const key = window.localStorage.key(i);
+            if (key !== null && key.startsWith(full))
+                keys.push(key);
+        }
+        for (const key of keys)
+            window.localStorage.removeItem(key);
+    } catch (e) {
+        // Nothing to clear.
+    }
 }
 
 window.chatHelpers = {
@@ -402,11 +423,31 @@ window.chatHelpers = {
     },
 
     clearTranscriptCache: function () {
+        clearStorageKeys('transcriptCache');
+    },
+
+    // The thread this browser last had open (the plain client's store.get("thread")): the chat page
+    // reopens it while the Host still carries it, else the newest user thread. Keyed per user like
+    // the transcript cache and the saved responses; storage can be unavailable, and reading then
+    // gives nothing. Cleared on sign-out.
+    getOpenThread: function (user) {
         try {
-            window.localStorage.removeItem(storageKey('transcriptCache'));
+            return window.localStorage.getItem(storageKey('openThread', user));
         } catch (e) {
-            // Nothing to clear.
+            return null;
         }
+    },
+
+    setOpenThread: function (user, threadId) {
+        try {
+            window.localStorage.setItem(storageKey('openThread', user), threadId);
+        } catch (e) {
+            // Not remembered; the page still opens, on the newest user thread next time.
+        }
+    },
+
+    clearOpenThread: function () {
+        clearStorageKeys('openThread');
     },
 
     // The responses this browser saved from agent reply bubbles (UI.5b), as JSON the page writes
@@ -429,11 +470,7 @@ window.chatHelpers = {
     },
 
     clearSavedResponses: function () {
-        try {
-            window.localStorage.removeItem(storageKey('savedResponses'));
-        } catch (e) {
-            // Nothing to clear.
-        }
+        clearStorageKeys('savedResponses');
     },
 
     endRestore: function (caughtUp, onlyIfComplete) {
