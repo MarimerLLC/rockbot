@@ -1,8 +1,10 @@
+using Microsoft.Extensions.Options;
 using RockBot.Bridge;
 using RockBot.Bridge.Approvals;
 using RockBot.Bridge.Mcp;
 using RockBot.Bridge.Operations;
 using RockBot.Bridge.Push;
+using RockBot.Bridge.Servers;
 using RockBot.Telemetry;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -14,6 +16,12 @@ if (builder.Configuration["Bridge:ConfigFile"] is { Length: > 0 } configFile)
     builder.Configuration.AddJsonFile(Path.GetFullPath(configFile), optional: true, reloadOnChange: true);
 
 builder.Services.Configure<BridgeOptions>(builder.Configuration.GetSection("Bridge"));
+// The servers and agents the user adds in the web UI: kept in the data directory (servers.json)
+// and merged into the options above, a name bridge.json or the environment defines winning.
+builder.Services.AddSingleton(sp => new ManagedServerStore(
+    sp.GetRequiredService<IConfiguration>()["Bridge:DataDirectory"] ?? "data"));
+builder.Services.AddSingleton<IConfigureOptions<BridgeOptions>, ManagedServerOptionsConfiguration>();
+builder.Services.AddSingleton<IOptionsChangeTokenSource<BridgeOptions>, ManagedServerChangeTokenSource>();
 // No overall timeout: a model stream runs as long as the provider sends, and ends when the Host hangs up.
 // A model server that is off (a local one) answers 502 within seconds, so the Host can fall back.
 builder.Services.AddHttpClient(ModelPassthrough.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan)
@@ -73,6 +81,7 @@ app.MapMcpEndpoints();
 app.MapMcpSignInEndpoints();
 app.MapApprovalEndpoints();
 app.MapOperationEndpoints();
+app.MapServerAdminEndpoints();
 RockBot.Bridge.A2A.A2AEndpoints.MapA2AEndpoints(app);
 app.MapPushEndpoints();
 RockBot.Bridge.Location.UserLocationSource.MapLocationEndpoints(app);

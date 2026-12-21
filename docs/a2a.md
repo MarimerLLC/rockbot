@@ -24,6 +24,11 @@ answers the call; one that takes a while runs as an operation, like an MCP task:
 follows it (`GetTask`, after a restart too), stops it at `TaskTimeoutMinutes` (default 60), and
 its answer reaches the session as an event. `TimeoutSeconds` (default 60) bounds each request.
 
+You can add agents from the web UI too: they are kept in `servers.json` under the bridge's data
+directory, beside the MCP servers' (see [MCP servers](mcp-servers.md)), and a name bridge.json
+defines wins and stays read-only. Their keys stay in the bridge: once saved, the UI shows them
+as `••••••`, and sending that mask back keeps the stored value.
+
 An agent can ask for input on its task. The session gets the agent's question as an event, and the
 model answers it with `a2a_send` and the operation id (`rb a2a send AGENT ANSWER --operation ID`):
 the answer continues the agent's own task, never a new one. The deadline is paused while the agent
