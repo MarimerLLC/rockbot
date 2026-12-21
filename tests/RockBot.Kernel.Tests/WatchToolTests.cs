@@ -50,15 +50,31 @@ public sealed class WatchToolTests
         Assert.IsFalse(watches.Last!.Value.ByUser);
     }
 
+    [TestMethod]
+    public async Task TheCondition_ItsConfidenceAndSkipCap_PassThrough()
+    {
+        var watches = new FakeWatches();
+        var arguments = Arguments(InputKinds.User);
+        arguments["condition"] = "Has everyone required responded?";
+        arguments["min_confidence"] = 0.8;
+        arguments["max_skips"] = 3;
+
+        await WatchTool.Create(watches).InvokeAsync(arguments);
+
+        Assert.AreEqual(("Has everyone required responded?", (double?)0.8, (int?)3), watches.Condition);
+    }
+
     private sealed class FakeWatches : IWatches
     {
         public (string Action, string? Server, string? Uri, string? Instructions, bool ByUser, string Session, string? Run)? Last;
+        public (string? Condition, double? MinConfidence, int? MaxSkips)? Condition;
 
         public Task<string> WatchAsync(
             string action, string? server, string? uri, string? purpose, string? instructions, string? id, bool byUser, string session, string? run,
-            CancellationToken ct)
+            string? condition, double? minConfidence, int? maxSkips, CancellationToken ct)
         {
             Last = (action, server, uri, instructions, byUser, session, run);
+            Condition = (condition, minConfidence, maxSkips);
             return Task.FromResult("Watching as op-1.");
         }
     }

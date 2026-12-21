@@ -196,6 +196,34 @@ public sealed class DecisionModel(IOptionsMonitor<BridgeOptions> options, IHttpC
         }
     }
 
+    private readonly SemaphoreSlim _logGate = new(1, 1);
+
+    /// <summary>
+    /// Adds a line to <c>decisions.jsonl</c> in the data directory: a record of what was decided,
+    /// to set thresholds by. A log that can't be written costs the decision nothing.
+    /// </summary>
+    public async Task LogAsync(object entry)
+    {
+        if (JsonSerializer.SerializeToNode(entry) is not JsonObject line)
+            return;
+        line["at"] = DateTimeOffset.UtcNow;
+        await _logGate.WaitAsync();
+        try
+        {
+            var directory = options.CurrentValue.DataDirectory;
+            Directory.CreateDirectory(directory);
+            await File.AppendAllTextAsync(System.IO.Path.Combine(directory, "decisions.jsonl"), line.ToJsonString() + "\n");
+        }
+        catch (IOException ex)
+        {
+            logger.LogWarning(ex, "A decision could not be logged");
+        }
+        finally
+        {
+            _logGate.Release();
+        }
+    }
+
     private DecideResult Unsure(string reason)
     {
         logger.LogInformation("A decision was answered unsure: {Reason}", reason);

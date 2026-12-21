@@ -31,7 +31,8 @@ internal sealed partial class TaskOperations
             {
                 try
                 {
-                    var result = await WatchAsync(new WatchRequest(session, run, "set", server, uri, rule.Purpose, rule.Instructions, "user", null),
+                    var result = await WatchAsync(new WatchRequest(session, run, "set", server, uri, rule.Purpose, rule.Instructions, "user", null,
+                        rule.Condition, rule.MinConfidence, rule.MaxSkips),
                         lifetime.ApplicationStopping);
                     if (result is IStatusCodeHttpResult { StatusCode: >= 400 } failed)
                         logger.LogWarning("Automatic watch on {Server} {Uri} after {Tool} not set (HTTP {Status})", server, uri, tool, failed.StatusCode);

@@ -38,3 +38,34 @@ the agent organizes:
   } ]
 }
 ```
+
+## Conditions: told only when it matters
+
+A watch can carry a `condition`, a yes/no question about the new content, such as "Has everyone
+required responded, or has someone required ruled out every time?". At each change the bridge asks
+the [decision model](../models.md#decision-model) first, and wakes the session only when the
+answer isn't a sure no:
+
+- **A no at or above `minConfidence`** (0.9 by default, 0.5 to 1) is skipped: the new content
+  becomes the baseline and nobody is woken.
+- **A yes, a less sure no, or no answer at all** (no decision model, an error, too much content)
+  wakes the session as before. The event says what the condition was judged, and how many changes
+  were skipped since the last one it heard of.
+- **`maxSkips`** (6 by default; 0: no limit) changes in a row may be skipped; the next one wakes
+  the session anyway, so a wrong "no" costs a delay, never the news.
+
+The agent's `watch` tool takes `condition`, `min_confidence` and `max_skips`; an `AutoWatch` rule
+takes `Condition`, `MinConfidence` and `MaxSkips`, which is where most of the savings are:
+
+```json
+"AutoWatch": [ {
+  "Tools": [ "create_event", "propose_more_slots" ],
+  "Uri": "scheduler://events/{shortCode}/status",
+  "Instructions": "When everyone has responded, tell me the tally and recommend a time.",
+  "Condition": "Has everyone required responded, or has someone required ruled out every time?"
+} ]
+```
+
+Each decision is a line in `decisions.jsonl` in the bridge's data directory (watch, condition,
+answer, confidence, whether it was skipped), to set thresholds by. `rockbot ops` and the web
+client show a watch's condition and how many changes it has skipped.
