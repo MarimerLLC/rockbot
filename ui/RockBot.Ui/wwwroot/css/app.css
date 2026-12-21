@@ -525,7 +525,9 @@ button.activity-icon:not(.active):focus-visible,
 .message-bubble {
     position: relative;
     max-width: 70%;
-    min-width: 0;
+    /* Wide enough for the timestamp in its top corner, so a one-word reply doesn't put the
+       time over its text. */
+    min-width: 9.5rem;
     padding: 1.4rem 1rem 0.75rem;
     border-radius: var(--rb-radius-bubble);
     overflow-wrap: break-word;
@@ -599,6 +601,7 @@ button.activity-icon:not(.active):focus-visible,
 
 .message-time {
     position: absolute;
+    white-space: nowrap;
     top: 0.3rem;
     right: 0.75rem;
     font-size: var(--rb-text-xs);
@@ -2828,7 +2831,9 @@ body.dark-mode .info-state.bad .info-state-dot { background: var(--rb-danger-fg-
 }
 
 /* v2: the conversation and model pickers in the header, and previews of workspace pages. */
-.thread-picker { width: auto; max-width: 16rem; }
+/* The picker's labels carry the model and last activity too (name · model · time), so it may
+   grow to fit them on a wide screen and still leaves the header's buttons room on a narrow one. */
+.thread-picker { width: auto; max-width: min(30rem, 45vw); }
 .model-picker { width: auto; max-width: 9rem; }
 
 /* The rename input in the picker's place (conversation naming), as wide as the picker it
