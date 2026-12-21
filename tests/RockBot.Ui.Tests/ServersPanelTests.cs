@@ -73,6 +73,21 @@ public sealed class ServersPanelTests
     public void Cleanup() => _ctx.Dispose();
 
     [TestMethod]
+    public void AServerAndAnAgentWithTheSameName_BothRender()
+    {
+        // Live, "social" is both an MCP server and an A2A agent: the two rows must not share a key.
+        _handler.Responder = r => r.Method == HttpMethod.Get && r.RequestUri!.AbsolutePath == "/servers"
+            ? Json("""
+                {"mcp":[{"name":"social","source":"config","settings":{"Url":"https://s.test/mcp"},"status":null}],
+                 "a2a":[{"name":"social","source":"config","settings":{"Url":"https://s.test/a2a"},"status":"its name is also an MCP server's, so it is not used"}]}
+                """)
+            : null;
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("https://s.test/a2a", cut.Markup));
+        Assert.Contains("https://s.test/mcp", cut.Markup);
+    }
+
+    [TestMethod]
     public void BothListsRenderAndConfigEntriesHaveNoButtons()
     {
         var cut = _ctx.Render<ServersPanel>();
