@@ -26,27 +26,62 @@
             <span class="chat-title-text">RockBot</span>
         </h1>
         <div class="status-row">
-            <label class="visually-hidden" for="thread-picker">Conversation</label>
-            <select id="thread-picker" class="form-select form-select-sm thread-picker" value="@_threadId"
-                    disabled="@_uploading"
-                    @onchange="e => SelectThreadAsync(e.Value?.ToString())">
-                @* The open thread the list doesn't know yet: a new conversation, or the fallback
-                   a load carried while the Host was unreachable. With no thread chosen at all the
-                   picker stays empty. *@
-                @if (_threadId.Length > 0 && (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId)))
-                {
-                    <option value="@_threadId" selected="true">@_threadId</option>
-                }
-                @if (_threads is not null)
-                {
-                    @foreach (var thread in _threads.Threads)
+            @if (_renaming)
+            {
+                @* The rename input in the picker's place: the conversation's current title to
+                   edit, Enter or the check saving it, Escape or the x cancelling back. *@
+                <label class="visually-hidden" for="thread-rename">Conversation name</label>
+                <input id="thread-rename" class="form-control form-control-sm thread-rename"
+                       @ref="_renameInput" placeholder="Conversation name"
+                       @bind="_renameTitle" @bind:event="oninput" @onkeydown="HandleRenameKeyDownAsync" />
+                <button type="button" class="icon-btn" @onclick="ConfirmRenameAsync" title="Save name"
+                        aria-label="Save name">
+                    <RbIcon Name="check" Size="15" />
+                </button>
+                <button type="button" class="icon-btn" @onclick="CancelRename" title="Cancel renaming"
+                        aria-label="Cancel renaming">
+                    <RbIcon Name="x" Size="15" />
+                </button>
+            }
+            else
+            {
+                <label class="visually-hidden" for="thread-picker">Conversation</label>
+                <select id="thread-picker" class="form-select form-select-sm thread-picker" value="@_threadId"
+                        disabled="@_uploading"
+                        @onchange="e => SelectThreadAsync(e.Value?.ToString())">
+                    @* The open thread the list doesn't know yet: a new conversation, or the fallback
+                       a load carried while the Host was unreachable. With no thread chosen at all the
+                       picker stays empty. *@
+                    @if (_threadId.Length > 0 && (_threads is null || !_threads.Threads.Any(t => t.Id == _threadId)))
                     {
-                        @* selected follows _threadId, so the picker keeps showing the open thread when
-                           the list re-renders (a new session arriving at the top must not take over). *@
-                        <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadLabel(thread)</option>
+                        <option value="@_threadId" selected="true">@_threadId</option>
                     }
-                }
-            </select>
+                    @if (_threads is not null)
+                    {
+                        @foreach (var thread in _threads.Threads)
+                        {
+                            @* selected follows _threadId, so the picker keeps showing the open thread when
+                               the list re-renders (a new session arriving at the top must not take over). *@
+                            <option value="@thread.Id" selected="@(thread.Id == _threadId)">@ThreadLabel(thread)</option>
+                        }
+                    }
+                </select>
+                @* Rename and Remove (conversation naming): the pencil swaps the picker for the
+                   inline name input; the trash asks in the page before the Host archives the
+                   conversation. Both wait on a thread the Host knows — a new conversation has no
+                   name to give and nothing to remove yet — and Remove waits on the conversation
+                   not working. *@
+                <button type="button" id="rename-thread" class="icon-btn" @ref="_renameButton"
+                        @onclick="StartRename" title="Rename conversation" aria-label="Rename conversation"
+                        disabled="@(!CanRenameThread)">
+                    <RbIcon Name="pencil" Size="15" />
+                </button>
+                <button type="button" id="remove-thread" class="icon-btn" @onclick="AskRemove"
+                        title="@(_confirmRemove ? "Remove asked below" : OpenThreadWorking ? "Stop it first" : "Remove conversation")"
+                        aria-label="Remove conversation" disabled="@(!CanRemoveThread || _confirmRemove)">
+                    <RbIcon Name="trash" Size="15" />
+                </button>
+            }
             <button type="button" id="new-chat" class="icon-btn" @onclick="NewThreadAsync" title="New conversation"
                     aria-label="New conversation" disabled="@_uploading">
                 <RbIcon Name="plus" Size="15" />
@@ -174,6 +209,16 @@
        wrapper is a flex column so the banner and the panel keep their place in the page flow,
        as they had as the container's own children. *@
     <div class="d-flex flex-column" inert="@(_infoOpen ? "true" : null)">
+        @if (_confirmRemove)
+        {
+            @* The in-page confirmation for Remove (conversation removal): the page asks, Remove
+               and Cancel answer — never a browser dialog. *@
+            <div class="remove-confirm" role="alert">
+                <span class="remove-confirm-text">Remove this conversation?</span>
+                <button type="button" class="btn btn-sm btn-danger" @onclick="ConfirmRemoveAsync">Remove</button>
+                <button type="button" class="btn btn-sm btn-secondary" @onclick="CancelRemove">Cancel</button>
+            </div>
+        }
         @* The MCP sign-in prompts (UI.4b), under the header as v1's banner sits: the servers that
            need a sign-in or are being signed in to, from the bridge's list. *@
         <McpSignInBanner Servers="NeedingSignIn" Starting="_signInStarting" Errors="_signInErrors"
@@ -571,6 +616,17 @@
     // Host still carries it, else the newest user thread takes over. The reader picking a thread
     // or starting a new conversation ends it.
     private bool _threadUnconfirmed;
+    // Renaming and removing the open conversation: the rename input open in the picker's place,
+    // with the title being typed in it; the flags that move focus into the input once the render
+    // that opened it has landed, and back to the pencil once it has gone; and the Remove button's
+    // armed in-page confirmation.
+    private bool _renaming;
+    private string _renameTitle = "";
+    private bool _focusRenameInput;
+    private bool _focusRenameButton;
+    private ElementReference _renameButton;
+    private ElementReference _renameInput;
+    private bool _confirmRemove;
     private string? _model;
     private string? _error;
     private string _draft = "";
@@ -867,6 +923,30 @@
                     // The header went before the render landed: focus stays where the browser puts it.
                 }
             }
+            else if (_focusRenameInput && _renaming)
+            {
+                _focusRenameInput = false;
+                try
+                {
+                    await _renameInput.FocusAsync(); // the rename input opened: focus starts in it
+                }
+                catch (JSException)
+                {
+                    // The input went before the render landed: nothing to focus.
+                }
+            }
+            else if (_focusRenameButton && !_renaming)
+            {
+                _focusRenameButton = false;
+                try
+                {
+                    await _renameButton.FocusAsync(); // the rename went: focus returns to the pencil
+                }
+                catch (JSException)
+                {
+                    // The header went before the render landed: focus stays where the browser puts it.
+                }
+            }
             await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", false);
             return;
         }
@@ -1121,6 +1201,8 @@
                     // land there, not in another thread
         if (string.IsNullOrWhiteSpace(threadId) || threadId == _threadId)
             return;
+        _renaming = false; // the rename input belonged to the old thread's picker
+        _confirmRemove = false;
         StopFollowing();
         Stop(_cacheRetry);
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
@@ -1145,6 +1227,8 @@
         StopFollowing();
         Stop(_cacheRetry);
         _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
+        _renaming = false; // the rename input belonged to the old thread's picker
+        _confirmRemove = false;
         _threadId = ThreadChoice.NewThreadId();
         _threadUnconfirmed = false; // the reader started it: no fallback to confirm
         // Remembered now: the Host makes the thread with its first message, and until then the
@@ -1185,6 +1269,177 @@
         try
         {
             await JS.InvokeVoidAsync("chatHelpers.setOpenThread", _storageUser, _threadId);
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    // ── Renaming and removing the conversation ─────────────────────────────
+
+    /// <summary>True while the Host's list knows the open thread: a new conversation — or one a
+    /// load couldn't confirm — has no name to give and nothing to remove yet.</summary>
+    private bool OpenThreadKnown => _threads?.Threads.Any(t => t.Id == _threadId) == true;
+
+    /// <summary>True while the open conversation is working — this page streaming its run, or the
+    /// Host's list saying it is working, whatever its kind — so Remove waits with "Stop it first".</summary>
+    private bool OpenThreadWorking
+    {
+        get
+        {
+            var thread = _threads?.Threads.FirstOrDefault(t => t.Id == _threadId);
+            return thread is not null && (_running || thread.Running);
+        }
+    }
+
+    private bool CanRenameThread => !_uploading && OpenThreadKnown;
+
+    private bool CanRemoveThread => !_uploading && OpenThreadKnown && !OpenThreadWorking;
+
+    /// <summary>The pencil swaps the picker for the rename input, with the open conversation's
+    /// current title in it; focus moves into the input once the render that opened it has landed.
+    /// A conversation the Host doesn't know yet has nothing to rename.</summary>
+    private void StartRename()
+    {
+        if (!CanRenameThread)
+            return;
+        _renameTitle = _threads!.Threads.First(t => t.Id == _threadId).Title ?? "";
+        _confirmRemove = false; // one at a time: the picker is in rename mode now
+        _renaming = true;
+        _focusRenameInput = true;
+        StateHasChanged();
+    }
+
+    /// <summary>Escape or the x cancels: the picker comes back with the title as it was, and
+    /// focus returns to the pencil.</summary>
+    private void CancelRename()
+    {
+        _renaming = false;
+        _renameTitle = "";
+        _focusRenameButton = true;
+        StateHasChanged();
+    }
+
+    /// <summary>The rename input's keys: Enter saves, Escape cancels, as the check and the x do.</summary>
+    private async Task HandleRenameKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+            await ConfirmRenameAsync();
+        else if (e.Key == "Escape")
+            CancelRename();
+    }
+
+    /// <summary>Enter or the check saves: the Host takes the title — an empty one clears it back
+    /// to the id — and the thread list is read again, so the picker shows the name as the Host
+    /// has it. Focus returns to the pencil either way.</summary>
+    private async Task ConfirmRenameAsync()
+    {
+        if (!_renaming)
+            return;
+        var title = _renameTitle.Trim();
+        _renaming = false;
+        _renameTitle = "";
+        StateHasChanged();
+        try
+        {
+            await Host.RenameThreadAsync(_threadId, title);
+            try
+            {
+                _threads = await Host.GetThreadsAsync();
+            }
+            catch (Exception ex) when (IsHostFailure(ex))
+            {
+                // The list didn't arrive; the next refresh brings it. The rename itself went.
+            }
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _error = ex.Message;
+        }
+        _focusRenameButton = true;
+        StateHasChanged();
+    }
+
+    /// <summary>The trash asks in the page — a small inline confirmation, never a browser
+    /// dialog — before the Host archives the conversation.</summary>
+    private void AskRemove()
+    {
+        if (!CanRemoveThread)
+            return;
+        _renaming = false; // one at a time
+        _confirmRemove = true;
+        StateHasChanged();
+    }
+
+    private void CancelRemove()
+    {
+        _confirmRemove = false;
+        StateHasChanged();
+    }
+
+    /// <summary>The confirmation's Remove: the Host archives the conversation — it leaves the
+    /// thread list, and nothing is deleted. Its transcript copy leaves this browser's cache with
+    /// it, the thread list is read again, and the page falls back to the choice the first load
+    /// makes: the newest remaining thread, or a new conversation when none remain. The Host's
+    /// refusal — the conversation is working, or an active schedule owns it — shows in the
+    /// page's error.</summary>
+    private async Task ConfirmRemoveAsync()
+    {
+        if (!_confirmRemove)
+            return;
+        var threadId = _threadId;
+        _confirmRemove = false;
+        StateHasChanged();
+
+        ThreadRemoval removal;
+        try
+        {
+            removal = await Host.RemoveThreadAsync(threadId);
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _error = ex.Message;
+            StateHasChanged();
+            return;
+        }
+        if (!removal.Removed)
+        {
+            _error = removal.Error; // the Host's words: stop the run, or cancel the schedule, first
+            StateHasChanged();
+            return;
+        }
+
+        await ForgetTranscriptAsync(threadId); // the removed conversation keeps no copy here
+        StopFollowing();
+        Stop(_cacheRetry);
+        _cacheRetry = null; // nulled at once: a newer retry must never stop a source already disposed
+        ClearSettledCards();
+        CancelSave();
+        _items = null;
+        _refreshing = false;
+        _error = null;
+        _model = null; // the thread the refresh chooses brings its own
+        _threadId = ""; // the refresh chooses again, as at the page's load: ThreadChoice
+        await RefreshAsync();
+        await RememberOpenThreadAsync(); // the thread the refresh chose
+        if (_refreshing)
+            StartCacheRetry(); // the Host couldn't be reached: ask again until the history arrives
+        await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
+    }
+
+    /// <summary>Drops a thread's entry from this browser's transcript cache (UI.5b): a removed
+    /// conversation keeps no copy of its transcript here. A write that fails only means the
+    /// stale copy waits for the Host — which no longer lists it — to take it out of the page's
+    /// way.</summary>
+    private async Task ForgetTranscriptAsync(string threadId)
+    {
+        try
+        {
+            var cache = await ReadTranscriptCacheAsync();
+            if (!cache.Any(t => t.ThreadId == threadId))
+                return;
+            _transcriptCache = [.. cache.Where(t => t.ThreadId != threadId)];
+            await JS.InvokeVoidAsync("chatHelpers.setTranscriptCache", _storageUser, JsonSerializer.Serialize(_transcriptCache, StorageJson));
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
         {
@@ -1645,15 +1900,19 @@
         await JS.InvokeVoidAsync("chatHelpers.setDarkMode", _dark);
     }
 
+    /// <summary>A thread's name: its title when it has one, else its id.</summary>
+    private static string DisplayName(ThreadInfo thread) =>
+        string.IsNullOrWhiteSpace(thread.Title) ? thread.Id : thread.Title;
+
     private static string ThreadLabel(ThreadInfo thread) =>
-        (thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
+        (thread.Kind == "user" ? DisplayName(thread) : $"{DisplayName(thread)} ({thread.Kind})") + (thread.Running ? " ·  working" : "");
 
     /// <summary>The name the Saved panel gives a response's thread: the picker's label when it
     /// knows the thread, the raw id otherwise. A saved response is a copy, not a live thread, so
     /// the working marker the picker adds is left off.</summary>
     private string SavedThreadLabel(string threadId) =>
         _threads?.Threads.FirstOrDefault(t => t.Id == threadId) is { } thread
-            ? thread.Kind == "user" ? thread.Id : $"{thread.Id} ({thread.Kind})"
+            ? thread.Kind == "user" ? DisplayName(thread) : $"{DisplayName(thread)} ({thread.Kind})"
             : threadId;
 
     // ── The feed (UI.3) ────────────────────────────────────────────────────

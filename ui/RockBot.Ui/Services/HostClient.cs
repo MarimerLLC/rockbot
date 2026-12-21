@@ -17,14 +17,20 @@ public sealed class HostConnectionOptions
     public string AccessToken { get; set; } = "";
 }
 
-/// <summary>A thread as the Host lists it.</summary>
-public sealed record ThreadInfo(string Id, string Kind, string Model, DateTimeOffset Created, DateTimeOffset LastActivity, bool Running);
+/// <summary>A thread as the Host lists it. <see cref="Title"/> is the conversation's name —
+/// null while it has none, and then its <see cref="Id"/> names it.</summary>
+public sealed record ThreadInfo(
+    string Id, string Kind, string Model, DateTimeOffset Created, DateTimeOffset LastActivity, bool Running, string? Title = null);
 
 /// <summary>The Host's thread list, with the model aliases it offers.</summary>
 public sealed record ThreadList(string DefaultModel, IReadOnlyList<string> Models, IReadOnlyList<ThreadInfo> Threads);
 
 /// <summary>One message of a thread's history.</summary>
 public sealed record HistoryMessage(long Seq, string Role, string Text, DateTimeOffset At);
+
+/// <summary>What removing a thread did: whether the Host took it, and — when it refused —
+/// the message to show (the thread is working, or an active schedule owns it).</summary>
+public sealed record ThreadRemoval(bool Removed, string? Error);
 
 /// <summary>
 /// One feed notification, as the Host stores it: output no client asked for (a schedule's reply,
@@ -186,6 +192,33 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             return [];
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<HistoryMessage>>(ct) ?? [];
+    }
+
+    /// <summary>Names a thread (<c>PATCH /agui/threads/{id}</c>): the title it carries from then
+    /// on, or null (or an empty one) to clear it back to its id. Throws
+    /// <see cref="HostRefusedException"/> when the Host refuses (no such thread, or a title over
+    /// its cap); the message is the Host's reason.</summary>
+    public Task RenameThreadAsync(string threadId, string? title, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(new HttpMethod("PATCH"), $"agui/threads/{Uri.EscapeDataString(threadId)}")
+        {
+            // The title goes even when it is null: that is how a title is cleared.
+            Content = JsonContent.Create(new { title }),
+        }, ct);
+
+    /// <summary>Removes a thread from the picker (<c>DELETE /agui/threads/{id}</c>): the Host
+    /// archives it — it leaves the thread list, and nothing is deleted. A refusal the page can
+    /// show (409: the thread is working, or belongs to an active schedule) comes back as the
+    /// result's <see cref="ThreadRemoval.Error"/>; any other failure throws
+    /// <see cref="HostRefusedException"/>.</summary>
+    public async Task<ThreadRemoval> RemoveThreadAsync(string threadId, CancellationToken ct = default)
+    {
+        using var response = await http.SendAsync(
+            new HttpRequestMessage(HttpMethod.Delete, $"agui/threads/{Uri.EscapeDataString(threadId)}"), ct);
+        if (response.IsSuccessStatusCode)
+            return new ThreadRemoval(true, null);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+            return new ThreadRemoval(false, await ErrorOfAsync(response, ct));
+        throw new HostRefusedException(await ErrorOfAsync(response, ct), response.StatusCode);
     }
 
     /// <summary>The approvals waiting for the user's decision, as the Host lists them

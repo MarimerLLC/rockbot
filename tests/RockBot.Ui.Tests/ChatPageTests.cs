@@ -1,12 +1,20 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using AngleSharp.Dom;
+using Bunit;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using RockBot.Ui.Pages;
 using RockBot.Ui.Services;
 
 namespace RockBot.Ui.Tests;
@@ -26,6 +34,7 @@ public sealed class ChatPageTests
     private volatile string? _brokenThreads; // a content type to answer /agui/threads with garbage in
     private volatile bool _mainRunning; // whether the thread list says main is working
     private volatile string? _extraUserThread; // when set, a user thread newer than main rides the list
+    private volatile string? _mainTitle; // the title the thread list carries for main
 
     [TestInitialize]
     public async Task Init()
@@ -46,7 +55,7 @@ public sealed class ChatPageTests
             // thread newer than main, when the test sets one.
             var threads = new List<object>
             {
-                new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = _mainRunning },
+                new { id = "main", kind = "user", model = "strong", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = _mainRunning, title = _mainTitle },
                 new { id = "schedule-1", kind = "schedule", model = "local", created = DateTimeOffset.UtcNow, lastActivity = DateTimeOffset.UtcNow, running = true },
             };
             if (_extraUserThread is { } extra)
@@ -145,6 +154,22 @@ public sealed class ChatPageTests
         StringAssert.Contains(html, "value=\"recent\"", "the newest user thread is the open one");
         Assert.DoesNotContain("The newest thread says hello.", html, "its transcript loads on the circuit's pass, not the prerender");
         Assert.DoesNotContain("What is on today?", html, "the older user thread's transcript stays shut");
+    }
+
+    [TestMethod]
+    public async Task ThePrerenderedPage_LabelsAThread_WithItsTitle()
+    {
+        // The picker's label is the conversation's title when it has one — the id only while it
+        // has none — and the kind suffix stays on the threads that aren't the user's.
+        _mainTitle = "Trip plan";
+        using var client = _ui.CreateClient();
+        using var response = await client.GetAsync("/");
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, html);
+        StringAssert.Contains(html, "Trip plan", "the titled thread shows its title, not its id");
+        StringAssert.Contains(html, "schedule-1 (schedule)", "the untitled thread keeps the id with its kind");
+        StringAssert.Contains(html, "value=\"main\"", "the open thread is still the one chosen");
     }
 
     [TestMethod]
@@ -307,4 +332,333 @@ public sealed class ChatPageTests
     public void MissingConnectionSettings_AreRefused(string url, string token) =>
         Assert.ThrowsExactly<InvalidOperationException>(() =>
             HostClient.Validate(new HostConnectionOptions { Url = url, AccessToken = token }));
+}
+
+
+/// <summary>
+/// Renaming and removing the open conversation: the Chat page's pencil and trash against a
+/// recording handler standing in for the Host (the ServersPanelTests pattern). The rename input
+/// swaps the picker and sends the title; Remove asks in the page — never in a browser dialog —
+/// then the Host archives the conversation, its transcript copy leaves the browser's cache, and
+/// the newest remaining thread opens; the Host's 409 refusal shows in the page's error.
+/// </summary>
+[TestClass]
+public sealed class ChatThreadNamingTests
+{
+    private RecordingHandler _handler = null!;
+    private BunitContext _ctx = null!;
+    private FeedService _feed = null!;
+
+    [TestInitialize]
+    public void Init()
+    {
+        _handler = new RecordingHandler();
+        var http = new HttpClient(_handler) { BaseAddress = new Uri("http://host.test/") };
+        _ctx = new BunitContext();
+        _ctx.JSInterop.Mode = JSRuntimeMode.Loose; // the page's many chat.js calls need no setup
+        var host = new HostClient(http, new StubFactory(http));
+        _feed = new FeedService(host, NullLogger<FeedService>.Instance);
+        _ctx.Services.AddSingleton(host);
+        _ctx.Services.AddSingleton(_feed);
+        _ctx.Services.AddSingleton(new UiOptions());
+        // bUnit's authentication doubles, unauthenticated: the page's sign-out form (an
+        // AuthorizeView) renders nothing for a user who is not signed in, and the transcript
+        // cache and saved responses key off the anonymous user.
+        _ctx.AddAuthorization().SetNotAuthorized();
+    }
+
+    [TestCleanup]
+    public void Cleanup()
+    {
+        _ctx.Dispose();
+        _feed.Dispose();
+    }
+
+    [TestMethod]
+    public void ThePicker_LabelsTheThread_WithItsTitle()
+    {
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+        Assert.Contains("schedule-1 (schedule)", cut.Markup);
+    }
+
+    [TestMethod]
+    public async Task Rename_SwapsThePickerForAnInput_AndSendsTheTitle()
+    {
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        // The pencil swaps the picker for the input, prefilled with the current title.
+        await cut.Find("#rename-thread").ClickAsync();
+        cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find("#thread-rename")));
+        Assert.DoesNotContain("thread-picker", cut.Markup, "the picker goes while the input is open");
+        Assert.AreEqual("Trip plan", cut.Find("#thread-rename").GetAttribute("value"));
+
+        await cut.Find("#thread-rename").InputAsync("  Holiday  ");
+        await Button(cut, "Save name").ClickAsync();
+
+        cut.WaitForAssertion(() =>
+        {
+            var patched = _handler.Of(HttpMethod.Patch, "/agui/threads/main").Single();
+            Assert.AreEqual("Holiday", JsonNode.Parse(patched.Body!)!["title"]!.GetValue<string>(), "the title goes trimmed");
+        });
+        cut.WaitForAssertion(() => Assert.Contains("Holiday", cut.Markup));
+        Assert.DoesNotContain("thread-rename", cut.Markup);
+    }
+
+    [TestMethod]
+    public async Task Rename_AnEmptyTitle_ClearsIt_BackToTheId()
+    {
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#rename-thread").ClickAsync();
+        await cut.Find("#thread-rename").InputAsync("   ");
+        await Button(cut, "Save name").ClickAsync();
+
+        cut.WaitForAssertion(() => Assert.Contains("value=\"main\"", cut.Find("#thread-picker").OuterHtml));
+    }
+
+    [TestMethod]
+    public async Task Rename_EscapeCancels_AndSendsNothing()
+    {
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#rename-thread").ClickAsync();
+        await cut.Find("#thread-rename").InputAsync("Holiday");
+        await cut.Find("#thread-rename").KeyDownAsync(Key.Escape);
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("thread-rename", cut.Markup));
+        Assert.IsEmpty(_handler.Of(HttpMethod.Patch, "/agui/threads/main"));
+        Assert.Contains("Trip plan", cut.Markup, "the title stays as it was");
+    }
+
+    [TestMethod]
+    public async Task RenameAndRemove_AreDisabled_ForANewConversation()
+    {
+        // A conversation the Host doesn't know yet — the page's own new one — has no name to
+        // give and nothing to remove.
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#new-chat").ClickAsync();
+
+        cut.WaitForAssertion(() =>
+        {
+            Assert.IsTrue(cut.Find("#rename-thread").HasAttribute("disabled"));
+            Assert.IsTrue(cut.Find("#remove-thread").HasAttribute("disabled"));
+        });
+    }
+
+    [TestMethod]
+    public async Task Remove_IsDisabled_WhileTheThreadWorks_SayStopItFirst()
+    {
+        _handler.Running.Add("main"); // the Host's list says main is working
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        var trash = cut.Find("#remove-thread");
+        Assert.IsTrue(trash.HasAttribute("disabled"));
+        Assert.AreEqual("Stop it first", trash.GetAttribute("title"));
+    }
+
+    [TestMethod]
+    public async Task Remove_AsksFirst_ThenRemoves_AndOpensTheNewestRemainingThread()
+    {
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        // The trash asks in the page; nothing goes to the Host before the confirm.
+        await cut.Find("#remove-thread").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Remove this conversation?", cut.Markup));
+        Assert.IsEmpty(_handler.Of(HttpMethod.Delete, "/agui/threads/main"), "nothing sent before the confirm");
+
+        // Cancel keeps the conversation.
+        await Button(cut, "Cancel").ClickAsync();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Remove this conversation?", cut.Markup));
+        Assert.IsEmpty(_handler.Of(HttpMethod.Delete, "/agui/threads/main"));
+
+        // Asking again and confirming: the Host archives it, the page drops its transcript copy
+        // from the browser's cache, reads the list again and opens the newest remaining thread.
+        _ctx.JSInterop.Setup<string?>("chatHelpers.getTranscriptCache").SetResult(
+            """[{"threadId":"main","messages":[{"role":"user","text":"cached","at":"2026-12-20T00:00:00Z"}]}]""");
+        await cut.Find("#remove-thread").ClickAsync();
+        await Button(cut, "Remove").ClickAsync();
+
+        cut.WaitForAssertion(() => Assert.AreEqual(1, _handler.Of(HttpMethod.Delete, "/agui/threads/main").Count()));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("other", cut.Find("#thread-picker").GetAttribute("value"), "the newest remaining thread opens");
+            Assert.Contains("Hello from other.", cut.Markup, "its transcript is on screen");
+            Assert.DoesNotContain("Remove this conversation?", cut.Markup);
+        });
+        // The removed conversation's entry left the transcript cache: the last write the page
+        // made carries no main.
+        var lastWrite = _ctx.JSInterop.Invocations.Last(i => i.Identifier == "chatHelpers.setTranscriptCache");
+        Assert.DoesNotContain("\"threadId\":\"main\"", lastWrite.Arguments[1] as string ?? "");
+    }
+
+    [TestMethod]
+    public async Task Remove_TheLastThreadGoes_AndANewConversationOpens()
+    {
+        _handler.KeepOnlyMain = true; // after the removal the list carries no user thread
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#remove-thread").ClickAsync();
+        await Button(cut, "Remove").ClickAsync();
+
+        cut.WaitForAssertion(() => Assert.AreEqual(1, _handler.Of(HttpMethod.Delete, "/agui/threads/main").Count()));
+        cut.WaitForAssertion(() =>
+        {
+            var value = cut.Find("#thread-picker").GetAttribute("value");
+            StringAssert.StartsWith(value, "web-", "a new conversation's id takes the page");
+        });
+    }
+
+    [TestMethod]
+    public async Task Remove_ARefusal_ShowsTheHostsMessage()
+    {
+        _handler.DeleteResponder = _ => new HttpResponseMessage(HttpStatusCode.Conflict)
+        {
+            Content = new StringContent("""{"detail":"This conversation is working. Stop it first."}""", Encoding.UTF8, "application/json"),
+        };
+        // CascadingAuthenticationState, as the app's Routes.razor gives the page: the sign-out
+        // form's AuthorizeView and the page's own auth state both read it from there.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#remove-thread").ClickAsync();
+        await Button(cut, "Remove").ClickAsync();
+
+        cut.WaitForAssertion(() => Assert.Contains("This conversation is working. Stop it first.", cut.Markup));
+        Assert.Contains("thread-picker", cut.Markup, "the conversation stays");
+    }
+
+    /// <summary>A button by its accessible title, however the markup wraps it.</summary>
+    private static IElement Button<T>(IRenderedComponent<T> cut, string title) where T : IComponent =>
+        cut.FindAll("button").Single(b => b.GetAttribute("title") == title || b.TextContent.Trim() == title);
+
+    /// <summary>The Host as the tests see it: every request is recorded; the thread list, the
+    /// rename and the removal are answered from the fake Host's own state — titles by thread id
+    /// and the ids removed — so a rename or a removal shows in the list the page reads back.</summary>
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public ConcurrentQueue<Recorded> Requests { get; } = new();
+
+        /// <summary>The titles the fake Host carries, by thread id.</summary>
+        public Dictionary<string, string?> Titles { get; } = new(StringComparer.Ordinal)
+        {
+            ["main"] = "Trip plan",
+            ["other"] = null,
+            ["schedule-1"] = null,
+        };
+
+        /// <summary>The ids the fake Host has removed (archived): they leave its list.</summary>
+        public HashSet<string> Removed { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The ids its list says are working.</summary>
+        public HashSet<string> Running { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>When set, the list after a removal carries no other user thread: main is the only one.</summary>
+        public bool KeepOnlyMain { get; set; }
+
+        /// <summary>Decides the DELETE answer when set (the 409 refusals); otherwise the delete goes through.</summary>
+        public Func<HttpRequestMessage, HttpResponseMessage>? DeleteResponder { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
+            var path = request.RequestUri!.AbsolutePath;
+            Requests.Enqueue(new Recorded(request.Method, path, body));
+
+            if (request.Method == HttpMethod.Patch && path.StartsWith("/agui/threads/", StringComparison.Ordinal))
+            {
+                var id = path["/agui/threads/".Length..];
+                var title = JsonNode.Parse(body ?? "{}")!["title"]?.GetValue<string>();
+                Titles[id] = string.IsNullOrWhiteSpace(title) ? null : title!.Trim();
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+            if (request.Method == HttpMethod.Delete && path.StartsWith("/agui/threads/", StringComparison.Ordinal))
+            {
+                if (DeleteResponder is { } refuse)
+                    return refuse(request);
+                Removed.Add(path["/agui/threads/".Length..]);
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+            if (request.Method == HttpMethod.Get && path == "/agui/threads")
+                return ThreadList();
+            if (request.Method == HttpMethod.Get && path.EndsWith("/messages", StringComparison.Ordinal))
+                return History(path.Split('/')[3]);
+            if (path is "/approvals" or "/operations" or "/mcp/signin")
+                return Json("[]");
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        }
+
+        public IEnumerable<Recorded> Of(HttpMethod method, string path) =>
+            Requests.Where(r => r.Method == method && r.Path == path);
+
+        private HttpResponseMessage ThreadList()
+        {
+            var list = new JsonArray();
+            var all = new[] { ("main", "user"), ("other", "user"), ("schedule-1", "schedule") };
+            foreach (var (id, kind) in all)
+            {
+                if (Removed.Contains(id) || (KeepOnlyMain && Removed.Contains("main") && id != "main" && kind == "user"))
+                    continue;
+                list.Add(new JsonObject
+                {
+                    ["id"] = id,
+                    ["kind"] = kind,
+                    ["model"] = "strong",
+                    ["created"] = "2026-12-01T00:00:00Z",
+                    ["lastActivity"] = id == "main" ? "2026-12-20T00:00:00Z" : "2026-12-19T00:00:00Z",
+                    ["running"] = Running.Contains(id),
+                    ["title"] = Titles.TryGetValue(id, out var title) ? title : null,
+                });
+            }
+            return Json(new JsonObject { ["defaultModel"] = "strong", ["models"] = new JsonArray("strong"), ["threads"] = list }.ToJsonString());
+        }
+
+        private static HttpResponseMessage History(string id) =>
+            Json(new JsonArray(new JsonObject
+            {
+                ["seq"] = 1L,
+                ["role"] = "user",
+                ["text"] = $"Hello from {id}.",
+                ["at"] = "2026-12-20T00:00:00Z",
+            }).ToJsonString());
+    }
+
+    private sealed record Recorded(HttpMethod Method, string Path, string? Body);
+
+    private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    /// <summary>The stream factory the HostClient asks for; the tests never stream.</summary>
+    private sealed class StubFactory(HttpClient client) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => client;
+    }
+
 }

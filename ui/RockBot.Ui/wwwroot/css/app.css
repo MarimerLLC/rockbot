@@ -2830,6 +2830,27 @@ body.dark-mode .info-state.bad .info-state-dot { background: var(--rb-danger-fg-
 /* v2: the conversation and model pickers in the header, and previews of workspace pages. */
 .thread-picker { width: auto; max-width: 16rem; }
 .model-picker { width: auto; max-width: 9rem; }
+
+/* The rename input in the picker's place (conversation naming), as wide as the picker it
+   swaps for, and the inline Remove confirmation under the header: the page asks there,
+   never in a browser dialog. */
+.thread-rename { width: auto; max-width: 12rem; }
+.remove-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--rb-space-2);
+    padding: var(--rb-space-2) var(--rb-space-3);
+    border-bottom: 1px solid var(--rb-border);
+    background: var(--rb-danger-100);
+    color: var(--rb-danger-fg);
+    font-size: 0.875rem;
+}
+.remove-confirm-text { margin-right: auto; }
+body.dark-mode .remove-confirm {
+    background: var(--rb-danger-100-dark);
+    color: var(--rb-danger-fg-dark);
+}
 .workspace-page {
     display: block;
     width: 100%;

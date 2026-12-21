@@ -261,6 +261,63 @@ public sealed class SessionTests
         StringAssert.Contains(lines[3], "\"text\":\"Don't + two.\"");
     }
 
+    [TestMethod]
+    public async Task TheTitle_IsSetTrimmed_AndAnEmptyOneClearsIt()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+
+        Assert.IsTrue(await fx.Store.SetSessionTitleAsync("s1", "  Trip plan  "));
+        Assert.AreEqual("Trip plan", (await fx.Store.GetSessionAsync("s1"))!.Title);
+
+        Assert.IsTrue(await fx.Store.SetSessionTitleAsync("s1", "   "));
+        Assert.IsNull((await fx.Store.GetSessionAsync("s1"))!.Title, "an empty title clears back to the id");
+
+        Assert.IsFalse(await fx.Store.SetSessionTitleAsync("no-such-session", "x"), "no such session");
+    }
+
+    [TestMethod]
+    public async Task ATitleOverTheCap_IsRefused_NotTruncated()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+
+        await Assert.ThrowsExactlyAsync<ArgumentException>(
+            () => fx.Store.SetSessionTitleAsync("s1", new string('x', KernelStore.MaxTitleChars + 1), CancellationToken.None));
+        Assert.IsNull((await fx.Store.GetSessionAsync("s1"))!.Title, "the refused title changes nothing");
+
+        Assert.IsTrue(await fx.Store.SetSessionTitleAsync("s1", new string('x', KernelStore.MaxTitleChars), CancellationToken.None));
+        Assert.AreEqual(KernelStore.MaxTitleChars, (await fx.Store.GetSessionAsync("s1"))!.Title!.Length);
+    }
+
+    [TestMethod]
+    public async Task Archiving_HidesTheSessionFromTheList_AndKeepsEverythingElse()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("s2", "user", "test");
+        await fx.Store.AppendMessagesAsync("s1", [new ChatMessage(ChatRole.User, "hello")]);
+
+        Assert.IsTrue(await fx.Store.ArchiveSessionAsync("s1"));
+        var listed = await fx.Store.ListSessionsAsync(["user"], 10);
+        Assert.HasCount(1, listed);
+        Assert.AreEqual("s2", listed[0].Session.Id, "the archived session leaves the list");
+
+        // Nothing is deleted: the session stays readable by id, with its messages.
+        var archived = await fx.Store.GetSessionAsync("s1");
+        Assert.IsNotNull(archived);
+        Assert.IsNotNull(archived!.ArchivedAt);
+        Assert.HasCount(1, await fx.Store.GetMessagesAsync("s1"));
+
+        // A message arriving later does not un-archive it.
+        await fx.Store.AppendMessagesAsync("s1", [new ChatMessage(ChatRole.User, "still here")]);
+        Assert.IsNotNull((await fx.Store.GetSessionAsync("s1"))!.ArchivedAt);
+        Assert.HasCount(2, await fx.Store.GetMessagesAsync("s1"));
+        Assert.IsFalse((await fx.Store.ListSessionsAsync(["user"], 10)).Any(l => l.Session.Id == "s1"));
+
+        Assert.IsFalse(await fx.Store.ArchiveSessionAsync("no-such-session"), "no such session");
+    }
+
     private static UsageContent Usage(long input, long output) =>
         new(new UsageDetails { InputTokenCount = input, OutputTokenCount = output, TotalTokenCount = input + output });
 }

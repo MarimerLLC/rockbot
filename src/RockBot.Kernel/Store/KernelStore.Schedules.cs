@@ -79,6 +79,18 @@ public sealed partial class KernelStore
         return found.Count > 0 ? found[0] : null;
     }
 
+    /// <summary>The session's enabled schedule — active or paused —; null when the session has no
+    /// schedule or its schedule has ended. Used before a session a schedule owns is archived.</summary>
+    public async Task<ScheduleInfo?> GetActiveScheduleForSessionAsync(string sessionId, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"SELECT {ScheduleColumns} FROM schedules WHERE session_id = $session AND enabled = 1;";
+        command.Parameters.AddWithValue("$session", sessionId);
+        var found = await ReadSchedulesAsync(command, ct);
+        return found.Count > 0 ? found[0] : null;
+    }
+
     /// <summary>Pauses a schedule: it stops firing until resumed. False when there is no enabled schedule with that id.</summary>
     public Task<bool> PauseScheduleAsync(string id, CancellationToken ct = default) => UpdateScheduleAsync(id, "paused = 1", ct);
 

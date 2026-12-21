@@ -11,7 +11,9 @@ namespace RockBot.Host;
 /// <summary>
 /// The AG-UI channel: <c>POST /agui</c> puts a message in a thread's inbox and streams the run that takes it as server-sent
 /// events; <c>GET /agui/threads</c> lists the threads a client may show, <c>GET /agui/threads/{id}/messages</c>
-/// returns one's history, and <c>POST /agui/threads/{id}/cancel</c> stops the run a thread is working on.
+/// returns one's history, <c>POST /agui/threads/{id}/cancel</c> stops the run a thread is working on,
+/// <c>PATCH /agui/threads/{id}</c> names or clears a thread's, and <c>DELETE /agui/threads/{id}</c>
+/// archives one — nothing is hard-deleted.
 /// </summary>
 public static class AgUiEndpoints
 {
@@ -36,6 +38,8 @@ public static class AgUiEndpoints
         app.MapGet("/agui/threads", ThreadsAsync);
         app.MapGet("/agui/threads/{threadId}/messages", HistoryAsync);
         app.MapPost("/agui/threads/{threadId}/cancel", CancelAsync);
+        app.MapPatch("/agui/threads/{threadId}", PatchThreadAsync);
+        app.MapDelete("/agui/threads/{threadId}", DeleteThreadAsync);
         app.MapGet("/agui/notify", NotifyAsync);
     }
 
@@ -228,9 +232,46 @@ public static class AgUiEndpoints
             threads = sessions.Select(s => new
             {
                 id = s.Session.Id, kind = s.Session.Kind, model = s.Session.Model, created = s.Session.CreatedAt,
-                lastActivity = s.LastActivity, running = s.Session.OpenRun is not null,
+                lastActivity = s.LastActivity, running = s.Session.OpenRun is not null, title = s.Session.Title,
             }),
         });
+    }
+
+    /// <summary>The body of a thread PATCH: the title to give the thread; null (or left out)
+    /// clears it.</summary>
+    public sealed record PatchThreadBody(string? Title);
+
+    /// <summary>Names a thread (<c>PATCH /agui/threads/{id}</c>): the title it carries from then
+    /// on, or null to clear it back to its id. 404 for a thread the Host doesn't know; 400 for a
+    /// title over <see cref="KernelStore.MaxTitleChars"/> characters — refused, not truncated.</summary>
+    private static async Task<IResult> PatchThreadAsync(string threadId, PatchThreadBody? body, KernelStore store, CancellationToken ct)
+    {
+        if (await store.GetSessionAsync(threadId, ct) is null)
+            return Results.NotFound();
+        var title = body?.Title;
+        if (title is not null && title.Trim().Length > KernelStore.MaxTitleChars)
+            return Results.Json(new { error = $"A title carries at most {KernelStore.MaxTitleChars} characters." },
+                statusCode: StatusCodes.Status400BadRequest);
+        await store.SetSessionTitleAsync(threadId, title, ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>Removes a thread (<c>DELETE /agui/threads/{id}</c>): the Host archives it — it
+    /// leaves the thread list, and nothing is deleted. 404 for a thread the Host doesn't know;
+    /// 409 while its run is working, or while an enabled schedule owns it — the message says
+    /// what to stop or cancel first. Archiving one already archived is 204 all the same.</summary>
+    private static async Task<IResult> DeleteThreadAsync(string threadId, KernelStore store, CancellationToken ct)
+    {
+        var session = await store.GetSessionAsync(threadId, ct);
+        if (session is null)
+            return Results.NotFound();
+        if (session.OpenRun is not null)
+            return Results.Problem("This conversation is working. Stop it first.", statusCode: StatusCodes.Status409Conflict);
+        if (await store.GetActiveScheduleForSessionAsync(threadId, ct) is not null)
+            return Results.Problem("This conversation belongs to an active schedule. Cancel the schedule first.",
+                statusCode: StatusCodes.Status409Conflict);
+        await store.ArchiveSessionAsync(threadId, ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, CancellationToken ct)
