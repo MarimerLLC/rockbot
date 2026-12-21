@@ -11,6 +11,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using RockBot.Bridge.Mcp;
 using ModelContextProtocol.Server;
 
@@ -173,6 +175,48 @@ public sealed class McpFilesTests
 
         Assert.AreEqual("failed", result.Error);
         StringAssert.Contains(result.Content[0].Text, "could not be saved to the workspace");
+    }
+
+    [TestMethod]
+    public async Task AStagingPathThatLeavesTheServer_IsRefused_BeforeAnyKeyIsSent()
+    {
+        // Defense in depth: Problem() refuses a staging path that leaves the server when it is
+        // saved, but settings can arrive another way. SendServerAsync compares the resolved
+        // target's origin with the server's URL and refuses — attaching no header — when they
+        // differ. The recording handler below stands in for the network: it must see no request.
+        var handler = new RecordingHandler();
+        var services = new ServiceCollection();
+        services.AddOptions();
+        services.Configure<BridgeOptions>(o => o.Workspace = new WorkspaceSettings { Url = "http://workspace.invalid", Token = "tok" });
+        services.AddHttpClient(McpFiles.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        var provider = services.BuildServiceProvider();
+        var files = new McpFiles(provider.GetRequiredService<IHttpClientFactory>(),
+            provider.GetRequiredService<IOptionsMonitor<BridgeOptions>>(), NullLogger<McpFiles>.Instance);
+
+        // The server's own URL is one origin; the staging path redirects the request — and the
+        // server's key — to another. Fetching the staged attachment must be refused, not sent.
+        var settings = new McpServerSettings { Url = "http://127.0.0.1:1/mcp", Headers = { ["X-Api-Key"] = FilesServer.Key } };
+        settings.Files.EndpointPath = "//elsewhere.example/attachments";
+        settings.Files.Downloads["fetch_tool"] = new();
+        var answered = new McpCallResponse(false, null, [new McpContentItem("text", """{"attachmentId":"abc123","name":"f.pdf"}""")]);
+
+        var result = await files.CompleteAsync("drive", settings, "fetch_tool", answered, CancellationToken.None);
+
+        Assert.IsTrue(result.IsError);
+        StringAssert.Contains(result.Content[0].Text, "another origin");
+        Assert.IsEmpty(handler.Requests, "the other origin was never contacted, so the server's key never left the bridge");
+    }
+
+    /// <summary>Records every request the bridge sends through it, so a test can prove none was.</summary>
+    private sealed class RecordingHandler : HttpMessageHandler
+    {
+        public List<Uri> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri!);
+            return Task.FromResult(new HttpResponseMessage());
+        }
     }
 
     /// <summary>An MCP server with a staging endpoint and two tools that use it.</summary>
