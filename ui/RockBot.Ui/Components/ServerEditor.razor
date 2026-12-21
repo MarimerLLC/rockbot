@@ -1,0 +1,685 @@
+@* The server editor (#981), in the Servers tab's place: the MCP server and A2A agent forms, over
+    the settings the list returned — the form's fields change, the ones it doesn't show (ToolEffects,
+    Files, AutoWatch, the OAuth client's metadata URL) keep their values — and the Advanced (JSON)
+    box that shows and takes the whole settings; going back to the form, the box's settings are what
+    the form is filled from, so those hidden fields keep what the box holds. A mask left in a field
+    keeps the stored secret. An add refuses a name the list already holds, of either kind. Escape
+    closes the editor before the dialog does — but not from a textarea or a select, whose Escape is
+    their own, and after asking first when there are unsaved changes. *@
+
+@using System.Globalization
+@using System.Text.Json
+@using System.Text.Json.Nodes
+@using System.Text.RegularExpressions
+@inject HostClient Host
+
+<div class="server-editor" id="rb-server-editor" role="group" aria-labelledby="rb-server-editor-title"
+     tabindex="-1" @ref="_root" @onkeydown:stopPropagation="true" @onkeydown="OnKeyDownAsync">
+    <h3 class="activity-section-title" id="rb-server-editor-title">@Heading</h3>
+
+    <label class="schedule-field">
+        <span>Name</span>
+        @if (Adding)
+        {
+            <input class="form-control" type="text" id="rb-server-name" @bind="_name" @bind:event="oninput"
+                   aria-describedby="rb-server-name-hint" />
+            <small id="rb-server-name-hint" class="info-muted">1 to 64 characters of letters, digits, '-' or '_'.</small>
+        }
+        else
+        {
+            @* Renaming is not supported: the name is the key the settings are stored under. *@
+            <input class="form-control" type="text" id="rb-server-name" value="@Entry!.Name" readonly
+                   aria-describedby="rb-server-rename-hint" />
+            <small id="rb-server-rename-hint" class="info-muted">The name cannot be changed here; remove this server and add it again to rename it.</small>
+        }
+    </label>
+
+    @if (_jsonMode)
+    {
+        <label class="schedule-field">
+            <span>Settings (JSON)</span>
+            <textarea class="form-control font-monospace" rows="12" spellcheck="false" id="rb-server-json"
+                      @bind="_jsonText" @bind:event="oninput"
+                      @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown"></textarea>
+        </label>
+        <p class="info-note">What is sent is what this box holds — the bridge's shape, as bridge.json writes it@(Mcp ? "; a standard mcpServers entry works too" : "")</p>
+    }
+    else
+    {
+        <label class="schedule-field">
+            <span>URL</span>
+            <input class="form-control" type="text" id="rb-server-url" @bind="_url" @bind:event="oninput"
+                   aria-describedby="@(OriginalUrlHasMaskedQuery ? "rb-server-url-query-hint" : null)" />
+            @if (OriginalUrlHasMaskedQuery)
+            {
+                <small id="rb-server-url-query-hint" class="info-muted">The query is hidden because it may hold a key; leave it as is to keep it.</small>
+            }
+        </label>
+
+        @if (Mcp)
+        {
+            <label class="schedule-field">
+                <span>Transport</span>
+                <select class="form-select" id="rb-server-transport" value="@_transport"
+                        @onchange='e => _transport = e.Value?.ToString() ?? "auto"'
+                        @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown">
+                    @foreach (var mode in TransportOptions)
+                    {
+                        <option value="@mode" selected="@(mode == _transport)">@mode</option>
+                    }
+                </select>
+            </label>
+        }
+
+        @* Headers: rows of name and value. A value that is still the mask keeps the stored one;
+           a row whose name is empty is not sent. *@
+        <div class="schedule-field">
+            <span class="form-label mb-1">Headers</span>
+            @for (var i = 0; i < _headers.Count; i++)
+            {
+                var index = i; // the for variable is shared; the row's handlers need this one's
+                var row = _headers[i];
+                <div class="d-flex gap-1 mb-1" @key="row.Id">
+                    <input class="form-control" type="text" placeholder="Name" aria-label="Header name" value="@row.Name"
+                           @oninput='e => SetHeader(index, row, e.Value?.ToString() ?? "", row.Value)' />
+                    <input class="form-control" type="password" placeholder="Value" aria-label="Header value" value="@row.Value"
+                           @oninput='e => SetHeader(index, row, row.Name, e.Value?.ToString() ?? "")' />
+                    <button type="button" class="row-icon-btn danger" title="Remove header" aria-label="Remove header"
+                            @onclick="() => _headers.Remove(row)">
+                        <RbIcon Name="x" Size="14" />
+                    </button>
+                </div>
+            }
+            <button type="button" class="btn btn-sm btn-outline-secondary"
+                    @onclick='() => _headers.Add(new HeaderRow(Guid.NewGuid().ToString("N"), "", ""))'>
+                Add header
+            </button>
+        </div>
+
+        @if (Mcp)
+        {
+            <label class="schedule-field">
+                <span>Auth</span>
+                <select class="form-select" id="rb-server-auth" value="@_auth"
+                        @onchange='e => _auth = e.Value?.ToString() ?? "none"'
+                        @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown">
+                    <option value="none" selected="@(_auth == "none")">none</option>
+                    <option value="oauth" selected="@(_auth == "oauth")">OAuth</option>
+                </select>
+            </label>
+            @if (_auth == "oauth")
+            {
+                <label class="schedule-field">
+                    <span>OAuth client ID</span>
+                    <input class="form-control" type="text" id="rb-server-client-id" @bind="_clientId" @bind:event="oninput" />
+                </label>
+                <label class="schedule-field">
+                    <span>OAuth client secret</span>
+                    <input class="form-control" type="password" id="rb-server-client-secret" @bind="_clientSecret" @bind:event="oninput"
+                           aria-describedby="rb-server-secret-hint" />
+                    <small id="rb-server-secret-hint" class="info-muted">Leaving the mask keeps the stored secret.</small>
+                </label>
+                <label class="schedule-field">
+                    <span>Scopes (space-separated)</span>
+                    <input class="form-control" type="text" id="rb-server-scopes" @bind="_scopes" @bind:event="oninput" />
+                </label>
+            }
+
+            <label class="schedule-field">
+                <span>Allowed tools (comma- or newline-separated)</span>
+                <textarea class="form-control" rows="2" id="rb-server-allowed" @bind="_allowedTools" @bind:event="oninput"
+                          @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown"></textarea>
+            </label>
+            <label class="schedule-field">
+                <span>Denied tools (comma- or newline-separated)</span>
+                <textarea class="form-control" rows="2" id="rb-server-denied" @bind="_deniedTools" @bind:event="oninput"
+                          @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown"></textarea>
+            </label>
+        }
+
+        <label class="schedule-field">
+            <span>Timeout (seconds)</span>
+            <input class="form-control" type="number" id="rb-server-timeout" min="1" value="@_timeoutSeconds"
+                   @oninput='e => _timeoutSeconds = e.Value?.ToString() ?? ""' />
+        </label>
+
+        @if (Mcp)
+        {
+            <label class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="rb-server-tasks" checked="@_tasks"
+                       @onchange="e => _tasks = e.Value is true" />
+                <span class="form-check-label">Tasks</span>
+            </label>
+        }
+
+        <label class="schedule-field">
+            <span>Task timeout (minutes)</span>
+            <input class="form-control" type="number" id="rb-server-task-timeout" min="0" step="any" value="@_taskTimeoutMinutes"
+                   @oninput='e => _taskTimeoutMinutes = e.Value?.ToString() ?? ""' />
+        </label>
+
+        @if (Mcp)
+        {
+            <label class="schedule-field">
+                <span>Elicitation</span>
+                <select class="form-select" id="rb-server-elicitation" value="@_elicitation"
+                        @onchange='e => _elicitation = e.Value?.ToString() ?? "off"'
+                        @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown">
+                    @foreach (var value in ElicitationOptions)
+                    {
+                        <option value="@value" selected="@(value == _elicitation)">@value</option>
+                    }
+                </select>
+            </label>
+            <label class="form-check mb-2">
+                <input class="form-check-input" type="checkbox" id="rb-server-trust" checked="@_trustAnnotations"
+                       @onchange="e => _trustAnnotations = e.Value is true" />
+                <span class="form-check-label">Trust annotations</span>
+            </label>
+        }
+        else
+        {
+            <label class="schedule-field">
+                <span>Effect</span>
+                <select class="form-select" id="rb-server-effect" value="@_effect"
+                        @onchange='e => _effect = e.Value?.ToString() ?? "writes"'
+                        @onkeydown:stopPropagation="true" @onkeydown="KeepFieldKeyDown">
+                    @foreach (var value in EffectOptions)
+                    {
+                        <option value="@value" selected="@(value == _effect)">@value</option>
+                    }
+                </select>
+            </label>
+        }
+    }
+
+    @if (_error is { Length: > 0 } error)
+    {
+        <div class="mcp-question-error small" role="alert">@error</div>
+    }
+    @if (_jsonError is { Length: > 0 } jsonError)
+    {
+        <div class="mcp-question-error small" role="alert">@jsonError</div>
+    }
+
+    @if (_discarding)
+    {
+        <div class="approval-actions">
+            <span>Discard changes?</span>
+            <button type="button" class="btn btn-sm btn-outline-danger" @onclick="CloseAsync">Yes</button>
+            <button type="button" class="btn btn-sm" @onclick="KeepEditing">No</button>
+        </div>
+    }
+
+    <div class="approval-actions">
+        <button type="button" class="btn btn-sm btn-primary" disabled="@_busy" @onclick="SaveAsync">Save</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" aria-pressed="@(_jsonMode ? "true" : "false")"
+                @onclick="ToggleJson">
+            @(_jsonMode ? "Back to the form" : "Advanced (JSON)")
+        </button>
+        <button type="button" class="btn btn-sm" disabled="@_busy" @onclick="() => OnCancel.InvokeAsync()">Cancel</button>
+    </div>
+</div>
+
+@code {
+    /// <summary>Whether this edits an MCP server (the full form) or an A2A agent (the short one).</summary>
+    [Parameter] public bool Mcp { get; set; }
+
+    /// <summary>The entry being edited, or null when adding.</summary>
+    [Parameter] public ServerEntry? Entry { get; set; }
+
+    /// <summary>Every name the loaded list holds, of either kind: adding under one of them is
+    /// refused, not a silent replacement of that server.</summary>
+    [Parameter] public IReadOnlyList<string> ExistingNames { get; set; } = [];
+
+    /// <summary>Ran after a save went through: the panel closes the editor and refreshes the list.</summary>
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    /// <summary>Ran when the editor was cancelled (Cancel, or the discard question answered Yes).</summary>
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private bool Adding => Entry is null;
+
+    /// <summary>What the bridge shows in place of every secret — including a URL's whole query
+    /// (the bridge's ServerAdminEndpoints.SecretMask).</summary>
+    private const string SecretMask = "••••••";
+
+    // The form's fields.
+    private string _name = "";
+    private string _url = "";
+    private string _transport = "auto";
+    private readonly List<HeaderRow> _headers = [];
+    private string _auth = "none";
+    private string _clientId = "";
+    private string _clientSecret = "";
+    private string _scopes = "";
+    private string _allowedTools = "";
+    private string _deniedTools = "";
+    private string _timeoutSeconds = "60";
+    private bool _tasks;
+    private string _taskTimeoutMinutes = "60";
+    private string _elicitation = "off";
+    private bool _trustAnnotations = true;
+    private string _effect = "writes";
+
+    /// <summary>One header row: an id so the rows keep their place when one is removed.</summary>
+    private sealed record HeaderRow(string Id, string Name, string Value);
+
+    // The settings the merge starts from — the ones the list returned, or the ones the JSON box
+    // held when the form was last filled from it — so the fields the form doesn't show keep their
+    // values.
+    private JsonObject? _original;
+    private bool _populated;
+
+    // The Advanced (JSON) box.
+    private bool _jsonMode;
+    private string _jsonText = "";
+    private string? _jsonError;
+
+    private string? _error;
+    private bool _busy;
+    private ElementReference _root;
+
+    // The form's fields as the editor opened with, and the box as it was generated: Escape asks
+    // before closing when the user has moved away from either.
+    private string _pristine = "";
+    private string _jsonPristine = "";
+    private bool _discarding;
+
+    private static readonly Regex NamePattern = new("^[A-Za-z0-9_-]{1,64}$", RegexOptions.Compiled);
+
+    private string Heading => Adding
+        ? Mcp ? "Add MCP server" : "Add A2A agent"
+        : Mcp ? $"Edit MCP server — {Entry!.Name}" : $"Edit A2A agent — {Entry!.Name}";
+
+    // A select keeps a value the settings carry beyond the usual ones, rather than changing it.
+    private IEnumerable<string> TransportOptions =>
+        _transport is not ("auto" or "sse" or "streamable-http") ? ["auto", "sse", "streamable-http", _transport] : ["auto", "sse", "streamable-http"];
+
+    private IEnumerable<string> ElicitationOptions =>
+        _elicitation is not ("off" or "ask-user") ? ["off", "ask-user", _elicitation] : ["off", "ask-user"];
+
+    private IEnumerable<string> EffectOptions =>
+        _effect is not ("read-only" or "writes" or "destructive") ? ["read-only", "writes", "destructive", _effect] : ["read-only", "writes", "destructive"];
+
+    protected override void OnParametersSet()
+    {
+        if (_populated)
+            return;
+        _populated = true;
+        _original = Entry?.Settings.ValueKind == JsonValueKind.Object ? JsonObject.Create(Entry!.Settings) : null;
+        Populate(_original ?? new JsonObject(), null);
+        _pristine = Snapshot();
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+            await _root.FocusAsync(); // focus starts in the editor, as the dialog's does
+    }
+
+    /// <summary>Fills the form from settings in the bridge's shape; a document's name fills the
+    /// Name field when adding and it is still empty.</summary>
+    private void Populate(JsonObject settings, string? name)
+    {
+        _url = Str(settings, "Url") ?? "";
+        _transport = Str(settings, "TransportMode") is { Length: > 0 } mode ? mode : "auto";
+        _headers.Clear();
+        if (settings["Headers"] is JsonObject headers)
+            foreach (var (headerName, value) in headers)
+                _headers.Add(new HeaderRow(Guid.NewGuid().ToString("N"), headerName,
+                    value is JsonValue { } node && node.TryGetValue(out string? text) ? text : ""));
+        _auth = string.Equals(Str(settings, "Auth")?.Trim(), "oauth", StringComparison.OrdinalIgnoreCase) ? "oauth" : "none";
+        _clientId = _clientSecret = _scopes = "";
+        if (settings["OAuth"] is JsonObject oauth)
+        {
+            _clientId = Str(oauth, "ClientId") ?? "";
+            _clientSecret = Str(oauth, "ClientSecret") ?? "";
+            _scopes = string.Join(" ", Strings(oauth["Scopes"]));
+        }
+        _allowedTools = string.Join(", ", Strings(settings["AllowedTools"]));
+        _deniedTools = string.Join(", ", Strings(settings["DeniedTools"]));
+        _timeoutSeconds = Number(settings["TimeoutSeconds"], "60");
+        _tasks = Bool(settings, "Tasks", fallback: false);
+        _taskTimeoutMinutes = Number(settings["TaskTimeoutMinutes"], "60");
+        _elicitation = Str(settings, "Elicitation") is { Length: > 0 } elicitation ? elicitation : "off";
+        _trustAnnotations = Bool(settings, "TrustAnnotations", fallback: true);
+        _effect = Str(settings, "Effect") is { Length: > 0 } effect ? effect : "writes";
+        if (Adding && name is { Length: > 0 })
+            _name = name;
+    }
+
+    /// <summary>The settings to send: the form's fields over the ones the list returned. A field
+    /// the form shows always goes — clearing it clears the setting — and the ones it doesn't show
+    /// keep their values.</summary>
+    private JsonObject BuildSettings()
+    {
+        var settings = _original is { } original ? (JsonObject)original.DeepClone() : new JsonObject();
+        settings["Url"] = _url.Trim();
+        settings["Headers"] = HeadersObject();
+        if (Mcp)
+        {
+            settings["TransportMode"] = _transport;
+            if (_auth == "oauth")
+            {
+                settings["Auth"] = "oauth";
+                var oauth = settings["OAuth"] as JsonObject ?? new JsonObject();
+                oauth["ClientId"] = _clientId.Length > 0 ? _clientId : null;
+                oauth["ClientSecret"] = _clientSecret.Length > 0 ? _clientSecret : null;
+                oauth["Scopes"] = ScopesObject();
+                settings["OAuth"] = oauth;
+            }
+            else
+            {
+                // The form says no sign-in, so the OAuth block goes with it: a mask left in it
+                // would have the bridge look for a stored secret this server no longer has.
+                settings.Remove("Auth");
+                settings.Remove("OAuth");
+            }
+            settings["AllowedTools"] = ToolsObject(_allowedTools);
+            settings["DeniedTools"] = ToolsObject(_deniedTools);
+            settings["Tasks"] = _tasks;
+            settings["Elicitation"] = _elicitation;
+            settings["TrustAnnotations"] = _trustAnnotations;
+        }
+        else
+        {
+            settings["Effect"] = _effect;
+        }
+        // An unparseable number keeps the value the list returned, or the default; Save refuses one.
+        settings["TimeoutSeconds"] = int.TryParse(_timeoutSeconds.Trim(), out var timeout)
+            ? timeout : (int)KeptNumber(settings, "TimeoutSeconds", 60);
+        settings["TaskTimeoutMinutes"] = double.TryParse(_taskTimeoutMinutes.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var taskTimeout)
+            ? taskTimeout : KeptNumber(settings, "TaskTimeoutMinutes", 60);
+        return settings;
+    }
+
+    private JsonObject HeadersObject()
+    {
+        var headers = new JsonObject();
+        foreach (var row in _headers)
+            if (row.Name.Trim().Length > 0)
+                headers[row.Name.Trim()] = row.Value;
+        return headers;
+    }
+
+    /// <summary>One header row's field changed: the row is replaced, its id keeping its place.</summary>
+    private void SetHeader(int index, HeaderRow row, string name, string? value) =>
+        _headers[index] = row with { Name = name, Value = value ?? "" };
+
+    private static JsonArray ToolsObject(string text) =>
+        [.. text.Split(',', '\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(t => (JsonNode?)t)];
+
+    private JsonArray ScopesObject() =>
+        [.. _scopes.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Select(s => (JsonNode?)s)];
+
+    /// <summary>What an unparseable number field keeps: the value the list returned, or the default.</summary>
+    private static double KeptNumber(JsonObject settings, string name, double fallback) =>
+        settings[name] is JsonValue { } value
+            ? value.TryGetValue(out int whole) ? whole : value.TryGetValue(out double number) ? number : fallback
+            : fallback;
+
+    private async Task SaveAsync()
+    {
+        if (_busy)
+            return;
+        _error = null;
+        _jsonError = null;
+
+        var name = Adding ? _name.Trim() : Entry!.Name;
+        JsonObject settings;
+        if (_jsonMode)
+        {
+            // What the box holds is what goes, as it is (a standard entry converted).
+            var parsed = TryParseJson();
+            if (parsed is null)
+                return; // the box keeps what was typed, with the message under it
+            if (ForeignDocumentName(parsed.Name) is { } foreign)
+            {
+                _error = $"this document is for the server '{foreign}', not '{Entry!.Name}'";
+                return;
+            }
+            settings = parsed.Settings;
+            if (Adding && name.Length == 0 && parsed.Name is { Length: > 0 } fromDocument)
+                name = _name = fromDocument;
+        }
+        else
+        {
+            settings = BuildSettings();
+            if (!int.TryParse(_timeoutSeconds.Trim(), out var timeout))
+            {
+                _error = "The timeout must be a whole number of seconds.";
+                return;
+            }
+            if (timeout < 1)
+            {
+                _error = "The timeout must be at least 1 second.";
+                return;
+            }
+            if (!double.TryParse(_taskTimeoutMinutes.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var taskTimeout))
+            {
+                _error = "The task timeout must be a number of minutes.";
+                return;
+            }
+            if (taskTimeout < 0)
+            {
+                _error = "The task timeout cannot be negative.";
+                return;
+            }
+        }
+
+        if (Adding && !NamePattern.IsMatch(name))
+        {
+            _error = "The name must be 1 to 64 characters of letters, digits, '-' or '_'.";
+            return;
+        }
+        if (Adding && ExistingNames.Any(existing => string.Equals(existing, name, StringComparison.OrdinalIgnoreCase)))
+        {
+            _error = $"a server named {name} already exists; edit it instead";
+            return;
+        }
+        if (MaskedQueryRefusal(settings) is { } maskedQuery)
+        {
+            _error = maskedQuery;
+            return;
+        }
+
+        _busy = true;
+        StateHasChanged();
+        try
+        {
+            if (Mcp)
+                await Host.SaveMcpServerAsync(name, settings);
+            else
+                await Host.SaveA2AAgentAsync(name, settings);
+            await OnSaved.InvokeAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _error = ex.Message; // the form stays open with the error under it
+        }
+        finally
+        {
+            _busy = false;
+        }
+        StateHasChanged();
+    }
+
+    /// <summary>The Advanced (JSON) toggle: form to box, the form merged over the original; box to
+    /// form, the box parsed — an invalid box stays with its message. Going back to the form, the
+    /// box's settings become the merge's base, so the fields the form doesn't show keep what the
+    /// box holds rather than what the list returned.</summary>
+    private void ToggleJson()
+    {
+        _jsonError = null;
+        if (!_jsonMode)
+        {
+            _jsonText = BuildSettings().ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+            _jsonPristine = _jsonText; // the box as generated: Escape asks only once it is edited
+            _jsonMode = true;
+            return;
+        }
+        var parsed = TryParseJson();
+        if (parsed is null)
+            return;
+        if (ForeignDocumentName(parsed.Name) is { } foreign)
+        {
+            _jsonError = $"this document is for the server '{foreign}', not '{Entry!.Name}'";
+            return;
+        }
+        _original = parsed.Settings.DeepClone() as JsonObject;
+        Populate(parsed.Settings, parsed.Name);
+        _jsonMode = false;
+    }
+
+    /// <summary>Parses the box, or null with the message set: the MCP box also takes a standard
+    /// mcpServers entry and a whole document, which <see cref="McpServerJson"/> converts. A header
+    /// value that is not a string is refused here, rather than turning into "" on the way to the
+    /// form and going back as that on a save.</summary>
+    private McpServerJson.Result? TryParseJson()
+    {
+        _jsonError = null;
+        try
+        {
+            McpServerJson.Result parsed;
+            if (Mcp)
+                parsed = McpServerJson.Parse(_jsonText);
+            else if (JsonNode.Parse(_jsonText) is JsonObject settings)
+                parsed = new McpServerJson.Result(null, settings);
+            else
+                throw new McpServerJsonException("the JSON must be an object of settings");
+            RequireStringHeaders(parsed.Settings);
+            return parsed;
+        }
+        catch (McpServerJsonException ex)
+        {
+            _jsonError = ex.Message;
+            return null;
+        }
+        catch (JsonException)
+        {
+            _jsonError = "that is not valid JSON";
+            return null;
+        }
+    }
+
+    /// <summary>Refuses a header value that is not a string: the form would show it as empty and
+    /// a save would send that back, losing what the JSON held.</summary>
+    private static void RequireStringHeaders(JsonObject settings)
+    {
+        if (settings["Headers"] is not JsonObject headers)
+            return;
+        foreach (var (name, value) in headers)
+            if (value is not JsonValue { } node || !node.TryGetValue(out string? _))
+                throw new McpServerJsonException($"the header '{name}' must be a string");
+    }
+
+    /// <summary>The name a whole mcpServers document carries when it is for a different server
+    /// than the one being edited: edit mode refuses it rather than putting its settings under this
+    /// name. Null when the document is fine — adding takes its name, or it is this server's,
+    /// however the case differs.</summary>
+    private string? ForeignDocumentName(string? parsedName) =>
+        !Adding && Entry is { } entry && parsedName is { Length: > 0 } name
+            && !string.Equals(name, entry.Name, StringComparison.OrdinalIgnoreCase)
+                ? name
+                : null;
+
+    /// <summary>Why a URL ending in the mask's query can't be saved, or null when it can: the
+    /// mask only applies to the URL it was read from — a different base, or no stored URL at all
+    /// (adding), would store the bullets as the query itself.</summary>
+    private string? MaskedQueryRefusal(JsonObject settings)
+    {
+        if (Str(settings, "Url") is not { } url || !url.EndsWith("?" + SecretMask, StringComparison.Ordinal))
+            return null;
+        var originalUrl = _original is { } original ? Str(original, "Url") : null;
+        return Adding || originalUrl is null || !string.Equals(QueryBase(url), QueryBase(originalUrl), StringComparison.Ordinal)
+            ? "type the URL's query again: it held a key that only applies to the original URL"
+            : null;
+    }
+
+    /// <summary>The part of a URL before its first '?': the base a masked query applies to.</summary>
+    private static string QueryBase(string url)
+    {
+        var question = url.IndexOf('?', StringComparison.Ordinal);
+        return question < 0 ? url : url[..question];
+    }
+
+    /// <summary>Whether the URL the list returned ends in the mask's query: its key is hidden,
+    /// and the hint under the field says so.</summary>
+    private bool OriginalUrlHasMaskedQuery =>
+        _original is { } original && Str(original, "Url") is { } url && url.EndsWith("?" + SecretMask, StringComparison.Ordinal);
+
+    private async Task OnKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key != "Escape")
+            return;
+        if (_discarding)
+        {
+            _discarding = false; // Escape answers the question with No
+            StateHasChanged();
+            return;
+        }
+        if (HasUnsavedChanges)
+        {
+            _discarding = true; // the editor stays: closing would lose what was typed
+            StateHasChanged();
+            return;
+        }
+        await CloseAsync(); // the editor closes before the dialog does
+    }
+
+    /// <summary>Whether the user moved away from what the editor opened with — or, in the JSON
+    /// box, from the box as it was generated — so closing would lose changes. The two add up: a
+    /// change the form carries into the box is still a change.</summary>
+    private bool HasUnsavedChanges =>
+        Snapshot() != _pristine || (_jsonMode && _jsonText != _jsonPristine);
+
+    /// <summary>The form's fields as one string, for the comparison above.</summary>
+    private string Snapshot() => string.Join('\u001f',
+        _name, _url, _transport, _auth, _clientId, _clientSecret, _scopes, _allowedTools, _deniedTools,
+        _timeoutSeconds, _tasks ? "1" : "0", _taskTimeoutMinutes, _elicitation, _trustAnnotations ? "1" : "0",
+        _effect, _headers.Count, string.Join('\u001e', _headers.Select(row => row.Name + "\u001d" + row.Value)));
+
+    private Task CloseAsync() => OnCancel.InvokeAsync();
+
+    private void KeepEditing() => _discarding = false;
+
+    /// <summary>A textarea or a select keeps its own Escape — ending a composition, closing a
+    /// dropdown — so the keydown stops here and the editor's handler never sees it.</summary>
+    private static void KeepFieldKeyDown(KeyboardEventArgs e)
+    {
+    }
+
+    private static string? Str(JsonObject settings, string name) =>
+        settings[name] is JsonValue { } value && value.TryGetValue(out string? text) ? text : null;
+
+    private static bool Bool(JsonObject settings, string name, bool fallback) =>
+        settings[name] is JsonValue { } value && value.TryGetValue(out bool flag) ? flag : fallback;
+
+    private static string Number(JsonNode? node, string fallback)
+    {
+        if (node is JsonValue { } value)
+        {
+            if (value.TryGetValue(out int whole))
+                return whole.ToString(CultureInfo.InvariantCulture);
+            if (value.TryGetValue(out double number))
+                return number.ToString(CultureInfo.InvariantCulture);
+            if (value.TryGetValue(out string? text) && text.Length > 0)
+                return text;
+        }
+        return fallback;
+    }
+
+    private static List<string> Strings(JsonNode? node)
+    {
+        var texts = new List<string>();
+        if (node is JsonArray array)
+            foreach (var item in array.OfType<JsonValue>())
+                if (item.TryGetValue(out string? text) && text.Length > 0)
+                    texts.Add(text);
+        return texts;
+    }
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+}

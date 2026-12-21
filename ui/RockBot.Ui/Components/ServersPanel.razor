@@ -1,0 +1,223 @@
+@* The Servers tab of the agent info dialog (#981): the MCP servers and A2A agents the bridge
+    knows, as GET /servers lists them — name, URL, status, and a config tag on the ones the
+    bridge's configuration defines, which are read-only here. Add, Edit and Remove go through the
+    Host to the bridge; Remove asks inline, as the saved responses' delete does, not by the
+    browser. The editor takes the tab's place while it is open, and the dialog's Refresh button
+    reloads the list (ReloadToken) — a reload that fails keeps the last good list with the error
+    above it, and one while the editor is open leaves it alone. The editor is handed the names the
+    list holds, so an add can't silently replace a server. *@
+
+@using System.Text.Json
+@inject HostClient Host
+
+@if (_error is { Length: > 0 } error)
+{
+    <div class="mcp-question-error small" role="alert">@error</div>
+}
+@if (_servers is null && _error is not { Length: > 0 })
+{
+    <p class="activity-empty">Loading…</p>
+}
+else if (_editing is { } editing)
+{
+    <ServerEditor Mcp="@editing.Mcp" Entry="@editing.Entry" ExistingNames="@KnownNames"
+                  OnSaved="OnEditorDone" OnCancel="OnEditorDone" />
+}
+else if (_servers is { } servers)
+{
+    <div class="info-row-head">
+        <h3 class="activity-section-title" id="rb-servers-mcp-title">MCP servers</h3>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => StartAdd(mcp: true)">Add MCP server</button>
+    </div>
+    @if (servers.Mcp.Count == 0)
+    {
+        <p class="activity-empty">There are no MCP servers.</p>
+    }
+    @foreach (var entry in servers.Mcp)
+    {
+        <div class="info-model" @key="entry.Name">
+            <div class="info-row-head">
+                <code class="info-row-name">@entry.Name</code>
+                @if (entry.Source == "config")
+                {
+                    <span class="info-tag" title="Defined in the bridge's configuration; it is read-only here.">config</span>
+                }
+                else
+                {
+                    <div class="d-flex gap-1 ms-auto">
+                        <button type="button" class="row-icon-btn" title="Edit" aria-label="@($"Edit MCP server {entry.Name}")"
+                                @onclick="() => StartEdit(mcp: true, entry)">
+                            <RbIcon Name="pencil" Size="14" />
+                        </button>
+                        <button type="button" class="row-icon-btn danger" title="Remove" aria-label="@($"Remove MCP server {entry.Name}")"
+                                @onclick="() => AskRemove(mcp: true, entry.Name)">
+                            <RbIcon Name="trash" Size="14" />
+                        </button>
+                    </div>
+                }
+            </div>
+            <div class="info-muted">@Line(entry)</div>
+            @if (_confirmingRemove == (true, entry.Name))
+            {
+                <div class="approval-actions">
+                    <span>Remove '@entry.Name'?</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveAsync(mcp: true, entry.Name)">Remove</button>
+                    <button type="button" class="btn btn-sm" @onclick="CancelRemove">Keep</button>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="info-row-head">
+        <h3 class="activity-section-title" id="rb-servers-a2a-title">A2A agents</h3>
+        <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => StartAdd(mcp: false)">Add A2A agent</button>
+    </div>
+    @if (servers.A2a.Count == 0)
+    {
+        <p class="activity-empty">There are no A2A agents.</p>
+    }
+    @foreach (var entry in servers.A2a)
+    {
+        <div class="info-model" @key="entry.Name">
+            <div class="info-row-head">
+                <code class="info-row-name">@entry.Name</code>
+                @if (entry.Source == "config")
+                {
+                    <span class="info-tag" title="Defined in the bridge's configuration; it is read-only here.">config</span>
+                }
+                else
+                {
+                    <div class="d-flex gap-1 ms-auto">
+                        <button type="button" class="row-icon-btn" title="Edit" aria-label="@($"Edit A2A agent {entry.Name}")"
+                                @onclick="() => StartEdit(mcp: false, entry)">
+                            <RbIcon Name="pencil" Size="14" />
+                        </button>
+                        <button type="button" class="row-icon-btn danger" title="Remove" aria-label="@($"Remove A2A agent {entry.Name}")"
+                                @onclick="() => AskRemove(mcp: false, entry.Name)">
+                            <RbIcon Name="trash" Size="14" />
+                        </button>
+                    </div>
+                }
+            </div>
+            <div class="info-muted">@Line(entry)</div>
+            @if (_confirmingRemove == (false, entry.Name))
+            {
+                <div class="approval-actions">
+                    <span>Remove '@entry.Name'?</span>
+                    <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => RemoveAsync(mcp: false, entry.Name)">Remove</button>
+                    <button type="button" class="btn btn-sm" @onclick="CancelRemove">Keep</button>
+                </div>
+            }
+        </div>
+    }
+}
+
+@code {
+    /// <summary>Bumped by the dialog's Refresh button: the list is read again when it changes.</summary>
+    [Parameter] public int ReloadToken { get; set; }
+
+    // What the list is being edited: which kind, and the entry (null when adding).
+    private sealed record Editing(bool Mcp, ServerEntry? Entry);
+
+    private ServersView? _servers;
+    private string? _error;
+    private Editing? _editing;
+    private (bool Mcp, string Name)? _confirmingRemove;
+    private int _seenReload;
+    private bool _loaded;
+
+    protected override Task OnInitializedAsync()
+    {
+        _loaded = true;
+        return LoadAsync();
+    }
+
+    protected override Task OnParametersSetAsync()
+    {
+        if (!_loaded || ReloadToken == _seenReload)
+            return Task.CompletedTask;
+        // A reload while the editor is open leaves it alone: the list is read again when the
+        // editor closes, and the editor keeps the settings it was given.
+        return _editing is null ? LoadAsync() : Task.CompletedTask;
+    }
+
+    private async Task LoadAsync()
+    {
+        _seenReload = ReloadToken;
+        try
+        {
+            _servers = await Host.ListServersAsync();
+            _error = null;
+            _confirmingRemove = null;
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            // A failed reload keeps the last good list, with the error above it; only a first
+            // read that fails leaves the panel with nothing but the error.
+            _error = ex.Message;
+        }
+    }
+
+    /// <summary>Every name the list holds, of either kind: the editor refuses an add under one of
+    /// them instead of silently replacing that server.</summary>
+    private IReadOnlyList<string> KnownNames =>
+        _servers is { } loaded
+            ? [.. loaded.Mcp.Select(e => e.Name), .. loaded.A2a.Select(e => e.Name)]
+            : [];
+
+    private void StartAdd(bool mcp)
+    {
+        _confirmingRemove = null;
+        _editing = new Editing(mcp, null);
+    }
+
+    private void StartEdit(bool mcp, ServerEntry entry)
+    {
+        _confirmingRemove = null;
+        _editing = new Editing(mcp, entry);
+    }
+
+    /// <summary>The editor went away — saved or cancelled: it closes and the list is read again.</summary>
+    private async Task OnEditorDone()
+    {
+        _editing = null;
+        await LoadAsync();
+    }
+
+    private void AskRemove(bool mcp, string name) => _confirmingRemove = (mcp, name);
+
+    private void CancelRemove() => _confirmingRemove = null;
+
+    private async Task RemoveAsync(bool mcp, string name)
+    {
+        _confirmingRemove = null;
+        try
+        {
+            if (mcp)
+                await Host.DeleteMcpServerAsync(name);
+            else
+                await Host.DeleteA2AAgentAsync(name);
+            await LoadAsync();
+        }
+        catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _error = ex.Message;
+        }
+    }
+
+    /// <summary>The row's line: the URL and the status, whatever the entry has.</summary>
+    private static string Line(ServerEntry entry)
+    {
+        var parts = new List<string>();
+        if (entry.Settings.ValueKind == JsonValueKind.Object
+            && entry.Settings.TryGetProperty("Url", out var url)
+            && url.ValueKind == JsonValueKind.String && url.GetString() is { Length: > 0 } text)
+            parts.Add(text);
+        if (entry.Status is { Length: > 0 } status)
+            parts.Add(status);
+        return parts.Count > 0 ? string.Join(" · ", parts) : "no URL";
+    }
+
+    private static bool IsHostFailure(Exception ex) =>
+        ex is HttpRequestException or TaskCanceledException or InvalidOperationException or JsonException or NotSupportedException;
+}
