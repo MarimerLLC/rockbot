@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AngleSharp.Dom;
 using Bunit;
@@ -15,7 +16,10 @@ namespace RockBot.Ui.Tests;
 /// The Servers tab of the agent info dialog (#981), rendered with bUnit against a recording
 /// handler standing in for the Host: the two lists and the config tag, the inline Remove confirm,
 /// the editor's save JSON — the form's fields over the settings the list returned, the mask kept,
-/// the unknown keys kept — the JSON round trip, and Escape closing the editor before the dialog.
+/// the unknown keys kept — the JSON round trip, the editor's refusals (a name the list already
+/// holds, a document for another server, a masked URL query on a changed base, a header value that
+/// isn't a string), a reload that fails keeping the list and leaving an open editor alone, and
+/// Escape closing the editor before the dialog — asking first when there are unsaved changes.
 /// </summary>
 [TestClass]
 public sealed class ServersPanelTests
@@ -296,6 +300,349 @@ public sealed class ServersPanelTests
         cut.WaitForAssertion(() => Assert.AreEqual(2, _handler.Of(HttpMethod.Get, "/servers").Count()));
     }
 
+    [TestMethod]
+    public async Task GoingBackToTheFormKeepsWhatTheJsonBoxHeld()
+    {
+        _handler.Responder = request =>
+            request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/servers"
+                ? Json(RichServersJson)
+                : null;
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("docs", cut.Markup));
+
+        await cut.Find("button[aria-label='Edit MCP server docs']").ClickAsync();
+        await Button(cut, "Advanced (JSON)").ClickAsync();
+
+        // Change a field the form doesn't show in the box, then take the box back to the form.
+        var box = cut.Find("#rb-server-json");
+        var settings = JsonNode.Parse(box.GetAttribute("value")!)!.AsObject();
+        var effects = new JsonObject();
+        effects["fetch"] = "read-only";
+        effects["post"] = "writes";
+        settings["ToolEffects"] = effects;
+        settings["AutoWatch"] = new JsonArray("watch-this");
+        await box.InputAsync(settings.ToJsonString(new JsonSerializerOptions()));
+        await Button(cut, "Back to the form").ClickAsync();
+        await Button(cut, "Save").ClickAsync();
+
+        cut.WaitForAssertion(() =>
+        {
+            var put = _handler.Of(HttpMethod.Put, "/servers/mcp/docs").Single();
+            var saved = JsonNode.Parse(put.Body!)!.AsObject();
+            // The box's ToolEffects and AutoWatch came back with the form, not the list's.
+            Assert.AreEqual("read-only", saved["ToolEffects"]?["fetch"]?.GetValue<string>());
+            Assert.AreEqual("writes", saved["ToolEffects"]?["post"]?.GetValue<string>());
+            Assert.AreEqual("watch-this", saved["AutoWatch"]?[0]?.GetValue<string>());
+            // What the box held and the change didn't touch is still there, and so are the form's fields.
+            Assert.IsTrue(saved["Files"]?["Enabled"]?.GetValue<bool>());
+            Assert.AreEqual("https://docs.test/mcp", saved["Url"]?.GetValue<string>());
+            Assert.AreEqual(45, saved["TimeoutSeconds"]?.GetValue<int>());
+        });
+    }
+
+    [TestMethod]
+    public async Task AddingANameTheListAlreadyHasIsRefused()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await cut.Find("#rb-server-name").InputAsync("docs");
+        await cut.Find("#rb-server-url").InputAsync("https://new.test/mcp");
+        await Button(cut, "Save").ClickAsync();
+
+        // Refused inline, with the editor still open and nothing sent: the name is the list's.
+        cut.WaitForAssertion(() => Assert.Contains("a server named docs already exists; edit it instead", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+        Assert.IsNotNull(cut.Find("#rb-server-editor"));
+
+        // Neither the case nor the kind matters: an A2A agent's name is taken too.
+        await cut.Find("#rb-server-name").InputAsync("HELPER");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("a server named HELPER already exists; edit it instead", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+    }
+
+    [TestMethod]
+    public async Task AFailedReloadKeepsTheListAndLeavesTheOpenEditorAlone()
+    {
+        var reads = 0;
+        _handler.Responder = request =>
+            request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/servers"
+                ? ++reads == 1 ? Json(ServersJson) : Fail("the bridge is down")
+                : null;
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("docs", cut.Markup));
+
+        // A reload that fails keeps the last good list, with the error above it.
+        cut.Render(parameters => parameters.Add(p => p.ReloadToken, 1));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("docs", cut.Markup);
+            Assert.Contains("rb-servers-mcp-title", cut.Markup);
+            Assert.Contains("the bridge is down", cut.Markup);
+        });
+
+        // A reload while the editor is open leaves the editor alone — the list is not read again.
+        await cut.Find("button[aria-label='Edit MCP server docs']").ClickAsync();
+        cut.Render(parameters => parameters.Add(p => p.ReloadToken, 2));
+        cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find("#rb-server-editor")));
+        Assert.AreEqual(2, reads);
+
+        // Closing the editor reads the list again — and that failure keeps the list too.
+        await Button(cut, "Cancel").ClickAsync();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.DoesNotContain("rb-server-editor", cut.Markup);
+            Assert.Contains("docs", cut.Markup);
+            Assert.Contains("the bridge is down", cut.Markup);
+        });
+        Assert.AreEqual(3, reads);
+    }
+
+    [TestMethod]
+    public async Task LoadingShowsOnlyWhenThereIsNeitherListNorError()
+    {
+        var reads = 0;
+        _handler.Responder = request =>
+            request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/servers"
+                ? ++reads == 1 ? Fail("the bridge is down") : Json(ServersJson)
+                : null;
+        var cut = _ctx.Render<ServersPanel>();
+
+        // The first read failed: the error shows, and no "Loading…" stands in for the list.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("the bridge is down", cut.Markup);
+            Assert.DoesNotContain("Loading…", cut.Markup);
+        });
+
+        // A reload that succeeds brings the list, and the error goes with it.
+        cut.Render(parameters => parameters.Add(p => p.ReloadToken, 1));
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("docs", cut.Markup);
+            Assert.DoesNotContain("the bridge is down", cut.Markup);
+        });
+    }
+
+    [TestMethod]
+    public async Task AMaskedUrlQueryOnlyAppliesToTheOriginalUrl()
+    {
+        _handler.Responder = request =>
+            request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/servers"
+                ? Json("""
+                    {"mcp":[{"name":"keys","source":"user","settings":{"Url":"https://keys.test/mcp?••••••"},"status":null}],
+                     "a2a":[]}
+                    """)
+                : null;
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("keys", cut.Markup));
+
+        await cut.Find("button[aria-label='Edit MCP server keys']").ClickAsync();
+
+        // The field holds the masked URL, with the hint under it saying why it is hidden.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.AreEqual("https://keys.test/mcp?••••••", cut.Find("#rb-server-url").GetAttribute("value"));
+            Assert.Contains("The query is hidden because it may hold a key; leave it as is to keep it.", cut.Markup);
+        });
+
+        // A changed base refuses: the mask's key only applies to the URL it was read from.
+        await cut.Find("#rb-server-url").InputAsync("https://other.test/mcp?••••••");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("type the URL's query again: it held a key that only applies to the original URL", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+
+        // The same base goes: the mask comes back as it is, and the bridge keeps the key behind it.
+        await cut.Find("#rb-server-url").InputAsync("https://keys.test/mcp?••••••");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() =>
+        {
+            var put = _handler.Of(HttpMethod.Put, "/servers/mcp/keys").Single();
+            var settings = JsonNode.Parse(put.Body!)!.AsObject();
+            Assert.AreEqual("https://keys.test/mcp?••••••", settings["Url"]?.GetValue<string>());
+        });
+    }
+
+    [TestMethod]
+    public async Task ANewServerRefusesAMaskedUrlQuery()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await cut.Find("#rb-server-name").InputAsync("fresh");
+        await cut.Find("#rb-server-url").InputAsync("https://fresh.test/mcp?••••••");
+        await Button(cut, "Save").ClickAsync();
+
+        // A new server has no original URL for the mask to apply to: refused, not stored as the query.
+        cut.WaitForAssertion(() => Assert.Contains("type the URL's query again: it held a key that only applies to the original URL", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+    }
+
+    [TestMethod]
+    public async Task ADocumentForAnotherNameIsRefusedWhileEditing()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("docs", cut.Markup));
+
+        await cut.Find("button[aria-label='Edit MCP server docs']").ClickAsync();
+        await Button(cut, "Advanced (JSON)").ClickAsync();
+
+        // A whole document for another server: the box keeps it, with the message under it.
+        await cut.Find("#rb-server-json").InputAsync("""{"mcpServers":{"other":{"url":"https://other.test/mcp","type":"http"}}}""");
+        await Button(cut, "Back to the form").ClickAsync();
+        cut.WaitForAssertion(() =>
+        {
+            Assert.IsNotNull(cut.Find("#rb-server-json"));
+            Assert.Contains("this document is for the server 'other', not 'docs'", cut.Markup);
+        });
+
+        // Saving refuses it too, and nothing goes to the Host.
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("this document is for the server 'other', not 'docs'", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+
+        // The same name in another case is this server's: the document goes in.
+        await cut.Find("#rb-server-json").InputAsync("""{"mcpServers":{"DOCS":{"url":"https://other.test/mcp","type":"http"}}}""");
+        await Button(cut, "Back to the form").ClickAsync();
+        cut.WaitForAssertion(() => Assert.IsEmpty(cut.FindAll("#rb-server-json")));
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() =>
+        {
+            var put = _handler.Of(HttpMethod.Put, "/servers/mcp/docs").Single();
+            var settings = JsonNode.Parse(put.Body!)!.AsObject();
+            Assert.AreEqual("https://other.test/mcp", settings["Url"]?.GetValue<string>());
+        });
+    }
+
+    [TestMethod]
+    public async Task ANonStringHeaderValueIsRefused()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await Button(cut, "Advanced (JSON)").ClickAsync();
+
+        // The standard entry's lower-case headers: refused, not turned into "".
+        await cut.Find("#rb-server-json").InputAsync("""{"url":"https://x.test/mcp","headers":{"Authorization":42}}""");
+        await Button(cut, "Back to the form").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("the header 'Authorization' must be a string", cut.Markup));
+
+        // The bridge's own shape is refused too — that is the one that used to slip through as "".
+        await cut.Find("#rb-server-json").InputAsync("""{"Url":"https://x.test/mcp","Headers":{"Authorization":42}}""");
+        await Button(cut, "Back to the form").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("the header 'Authorization' must be a string", cut.Markup));
+
+        // Saving refuses it too.
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("the header 'Authorization' must be a string", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+    }
+
+    [TestMethod]
+    public async Task TimeoutsOutsideTheirRangeAreRefused()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await cut.Find("#rb-server-name").InputAsync("timed");
+        await cut.Find("#rb-server-url").InputAsync("https://timed.test/mcp");
+        await cut.Find("#rb-server-timeout").InputAsync("0");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("The timeout must be at least 1 second.", cut.Markup));
+
+        await cut.Find("#rb-server-timeout").InputAsync("60");
+        await cut.Find("#rb-server-task-timeout").InputAsync("-5");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("The task timeout cannot be negative.", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+
+        // The A2A form has the same fields, and the same refusal.
+        await Button(cut, "Cancel").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Add A2A agent", cut.Markup));
+        await Button(cut, "Add A2A agent").ClickAsync();
+        await cut.Find("#rb-server-name").InputAsync("timed-agent");
+        await cut.Find("#rb-server-url").InputAsync("https://agent.test");
+        await cut.Find("#rb-server-task-timeout").InputAsync("-1");
+        await Button(cut, "Save").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("The task timeout cannot be negative.", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+    }
+
+    [TestMethod]
+    public async Task EscapeAsksBeforeDiscardingChanges()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find("#rb-server-editor")));
+        await cut.Find("#rb-server-name").InputAsync("half-typed");
+
+        // Escape stays put and asks instead of closing.
+        await cut.Find("#rb-server-editor").KeyDownAsync(Key.Escape);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Discard changes?", cut.Markup);
+            Assert.IsNotNull(cut.Find("#rb-server-editor"));
+        });
+
+        // No keeps it open, asking no more.
+        await Button(cut, "No").ClickAsync();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("Discard changes?", cut.Markup));
+        Assert.IsNotNull(cut.Find("#rb-server-editor"));
+
+        // Escape asks again, and Yes closes — without saving anything.
+        await cut.Find("#rb-server-editor").KeyDownAsync(Key.Escape);
+        cut.WaitForAssertion(() => Assert.Contains("Discard changes?", cut.Markup));
+        await Button(cut, "Yes").ClickAsync();
+        cut.WaitForAssertion(() => Assert.DoesNotContain("rb-server-editor", cut.Markup));
+        Assert.AreEqual(0, _handler.Requests.Count(r => r.Method == HttpMethod.Put));
+    }
+
+    [TestMethod]
+    public async Task EscapeAsksWhenTheFormChangeCameIntoTheJsonBox()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await cut.Find("#rb-server-name").InputAsync("half-typed");
+        await Button(cut, "Advanced (JSON)").ClickAsync();
+
+        // The box is as generated, but the form's change came with it: Escape still asks.
+        await cut.Find("#rb-server-editor").KeyDownAsync(Key.Escape);
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Contains("Discard changes?", cut.Markup);
+            Assert.IsNotNull(cut.Find("#rb-server-editor"));
+        });
+    }
+
+    [TestMethod]
+    public async Task EscapeFromTheJsonBoxIsTheBoxesOwn()
+    {
+        var cut = _ctx.Render<ServersPanel>();
+        cut.WaitForAssertion(() => Assert.Contains("Add MCP server", cut.Markup));
+
+        await Button(cut, "Add MCP server").ClickAsync();
+        await Button(cut, "Advanced (JSON)").ClickAsync();
+        cut.WaitForAssertion(() => Assert.IsNotNull(cut.Find("#rb-server-json")));
+
+        await cut.Find("#rb-server-json").KeyDownAsync(Key.Escape);
+
+        // The box keeps its own Escape: the editor and the box are still here.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.IsNotNull(cut.Find("#rb-server-json"));
+            Assert.IsNotNull(cut.Find("#rb-server-editor"));
+        });
+    }
+
     /// <summary>A button by its text, however the markup wraps it.</summary>
     private static IElement Button<T>(IRenderedComponent<T> cut, string text) where T : IComponent =>
         cut.FindAll("button").Single(b => b.TextContent.Trim() == text);
@@ -303,6 +650,12 @@ public sealed class ServersPanelTests
     private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
     {
         Content = new StringContent(body, Encoding.UTF8, "application/json"),
+    };
+
+    /// <summary>A failure the Host's reason comes out of, as the bridge's problems carry one.</summary>
+    private static HttpResponseMessage Fail(string error) => new(HttpStatusCode.ServiceUnavailable)
+    {
+        Content = new StringContent($"{{\"error\":\"{error}\"}}", Encoding.UTF8, "application/json"),
     };
 
     /// <summary>The Host as the tests see it: every request is recorded, and the responder

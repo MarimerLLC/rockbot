@@ -3,7 +3,9 @@
     bridge's configuration defines, which are read-only here. Add, Edit and Remove go through the
     Host to the bridge; Remove asks inline, as the saved responses' delete does, not by the
     browser. The editor takes the tab's place while it is open, and the dialog's Refresh button
-    reloads the list (ReloadToken). *@
+    reloads the list (ReloadToken) — a reload that fails keeps the last good list with the error
+    above it, and one while the editor is open leaves it alone. The editor is handed the names the
+    list holds, so an add can't silently replace a server. *@
 
 @using System.Text.Json
 @inject HostClient Host
@@ -12,25 +14,26 @@
 {
     <div class="mcp-question-error small" role="alert">@error</div>
 }
-@if (_servers is null)
+@if (_servers is null && _error is not { Length: > 0 })
 {
     <p class="activity-empty">Loading…</p>
 }
 else if (_editing is { } editing)
 {
-    <ServerEditor Mcp="@editing.Mcp" Entry="@editing.Entry" OnSaved="OnEditorDone" OnCancel="OnEditorDone" />
+    <ServerEditor Mcp="@editing.Mcp" Entry="@editing.Entry" ExistingNames="@KnownNames"
+                  OnSaved="OnEditorDone" OnCancel="OnEditorDone" />
 }
-else
+else if (_servers is { } servers)
 {
     <div class="info-row-head">
         <h3 class="activity-section-title" id="rb-servers-mcp-title">MCP servers</h3>
         <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => StartAdd(mcp: true)">Add MCP server</button>
     </div>
-    @if (_servers.Mcp.Count == 0)
+    @if (servers.Mcp.Count == 0)
     {
         <p class="activity-empty">There are no MCP servers.</p>
     }
-    @foreach (var entry in _servers.Mcp)
+    @foreach (var entry in servers.Mcp)
     {
         <div class="info-model" @key="entry.Name">
             <div class="info-row-head">
@@ -69,11 +72,11 @@ else
         <h3 class="activity-section-title" id="rb-servers-a2a-title">A2A agents</h3>
         <button type="button" class="btn btn-sm btn-outline-secondary ms-auto" @onclick="() => StartAdd(mcp: false)">Add A2A agent</button>
     </div>
-    @if (_servers.A2a.Count == 0)
+    @if (servers.A2a.Count == 0)
     {
         <p class="activity-empty">There are no A2A agents.</p>
     }
-    @foreach (var entry in _servers.A2a)
+    @foreach (var entry in servers.A2a)
     {
         <div class="info-model" @key="entry.Name">
             <div class="info-row-head">
@@ -129,8 +132,14 @@ else
         return LoadAsync();
     }
 
-    protected override Task OnParametersSetAsync() =>
-        _loaded && ReloadToken != _seenReload ? LoadAsync() : Task.CompletedTask;
+    protected override Task OnParametersSetAsync()
+    {
+        if (!_loaded || ReloadToken == _seenReload)
+            return Task.CompletedTask;
+        // A reload while the editor is open leaves it alone: the list is read again when the
+        // editor closes, and the editor keeps the settings it was given.
+        return _editing is null ? LoadAsync() : Task.CompletedTask;
+    }
 
     private async Task LoadAsync()
     {
@@ -143,10 +152,18 @@ else
         }
         catch (Exception ex) when (ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex))
         {
-            _servers = null;
+            // A failed reload keeps the last good list, with the error above it; only a first
+            // read that fails leaves the panel with nothing but the error.
             _error = ex.Message;
         }
     }
+
+    /// <summary>Every name the list holds, of either kind: the editor refuses an add under one of
+    /// them instead of silently replacing that server.</summary>
+    private IReadOnlyList<string> KnownNames =>
+        _servers is { } loaded
+            ? [.. loaded.Mcp.Select(e => e.Name), .. loaded.A2a.Select(e => e.Name)]
+            : [];
 
     private void StartAdd(bool mcp)
     {
