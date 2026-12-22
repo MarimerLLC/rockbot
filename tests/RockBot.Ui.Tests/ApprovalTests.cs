@@ -1,13 +1,18 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using Bunit;
+using Bunit.TestDoubles;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using RockBot.Ui.Pages;
 using RockBot.Ui.Services;
 
 namespace RockBot.Ui.Tests;
@@ -316,6 +321,98 @@ public sealed class ApprovalTests
             "the two waiting calls of the open thread; the sandbox's list_repos call is another session's");
     }
 
+    // ── The page, clicked: a decided call's card goes ──────────────────
+
+    private const string FailedDecisionJson = """
+        {"approval":{"id":"apx_1","state":"approved","server":"github","tool":"create_issue","effect":"write","arguments":{"title":"Ship it"},"session":"main","caller":"host","created":"2026-12-20T15:04:05Z","decided":"2026-12-20T15:05:00Z","reason":null,"result":{"isError":true,"error":"repo not found","content":[],"operation":null},"originalArguments":null},"proposal":null,"grant":null,"alsoApproved":[]}
+        """;
+
+    /// <summary>The Chat page against the fake Host, with its two waiting calls on screen. The
+    /// fake keeps listing both as pending, as a refresh in flight during a decision would.</summary>
+    private async Task WithThePageAsync(Func<IRenderedComponent<CascadingAuthenticationState>, Task> test)
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(_hostUrl) };
+        var host = new HostClient(http, new OneClientFactory(http));
+        using var feed = new FeedService(host, NullLogger<FeedService>.Instance);
+        await using var ctx = new BunitContext();
+        ctx.JSInterop.Mode = JSRuntimeMode.Loose;
+        ctx.Services.AddSingleton(host);
+        ctx.Services.AddSingleton(feed);
+        ctx.Services.AddSingleton(new UiOptions());
+        ctx.AddAuthorization().SetNotAuthorized();
+        var cut = ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.HasCount(2, cut.FindAll(".thread-approvals .approval-card")), Wait);
+        await test(cut);
+    }
+
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
+    private static Task ClickAsync(IRenderedComponent<CascadingAuthenticationState> cut, string text) =>
+        // Found and clicked on the renderer's thread: a refresh can't re-render the page in between.
+        cut.InvokeAsync(() => cut.FindAll(".thread-approvals button").First(b => b.TextContent.Trim() == text).ClickAsync());
+
+    [TestMethod]
+    public Task Approving_TakesTheCardAway_AndLeavesTheOthers() => WithThePageAsync(async cut =>
+    {
+        await ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".thread-approvals .approval-card")), Wait);
+        Assert.HasCount(1, _approveBodies);
+        Assert.DoesNotContain("Ship it", cut.Find(".thread-approvals").TextContent, "the approved call's card is gone");
+        Assert.Contains("Other", cut.Find(".thread-approvals").TextContent, "the call still waiting stays");
+        Assert.Contains("2 waiting for approval", cut.Markup);
+
+        // A refresh that still lists the call does not bring its card back.
+        var listed = _queries.Count;
+        await cut.InvokeAsync(() => cut.Find("[aria-controls=rb-approvals-panel]").ClickAsync());
+        cut.WaitForAssertion(() => Assert.IsGreaterThan(listed, _queries.Count), Wait);
+        Assert.HasCount(1, cut.FindAll(".thread-approvals .approval-card"));
+    });
+
+    [TestMethod]
+    public Task Rejecting_TakesTheCardAway() => WithThePageAsync(async cut =>
+    {
+        await ClickAsync(cut, "Reject");
+        await ClickAsync(cut, "Confirm reject");
+
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".thread-approvals .approval-card")), Wait);
+        Assert.HasCount(1, _rejectBodies);
+        Assert.DoesNotContain("Ship it", cut.Find(".thread-approvals").TextContent);
+    });
+
+    [TestMethod]
+    public Task AnApprovedCallThatFailed_SaysWhy_UntilDismissed() => WithThePageAsync(async cut =>
+    {
+        _decisionJson = FailedDecisionJson;
+        await ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.Contains("It ran and failed: repo not found", cut.Markup), Wait);
+        Assert.HasCount(2, cut.FindAll(".thread-approvals .approval-card"));
+        Assert.Contains("2 waiting for approval", cut.Markup, "a failed call no longer waits");
+
+        await ClickAsync(cut, "Dismiss");
+
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".thread-approvals .approval-card")), Wait);
+        Assert.DoesNotContain("It ran and failed", cut.Markup);
+    });
+
+    [TestMethod]
+    public Task ADecisionTheHostRefused_KeepsTheCard_WithItsButtons() => WithThePageAsync(async cut =>
+    {
+        _refuseBody = """{"detail":"The bridge is not reachable."}""";
+        _refuseStatus = 502;
+        await ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.Contains("The bridge is not reachable.", cut.Markup), Wait);
+        Assert.HasCount(2, cut.FindAll(".thread-approvals .approval-card"));
+        Assert.HasCount(2, cut.FindAll(".thread-approvals button").Where(b => b.TextContent.Trim() == "Approve (runs once)").ToList());
+    });
+
+    private sealed class OneClientFactory(HttpClient http) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => http;
+    }
+
     // ── Changed arguments (app.js's changedArguments) ──────────────────
 
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
@@ -565,10 +662,9 @@ public sealed class ApprovalTests
     }
 
     [TestMethod]
-    public void Outcome_RejectedAndBusyAreThePlainClients()
+    public void BusyText_IsThePlainClients()
     {
-        // The rejection wording is the const the card shows (ApprovalText.RejectedText); the busy
-        // lines are what the card says while the decision goes.
+        // What the card says while the decision goes.
         Assert.AreEqual("Approved; running the call…", ApprovalText.BusyText(true));
         Assert.AreEqual("Rejecting…", ApprovalText.BusyText(false));
     }

@@ -248,7 +248,7 @@
             @* The same place and style as the activity panel; only one of the two is open at a time. *@
             <ApprovalsPanel Approvals="_approvals" Proposals="_proposals" Rules="_rules" CardStates="_cards"
                             DisplayZone="_displayZone" SessionLabel="SessionLabel" RuleBusy="_ruleBusy" RuleError="@_ruleError"
-                            OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync"
+                            OnClose="CloseApprovalsAsync" OnOpenSession="OpenSessionAsync" OnDecide="DecideAsync" OnDismiss="DismissDecided"
                             OnAcceptProposal="AcceptProposalAsync" OnDismissProposal="DismissProposalAsync" OnRemoveRule="RemoveRuleAsync" />
         }
 
@@ -485,7 +485,7 @@
                                           DisplayZone="_displayZone"
                                           Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
                                           Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="@(state?.Error)"
-                                          OnDecide="DecideAsync" />
+                                          OnDecide="DecideAsync" OnDismiss="DismissDecided" />
                         </div>
                     </div>
                 }
@@ -682,8 +682,8 @@
     private static readonly TimeSpan ApprovalPollInterval = TimeSpan.FromSeconds(30);
 
     // The waiting calls and the panel's rules. _approvals holds the renderable cards: what is
-    // waiting now, plus the cards being decided and the decided ones (which stay until the next
-    // decision or another thread). _cards holds each of those cards' state, by approval id.
+    // waiting now, plus the cards being decided and the ones whose approved call failed (which stay
+    // until they are dismissed, the next decision or another thread). _cards holds each of those cards' state, by approval id.
     private IReadOnlyList<PendingApproval> _approvals = [];
     private readonly Dictionary<string, ApprovalCardState> _cards = new(StringComparer.Ordinal);
     private IReadOnlyList<RuleProposal> _proposals = [];
@@ -2055,8 +2055,8 @@
                 return;
             }
             await ShowHistoryAsync(threadId, history);
-            // A decided card's outcome stays: it goes with the next decision or another thread,
-            // not with this reload.
+            // A failed call's card stays: it goes when dismissed, with the next decision or
+            // another thread, not with this reload.
             StateHasChanged();
         }
         catch (Exception ex) when (IsHostFailure(ex))
@@ -2199,7 +2199,7 @@
     private IReadOnlyList<PendingApproval> ThreadApprovals =>
         [.. _approvals.Where(a => a.Session == _threadId)];
 
-    /// <summary>Those still waiting: a decided card's outcome stays on screen, but it no longer
+    /// <summary>Those still waiting: a failed call's card stays on screen, but it no longer
     /// counts as a sibling to approve along with (app.js counts the fresh pending list).</summary>
     private IReadOnlyList<PendingApproval> ThreadPendingApprovals =>
         [.. ThreadApprovals.Where(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided)];
@@ -2368,8 +2368,8 @@
         ex is HostRefusedException or OperationCanceledException or JSDisconnectedException or JSException || IsHostFailure(ex);
 
     /// <summary>Folds a fresh pending list into the cards: cards being decided stay as they are,
-    /// decided ones stay until the next decision or another thread, and the others follow what is
-    /// waiting now (app.js's loadThreadApprovals keeps the busy cards).</summary>
+    /// failed calls' stay until dismissed, the next decision or another thread, and the others
+    /// follow what is waiting now (app.js's loadThreadApprovals keeps the busy cards).</summary>
     private void MergeApprovals(IReadOnlyList<PendingApproval> fresh)
     {
         // Ids decided here are remembered only while a refresh in flight can still bring them
@@ -2387,7 +2387,7 @@
                 merged.Add(match);
                 continue;
             }
-            // Not waiting anymore: a card being decided or already decided stays; the others go.
+            // Not waiting anymore: a card being decided or whose call failed stays; the others go.
             if (_cards.TryGetValue(approval.Id, out var state) && (state.Busy || state.Decided))
             {
                 merged.Add(approval);
@@ -2407,10 +2407,10 @@
         _approvals = merged;
     }
 
-    /// <summary>Another thread opened or a new one started: a decided card's outcome goes with the
+    /// <summary>Another thread opened or a new one started: a failed call's card goes with the
     /// old transcript, and a failed decision's error clears so the buttons come back fresh. A card
     /// being decided stays: its decision finishes and shows. A feed reload does not clear the
-    /// decided cards: their outcomes stay until the next decision or another thread.</summary>
+    /// failed calls' cards: they stay until dismissed, the next decision or another thread.</summary>
     private void ClearSettledCards()
     {
         foreach (var id in _cards.Keys.ToList())
@@ -2420,8 +2420,7 @@
                 continue;
             if (state.Decided)
             {
-                _cards.Remove(id);
-                _approvals = [.. _approvals.Where(a => a.Id != id)];
+                RemoveCard(id);
             }
             else
             {
@@ -2433,10 +2432,12 @@
         // it again (the next answer clears it), not on a thread change or a refresh.
     }
 
-    /// <summary>The user decided a waiting call: send it, then show what came back — the outcome
-    /// until the next decision or another thread, or the error with the buttons back. Calls
-    /// approved along with this one under a grant are decided too: their cards go (app.js's
-    /// decide()).</summary>
+    /// <summary>The user decided a waiting call: send it, and the card goes — the question is
+    /// answered, and the agent, which is told the outcome, carries on in the conversation. Two
+    /// cards stay: an approved call that ran and failed shows why until it is dismissed, the next
+    /// decision or another thread, and a decision that did not go through shows the error with the
+    /// buttons back. Calls approved along with this one under a grant are decided too: their cards
+    /// go as well.</summary>
     private async Task DecideAsync(ApprovalDecisionRequest request)
     {
         if (!_cards.TryGetValue(request.Id, out var state))
@@ -2457,10 +2458,6 @@
             var decision = request.Approve
                 ? await Host.ApproveAsync(request.Id, request.RepeatMinutes, request.Arguments)
                 : await Host.RejectAsync(request.Id, request.Reason);
-            state.Decided = true;
-            state.Outcome = request.Approve
-                ? ApprovalText.OutcomeFrom(decision, _displayZone)
-                : new ApprovalOutcome(false, ApprovalText.RejectedText, null, "", false);
             // The ids decided here — this one and the ones approved along with it under a grant —
             // are settled: a refresh that was already in flight must not bring their cards back.
             var settled = DateTimeOffset.UtcNow;
@@ -2468,10 +2465,19 @@
             foreach (var also in decision.AlsoApproved ?? [])
             {
                 _settled[also] = settled;
-                _cards.Remove(also);
-                _approvals = [.. _approvals.Where(a => a.Id != also)];
+                RemoveCard(also);
             }
-            // The previous decision's outcome goes with the next decision made here.
+            var outcome = request.Approve ? ApprovalText.OutcomeFrom(decision, _displayZone) : null;
+            if (outcome is { IsError: true })
+            {
+                state.Decided = true;
+                state.Outcome = outcome;
+            }
+            else
+            {
+                RemoveCard(request.Id);
+            }
+            // An earlier failure's card goes with the next decision made here.
             ClearOtherDecidedCards(request.Id);
         }
         catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
@@ -2480,7 +2486,7 @@
         }
         finally
         {
-            state.Busy = false; // the outcome shows (or the error with the buttons back), not the busy line
+            state.Busy = false; // a card that stays shows its failure or error, not the busy line
         }
         StateHasChanged();
 
@@ -2489,17 +2495,27 @@
             await LoadRulesAsync();
     }
 
-    /// <summary>The decided cards other than this one's go: only the latest outcome stays on the
-    /// cards, until the next decision or another thread.</summary>
+    /// <summary>The user has read why an approved call failed: its card goes.</summary>
+    private void DismissDecided(string id)
+    {
+        if (_cards.TryGetValue(id, out var state) && state.Decided)
+            RemoveCard(id);
+    }
+
+    private void RemoveCard(string id)
+    {
+        _cards.Remove(id);
+        _approvals = [.. _approvals.Where(a => a.Id != id)];
+    }
+
+    /// <summary>The failed calls' cards other than this one's go: only the latest failure stays,
+    /// until it is dismissed, the next decision or another thread.</summary>
     private void ClearOtherDecidedCards(string keepId)
     {
         foreach (var id in _cards.Keys.ToList())
         {
             if (id != keepId && _cards[id].Decided)
-            {
-                _cards.Remove(id);
-                _approvals = [.. _approvals.Where(a => a.Id != id)];
-            }
+                RemoveCard(id);
         }
     }
 
