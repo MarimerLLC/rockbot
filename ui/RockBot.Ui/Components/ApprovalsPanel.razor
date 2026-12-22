@@ -21,7 +21,7 @@
                           OnOpenSession="OnOpenSession"
                           Busy="@(state?.Busy ?? false)" Deciding="@(state?.Deciding ?? false)"
                           Decided="@(state?.Decided ?? false)" Outcome="state?.Outcome" Error="@(state?.Error)"
-                          OnDecide="OnDecide" />
+                          OnDecide="OnDecide" OnDismiss="OnDismiss" />
         </article>
     }
 
@@ -98,13 +98,15 @@
 
     [Parameter] public EventCallback<ApprovalDecisionRequest> OnDecide { get; set; }
 
+    [Parameter] public EventCallback<string> OnDismiss { get; set; }
+
     [Parameter] public EventCallback<string> OnAcceptProposal { get; set; }
 
     [Parameter] public EventCallback<string> OnDismissProposal { get; set; }
 
     [Parameter] public EventCallback<string> OnRemoveRule { get; set; }
 
-    /// <summary>Those still waiting: a decided card's outcome stays on screen, but it no longer
+    /// <summary>Those still waiting: a failed call's card stays on screen, but it no longer
     /// counts as a sibling to approve along with (app.js counts the fresh pending list).</summary>
     private IReadOnlyList<PendingApproval> Pending =>
         [.. Approvals.Where(a => !CardStates.TryGetValue(a.Id, out var state) || !state.Decided)];

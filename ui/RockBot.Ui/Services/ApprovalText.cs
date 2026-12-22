@@ -13,9 +13,10 @@ public sealed record ApprovalDecisionRequest(string Id, bool Approve, int? Repea
 public sealed record ApprovalOutcome(bool IsError, string Headline, string? GrantLine, string ResultText, bool HasProposal);
 
 /// <summary>
-/// One approval card's state across the page's refreshes: a decision being sent, one that went
-/// through (the outcome the card shows until the thread reloads), or one that failed (the error,
-/// with the buttons back). The page keeps one per waiting call; refreshes don't replace the cards
+/// One approval card's state across the page's refreshes: a decision being sent, an approved call
+/// that ran and failed (the outcome the card shows until it is dismissed), or a decision that did
+/// not go through (the error, with the buttons back). A decision that went cleanly has no state:
+/// its card goes. The page keeps one per waiting call; refreshes don't replace the cards
 /// that hold one (app.js's loadThreadApprovals keeps the busy cards).
 /// </summary>
 public sealed class ApprovalCardState
@@ -46,9 +47,6 @@ public static class ApprovalText
     /// <summary>The card's line while a decision is being sent (app.js's decide(), with the
     /// task's ellipses).</summary>
     public static string BusyText(bool approving) => approving ? "Approved; running the call…" : "Rejecting…";
-
-    /// <summary>The card's line after a rejection (app.js's decide()).</summary>
-    public const string RejectedText = "Rejected: it will not run. The agent has been told.";
 
     private static readonly JsonSerializerOptions Indented = new()
     {

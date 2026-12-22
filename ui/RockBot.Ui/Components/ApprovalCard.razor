@@ -53,7 +53,8 @@
     }
     else if (Decided && Outcome is { } outcome)
     {
-        @* The outcome as app.js's decide() writes it; the card stays until the thread reloads. *@
+        @* The page keeps a decided card only when the approved call failed: why, until the user
+           dismisses it. *@
         <div class="approval-outcome" role="status">
             <p class="approval-headline @(outcome.IsError ? "approval-error" : "approval-ok")">@outcome.Headline</p>
             @if (outcome.GrantLine is { } grantLine)
@@ -71,6 +72,9 @@
             {
                 <p class="approval-muted">You keep approving this call: the Approvals tab proposes a rule you can accept.</p>
             }
+            <div class="approval-actions">
+                <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OnDismiss.InvokeAsync(Approval.Id)">Dismiss</button>
+            </div>
         </div>
     }
     else if (_rejecting)
@@ -138,8 +142,8 @@
     /// <summary>The decision being sent approves (rather than rejects), for the card's line.</summary>
     [Parameter] public bool Deciding { get; set; }
 
-    /// <summary>The decision went through: the outcome shows, and the card stays until the thread
-    /// reloads.</summary>
+    /// <summary>The decision went through but the call failed: the outcome shows until the card is
+    /// dismissed. (A decision that went through cleanly takes its card with it.)</summary>
     [Parameter] public bool Decided { get; set; }
 
     [Parameter] public ApprovalOutcome? Outcome { get; set; }
@@ -148,6 +152,9 @@
     [Parameter] public string? Error { get; set; }
 
     [Parameter] public EventCallback<ApprovalDecisionRequest> OnDecide { get; set; }
+
+    /// <summary>The user has read the failure: the id of the card to take away.</summary>
+    [Parameter] public EventCallback<string> OnDismiss { get; set; }
 
     private bool _editing;
     private string? _editJson;
