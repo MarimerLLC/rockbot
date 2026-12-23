@@ -68,10 +68,6 @@
                     <pre>@ApprovalText.Short(outcome.ResultText, ApprovalText.MaxResultChars)</pre>
                 </details>
             }
-            @if (outcome.HasProposal)
-            {
-                <p class="approval-muted">You keep approving this call: the Approvals tab proposes a rule you can accept.</p>
-            }
             <div class="approval-actions">
                 <button type="button" class="btn btn-sm btn-outline-secondary" @onclick="() => OnDismiss.InvokeAsync(Approval.Id)">Dismiss</button>
             </div>

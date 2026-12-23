@@ -47,6 +47,11 @@ Autonomy rules are yours: the agent can't add or change one. Each names a server
 When you approve the same call three times in 30 days (`ProposalThreshold`), the bridge proposes
 the rule that would have allowed them. It never adds the rule itself.
 
+In the web UI, the Approvals panel (the shield in the header) lists the proposed rules, to accept or
+dismiss, and the rules in force. The number on the shield counts proposed rules along with waiting
+calls, and a notice under the header says when a new one arrives. From the command line,
+`rockbot approvals` lists the proposals, and `rockbot rule accept|dismiss <KEY>` decides one.
+
 Per server, `ToolEffects` overrides what a tool says it does (`"read-only"`, `"writes"` or
 `"destructive"`). Set `"TrustAnnotations": false` for a server whose hints mean nothing, such as an
 aggregator relaying other servers' tools; then every tool waits unless `ToolEffects` says otherwise.

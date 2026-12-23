@@ -62,6 +62,7 @@ public sealed class ApprovalTests
     private readonly ConcurrentQueue<string?> _proposalBodies = new();
     private readonly ConcurrentQueue<string?> _proposalPaths = new();
     private readonly ConcurrentQueue<string?> _deletedRules = new();
+    private volatile string _proposalsJson = ProposalsJson;
     private volatile string? _decisionJson;  // null: the default decision above
     private volatile int _refuseStatus;      // 0: answers as usual; else this status with _refuseBody
     private volatile string? _refuseBody;
@@ -96,7 +97,7 @@ public sealed class ApprovalTests
             _rejectBodies.Enqueue(await new StreamReader(context.Request.Body).ReadToEndAsync());
             return await AnswerAsync(_decisionJson ?? DecisionJson, context);
         });
-        _host.MapGet("/approvals/proposals", () => Results.Content(ProposalsJson, "application/json"));
+        _host.MapGet("/approvals/proposals", () => Results.Content(_proposalsJson, "application/json"));
         _host.MapPost("/approvals/proposals/{key}/{decision}", async (string key, string decision, HttpContext context) =>
         {
             _proposalPaths.Enqueue($"{key}/{decision}");
@@ -307,7 +308,7 @@ public sealed class ApprovalTests
         // The header's button: the shield icon, the badge of every waiting call whatever
         // session it came from, and the accessible count.
         StringAssert.Contains(html, "M20 13c0 5-3.5"); // the shield-check glyph
-        StringAssert.Contains(html, "3 waiting for approval");
+        StringAssert.Contains(html, "3 waiting for approval, 1 suggested rule");
         StringAssert.Contains(html, "rb-approvals-panel");
 
         // The open thread's two waiting calls, under its messages, as question cards: the
@@ -406,6 +407,63 @@ public sealed class ApprovalTests
         cut.WaitForAssertion(() => Assert.Contains("The bridge is not reachable.", cut.Markup), Wait);
         Assert.HasCount(2, cut.FindAll(".thread-approvals .approval-card"));
         Assert.HasCount(2, cut.FindAll(".thread-approvals button").Where(b => b.TextContent.Trim() == "Approve (runs once)").ToList());
+    });
+
+    private const string TwoProposalsJson = """
+        [{"key":"github-create_issue","server":"github","tool":"create_issue","approvals":5,"created":"2026-12-20T15:00:00Z","rule":{"Name":null,"Server":"github","Tool":"create_issue","Arguments":{}}},
+         {"key":"mail-send","server":"mail","tool":"send","approvals":3,"created":"2026-12-20T15:05:00Z","rule":{"Name":null,"Server":"mail","Tool":"send","Arguments":{}}}]
+        """;
+
+    private static Task ClickNoticeAsync(IRenderedComponent<CascadingAuthenticationState> cut, string text) =>
+        cut.InvokeAsync(() => cut.FindAll(".rule-notice button").First(b => b.TextContent.Trim() == text).ClickAsync());
+
+    [TestMethod]
+    public Task ARuleSuggestedByADecision_IsCountedAndAnnounced_UntilReviewed() => WithThePageAsync(async cut =>
+    {
+        cut.WaitForAssertion(() => Assert.Contains("3 waiting for approval, 1 suggested rule", cut.Markup), Wait);
+        Assert.AreEqual("4", cut.Find("[aria-controls=rb-approvals-panel] .activity-badge").TextContent);
+        Assert.IsEmpty(cut.FindAll(".rule-notice"), "a rule suggested before the page opened is counted, not announced");
+
+        _proposalsJson = TwoProposalsJson;
+        await ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.Contains("You keep approving mail/send.", cut.Find(".rule-notice").TextContent), Wait);
+        Assert.Contains("2 waiting for approval, 2 suggested rules", cut.Markup);
+
+        await ClickNoticeAsync(cut, "Review");
+
+        cut.WaitForAssertion(() => Assert.Contains("mail/send, approved 3 times", cut.Find("#rb-approvals-panel").TextContent), Wait);
+        Assert.IsEmpty(cut.FindAll(".rule-notice"));
+    });
+
+    [TestMethod]
+    public Task AClosedNotice_StaysClosed_AndTheRuleStaysCounted() => WithThePageAsync(async cut =>
+    {
+        cut.WaitForAssertion(() => Assert.Contains("1 suggested rule", cut.Markup), Wait);
+        _proposalsJson = TwoProposalsJson;
+        await ClickAsync(cut, "Approve (runs once)");
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".rule-notice")), Wait);
+
+        await ClickNoticeAsync(cut, "Close");
+        await ClickAsync(cut, "Approve (runs once)"); // loads the suggested rules again
+
+        cut.WaitForAssertion(() => Assert.Contains("1 waiting for approval, 2 suggested rules", cut.Markup), Wait);
+        Assert.IsEmpty(cut.FindAll(".rule-notice"));
+    });
+
+    [TestMethod]
+    public Task ARuleDecidedElsewhere_TakesItsNoticeAway() => WithThePageAsync(async cut =>
+    {
+        cut.WaitForAssertion(() => Assert.Contains("1 suggested rule", cut.Markup), Wait);
+        _proposalsJson = TwoProposalsJson;
+        await ClickAsync(cut, "Approve (runs once)");
+        cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".rule-notice")), Wait);
+
+        _proposalsJson = "[]";
+        await ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.IsEmpty(cut.FindAll(".rule-notice")), Wait);
+        Assert.DoesNotContain("suggested rule", cut.Markup);
     });
 
     private sealed class OneClientFactory(HttpClient http) : IHttpClientFactory
@@ -601,7 +659,6 @@ public sealed class ApprovalTests
         Assert.AreEqual("Approved: it ran once. The agent has been told and goes on.", outcome.Headline);
         Assert.IsNull(outcome.GrantLine);
         Assert.AreEqual("Done.", outcome.ResultText);
-        Assert.IsFalse(outcome.HasProposal);
     }
 
     [TestMethod]
@@ -641,13 +698,11 @@ public sealed class ApprovalTests
     }
 
     [TestMethod]
-    public void Outcome_ProposalPointsAtTheTab()
+    public void ButtonLabel_CountsTheSuggestedRules()
     {
-        var outcome = ApprovalText.OutcomeFrom(new ApprovalDecisionResult(
-            new DecidedApproval("create_issue"), null, null,
-            new RuleProposal("k", "github", "create_issue", new RuleDefinition(Server: "github", Tool: "create_issue"), 5)), Zone);
-
-        Assert.IsTrue(outcome.HasProposal);
+        Assert.AreEqual("0 waiting for approval", ApprovalText.ButtonLabel(0, 0));
+        Assert.AreEqual("2 waiting for approval, 1 suggested rule", ApprovalText.ButtonLabel(2, 1));
+        Assert.AreEqual("0 waiting for approval, 2 suggested rules", ApprovalText.ButtonLabel(0, 2));
     }
 
     [TestMethod]

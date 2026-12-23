@@ -10,7 +10,7 @@ namespace RockBot.Ui.Services;
 public sealed record ApprovalDecisionRequest(string Id, bool Approve, int? RepeatMinutes, JsonElement? Arguments, string? Reason);
 
 /// <summary>What deciding an approval produced, as the card writes it (app.js's decide()).</summary>
-public sealed record ApprovalOutcome(bool IsError, string Headline, string? GrantLine, string ResultText, bool HasProposal);
+public sealed record ApprovalOutcome(bool IsError, string Headline, string? GrantLine, string ResultText);
 
 /// <summary>
 /// One approval card's state across the page's refreshes: a decision being sent, an approved call
@@ -141,6 +141,21 @@ public static class ApprovalText
         all.Count(other => !string.IsNullOrEmpty(other.Session) && other.Session == approval.Session
             && other.Server == approval.Server && other.Tool == approval.Tool && other.Caller == approval.Caller);
 
+    /// <summary>The header button's accessible count: the waiting calls, and the suggested rules
+    /// when there are any.</summary>
+    public static string ButtonLabel(int waiting, int proposals) =>
+        $"{waiting} waiting for approval" + proposals switch
+        {
+            0 => "",
+            1 => ", 1 suggested rule",
+            _ => $", {proposals} suggested rules",
+        };
+
+    /// <summary>The notice that a rule was suggested: which calls, and what a rule would do.</summary>
+    public static string NewProposalsText(IReadOnlyList<RuleProposal> proposals) => proposals is [var one]
+        ? $"You keep approving {one.Server}/{one.Tool}. A suggested rule would let calls like that run without asking."
+        : $"{proposals.Count} new suggested rules would let calls you keep approving run without asking.";
+
     /// <summary>The rule as words (app.js's ruleText): what runs without asking, and when.</summary>
     public static string RuleText(RuleDefinition rule)
     {
@@ -168,7 +183,7 @@ public static class ApprovalText
 
     /// <summary>The outcome of a decision the Host answered, as the card writes it: what ran,
     /// whether the arguments were the user's, the grant it made and the calls it ran along with,
-    /// the result, and the rule proposal it triggered (app.js's decide()).</summary>
+    /// and the result (app.js's decide()).</summary>
     public static ApprovalOutcome OutcomeFrom(ApprovalDecisionResult decision, TimeZoneInfo zone)
     {
         var result = decision.Approval.Result;
@@ -181,6 +196,6 @@ public static class ApprovalText
                 + (decision.AlsoApproved is { Count: > 0 } also ? $"; {also.Count} more waiting call(s) ran too." : ".")
             : null;
         var text = result is null ? "" : string.Join("\n", (result.Content ?? []).Select(item => item.Text ?? $"[{item.Type}]"));
-        return new ApprovalOutcome(isError, headline, grantLine, text, decision.Proposal is not null);
+        return new ApprovalOutcome(isError, headline, grantLine, text);
     }
 }

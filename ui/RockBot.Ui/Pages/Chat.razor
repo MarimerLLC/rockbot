@@ -128,14 +128,14 @@
                 }
             </button>
             @* Approvals (UI.4a): the button opens the approvals panel; the badge counts every
-               waiting call, whatever session it came from. *@
+               waiting call, whatever session it came from, and every suggested rule. *@
             <button type="button" class="icon-btn" @ref="_approvalsButton" @onclick="ToggleApprovalsAsync"
                     title="Approvals" aria-controls="rb-approvals-panel" aria-expanded="@(_approvalsOpen ? "true" : "false")"
-                    aria-label="@($"{WaitingCount} waiting for approval")">
+                    aria-label="@ApprovalText.ButtonLabel(WaitingCount, _proposals.Count)">
                 <RbIcon Name="shield-check" Size="15" />
-                @if (WaitingCount > 0)
+                @if (WaitingCount + _proposals.Count > 0)
                 {
-                    <span class="activity-badge">@WaitingCount</span>
+                    <span class="activity-badge">@(WaitingCount + _proposals.Count)</span>
                 }
             </button>
             @* Operations (UI.4b): the button opens the operations panel; the badge counts the
@@ -235,6 +235,19 @@
            need a sign-in or are being signed in to, from the bridge's list. *@
         <McpSignInBanner Servers="NeedingSignIn" Starting="_signInStarting" Errors="_signInErrors"
                          Blocked="_signInBlocked" Notices="_signInNotices" OnSignIn="StartSignInAsync" />
+
+        @* A rule the bridge has just suggested: the panel is closed, so say it here. The live region
+           is always in the page, so a screen reader hears what arrives in it. *@
+        <div role="status">
+            @if (_newProposals.Count > 0)
+            {
+                <div class="rule-notice">
+                    <span class="rule-notice-text">@ApprovalText.NewProposalsText(_newProposals)</span>
+                    <button type="button" class="btn btn-sm btn-primary" @onclick="ToggleApprovalsAsync">Review</button>
+                    <button type="button" class="btn btn-sm btn-secondary" @onclick="() => _newProposals = []">Close</button>
+                </div>
+            }
+        </div>
 
         @if (_activityOpen)
         {
@@ -687,6 +700,10 @@
     private IReadOnlyList<PendingApproval> _approvals = [];
     private readonly Dictionary<string, ApprovalCardState> _cards = new(StringComparer.Ordinal);
     private IReadOnlyList<RuleProposal> _proposals = [];
+    private IReadOnlyList<RuleProposal> _newProposals = []; // what the notice under the header names
+    private HashSet<string>? _knownProposals; // null until the first list: what was open before the page isn't news
+    private int _proposalsSequence;
+    private int _proposalsApplied;
     private IReadOnlyList<RuleInForce> _rules = [];
     private bool _approvalsOpen;
     private bool _ruleBusy;
@@ -2311,6 +2328,13 @@
         catch (Exception ex) when (IsQuietFailure(ex))
         {
         }
+        try
+        {
+            await LoadProposalsAsync(token);
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
         // The running list, whatever "Show finished" says: it feeds the inline question cards and
         // the header's badge. A refresh already in flight when a newer one started must not
         // overwrite its answer: each list applies its own tag, never an older one's.
@@ -2490,9 +2514,10 @@
         }
         StateHasChanged();
 
-        // The panel's rules move with a decision: a rule proposal may have come with it.
-        if (_approvalsOpen)
-            await LoadRulesAsync();
+        // The rules move with a decision: a rule proposal may have come with it. The panel shows
+        // them all; with it closed, the badge and the notice show the proposal.
+        await LoadRulesAsync();
+        StateHasChanged();
     }
 
     /// <summary>The user has read why an approved call failed: its card goes.</summary>
@@ -2527,6 +2552,7 @@
             return;
         }
         _approvalsOpen = true;
+        _newProposals = []; // the panel lists them
         _activityOpen = false; // only one of the panels is open at a time
         _operationsOpen = false;
         _filesOpen = false;
@@ -2582,7 +2608,7 @@
     {
         try
         {
-            _proposals = await Host.ListProposalsAsync();
+            await LoadProposalsAsync();
             _rules = await Host.ListRulesAsync();
             _ruleError = null;
         }
@@ -2590,6 +2616,23 @@
         {
             _ruleError = ex.Message;
         }
+    }
+
+    /// <summary>The open proposals, for the badge, the panel and the notice. The notice names those
+    /// that arrived since the page opened, while they stay open and the panel hasn't shown them. A
+    /// list asked for before a newer one was applied is dropped: it may hold a decided proposal.</summary>
+    private async Task LoadProposalsAsync(CancellationToken token = default)
+    {
+        var sequence = ++_proposalsSequence;
+        var proposals = await Host.ListProposalsAsync(token);
+        if (sequence < _proposalsApplied)
+            return;
+        _proposalsApplied = sequence;
+        _proposals = proposals;
+        var known = _knownProposals ??= [.. proposals.Select(p => p.Key)];
+        var noticed = _newProposals.Select(p => p.Key).ToHashSet();
+        var unseen = proposals.Where(p => known.Add(p.Key) || noticed.Contains(p.Key)).ToList();
+        _newProposals = _approvalsOpen ? [] : unseen;
     }
 
     private Task AcceptProposalAsync(string key) => RuleActionAsync(() => Host.AcceptProposalAsync(key));
