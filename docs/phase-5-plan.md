@@ -6,11 +6,38 @@ nav_order: 7
 
 # Phase 5 plan: side by side with RockBot
 
-**Status: 5.1 and 5.2 done 2026-12-12 (results in the [scorecard](scorecard.md)); 5.3 runs from 2026-12-14.** Phase 5 of the design in RockBot's
+**Status: closed 2026-12-18, when v2 replaced v1.** 5.1 and 5.2 were done on 2026-12-12 (results
+in the [scorecard](scorecard.md)). 5.3 began on 2026-12-14 and was not finished: see
+[how it ended](#how-it-ended). The rest of this page is the plan as it was written.
+
+Phase 5 of the design in RockBot's
 [design/mini-rockbot.md](design/mini-rockbot.md):
 mini-RockBot beside RockBot, against the same MCP servers, read-only tools first, the full
 checklist and a scorecard. Phases 1–4 ran against test servers and test agents only; this phase
 uses real accounts, so nearly every step needs Rocky.
+
+## How it ended
+
+Rocky chose to replace v1 before the week of briefings was over. v2 took over v1's address and
+v1's agent was stopped on 2026-12-18 UTC (the evening of December 17 in Chicago). That decision was
+phase 6, so phase 6 is done too.
+
+| Stage | Outcome |
+|---|---|
+| 5.1 | Done 2026-12-12 |
+| 5.2 | Done 2026-12-12: eight read-only tasks, three agents, the same facts from each |
+| 5.3 | Started, not finished: v2's briefing ran on four mornings (December 14–17) before v1 stopped, not a week of weekdays |
+| 5.4 | Partly done: the scorecard has the results and v2's costs, but no briefing comparison |
+
+- **The briefing comparison (item 21) has no result.** No day-by-day verdict was recorded and v1's
+  costs were not collected, so it is neither a pass nor a fail. With v1 stopped, it can't be
+  finished as planned.
+- **The read-only stretch was short.** Rocky allowed writes server by server from 2026-12-14, each
+  behind the approval gate, and v2's briefing prompt changed on December 14 and 15. From then on
+  it was no longer a copy of v1's.
+- **What live use has shown since** is in the
+  [scorecard](scorecard.md#live-use-after-the-side-by-side-run), along with the items that have
+  still only passed on test servers.
 
 ## Goal
 

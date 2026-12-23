@@ -325,10 +325,12 @@ cost, wall time and how many times the user had to step in.
    push. Items 7, 8, 15, 18–20.
 3. **Operations.** The ledger, MCP tasks, watches, elicitation hand-back, schedules. Items 6, 9–11.
 4. **A2A.** Outbound and inbound. Items 12–14.
-5. **Side-by-side run.** Mini-RockBot beside RockBot against the same MCP servers, read-only tools
-   first; the full checklist; a scorecard.
-6. **Decide.** Continue toward replacing RockBot, fold the lessons back into RockBot (delete the
-   scaffolding the checklist showed is not needed), or stop.
+5. **Side-by-side run.** *(Closed 2026-12-18; see [how it ended](../phase-5-plan.md#how-it-ended).)*
+   Mini-RockBot beside RockBot against the same MCP servers, read-only tools first; the full
+   checklist; a scorecard.
+6. **Decide.** *(Done: it replaced RockBot on 2026-12-18.)* Continue toward replacing
+   RockBot, fold the lessons back into RockBot (delete the scaffolding the checklist showed is not
+   needed), or stop.
 
 A size budget is proposed as a forcing function. Phase 0 showed the original single budget of
 10,000 lines was too low, because the bridge alone is estimated at 6,500–8,000 lines of
