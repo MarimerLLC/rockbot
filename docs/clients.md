@@ -1,11 +1,13 @@
 ---
 title: Clients
 nav_order: 9
+has_children: true
 ---
 
 # Clients
 
-Two ways to talk to the agent: the web UI and the CLI. The CLI presents the Host's access token
+RockBot comes with two clients: the web UI and the CLI. Any other
+[AG-UI client](clients/ag-ui.md) can connect to the Host too. The CLI presents the Host's access token
 (`ROCKBOT_ACCESS_TOKEN` from `.env`); the web UI holds the token itself, so your browser never
 sees it.
 
