@@ -104,6 +104,12 @@ public static class QuestionText
         return server.Message is { Length: > 0 } message ? line + " — " + message : line;
     }
 
+    /// <summary>Whether a sign-in error is what the server's own message already says: the bridge
+    /// answers a failed start with the reason and keeps it as the server's message too, so both
+    /// arrive, and showing both says it twice.</summary>
+    public static bool IsServerMessage(McpSignInServer server, string error) =>
+        string.Equals(error, server.Message, StringComparison.Ordinal);
+
     /// <summary>The sign-out confirm (app.js's signOut), shown inline on the server's card.</summary>
     public static string SignOutConfirm(string name) =>
         $"Delete the bridge's tokens for {name}? You'll have to sign in again to use it.";

@@ -108,7 +108,7 @@
                     }
                 </div>
             }
-            @if (SignInErrors.TryGetValue(server.Name, out var signInError))
+            @if (SignInErrors.TryGetValue(server.Name, out var signInError) && !QuestionText.IsServerMessage(server, signInError))
             {
                 <div class="mcp-question-error small" role="alert">@signInError</div>
             }
