@@ -79,17 +79,18 @@ the body than some agents do:
 | Field | What RockBot does with it |
 |---|---|
 | `threadId` | Required. Names the conversation; a new id starts one, and any client that sends the same id continues it |
-| `messages` | Only the text of the last user message is read; the Host has the rest. Resending the history does no harm, but editing it changes nothing. Images and other non-text parts are dropped without an error |
+| `messages` | Only the text of the last user message is read; the Host has the rest. Earlier messages are ignored, so resending or editing them changes nothing. Images and other non-text parts next to text are dropped without an error; a message with no text and no attachments gets a 400 |
 | `forwardedProps.model` | A model alias, for a new thread or to switch an existing one. An unknown alias gets a 400 that lists the configured ones |
 | `forwardedProps.attachments` | Up to 20 workspace paths from `POST /workspace/uploads` (multipart; the paths are the reply's `files[].path`). This is how to send images and files |
 | `tools`, `context`, `state`, `runId` | Ignored. The agent can't call tools the client defines, and the Host makes its own run id |
 
 ## What a run sends
 
-The response is a stream of server-sent events, each a `data:` line with one AG-UI event:
+A request the Host refuses gets an HTTP 400 with a JSON `error`, and no events. Otherwise the
+response is a stream of server-sent events, each a `data:` line with one AG-UI event:
 
-- `RUN_STARTED` first, and `RUN_FINISHED` or `RUN_ERROR` last. A run that can't start sends only
-  `RUN_ERROR`.
+- `RUN_STARTED` first, and `RUN_FINISHED` or `RUN_ERROR` last. If the run fails
+  before it starts, `RUN_ERROR` is the only event.
 - `TEXT_MESSAGE_START`, `TEXT_MESSAGE_CONTENT` and `TEXT_MESSAGE_END`.
 - `TOOL_CALL_START`, `TOOL_CALL_ARGS`, `TOOL_CALL_END` and `TOOL_CALL_RESULT`. The agent runs its
   own tools; the client only shows them.
