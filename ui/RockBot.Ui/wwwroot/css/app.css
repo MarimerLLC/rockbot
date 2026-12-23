@@ -2856,6 +2856,17 @@ body.dark-mode .remove-confirm {
     background: var(--rb-danger-100-dark);
     color: var(--rb-danger-fg-dark);
 }
+/* A newly suggested approval rule: the same line under the header, as information. */
+.rule-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--rb-space-2);
+    padding: var(--rb-space-2) var(--rb-space-3);
+    border-bottom: 1px solid var(--rb-border);
+    font-size: 0.875rem;
+}
+.rule-notice-text { margin-right: auto; }
 .workspace-page {
     display: block;
     width: 100%;
