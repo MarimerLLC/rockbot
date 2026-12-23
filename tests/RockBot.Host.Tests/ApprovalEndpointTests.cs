@@ -37,6 +37,7 @@ public sealed class ApprovalEndpointTests
             b.UseSetting("Host:AccessToken", Token);
             b.UseSetting("Kernel:DataDirectory", _dataDirectory);
             b.UseSetting("Kernel:DefaultModel", "test");
+            b.UseSetting("Kernel:AutoTitles", "false"); // its calls would take the scripted steps
             b.UseSetting("Sandbox:Url", "http://127.0.0.1:9/");
             b.UseSetting("Sandbox:Token", "unused");
             b.UseSetting("Bridge:Url", "http://bridge.test:8080");

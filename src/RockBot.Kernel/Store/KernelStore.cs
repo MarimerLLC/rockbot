@@ -144,6 +144,9 @@ public sealed partial class KernelStore
         ALTER TABLE sessions ADD COLUMN title TEXT NULL;
         ALTER TABLE sessions ADD COLUMN archived_at TEXT NULL;
         """,
+        """
+        ALTER TABLE sessions ADD COLUMN title_tries INTEGER NOT NULL DEFAULT 0;
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";
@@ -248,8 +251,50 @@ public sealed partial class KernelStore
     /// one with a 400 rather than truncating it.</summary>
     public const int MaxTitleChars = 100;
 
-    /// <summary>Sets a session's title — trimmed, and null or whitespace clears it —; false when
-    /// there is no such session. A title over <see cref="MaxTitleChars"/> characters is an
+    /// <summary>How often a session's inputs may ask a model for its title.</summary>
+    public const int MaxTitleTries = 3;
+
+    /// <summary>
+    /// Takes one of the tries to title a session; false when it needs none (it has a title, or is
+    /// archived) or has none left. There is at most one try per request the session was sent, so
+    /// what else wakes it (a background result, say) doesn't ask again about the same text.
+    /// </summary>
+    public async Task<bool> TakeTitleTryAsync(string id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        return Convert.ToInt64(await Scalar(connection, $"""
+            UPDATE sessions SET title_tries = title_tries + 1
+            WHERE id = $id AND title IS NULL AND archived_at IS NULL AND title_tries < {MaxTitleTries}
+              AND title_tries < (SELECT COUNT(*) FROM inbox WHERE session_id = $id AND kind IN ('user', 'schedule'));
+            SELECT changes();
+            """, ct, null, ("$id", id))) > 0;
+    }
+
+    /// <summary>The first few requests a session was sent (the user's messages, a schedule's prompt), as they were written.</summary>
+    public async Task<IReadOnlyList<string>> GetFirstRequestsAsync(string id, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT payload FROM inbox WHERE session_id = $id AND kind IN ('user', 'schedule') ORDER BY id LIMIT 5;";
+        command.Parameters.AddWithValue("$id", id);
+        var result = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            result.Add(reader.GetString(0));
+        return result;
+    }
+
+    /// <summary>Gives a session a title it didn't have; false when it has one by now, such as one the user typed meanwhile.</summary>
+    public async Task<bool> SetAutoTitleAsync(string id, string title, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        return Convert.ToInt64(await Scalar(connection,
+            "UPDATE sessions SET title = $title WHERE id = $id AND title IS NULL; SELECT changes();", ct, null,
+            ("$id", id), ("$title", title))) > 0;
+    }
+
+    /// <summary>Sets a session's title — trimmed, and null or whitespace clears it, so the next
+    /// input may title it anew —; false when there is no such session. A title over <see cref="MaxTitleChars"/> characters is an
     /// <see cref="ArgumentException"/>: the web endpoint refuses it before it gets here.</summary>
     public async Task<bool> SetSessionTitleAsync(string id, string? title, CancellationToken ct = default)
     {
@@ -258,7 +303,7 @@ public sealed partial class KernelStore
             throw new ArgumentException($"A title carries at most {MaxTitleChars} characters.", nameof(title));
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE sessions SET title = $title WHERE id = $id;";
+        command.CommandText = "UPDATE sessions SET title = $title, title_tries = 0 WHERE id = $id;";
         var stored = string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
         command.Parameters.AddWithValue("$title", (object?)stored ?? DBNull.Value);
         command.Parameters.AddWithValue("$id", id);

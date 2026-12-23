@@ -63,6 +63,7 @@ builder.Services.AddSingleton<PromptBuilder>();
 builder.Services.AddSingleton<Compactor>();
 builder.Services.AddSingleton<HistoryMirror>();
 builder.Services.AddSingleton<AgentLoop>();
+builder.Services.AddSingleton<Titler>();
 builder.Services.AddSingleton<Notifier>();
 // The slots the runner's background turns take (#976); the runner is built below with it.
 builder.Services.AddSingleton(sp => new BackgroundSlots(sp.GetRequiredService<KernelOptions>()));

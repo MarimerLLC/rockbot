@@ -14,7 +14,8 @@ namespace RockBot.Kernel;
 /// </summary>
 public sealed class SessionRunner(
     KernelStore store, AgentLoop loop, Notifier notifier, ILogger<SessionRunner> logger, Mcp.IOperationOwners? operations = null,
-    Mcp.A2AInbound? inbound = null, BackgroundSlots? slots = null, Workspace.HistoryMirror? mirror = null)
+    Mcp.A2AInbound? inbound = null, BackgroundSlots? slots = null, Workspace.HistoryMirror? mirror = null,
+    Titler? titler = null)
 {
     private readonly object _gate = new();
     // Running workers, and whether each was woken again while it ran.
@@ -44,6 +45,8 @@ public sealed class SessionRunner(
             running = _workers.Values.Select(w => w.Task).ToArray();
         }
         await Task.WhenAll(running);
+        if (titler is not null)
+            await titler.IdleAsync();
     }
 
     /// <summary>Adds an input to the session's inbox and makes sure a worker will take it.</summary>
@@ -138,6 +141,8 @@ public sealed class SessionRunner(
                     lock (_gate)
                         _turns[sessionId] = turn;
                     var runId = "";
+                    // Beside the turn, on the shutdown's token: neither waits for, nor stops, the other.
+                    titler?.Start(session, ct);
                     try
                     {
                         await loop.RunTurnAsync(sessionId, e => { runId = e.RunId; return BroadcastAsync(sessionId, e); }, turn.Token, r => HandOnAsync(session, r), ct);
