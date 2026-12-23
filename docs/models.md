@@ -84,6 +84,17 @@ spend cap doesn't stop decisions: they are what lets a gate skip a run. In the b
   // "InputPricePerMillion" (0.042), "MaxStateChars" (100000)
 } }
 ```
+
+## Conversation titles
+
+An untitled conversation gets its title from your first message, with one small call to the
+conversation's own model beside the reply. If there is no topic yet ("hi"), or the call fails, your
+next message tries again, up to three times. A schedule's session is named from its prompt the same
+way. A title you type is never replaced; clear it, and your next message gets a new automatic one.
+
+The call is recorded in `rockbot usage`, counts toward the day's spend, and isn't made on a priced
+model once the daily cap is reached. Turn titles off with `Kernel:AutoTitles` (`true`) in the Host's settings.
+
 ## Background runs
 
 A background run (`spawn`) or a schedule fire gets its own session. A run that finds no slot

@@ -61,6 +61,9 @@ public sealed class KernelOptions
     /// <summary>How long a model out of quota, or refused (bad key or model id), stays out of its chain.</summary>
     public double ModelCooldownMinutes { get; set; } = 5;
 
+    /// <summary>Name untitled conversations and schedule sessions from what they were asked, with one small call to their own model.</summary>
+    public bool AutoTitles { get; set; } = true;
+
     /// <summary>Model alias for new sessions that don't name one.</summary>
     public string DefaultModel { get; set; } = "strong";
 }

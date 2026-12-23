@@ -366,7 +366,7 @@ public sealed class AgentLoop
     }
 
     /// <summary>Whether the daily spend cap stops <paramref name="model"/>: only a priced one, past the cap.</summary>
-    private async Task<bool> SpendCapReachedAsync(ModelEntry model, CancellationToken ct)
+    internal async Task<bool> SpendCapReachedAsync(ModelEntry model, CancellationToken ct)
     {
         if (model.Price is null)
             return false;
@@ -486,8 +486,8 @@ public sealed class AgentLoop
         messages.SelectMany(m => m.Contents).OfType<FunctionResultContent>()
             .Sum(r => r.Result is IEnumerable<AIContent> parts ? parts.OfType<DataContent>().Count() : 0);
 
-    private async Task RecordUsageAsync(
-        string sessionId, string runId, ModelEntry model, ChatResponse response, KernelDiagnostics.RunMetrics metrics,
+    internal async Task RecordUsageAsync(
+        string sessionId, string runId, ModelEntry model, ChatResponse response, KernelDiagnostics.RunMetrics? metrics,
         System.Diagnostics.Activity? call = null, long? started = null, int? contextTokens = null, string? fallbackFor = null)
     {
         if (response.Usage is not { } usage)

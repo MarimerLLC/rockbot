@@ -112,7 +112,7 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 | `GET /agui/threads` | Lists conversations and the model aliases. `?limit=` takes up to 500 (default 100) |
 | `GET /agui/threads/{id}/messages` | A conversation's text history: `seq`, `role`, `text`, `at` |
 | `POST /agui/threads/{id}/cancel` | Stops the run the thread is working on |
-| `PATCH /agui/threads/{id}` | Sets its title, `{"title": "..."}`; null clears it |
+| `PATCH /agui/threads/{id}` | Sets its title, `{"title": "..."}`; null clears it, and the next message gives it an [automatic one](../models.md#conversation-titles) |
 | `DELETE /agui/threads/{id}` | Archives it; 409 while it is working or an active schedule owns it |
 | `GET /agui/notify` | The notification feed, a stream that stays open |
 
