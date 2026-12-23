@@ -7,8 +7,15 @@ nav_order: 12
 
 Phases 1 (the kernel), 2 (the bridge), 3 (operations: MCP tasks, questions and watches) and 4
 (A2A, out and in) are done: see the [scorecard](scorecard.md) and the
-[phase 4 plan](phase-4-plan.md). Phase 5 (side by side with RockBot, read-only on real
-accounts) is under way: [phase 5 plan](phase-5-plan.md).
+[phase 4 plan](phase-4-plan.md).
+
+Phase 5 (side by side with RockBot v1, on real accounts) is closed. It ended early, when v2
+replaced v1 on 2026-12-18, so its week-long briefing comparison was not finished: see
+[how phase 5 ended](phase-5-plan.md#how-it-ended). Phase 6, the decision whether to replace v1,
+was yes, and it is done: v2 is the RockBot that runs day to day. The scorecard lists
+[what live use has shown since](scorecard.md#live-use-after-the-side-by-side-run), and the few
+checklist items that have only passed on test servers.
+
 Version 1.0.0 is in preview.
 
 ## Releases
