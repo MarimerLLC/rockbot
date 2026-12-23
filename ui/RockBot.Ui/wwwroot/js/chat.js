@@ -365,6 +365,10 @@ window.chatHelpers = {
         writeFeedId('rockbot.feedLast', id);
     },
 
+    isVisible: function () {
+        return document.visibilityState === 'visible';
+    },
+
     getFeedRead: function () {
         return readFeedId('rockbot.feedRead');
     },

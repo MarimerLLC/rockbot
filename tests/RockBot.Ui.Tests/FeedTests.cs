@@ -25,6 +25,7 @@ public sealed class FeedTests
     private WebApplicationFactory<Program> _ui = null!;
     private readonly ConcurrentQueue<string?> _queries = new();
     private readonly ConcurrentQueue<string?> _authorizations = new();
+    private volatile string? _feed; // null: the one notification below; else these frames
     private volatile int _notifyStatus; // 0: the feed as usual; else the status to answer with
 
     [TestInitialize]
@@ -47,6 +48,13 @@ public sealed class FeedTests
                 return Results.Empty;
             }
             context.Response.ContentType = "text/event-stream";
+            if (_feed is { } frames)
+            {
+                await context.Response.WriteAsync(frames);
+                await context.Response.Body.FlushAsync();
+                await Task.Delay(Timeout.Infinite, context.RequestAborted).ContinueWith(_ => { });
+                return Results.Empty;
+            }
             // One feed notification, then events that aren't the feed's: only the first is an item.
             const string feedEvent = """
                 {"type":"CUSTOM","name":"rockbot.notification","value":{"id":7,"sessionId":"schedule-1","runId":"r1","kind":"schedule","text":"The report is ready.","at":"2026-12-20T10:00:00Z"}}
@@ -137,6 +145,50 @@ public sealed class FeedTests
         }
         StringAssert.Contains(query, "after=40");
         Assert.AreEqual(100L, feed.LastSeenId, "what is remembered stays the newer of the two");
+    }
+
+    private static string Frame(long id, string session) =>
+        $$$"""data: {"type":"CUSTOM","name":"rockbot.notification","value":{"id":{{{id}}},"sessionId":"{{{session}}}","runId":"r","kind":"user","text":"t","at":"2026-12-20T10:00:00Z"}}""" + "\n\n";
+
+    private async Task<FeedService> FeedWithAsync(IServiceScope scope, params (long Id, string Session)[] items)
+    {
+        _feed = string.Concat(items.Select(i => Frame(i.Id, i.Session)));
+        var feed = scope.ServiceProvider.GetRequiredService<FeedService>();
+        feed.Start(0, 0);
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (feed.Notifications.Count < items.Length && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+        Assert.HasCount(items.Length, feed.Notifications);
+        return feed;
+    }
+
+    [TestMethod]
+    public async Task MarkRead_OfTheOpenThread_LeavesTheOtherSessionsUnread()
+    {
+        using var scope = _ui.Services.CreateScope();
+        using var feed = await FeedWithAsync(scope, (1, "main"), (2, "schedule-1"), (3, "main"));
+
+        Assert.IsTrue(feed.MarkRead("main"));
+        Assert.AreEqual(1, feed.UnreadCount, "only the schedule's is still unread");
+        Assert.AreEqual(1L, feed.ReadId, "the read point stays before the unread one, so a reload still counts it");
+
+        Assert.IsFalse(feed.MarkRead("main"), "nothing new");
+        Assert.IsTrue(feed.MarkRead("schedule-1"));
+        Assert.AreEqual(0, feed.UnreadCount);
+        Assert.AreEqual(3L, feed.ReadId);
+    }
+
+    [TestMethod]
+    public async Task MarkRead_OfEverything_TakesInWhatWasReadInTheThread()
+    {
+        using var scope = _ui.Services.CreateScope();
+        using var feed = await FeedWithAsync(scope, (1, "schedule-1"), (2, "main"));
+
+        Assert.IsFalse(feed.MarkRead("main"), "the older one is unread, so the read point stays");
+        Assert.AreEqual(1, feed.UnreadCount);
+        Assert.IsTrue(feed.MarkRead());
+        Assert.AreEqual(0, feed.UnreadCount);
+        Assert.AreEqual(2L, feed.ReadId);
     }
 
     [TestMethod]
