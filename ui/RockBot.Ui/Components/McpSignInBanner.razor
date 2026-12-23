@@ -22,7 +22,8 @@
                 <strong>Sign-in to @server.Name didn't finish.</strong>
                 <span class="mcp-signin-note">@server.Message</span>
             }
-            @if (Errors.TryGetValue(server.Name, out var error))
+            @if (Errors.TryGetValue(server.Name, out var error)
+                && (server.State == "pending" || !QuestionText.IsServerMessage(server, error)))
             {
                 <div class="mcp-signin-error">@error</div>
             }
