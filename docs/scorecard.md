@@ -444,16 +444,16 @@ v2 replaced v1 on 2026-12-18 UTC, which closed phase 5
 ([how it ended](phase-5-plan.md#how-it-ended)). This section was written on 2026-12-23 from the
 live deployment's own records: its sessions, approvals, operations and usage ledgers, and the
 bridge's log. These are things that happened in daily use or in a check on the live system, not
-scripted runs. "Pass" means the records show it.
+scripted runs. "Pass" means the records show it, or, for item 15, that the user confirmed it.
 
 | Item | What | Result | Evidence |
 |---|---|---|---|
 | 6 | Schedule in local time | pass at home; travel only on test servers | The weekday briefing started at 10:00 America/Chicago on all six days it ran (December 14–18 and 21), and each result reached the feed |
 | 7 | OAuth: sign in, then a silent refresh | pass | The scheduler's token was refreshed 30 times between December 21 and 23, with no sign-in |
-| 8 | Approval, then the action runs | pass; phone push not confirmed | 49 calls to real servers were decided: 42 approved and run (one came back as an error), 7 rejected. Some were deliberate checks of the gate. Six rules were proposed from repeated approvals, and the user accepted each one |
+| 8 | Approval, then the action runs | pass | 49 calls to real servers were decided: 42 approved and run (one came back as an error), 7 rejected. Some were deliberate checks of the gate. Six rules were proposed from repeated approvals, and the user accepted each one. Pushes reach the phone (item 15); an approval's own push was not checked separately |
 | 9 | Watch a poll, act on the milestone | failed first, then pass | See below |
 | 12 | A2A to SocialAgent | not run | The live operations ledger holds no A2A task. SocialAgent is used through its MCP tools, and its A2A entry has been removed |
-| 15 | Notification on the phone | not confirmed | Pushes are sent to the ntfy topic. Nothing in the records shows that one arrived on the phone |
+| 15 | Notification on the phone | pass | The user confirmed on 2026-12-23 that notifications arrive on their phone |
 | 17 | Check a rendered page | partly | `strong` wrote a page, rendered it with `render_html` and described the screenshot correctly (December 20). Finding and fixing a fault, which is what the item asks, has not been tried: `scenarios/item17-render.json` is not yet run |
 | 18 | Authenticated browsing through Foragent | pass | Signed in to a real site with a stored credential the model never saw, and read a page that needs the sign-in (December 17) |
 | 21 | The daily briefing beside v1 | not finished | See below |
