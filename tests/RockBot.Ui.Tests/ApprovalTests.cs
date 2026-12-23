@@ -63,6 +63,7 @@ public sealed class ApprovalTests
     private readonly ConcurrentQueue<string?> _proposalPaths = new();
     private readonly ConcurrentQueue<string?> _deletedRules = new();
     private volatile string _proposalsJson = ProposalsJson;
+    private volatile Task _approvedCall = Task.CompletedTask; // the approved call, while it runs
     private volatile string? _decisionJson;  // null: the default decision above
     private volatile int _refuseStatus;      // 0: answers as usual; else this status with _refuseBody
     private volatile string? _refuseBody;
@@ -90,6 +91,7 @@ public sealed class ApprovalTests
         _host.MapPost("/approvals/{id}/approve", async (string id, HttpContext context) =>
         {
             _approveBodies.Enqueue(await new StreamReader(context.Request.Body).ReadToEndAsync());
+            await _approvedCall;
             return await AnswerAsync(_decisionJson ?? DecisionJson, context);
         });
         _host.MapPost("/approvals/{id}/reject", async (string id, HttpContext context) =>
@@ -368,6 +370,24 @@ public sealed class ApprovalTests
         await cut.InvokeAsync(() => cut.Find("[aria-controls=rb-approvals-panel]").ClickAsync());
         cut.WaitForAssertion(() => Assert.IsGreaterThan(listed, _queries.Count), Wait);
         Assert.HasCount(1, cut.FindAll(".thread-approvals .approval-card"));
+    });
+
+    [TestMethod]
+    public Task Approving_StopsCountingTheCall_WhileItStillRuns() => WithThePageAsync(async cut =>
+    {
+        var call = new TaskCompletionSource();
+        _approvedCall = call.Task;
+        _refuseBody = """{"detail":"The bridge is not reachable."}""";
+        var click = ClickAsync(cut, "Approve (runs once)");
+
+        cut.WaitForAssertion(() => Assert.Contains("Approved; running the call", cut.Markup), Wait);
+        Assert.Contains("2 waiting for approval", cut.Markup);
+
+        // The decision didn't go through after all: the call waits again.
+        _refuseStatus = 502;
+        call.SetResult();
+        await click;
+        cut.WaitForAssertion(() => Assert.Contains("3 waiting for approval", cut.Markup), Wait);
     });
 
     [TestMethod]

@@ -43,6 +43,7 @@ public sealed class FeedService : IDisposable
     private Task? _loop;
     private long _lastSeen;
     private long _read;
+    private readonly HashSet<long> _readInThread = []; // read past the read point, with older ones still unread
 
     public FeedService(HostClient host, ILogger<FeedService> logger)
     {
@@ -77,7 +78,7 @@ public sealed class FeedService : IDisposable
         get
         {
             lock (_gate)
-                return CountUnread(_notifications, _read);
+                return CountUnread(_notifications, _read) - _notifications.Count(n => n.Id > _read && _readInThread.Contains(n.Id));
         }
     }
 
@@ -113,6 +114,32 @@ public sealed class FeedService : IDisposable
         _read = lastSeen;
         RaiseChanged();
         return true;
+    }
+
+    /// <summary>Reading one session's notifications, because its conversation is on screen and shows
+    /// them. The read point moves up to the oldest notification still unread; what was read past it
+    /// is remembered here only. True when the read point moved.</summary>
+    public bool MarkRead(string sessionId)
+    {
+        bool moved;
+        lock (_gate)
+        {
+            var added = 0;
+            foreach (var n in _notifications.Where(n => n.Id > _read && n.SessionId == sessionId))
+                if (_readInThread.Add(n.Id))
+                    added++;
+            if (added == 0)
+                return false;
+            var unread = _notifications.Where(n => n.Id > _read && !_readInThread.Contains(n.Id)).Select(n => n.Id).ToList();
+            var read = unread.Count == 0
+                ? _readInThread.Max()
+                : _readInThread.Where(id => id < unread.Min()).DefaultIfEmpty(_read).Max();
+            moved = read > _read;
+            _read = Math.Max(_read, read);
+            _readInThread.RemoveWhere(id => id <= _read);
+        }
+        RaiseChanged();
+        return moved;
     }
 
     private async Task RunAsync(CancellationToken ct, long after)

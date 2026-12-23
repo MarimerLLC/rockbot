@@ -2115,6 +2115,8 @@
         }
         if (_activityOpen)
             await MarkReadAsync(); // the panel is open: what arrived is read as it arrives
+        else if (_threadId is { } open && await PageVisibleAsync())
+            await MarkReadAsync(open); // the open conversation shows it: there is nothing to go and read
         await RememberFeedLastSeenAsync(); // the browser remembers how far the feed has come
         StateHasChanged();
     }
@@ -2196,10 +2198,24 @@
         }
     }
 
-    /// <summary>Reads everything the feed shows, and remembers the read point when it moved.</summary>
-    private async Task MarkReadAsync()
+    /// <summary>Whether the page is on screen: what arrives in a hidden tab hasn't been seen.</summary>
+    private async Task<bool> PageVisibleAsync()
     {
-        if (!Feed.MarkRead())
+        try
+        {
+            return await JS.InvokeAsync<bool>("chatHelpers.isVisible");
+        }
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Reads everything the feed shows, or one session's notifications, and remembers the
+    /// read point when it moved.</summary>
+    private async Task MarkReadAsync(string? sessionId = null)
+    {
+        if (!(sessionId is null ? Feed.MarkRead() : Feed.MarkRead(sessionId)))
             return;
         try
         {
@@ -2221,8 +2237,10 @@
     private IReadOnlyList<PendingApproval> ThreadPendingApprovals =>
         [.. ThreadApprovals.Where(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided)];
 
-    /// <summary>How many calls are waiting, whatever session they came from: the header's badge.</summary>
-    private int WaitingCount => _approvals.Count(a => !_cards.TryGetValue(a.Id, out var state) || !state.Decided);
+    /// <summary>How many calls are waiting, whatever session they came from: the header's badge. A
+    /// call the user just decided no longer waits, even while it runs; it counts again only when
+    /// the decision doesn't go through.</summary>
+    private int WaitingCount => _approvals.Count(a => !_cards.TryGetValue(a.Id, out var state) || !(state.Busy || state.Decided));
 
     /// <summary>The open thread's waiting questions, under its messages next to the approval cards
     /// (UI.4b), as the plain client's operations list shows them.</summary>
