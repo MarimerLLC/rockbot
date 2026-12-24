@@ -87,7 +87,7 @@ body.rb-snapshot .chat-snapshot {
     background-color: var(--rb-primary);
     color: var(--rb-fg-on-primary);
     box-shadow: var(--rb-shadow-bar);
-    z-index: 10;
+    z-index: 11; /* over the composer's 10: on a short screen the More menu reaches down to it */
 }
 
 .chat-title {
@@ -2959,3 +2959,91 @@ body.dark-mode .approval-args {
 }
 body.dark-mode .approval-ok { color: var(--rb-success); }
 body.dark-mode .approval-error { color: var(--rb-danger-fg-dark); }
+
+/* ── Narrow header ──────────────────────────────────────────────────────
+   The header's buttons and pickers need about 1150px before the conversation picker has room to
+   name anything. Under that the bar keeps the conversation, New, Approvals, the More button (a
+   hamburger here) and the connection; everything else is in the More menu. .header-wide shows
+   only above the breakpoint, .header-narrow only below it. */
+.chat-title { flex: 1 0 auto; }
+.status-row { min-width: 0; }
+.status-row > * { flex-shrink: 0; }
+.status-row > .thread-picker,
+.status-row > .thread-rename { flex-shrink: 1; min-width: 0; }
+
+.more-menu-item:disabled { opacity: 0.5; cursor: default; }
+.more-menu-check,
+.more-menu-count { margin-left: auto; }
+.more-menu-emoji { width: 14px; font-size: 12px; line-height: 1; }
+.more-menu-count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--rb-warning);
+    color: var(--rb-night);
+    font-size: 11px;
+    font-weight: var(--rb-weight-bold);
+    line-height: 18px;
+    text-align: center;
+}
+.more-menu-model {
+    display: flex;
+    align-items: center;
+    gap: var(--rb-space-2);
+    padding: var(--rb-space-2) var(--rb-space-3);
+    color: var(--rb-popover-fg);
+    font-size: var(--rb-text-sm);
+}
+.more-menu-model select { flex: 1; min-width: 0; }
+
+@media (min-width: 1200px) {
+    .chat-header .header-narrow { display: none; }
+}
+
+@media (max-width: 1199.98px) {
+    .chat-header .header-wide { display: none; }
+
+    .chat-title { flex: 0 0 auto; }
+    .status-row { flex: 1; justify-content: flex-end; }
+    .status-row > .thread-picker { flex: 0 1 auto; max-width: 30rem; }
+
+    /* Hung from the header's right end, not the button's, so its left edge stays on the narrowest
+       screens. As tall as the screen allows, then it scrolls: every item stays reachable on a
+       phone held sideways. */
+    .chat-header { position: relative; }
+    .more-menu { position: static; }
+    .more-menu-list {
+        right: var(--rb-space-3);
+        width: max-content;
+        min-width: 230px;
+        max-width: calc(100vw - 2 * var(--rb-space-3));
+        max-height: calc(100vh - 4.5rem);
+        max-height: calc(100dvh - 4.5rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    .more-menu-item { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+}
+
+@media (max-width: 576px) {
+    /* The picker takes what the buttons leave, and the connection is its dot (the word stays for
+       screen readers). */
+    .status-row > .thread-picker,
+    .status-row > .thread-rename { flex: 1 1 0; max-width: none; }
+    .chat-header .conn-pill { padding: 4px 8px; }
+    .chat-header .conn-pill-chev { display: none; }
+    .chat-header .status-text {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+    }
+
+    /* Renaming needs the row for the name. */
+    .status-row.renaming > #new-chat,
+    .status-row.renaming > #approvals-button,
+    .status-row.renaming > .conn-pill { display: none; }
+}

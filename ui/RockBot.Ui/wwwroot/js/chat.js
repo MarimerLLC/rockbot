@@ -660,18 +660,47 @@ window.chatHelpers = {
         element._draft = '';
     },
 
-    // The More menu (UI.5a): the arrow keys move between its items (Chat.razor's keydown
-    // handler does that), so the page must not scroll with them; and focus leaving the menu
+    // The More menu (UI.5a): the arrow keys move between the items on screen (a narrow header's
+    // menu shows more of them), wrapping, and must not scroll the page; and focus leaving the menu
     // closes it, through Chat.razor's close — which keeps it shut when the menu was already
     // closed, so Tabbing past the More button on its own doesn't pull focus back.
     watchMoreMenu: function (menu, closer) {
         menu.addEventListener('keydown', function (e) {
-            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            if (e.target.tagName === 'SELECT') return; // the model picker's own keys
+            e.preventDefault();
+            const items = chatHelpers.menuItems(menu);
+            if (items.length === 0) return; // closed: Chat.razor opens it
+            const at = items.indexOf(document.activeElement);
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            const next = at < 0 ? (step > 0 ? 0 : items.length - 1) : (at + step + items.length) % items.length;
+            items[next].focus();
         });
         menu.addEventListener('focusout', function (e) {
+            // The window losing focus (a phone's picker for the model does that) leaves the
+            // active element where it was: focus hasn't left the menu.
+            if (menu.contains(document.activeElement)) return;
             if (!e.relatedTarget || !menu.contains(e.relatedTarget))
                 closer.invokeMethodAsync('CloseMoreMenu').catch(function () { });
         });
+    },
+
+    // The menu's items that this width shows and that can take focus.
+    menuItems: function (menu) {
+        return Array.prototype.filter.call(menu.querySelectorAll('[role^="menuitem"]'),
+            function (item) { return !item.disabled && item.getClientRects().length > 0; });
+    },
+
+    focusFirstMenuItem: function (menu) {
+        const items = chatHelpers.menuItems(menu);
+        if (items.length > 0) items[0].focus();
+    },
+
+    // Focuses the first of these elements that is on screen: a header button, or the menu button
+    // that stands in for it on a narrow screen.
+    focusFirstVisible: function (...elements) {
+        const el = elements.find(function (e) { return e && e.getClientRects().length > 0; });
+        if (el) el.focus();
     },
 
     focusInputOnWindowFocus: function (element) {
