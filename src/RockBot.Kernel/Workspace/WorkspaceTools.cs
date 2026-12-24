@@ -118,7 +118,7 @@ public static class WorkspaceTools
         if (!FileMedia.CanTake(model, mediaType))
             // A model that cannot be shown it is told so without the file loaded: what it is, how
             // big it is, and what to switch to. A PDF's page count is not read either.
-            return FileMedia.CannotSee(path, kind, await SizeAsync(sandbox, path, ct), null, session?.Model ?? "?");
+            return FileMedia.CannotSee(path, kind, await SizeAsync(sandbox, path, ct), null, model?.Name ?? session?.Model ?? "?");
 
         var cap = pdf ? FileMedia.MaxPdfBytes : FileMedia.MaxImageBytes;
         var bytes = await ReadCappedAsync(sandbox, path, cap, ct);

@@ -72,7 +72,7 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
         [CommandOption("--thread <ID>"), Description("Thread (session) id. Default: cli.")]
         public string Thread { get; init; } = "cli";
 
-        [CommandOption("--model <ALIAS>"), Description("Model alias for a new thread, or to switch an existing thread to.")]
+        [CommandOption("--model <NAME>"), Description("Model for a new thread, or to switch an existing thread to.")]
         public string? Model { get; init; }
 
         [CommandOption("--attach <FILE>"), Description("File to upload and attach to the message (repeat for more). With no prompt, goes with the first message you type.")]

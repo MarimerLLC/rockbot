@@ -23,7 +23,7 @@ spec:
           image: rockbot-bridge
           ports: [{ name: http, containerPort: 8080 }]
           env:
-            - { name: Bridge__Models__sonnet__Provider, value: Anthropic }
+            - { name: Bridge__Models__strong__Provider, value: Anthropic }
             - { name: Bridge__Models__local__Provider, value: OpenAICompatible }
             # MCP servers, agents, push and autonomy rules: bridge.json from the
             # rockbot-v2-bridge-config Secret (template: config/bridge.example.json).
@@ -34,7 +34,7 @@ spec:
             - { name: Bridge__Workspace__Url, value: "http://sandbox:8080" }
             # A Secret volume changes by swapping a symlink; polling sees it.
             - { name: DOTNET_USE_POLLING_FILE_WATCHER, value: "true" }
-          # Bridge__HostToken, Bridge__SandboxToken, Bridge__Workspace__Token, Bridge__Models__sonnet__ApiKey,
+          # Bridge__HostToken, Bridge__SandboxToken, Bridge__Workspace__Token, Bridge__Models__strong__ApiKey,
           # Bridge__Models__local__Endpoint and Bridge__Models__local__ApiKey.
           # Telemetry__* from the optional rockbot-v2-telemetry ConfigMap (README, Telemetry).
           envFrom: [{ secretRef: { name: rockbot-v2-bridge } }, { configMapRef: { name: rockbot-v2-telemetry, optional: true } }]

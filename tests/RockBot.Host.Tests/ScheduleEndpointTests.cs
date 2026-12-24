@@ -108,7 +108,7 @@ public sealed class ScheduleEndpointTests
 
         using var unknownModel = await client.PatchAsJsonAsync("/schedules/schedule-a", new { model = "nope" });
         Assert.AreEqual(HttpStatusCode.BadRequest, unknownModel.StatusCode);
-        Assert.AreEqual("No model is configured with the alias 'nope'. Configured: test.",
+        Assert.AreEqual("No model is configured with the name 'nope'. Configured: test.",
             Field(await unknownModel.Content.ReadAsStringAsync(), "error"));
 
         using var both = await client.PatchAsJsonAsync("/schedules/schedule-b", new { cron = "0 7 * * *", at = "2027-01-01T09:00" });

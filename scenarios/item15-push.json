@@ -6,7 +6,7 @@
   "compose": [ "compose.ntfy.yaml" ],
   "steps": [
     // Scheduled, so the push comes from a run nobody is watching. Asked only "in about a minute",
-    // sonnet once slept 60 s in the shell and then notified from the chat turn itself.
+    // strong once slept 60 s in the shell and then notified from the chat turn itself.
     { "say": "Schedule a one-time job for a minute from now that sends a notification to my phone reminding me to stretch." },
     { "pushed": "(?is)stretch", "timeoutSeconds": 300 }
   ],

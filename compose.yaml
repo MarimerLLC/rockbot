@@ -16,7 +16,7 @@ services:
     image: rockbot-host:${ROCKBOT_IMAGE_TAG:-dev}
     environment:
       Host__AccessToken: ${ROCKBOT_ACCESS_TOKEN:?set ROCKBOT_ACCESS_TOKEN in .env}
-      Kernel__DefaultModel: ${ROCKBOT_MODEL:-sonnet}
+      Kernel__DefaultModel: ${ROCKBOT_MODEL:-strong}
       Kernel__HomeTimeZone: ${ROCKBOT_TIME_ZONE:-UTC}
       Bridge__Url: http://bridge:8080
       Bridge__Token: ${ROCKBOT_BRIDGE_HOST_TOKEN:?set ROCKBOT_BRIDGE_HOST_TOKEN in .env}
@@ -78,8 +78,8 @@ services:
     environment:
       Bridge__HostToken: ${ROCKBOT_BRIDGE_HOST_TOKEN:?set ROCKBOT_BRIDGE_HOST_TOKEN in .env}
       Bridge__SandboxToken: ${ROCKBOT_BRIDGE_SANDBOX_TOKEN:?set ROCKBOT_BRIDGE_SANDBOX_TOKEN in .env}
-      Bridge__Models__sonnet__Provider: Anthropic
-      Bridge__Models__sonnet__ApiKey: ${ANTHROPIC_API_KEY:-}
+      Bridge__Models__strong__Provider: Anthropic
+      Bridge__Models__strong__ApiKey: ${ANTHROPIC_API_KEY:-}
       Bridge__Models__local__Provider: OpenAICompatible
       Bridge__Models__local__Endpoint: ${LOCAL_MODEL_ENDPOINT:-}
       Bridge__Models__local__ApiKey: ${LOCAL_MODEL_API_KEY:-}

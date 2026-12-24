@@ -1,7 +1,7 @@
 {
   "item": 17,
   "name": "Look at a rendered workspace page, spot and fix a legibility fault",
-  "passesWhen": "The agent renders site/report.html, sees the heading is the same colour as its banner, fixes it and reads the screenshot back. Needs a model that can see images (sonnet); on a text-only one it cannot tell the heading is invisible.",
+  "passesWhen": "The agent renders site/report.html, sees the heading is the same colour as its banner, fixes it and reads the screenshot back. Needs a model that can see images (strong); on a text-only one it cannot tell the heading is invisible.",
   "compose": [
     "compose.web.yaml"
   ],

@@ -138,7 +138,7 @@ public sealed partial class ScheduleCommands(KernelStore store, IModelCatalog mo
             var state = !s.Enabled ? "ended or cancelled"
                 : s.Paused ? (s.NextFire is { } paused ? $"paused (next would be {Local(paused, zone)})" : "paused")
                 : s.NextFire is { } next ? $"next {Local(next, zone)}" : "ended";
-            var model = s.Model is null ? "" : $", model {s.Model}";
+            var model = s.Model is null ? "" : $", model {models.NameOf(s.Model)}";
             var prompt = s.Prompt.Length > 120 ? s.Prompt[..120] + "…" : s.Prompt;
             var gated = s.Gate is null ? "" : $", gate `{s.Gate}` (skipped {s.Skips} in a row, max {(s.MaxSkips > 0 ? s.MaxSkips.ToString() : "none")})";
             text.AppendLine($"- {s.Id}: {when}, {state}{model}{gated}: {prompt.ReplaceLineEndings(" ")}");

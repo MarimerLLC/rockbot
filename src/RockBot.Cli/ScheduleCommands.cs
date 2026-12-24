@@ -107,7 +107,7 @@ internal sealed class ScheduleUpdateCommand : AsyncCommand<ScheduleUpdateCommand
         [CommandOption("--time-zone <ZONE>"), Description("IANA time zone, or local to follow the user.")]
         public string? TimeZone { get; init; }
 
-        [CommandOption("--model <ALIAS>"), Description("The model alias its fires run on.")]
+        [CommandOption("--model <NAME>"), Description("The model its fires run on.")]
         public string? Model { get; init; }
 
         [CommandOption("--gate <CMD>"), Description("A shell command run in the workspace before each fire.")]

@@ -245,7 +245,7 @@ wait for the decision or move on. Whether a script may instead block for a short
 
 ### Models and cost
 
-- Models are named aliases in config (`sonnet`, `cheap`, `local`). A user session, a schedule or a
+- Models are named aliases in config (`strong`, `cheap`, `local`). A user session, a schedule or a
   `spawn` call picks one. There is no automatic routing. An alias may name ordered `Fallbacks` that
   answer when it fails (unavailable, rate limited, out of quota), as v1's Balanced chain did (#974).
 - A small, stable system prompt and about ten tool schemas should cache much better than RockBot's

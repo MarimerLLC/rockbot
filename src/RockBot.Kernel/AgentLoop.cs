@@ -122,7 +122,7 @@ public sealed class AgentLoop
         var model = _models.Find(session.Model);
         if (model is null)
         {
-            var error = $"No model is configured with the alias '{session.Model}'.";
+            var error = $"No model is configured with the name '{session.Model}'.";
             await emit(new RunFailed(sessionId, runId, error));
             return new TurnResult(runId, kinds, null, null, error);
         }
@@ -426,7 +426,7 @@ public sealed class AgentLoop
                     continue;
                 }
                 _logger.LogWarning("Run {RunId}: {To} answers in place of {From}, which was {Reason}", runId, model.Alias, from!.Alias, reason);
-                await emit(new ModelFallback(sessionId, runId, from.Alias, model.Alias, reason!));
+                await emit(new ModelFallback(sessionId, runId, from.Name, model.Name, reason!));
             }
 
             for (var attempt = 0; ; attempt++)
@@ -436,9 +436,9 @@ public sealed class AgentLoop
                     using var call = KernelDiagnostics.StartModelCall(model, i > 0 ? primary.Alias : null);
                     var started = System.Diagnostics.Stopwatch.GetTimestamp();
                     var response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
-                    await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, estimated, i > 0 ? primary.Alias : null);
+                    await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, estimated, i > 0 ? primary.Name : null);
                     if (i > 0)
-                        fellBack.Add($"Fallback model '{model.Alias}' answered in place of '{from!.Alias}', which was {reason}.");
+                        fellBack.Add($"Fallback model '{model.Name}' answered in place of '{from!.Name}', which was {reason}.");
                     return response;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -475,10 +475,10 @@ public sealed class AgentLoop
         }
 
         if (failure is null)
-            throw new InvalidOperationException($"Model '{primary.Alias}' is held back ({reason}) and no fallback could take this request.");
+            throw new InvalidOperationException($"Model '{primary.Name}' is held back ({reason}) and no fallback could take this request.");
         if (chain.Count == 1)
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
-        throw new InvalidOperationException($"No model in the chain for '{primary.Alias}' could answer; the last was {reason}: {failure.Message}", failure);
+        throw new InvalidOperationException($"No model in the chain for '{primary.Name}' could answer; the last was {reason}: {failure.Message}", failure);
     }
 
     /// <summary>How many files the prompt shows the model.</summary>
@@ -501,7 +501,7 @@ public sealed class AgentLoop
         var write = usage.AdditionalCounts?.TryGetValue(ModelPrice.CacheWriteKey, out var w) == true ? w : 0;
         var cost = model.Price?.Cost(input, output, cached, write) ?? 0;
         KernelDiagnostics.ModelCalled(metrics, model, response, cost, call, started, contextTokens);
-        await _store.RecordUsageAsync(new UsageRecord(runId, sessionId, model.Alias, input, output, cached, write, cost, fallbackFor));
+        await _store.RecordUsageAsync(new UsageRecord(runId, sessionId, model.Name, input, output, cached, write, cost, fallbackFor));
     }
 
     private static async Task<ChatResponse> StreamAsync(

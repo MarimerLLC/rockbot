@@ -12,7 +12,7 @@ through `tools/MiniRockBot.Scenarios`:
 
 ```bash
 dotnet build MiniRockBot.slnx
-dotnet run --project tools/MiniRockBot.Scenarios -- -m local    # or -m sonnet
+dotnet run --project tools/MiniRockBot.Scenarios -- -m local    # or -m strong
 ```
 
 The runner checks what can be checked mechanically (reply patterns, tool calls, files in the
@@ -25,8 +25,7 @@ beyond the scripted messages; scripted runs have none by construction.
 Per decision 6, the checklist runs on two models and they are scored separately:
 
 - `local`: qwen4-35b-a3b-basalt over an OpenAI-compatible endpoint (local hardware; cost 0).
-- `strong`: claude-sonnet-5-5 on native Anthropic, with prompt caching. The alias is now `sonnet`;
-  the results below keep the name they ran under.
+- `strong`: claude-sonnet-5-5 on native Anthropic, with prompt caching.
 
 ## Phase 1: items 1–5
 
@@ -498,7 +497,7 @@ labels and colours, saves it under `results/`, reads it back and reports what th
 
 It needs a model that can be shown images. `strong` (Anthropic) can, and does by default; `local`
 is text-only unless its alias sets `Images`, and on one the read says the model can't see images,
-which the scenario's second step fails on. Run it with `-m sonnet`.
+which the scenario's second step fails on. Run it with `-m strong`.
 
 A PDF looks the same way: `read` on one sends its pages to a model that takes PDFs, and says so
 when the current one does not. No scenario covers a PDF yet.
