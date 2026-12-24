@@ -291,6 +291,7 @@ public sealed class ActivityNoteTests
         await store.AddNotificationAsync("schedule-1", "r", "schedule", "an old report");
         // The schema as it was: this column is migration 10.
         await SqlAsync(fx, "ALTER TABLE sessions DROP COLUMN notifications_seen; PRAGMA user_version = 9;");
+        SqliteConnection.ClearAllPools(); // a restart: pooled connections still know the old schema
 
         await store.InitializeAsync();
         await store.InitializeAsync(); // a second start finds nothing to do
