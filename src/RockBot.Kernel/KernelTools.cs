@@ -21,7 +21,7 @@ public static class KernelTools
                 async (
                     AIFunctionArguments arguments,
                     [Description("What the background run should do. It starts with no other context, so say everything it needs.")] string prompt,
-                    [Description("Model alias for the run. Default: this session's model.")] string? model = null,
+                    [Description("Model for the run, by name. Default: this session's model.")] string? model = null,
                     CancellationToken ct = default) =>
                 {
                     var caller = ToolSet.SessionOf(arguments);
@@ -39,10 +39,10 @@ public static class KernelTools
                     var kind = inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
                     await runner().SubmitAsync(id, kind, prompt, ct);
                     KernelDiagnostics.Spawned(alias);
-                    var started = $"Started background run {id} on model '{alias}'.";
+                    var started = $"Started background run {id} on model '{models.NameOf(alias)}'.";
                     if (busy is { } full)
                     {
-                        var which = full.PerModel ? $"All {full.Cap} slots for model '{alias}'" : $"All {full.Cap} background slots";
+                        var which = full.PerModel ? $"All {full.Cap} slots for model '{models.NameOf(alias)}'" : $"All {full.Cap} background slots";
                         return $"{started} {which} are busy, so it is queued and starts when one frees. Its outcome will arrive in this session as an event.";
                     }
                     return $"{started} Its outcome will arrive in this session as an event.";
@@ -58,7 +58,7 @@ public static class KernelTools
                     [Description("create or update: a 5-field cron expression, for a repeating schedule.")] string? cron = null,
                     [Description("create or update: a date and time to fire once, e.g. 2026-12-24T09:00.")] string? at = null,
                     [Description("create or update: IANA time zone for cron and at, or local: follow the user's current zone, from their phone's location (a repeating schedule moves when they travel). Default: the user's home time zone; on update, omitting it keeps the schedule's zone.")] string? time_zone = null,
-                    [Description("create or update: model alias. Default: this session's model; on update, omitting it keeps the schedule's model.")] string? model = null,
+                    [Description("create or update: model name. Default: this session's model; on update, omitting it keeps the schedule's model.")] string? model = null,
                     [Description("create, update or gate, optional: a shell command run in the workspace before each fire; gate without it clears it. Exit 0: the model runs, with its output. Exit 10: nothing new, the model is not called.")] string? gate = null,
                     [Description("create, update or gate: with a gate, how many fires in a row it may skip before one runs anyway (0: no limit). Default: 6.")] int? max_skips = null,
                     [Description("update, pause, resume, gate or cancel: the schedule's id.")] string? id = null,
@@ -79,7 +79,7 @@ public static class KernelTools
     }
 
     internal static string CheckModel(IModelCatalog models, string alias) =>
-        models.Find(alias) is not null
-            ? alias
-            : throw new InvalidOperationException($"No model is configured with the alias '{alias}'. Configured: {string.Join(", ", models.Aliases)}.");
+        models.Find(alias) is { } model
+            ? model.Alias
+            : throw new InvalidOperationException($"No model is configured with the name '{alias}'. Configured: {string.Join(", ", models.Names)}.");
 }

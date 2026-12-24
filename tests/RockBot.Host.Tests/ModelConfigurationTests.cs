@@ -24,6 +24,25 @@ public sealed class ModelConfigurationTests
     }
 
     [TestMethod]
+    public void ModelsShowTheirConfiguredName_AndAreFoundByItOrTheAlias()
+    {
+        var catalog = ModelConfiguration.Build(Configuration(new()
+        {
+            ["Bridge:Url"] = "http://bridge:8080",
+            ["Bridge:Token"] = "host-token",
+            ["Models:first:ModelId"] = "claude-test",
+            ["Models:second:ModelId"] = "same-model",
+            ["Models:third:ModelId"] = "same-model",
+        }), NullLogger.Instance);
+
+        CollectionAssert.AreEquivalent(new[] { "claude-test", "same-model (second)", "same-model (third)" }, catalog.Names.ToArray());
+        Assert.AreEqual("first", catalog.Find("Claude-Test")!.Alias);
+        Assert.AreEqual("third", catalog.Find("same-model (third)")!.Alias);
+        Assert.AreEqual("claude-test", ((RockBot.Kernel.IModelCatalog)catalog).NameOf("first"));
+        Assert.AreEqual("gone", ((RockBot.Kernel.IModelCatalog)catalog).NameOf("gone"));
+    }
+
+    [TestMethod]
     public void WithoutTheBridge_NoModelIsAvailable()
     {
         var catalog = ModelConfiguration.Build(Configuration(new()

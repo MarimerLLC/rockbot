@@ -53,6 +53,26 @@ public sealed class ModelFallbackTests
     }
 
     [TestMethod]
+    public async Task AFallback_IsReportedByTheModelsNames_NotTheirAliases()
+    {
+        var primary = new FlakyChatClient(Status(401));
+        var backup = new ScriptedChatClient().Reply(Answer("from backup"));
+        using var fx = await new KernelFixture(options: Options(), models: new ModelCatalog(
+        [
+            new ModelEntry("test", primary, 100_000, Fallbacks: ["backup"], ModelId: "claude-a"),
+            new ModelEntry("backup", backup, 100_000, ModelId: "gpt-b"),
+        ])).InitAsync();
+
+        var result = await RunAsync(fx, "hi");
+
+        var fallback = fx.Events.OfType<ModelFallback>().Single();
+        Assert.AreEqual(("claude-a", "gpt-b"), (fallback.From, fallback.To));
+        StringAssert.Contains(result.Outcome, "Fallback model 'gpt-b' answered in place of 'claude-a'");
+        Assert.AreEqual("gpt-b", (await fx.Store.GetUsageTotalsAsync(Start.AddYears(-1), byModel: true)).Single().Model);
+        Assert.AreEqual("test", (await fx.Store.GetSessionAsync("s1"))!.Model, "the session keeps its alias");
+    }
+
+    [TestMethod]
     public async Task WhenRetriesRunOut_TheFallbackAnswers_AndUsageAndOutcomeSaySo()
     {
         var primary = new FlakyChatClient(Status(529, "overloaded_error"), Status(503), Status(502));

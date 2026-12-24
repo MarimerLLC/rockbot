@@ -2,6 +2,8 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Anthropic.Core;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
@@ -16,7 +18,7 @@ namespace RockBot.Llm.Anthropic;
 /// rethrown as <see cref="ClientResultException"/> so fallback classification and
 /// context-overflow recovery, written against the OpenAI SDK, handle them unchanged.
 /// </summary>
-internal sealed class AnthropicRequestShapingChatClient : DelegatingChatClient
+internal sealed partial class AnthropicRequestShapingChatClient : DelegatingChatClient
 {
     private readonly string _modelId;
     private readonly int _defaultMaxOutputTokens;
@@ -94,6 +96,8 @@ internal sealed class AnthropicRequestShapingChatClient : DelegatingChatClient
     internal IEnumerable<ChatMessage> Prepare(IEnumerable<ChatMessage> messages)
     {
         var placed = PlaceSystemMessages(messages);
+        if (IsGatewayModel(_modelId))
+            placed = WithoutReasoning(placed);
         return _cacheControl is null ? placed : MarkSystemPrompt(placed, _cacheControl);
     }
 
@@ -176,6 +180,44 @@ internal sealed class AnthropicRequestShapingChatClient : DelegatingChatClient
         return rewritten ?? list;
     }
 
+    /// <summary>
+    /// Claude 5 models tie each thinking block to everything sent before it, and Claude Sonnet 5.6
+    /// answers a changed prefix with a 400. RockBot's system prompt changes with the date, the
+    /// user's memory and their location, and compaction rewrites history, so the API is asked to
+    /// drop the blocks that no longer match instead.
+    /// </summary>
+    private const string BlockBindingBeta = "thinking-binding-controls-2026-08-01";
+
+    private static readonly ThinkingConfigAdaptive DropChangedThinking = ThinkingConfigAdaptive.FromRawUnchecked(
+        new Dictionary<string, JsonElement>
+        {
+            ["type"] = JsonSerializer.SerializeToElement("adaptive"),
+            ["block_binding"] = JsonSerializer.SerializeToElement(new { prefix_mismatch_behavior = "drop_block" }),
+        });
+
+    [GeneratedRegex(@"^claude-[a-z]+-[5-9](-|$)")]
+    private static partial Regex ChecksThinking();
+
+    /// <summary>
+    /// A gateway's id for a model (<c>anthropic/claude-sonnet-5.6</c>). A gateway may not pass the
+    /// beta header on, so its requests carry no earlier thinking at all, which is always accepted.
+    /// </summary>
+    private static bool IsGatewayModel(string modelId) => modelId.Contains('/');
+
+    internal static IEnumerable<ChatMessage> WithoutReasoning(IEnumerable<ChatMessage> messages) =>
+        messages.Select(m =>
+        {
+            if (!m.Contents.Any(c => c is TextReasoningContent))
+                return m;
+            var kept = m.Contents.Where(c => c is not TextReasoningContent).ToList();
+            return new ChatMessage(m.Role, kept.Count > 0 ? kept : [new TextContent("…")])
+            {
+                AuthorName = m.AuthorName,
+                MessageId = m.MessageId,
+                AdditionalProperties = m.AdditionalProperties,
+            };
+        }).ToList();
+
     internal ChatOptions Shape(ChatOptions? options)
     {
         var shaped = options?.Clone() ?? new ChatOptions();
@@ -196,6 +238,13 @@ internal sealed class AnthropicRequestShapingChatClient : DelegatingChatClient
         {
             var p = callerFactory?.Invoke(client) as MessageCreateParams
                 ?? new MessageCreateParams { Model = modelId, MaxTokens = maxTokens, Messages = [] };
+
+            if (p.Thinking is null && ChecksThinking().IsMatch(modelId))
+            {
+                p = MessageCreateParams.FromRawUnchecked(
+                    new Dictionary<string, JsonElement>(p.RawHeaderData) { ["anthropic-beta"] = JsonSerializer.SerializeToElement(BlockBindingBeta) },
+                    p.RawQueryData, p.RawBodyData) with { Thinking = DropChangedThinking };
+            }
 
             // Automatic caching: the breakpoint sits on the last cacheable block and moves
             // forward as the conversation grows, so each tool-loop iteration reads everything

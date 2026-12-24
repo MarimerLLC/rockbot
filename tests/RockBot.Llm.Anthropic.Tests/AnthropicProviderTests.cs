@@ -11,7 +11,7 @@ namespace RockBot.Llm.Anthropic.Tests;
 public class AnthropicProviderTests
 {
     private const string OkBody = """
-        {"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+        {"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-6",
          "content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","stop_sequence":null,
          "usage":{"input_tokens":10,"output_tokens":2,"cache_creation_input_tokens":300,"cache_read_input_tokens":5000}}
         """;
@@ -21,12 +21,14 @@ public class AnthropicProviderTests
     {
         public List<JsonElement> Requests { get; } = [];
         public List<Uri> Uris { get; } = [];
+        public List<string?> Betas { get; } = [];
         public List<(string? ApiKey, string? Authorization)> Auth { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Uris.Add(request.RequestUri!);
+            Betas.Add(request.Headers.TryGetValues("anthropic-beta", out var b) ? string.Join(",", b) : null);
             Auth.Add((
                 request.Headers.TryGetValues("x-api-key", out var k) ? string.Join(",", k) : null,
                 request.Headers.Authorization?.ToString()));
@@ -44,11 +46,12 @@ public class AnthropicProviderTests
         string? effort = null,
         string? endpoint = null,
         HttpStatusCode status = HttpStatusCode.OK,
-        string body = OkBody)
+        string body = OkBody,
+        string model = "claude-sonnet-5-6")
     {
         var handler = new CapturingHandler(status, body);
         var client = AnthropicChatClientFactory.Create(
-            "test-key", "claude-sonnet-5-5", endpoint, effort,
+            "test-key", model, endpoint, effort,
             options ?? new AnthropicProviderOptions(),
             sdkRetries: false, timeout: null, httpClient: new HttpClient(handler));
         return (client, handler);
@@ -69,6 +72,53 @@ public class AnthropicProviderTests
         Assert.AreEqual("ephemeral", req.GetProperty("cache_control").GetProperty("type").GetString());
         Assert.IsFalse(req.GetProperty("cache_control").TryGetProperty("ttl", out _),
             "Default TTL should be left to the API (5 minutes)");
+    }
+
+    private static ChatMessage[] WithThinking =>
+    [
+        .. Hello,
+        new(ChatRole.Assistant, [new TextReasoningContent("") { ProtectedData = "sig" }, new TextContent("hi")]),
+        new(ChatRole.User, "again"),
+    ];
+
+    [TestMethod]
+    public async Task Request_AsksForChangedThinkingToBeDropped_NotRefused()
+    {
+        var (client, handler) = Build();
+
+        await client.GetResponseAsync(WithThinking);
+
+        var req = handler.Requests.Single();
+        var thinking = req.GetProperty("thinking");
+        Assert.AreEqual("adaptive", thinking.GetProperty("type").GetString());
+        Assert.AreEqual("drop_block", thinking.GetProperty("block_binding").GetProperty("prefix_mismatch_behavior").GetString());
+        StringAssert.Contains(handler.Betas.Single(), "thinking-binding-controls-2026-08-01");
+        StringAssert.Contains(req.GetProperty("messages").GetRawText(), "sig", "the thinking itself still goes back");
+        Assert.AreEqual(16000, req.GetProperty("max_tokens").GetInt32());
+    }
+
+    [TestMethod]
+    public async Task Request_OnAnOlderModel_LeavesThinkingAlone()
+    {
+        var (client, handler) = Build(model: "claude-haiku-4-5");
+
+        await client.GetResponseAsync(Hello);
+
+        Assert.IsFalse(handler.Requests.Single().TryGetProperty("thinking", out _));
+        Assert.IsNull(handler.Betas.Single());
+    }
+
+    [TestMethod]
+    public async Task Request_ThroughAGateway_CarriesNoEarlierThinking()
+    {
+        var (client, handler) = Build(model: "anthropic/claude-sonnet-5.6");
+
+        await client.GetResponseAsync(WithThinking);
+
+        var req = handler.Requests.Single();
+        Assert.IsFalse(req.TryGetProperty("thinking", out _));
+        Assert.IsNull(handler.Betas.Single());
+        Assert.DoesNotContain("thinking", req.GetProperty("messages").GetRawText());
     }
 
     [TestMethod]
@@ -99,7 +149,7 @@ public class AnthropicProviderTests
         await client.GetResponseAsync(Hello);
 
         var req = handler.Requests.Single();
-        Assert.AreEqual("claude-sonnet-5-5", req.GetProperty("model").GetString());
+        Assert.AreEqual("claude-sonnet-5-6", req.GetProperty("model").GetString());
         Assert.AreEqual(12345, req.GetProperty("max_tokens").GetInt32());
         StringAssert.Contains(req.GetProperty("system").GetRawText(), "be brief");
         Assert.AreEqual(1, req.GetProperty("messages").GetArrayLength());
@@ -341,7 +391,7 @@ public class AnthropicProviderTests
     {
         // 1-hour writes cost 2x input, 5-minute writes 1.25x; the adapter only reports the total.
         const string body = """
-            {"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5",
+            {"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-6",
              "content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","stop_sequence":null,
              "usage":{"input_tokens":10,"output_tokens":2,"cache_creation_input_tokens":700,"cache_read_input_tokens":0,
                       "cache_creation":{"ephemeral_5m_input_tokens":300,"ephemeral_1h_input_tokens":400}}}

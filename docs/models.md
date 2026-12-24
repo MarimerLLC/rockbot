@@ -9,8 +9,14 @@ nav_order: 3
 
 Each model is an alias. The Host's `Models:<alias>` section says what it is: provider,
 model id, context window and prices. The bridge's `Bridge:Models:<alias>` section says where
-it is and which key it uses. A session, a schedule or `spawn` picks an alias. When a model
-call fails, the kernel does the following:
+it is and which key it uses. A session, a schedule or `spawn` picks a model.
+
+The alias is only the settings' key. What you and the model see (the model picker, the thread list,
+schedules, usage, fallback notes) is the `ModelId`, so a new model shows its own name as soon as it
+is configured, and conversations stay with their alias. You can pick a model by either. Two aliases
+with the same `ModelId` show the alias too. Usage keeps the name of the model that made each call.
+
+When a model call fails, the kernel does the following:
 
 - **A transient error** (a 5xx, Anthropic's 529 overload, a timeout, or a bridge that can't
   reach the server) is tried again on the same model: `Kernel:ModelRetries` more times (2),
@@ -34,8 +40,8 @@ its Balanced tier:
 ```jsonc
 // Host (appsettings or Models__* environment variables; no keys)
 "Models": {
-  "strong": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["strong-openrouter", "terra"], ... },
-  "strong-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
+  "strong": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-6", "Fallbacks": ["strong-openrouter", "terra"], ... },
+  "strong-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.6", ... },
   "terra": { "Provider": "OpenAICompatible", "ModelId": "gpt-5.6-terra", "Images": true, "Pdfs": true, ... }
 }
 // Bridge (keys live only here)
@@ -50,10 +56,15 @@ OpenRouter's Messages API keeps Anthropic prompt caching. The bridge sends it th
 bearer token, which is what OpenRouter expects. A fallback's own `Fallbacks` are not
 followed. The kernel skips a fallback when the daily spend cap stops it (caps apply to the
 model that actually runs), when its context window can't hold the prompt, or when it can't
-be shown a file the first model was shown. Each call's usage is recorded under the alias that
-answered, along with the alias it stood in for. `rockbot usage` and the web UI's usage
+be shown a file the first model was shown. Each call's usage is recorded under the name of the model that
+answered, along with the model it stood in for. `rockbot usage` and the web UI's usage
 tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
 AG-UI event, say when a fallback answered.
+
+Claude 5 models tie their earlier thinking to the exact conversation that produced it, and Sonnet
+5.6 refuses a request where something before it changed. RockBot's prompt does change (the date,
+your memory, a compacted history), so it asks Anthropic to drop the thinking that no longer
+matches. Through OpenRouter it sends no earlier thinking.
 
 ## Decision model
 

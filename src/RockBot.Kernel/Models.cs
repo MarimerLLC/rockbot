@@ -19,7 +19,11 @@ public enum ModelInputs
 /// </summary>
 public sealed record ModelEntry(
     string Alias, IChatClient Client, int ContextWindowTokens, ModelPrice? Price = null, ModelInputs Inputs = ModelInputs.None,
-    IReadOnlyList<string>? Fallbacks = null);
+    IReadOnlyList<string>? Fallbacks = null, string? ModelId = null)
+{
+    /// <summary>What people and models see: the provider's id for the model. The alias is only its key in the settings.</summary>
+    public string Name => ModelId ?? Alias;
+}
 
 /// <summary>
 /// USD per million tokens. Cache reads default to a tenth of the input price and cache writes to
@@ -47,10 +51,13 @@ public sealed record ModelPrice(double InputPerMillion, double OutputPerMillion,
 /// <summary>The models this kernel can use, by alias.</summary>
 public interface IModelCatalog
 {
-    /// <summary>Returns the model for <paramref name="alias"/>, or null when none is configured.</summary>
-    ModelEntry? Find(string alias);
+    /// <summary>Returns the model with this alias or, failing that, this name; null when none is configured.</summary>
+    ModelEntry? Find(string model);
 
-    IReadOnlyCollection<string> Aliases { get; }
+    IReadOnlyCollection<string> Names { get; }
+
+    /// <summary>The name to show for a stored alias; the alias itself when it is no longer configured.</summary>
+    string NameOf(string alias) => Find(alias)?.Name ?? alias;
 }
 
 /// <summary>A fixed catalog, built once from configuration (or by tests).</summary>
@@ -59,7 +66,8 @@ public sealed class ModelCatalog(IEnumerable<ModelEntry> entries) : IModelCatalo
     private readonly Dictionary<string, ModelEntry> _entries =
         entries.ToDictionary(e => e.Alias, StringComparer.OrdinalIgnoreCase);
 
-    public ModelEntry? Find(string alias) => _entries.GetValueOrDefault(alias);
+    public ModelEntry? Find(string model) =>
+        _entries.GetValueOrDefault(model) ?? _entries.Values.FirstOrDefault(e => e.Name.Equals(model, StringComparison.OrdinalIgnoreCase));
 
-    public IReadOnlyCollection<string> Aliases => _entries.Keys;
+    public IReadOnlyCollection<string> Names => [.. _entries.Values.Select(e => e.Name)];
 }

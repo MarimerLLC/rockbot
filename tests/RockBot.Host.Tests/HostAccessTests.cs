@@ -35,7 +35,7 @@ public sealed class HostAccessTests
             b.UseSetting("Sandbox:Token", "unused");
             b.ConfigureServices(s =>
             {
-                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", new ScriptedChatClient(), 100_000), new ModelEntry("other", new ScriptedChatClient(), 100_000)]));
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", new ScriptedChatClient(), 100_000), new ModelEntry("other", new ScriptedChatClient(), 100_000, ModelId: "other-model")]));
                 s.AddSingleton<ISandbox>(new InMemorySandbox());
             });
         });
@@ -87,7 +87,8 @@ public sealed class HostAccessTests
         var body = JsonDocument.Parse(await client.GetStringAsync("/agui/threads")).RootElement;
 
         Assert.AreEqual("test", body.GetProperty("defaultModel").GetString());
-        CollectionAssert.AreEquivalent(new[] { "test", "other" }, body.GetProperty("models").EnumerateArray().Select(m => m.GetString()).ToArray());
+        CollectionAssert.AreEquivalent(new[] { "test", "other-model" }, body.GetProperty("models").EnumerateArray().Select(m => m.GetString()).ToArray());
+        Assert.AreEqual("other-model", body.GetProperty("threads").EnumerateArray().Single(t => t.GetProperty("id").GetString() == "schedule-1").GetProperty("model").GetString());
         var threads = body.GetProperty("threads").EnumerateArray().Select(t => (t.GetProperty("id").GetString(), t.GetProperty("kind").GetString())).ToList();
         Assert.AreEqual(("chat-new", "user"), threads[0]);
         CollectionAssert.AreEquivalent(new[] { "chat-new", "chat-old", "schedule-1" }, threads.Select(t => t.Item1).ToArray());

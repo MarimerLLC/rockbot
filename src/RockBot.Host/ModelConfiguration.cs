@@ -77,14 +77,18 @@ public static class ModelConfiguration
                     ? new ModelPrice(input, settings.OutputPricePerMillion ?? 0, settings.CachedInputPricePerMillion, settings.CacheWritePricePerMillion)
                     : null;
                 entries.Add(new ModelEntry(section.Key, client, settings.ContextWindowTokens, price,
-                    Inputs(settings.Provider, settings), settings.Fallbacks));
+                    Inputs(settings.Provider, settings), settings.Fallbacks, settings.ModelId));
             }
         }
 
         // A fallback that names no configured model is dropped here, not found missing at the worst moment.
         var aliases = entries.Select(e => e.Alias).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var shared = entries.GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1).SelectMany(g => g).ToHashSet();
         for (var i = 0; i < entries.Count; i++)
         {
+            // Two aliases on one model need telling apart.
+            if (shared.Contains(entries[i]))
+                entries[i] = entries[i] with { ModelId = $"{entries[i].ModelId} ({entries[i].Alias})" };
             var fallbacks = entries[i].Fallbacks ?? [];
             foreach (var unknown in fallbacks.Where(f => !aliases.Contains(f) || f.Equals(entries[i].Alias, StringComparison.OrdinalIgnoreCase)))
                 logger.LogWarning("Model '{Alias}' names fallback '{Fallback}', which is not another available model; it is ignored", entries[i].Alias, unknown);

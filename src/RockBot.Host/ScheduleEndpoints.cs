@@ -21,13 +21,13 @@ public static class ScheduleEndpoints
 
     public static void MapSchedules(this WebApplication app)
     {
-        app.MapGet("/schedules", async (bool? all, KernelStore store, CancellationToken ct) =>
+        app.MapGet("/schedules", async (bool? all, KernelStore store, IModelCatalog models, CancellationToken ct) =>
         {
             var schedules = await store.ListSchedulesAsync(ct);
             if (all != true)
                 schedules = schedules.Where(s => s.Enabled).ToList();
             return Results.Ok(schedules.Select(s => new ScheduleView(
-                s.Id, s.SessionId, s.Cron, s.NextFire, s.TimeZone, s.Prompt, s.Model, s.Enabled, s.Paused, s.Gate, s.MaxSkips, s.Skips)));
+                s.Id, s.SessionId, s.Cron, s.NextFire, s.TimeZone, s.Prompt, s.Model is null ? null : models.NameOf(s.Model), s.Enabled, s.Paused, s.Gate, s.MaxSkips, s.Skips)));
         });
 
         app.MapPatch("/schedules/{id}", async (string id, UpdateBody? body, ScheduleCommands commands, CancellationToken ct) =>

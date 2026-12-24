@@ -41,7 +41,7 @@ public sealed class AgUiEndpointTests
             b.UseSetting("Sandbox:Token", "unused");
             b.ConfigureServices(s =>
             {
-                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000), new ModelEntry("other", _other, 100_000)]));
+                s.AddSingleton<IModelCatalog>(new ModelCatalog([new ModelEntry("test", _model, 100_000), new ModelEntry("other", _other, 100_000, ModelId: "other-model")]));
                 s.AddSingleton<ISandbox>(_sandbox);
             });
         });
@@ -141,13 +141,13 @@ public sealed class AgUiEndpointTests
         using var client = AuthorizedClient();
         await RunAsync(client, "thread-switch", "one");
 
-        var events = await RunAsync(client, "thread-switch", "two", model: "other");
+        var events = await RunAsync(client, "thread-switch", "two", model: "other-model");
 
         Assert.HasCount(1, _model.Requests);
         Assert.HasCount(1, _other.Requests);
         Assert.AreEqual("From other.", string.Concat(events.Where(e => (string?)e["type"] == "TEXT_MESSAGE_CONTENT").Select(e => (string?)e["delta"])));
         var session = await _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>().GetSessionAsync("thread-switch");
-        Assert.AreEqual("other", session!.Model);
+        Assert.AreEqual("other", session!.Model, "picked by name, kept by alias");
     }
 
     [TestMethod]

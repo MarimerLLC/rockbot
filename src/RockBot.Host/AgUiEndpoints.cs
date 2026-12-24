@@ -90,11 +90,12 @@ public static class AgUiEndpoints
         // alias, which its next run uses (a run already working keeps its model to the end).
         var existing = await store.GetSessionAsync(input.ThreadId, ct);
         var alias = ModelAlias(input.ForwardedProperties) ?? existing?.Model ?? options.DefaultModel;
-        if (models.Find(alias) is null)
+        if (models.Find(alias) is not { } model)
         {
-            await RefuseAsync(context, $"No model is configured with the alias '{alias}'. Configured: {string.Join(", ", models.Aliases)}.");
+            await RefuseAsync(context, $"No model is configured with the name '{alias}'. Configured: {string.Join(", ", models.Names)}.");
             return;
         }
+        alias = model.Alias; // what is stored, so the session follows its alias to a newer model
         if (existing is null)
             await store.GetOrCreateSessionAsync(input.ThreadId, "user", alias, ct: ct);
         else if (existing.Model != alias)
@@ -227,11 +228,11 @@ public static class AgUiEndpoints
             [SessionKinds.User, SessionKinds.Schedule, SessionKinds.A2A, SessionKinds.Operations], Math.Clamp(limit ?? 100, 1, 500), ct);
         return Results.Ok(new
         {
-            defaultModel = options.DefaultModel,
-            models = models.Aliases,
+            defaultModel = models.NameOf(options.DefaultModel),
+            models = models.Names,
             threads = sessions.Select(s => new
             {
-                id = s.Session.Id, kind = s.Session.Kind, model = s.Session.Model, created = s.Session.CreatedAt,
+                id = s.Session.Id, kind = s.Session.Kind, model = models.NameOf(s.Session.Model), created = s.Session.CreatedAt,
                 lastActivity = s.LastActivity, running = s.Session.OpenRun is not null, title = s.Session.Title,
             }),
         });
