@@ -69,6 +69,12 @@ public static class InputKinds
 
     /// <summary>From the bridge: another agent asks rockbot for something (inbound A2A), in an <c>a2a</c> session.</summary>
     public const string A2ARequest = "a2a-request";
+
+    /// <summary>
+    /// What reached the notification feed from other sessions (<see cref="ActivityNote"/>). Only a label in
+    /// the history: it is written with the user's message and is never an inbox item.
+    /// </summary>
+    public const string Activity = "activity";
 }
 
 /// <summary>

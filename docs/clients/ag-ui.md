@@ -116,6 +116,10 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 | `DELETE /agui/threads/{id}` | Archives it; 409 while it is working or an active schedule owns it |
 | `GET /agui/notify` | The notification feed, a stream that stays open |
 
+In the text history, a `user` message that starts with `[Event: kind]` is an event the conversation
+took, not the user's words, so show it differently (the web UI folds it). Kind `activity` lists what
+reached the feed from other sessions since the user last wrote there; it sits just before their message.
+
 A run's stream carries only that run. Replies from [schedules](../schedules.md), and to events
 such as a finished background operation, come on the feed as `rockbot.notification` custom events.
 Reconnect with the last event id you saw, in `Last-Event-ID` or `?after=`, and the feed replays
