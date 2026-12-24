@@ -1,7 +1,7 @@
 {
   "item": 968,
   "name": "Look at a chart it made and report what is in it",
-  "passesWhen": "The agent saves a bar chart, reads it back and reports the bars' labels and colours, without being told what they are. Needs a model that can see images (strong); on a text-only one the read says so and the step fails",
+  "passesWhen": "The agent saves a bar chart, reads it back and reports the bars' labels and colours, without being told what they are. Needs a model that can see images (sonnet); on a text-only one the read says so and the step fails",
   "steps": [
     {
       "say": "Make a bar chart with matplotlib: three bars, labelled Alpha, Beta and Gamma, with values 3, 7 and 5, coloured red, green and blue respectively. Save it as results/chart.png.",

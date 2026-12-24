@@ -34,14 +34,14 @@ its Balanced tier:
 ```jsonc
 // Host (appsettings or Models__* environment variables; no keys)
 "Models": {
-  "strong": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["strong-openrouter", "terra"], ... },
-  "strong-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
+  "sonnet": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["sonnet-openrouter", "terra"], ... },
+  "sonnet-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
   "terra": { "Provider": "OpenAICompatible", "ModelId": "gpt-5.6-terra", "Images": true, "Pdfs": true, ... }
 }
 // Bridge (keys live only here)
 "Bridge": { "Models": {
-  "strong": { "Provider": "Anthropic", "ApiKey": "..." },
-  "strong-openrouter": { "Provider": "Anthropic", "Endpoint": "https://openrouter.ai/api", "ApiKey": "..." },
+  "sonnet": { "Provider": "Anthropic", "ApiKey": "..." },
+  "sonnet-openrouter": { "Provider": "Anthropic", "Endpoint": "https://openrouter.ai/api", "ApiKey": "..." },
   "terra": { "Provider": "OpenAICompatible", "Endpoint": "https://<resource>.cognitiveservices.azure.com/openai/v1", "ApiKey": "..." }
 } }
 ```

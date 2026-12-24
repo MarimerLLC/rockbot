@@ -320,4 +320,29 @@ public sealed class SessionTests
 
     private static UsageContent Usage(long input, long output) =>
         new(new UsageDetails { InputTokenCount = input, OutputTokenCount = output, TotalTokenCount = input + output });
+
+    [TestMethod]
+    public async Task Upgrade_MovesTheStrongAlias_ToSonnet()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("old", "user", "strong");
+        await fx.Store.GetOrCreateSessionAsync("other", "user", "local");
+        await fx.Store.RecordUsageAsync(new UsageRecord("r1", "old", "strong", 10, 1, 0, 0, 0.01));
+        await fx.Store.RecordUsageAsync(new UsageRecord("r2", "old", "terra", 10, 1, 0, 0, 0.02, FallbackFor: "strong"));
+        await using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={fx.DatabasePath}"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA user_version = 9;"; // the schema before the rename
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await fx.Store.InitializeAsync();
+
+        Assert.AreEqual("sonnet", (await fx.Store.GetSessionAsync("old"))!.Model);
+        Assert.AreEqual("local", (await fx.Store.GetSessionAsync("other"))!.Model);
+        var totals = await fx.Store.GetUsageTotalsAsync(DateTimeOffset.MinValue, byModel: true);
+        CollectionAssert.AreEquivalent(new[] { "sonnet", "terra" }, totals.Select(t => t.Model).ToArray());
+        Assert.AreEqual(1, totals.Single(t => t.Model == "terra").FallbackCalls);
+    }
 }

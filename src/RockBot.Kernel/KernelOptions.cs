@@ -65,5 +65,5 @@ public sealed class KernelOptions
     public bool AutoTitles { get; set; } = true;
 
     /// <summary>Model alias for new sessions that don't name one.</summary>
-    public string DefaultModel { get; set; } = "strong";
+    public string DefaultModel { get; set; } = "sonnet";
 }

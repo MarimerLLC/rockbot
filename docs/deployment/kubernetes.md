@@ -61,7 +61,7 @@ are environment variable names; the `rockbot-v2-*` token values are random strin
 |---|---|
 | `rockbot-v2-host` | `Host__AccessToken` (your clients'), `Bridge__Token` (= bridge `Bridge__HostToken`), `Sandbox__Token` (= sandbox `Sandbox__Token`); optional `Kernel__DefaultModel`, `Kernel__HomeTimeZone`, `Host__OAuthRedirectUri` (`https://<the ingress host>/mcp-oauth/callback`) |
 | `rockbot-v2-sandbox` | `Sandbox__Token`, `ROCKBOT_BRIDGE_TOKEN` (= bridge `Bridge__SandboxToken`); optional `Sandbox__BridgeToken` (= bridge `Bridge__Workspace__Token`) |
-| `rockbot-v2-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__strong__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
+| `rockbot-v2-bridge` | `Bridge__HostToken`, `Bridge__SandboxToken`; `Bridge__Workspace__Token` for servers with `Files`; for each model you use, `Bridge__Models__sonnet__ApiKey` or `Bridge__Models__local__Endpoint` (and `Bridge__Models__local__ApiKey` if the server wants one) |
 | `rockbot-v2-web` (optional) | `Web__ApiKey` (a random string; the bridge sends it), `Web__BraveApiKey` (a [Brave Search API](https://brave.com/search/api/) key; without it there is no `web_search`) |
 | `rockbot-v2-ui` | `Host__AccessToken` (the same value as the Host's); optional `Auth__*` to require a Google sign-in |
 | `rockbot-v2-bridge-config` | `bridge.json`: servers, agents, push and autonomy rules (template: `config/bridge.example.json`) |

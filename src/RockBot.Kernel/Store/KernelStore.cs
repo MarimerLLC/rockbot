@@ -147,6 +147,12 @@ public sealed partial class KernelStore
         """
         ALTER TABLE sessions ADD COLUMN title_tries INTEGER NOT NULL DEFAULT 0;
         """,
+        // The default Anthropic alias was renamed from strong to sonnet.
+        """
+        UPDATE sessions SET model = 'sonnet' WHERE model = 'strong' COLLATE NOCASE;
+        UPDATE usage SET model = 'sonnet' WHERE model = 'strong' COLLATE NOCASE;
+        UPDATE usage SET fallback_for = 'sonnet' WHERE fallback_for = 'strong' COLLATE NOCASE;
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";

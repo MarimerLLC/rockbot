@@ -21,13 +21,13 @@ dotnet build RockBot.slnx
 dotnet test RockBot.slnx
 bash scripts/loc.sh   # size budget report
 docker compose up -d --build   # run it (see README; .env from scripts/init-env.sh)
-dotnet run --project tools/RockBot.Scenarios -- -m strong   # parity scenarios on real models
+dotnet run --project tools/RockBot.Scenarios -- -m sonnet   # parity scenarios on real models
 ```
 
 The scenario runner (`tools/`, outside the size budget: it is a test harness, not the agent)
 starts a fresh Compose project per `scenarios/*.json` file, with model keys from `.env` or its
 own environment, and writes results under `scenario-results/` (ignored). It calls real models
-and costs money on `strong`. The scorecard is `docs/scorecard.md`.
+and costs money on `sonnet`. The scorecard is `docs/scorecard.md`.
 
 Tests that need Docker return `Assert.Inconclusive` when Docker is unavailable.
 
