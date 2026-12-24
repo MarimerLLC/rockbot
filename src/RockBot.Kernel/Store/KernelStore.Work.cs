@@ -3,6 +3,13 @@ using Microsoft.Extensions.AI;
 
 namespace RockBot.Kernel.Store;
 
+/// <summary>
+/// What the notification feed got from other sessions than the one it is for: the newest
+/// <see cref="ActivityNote.MaxItems"/>, oldest first, each with its session's title, and how many
+/// older ones are left out.
+/// </summary>
+public sealed record FeedActivity(IReadOnlyList<(Notification Item, string? Title)> Items, long LeftOut);
+
 // The inbox, open runs, usage, compaction and history mirroring.
 public sealed partial class KernelStore
 {
@@ -18,10 +25,12 @@ public sealed partial class KernelStore
 
     /// <summary>
     /// Appends every pending input of the session as a message and marks it delivered, in one
-    /// transaction, and returns the inputs in order.
+    /// transaction, and returns the inputs in order. In a user's chat, <paramref name="renderActivity"/>
+    /// writes what reached the feed since they last wrote there, as a message just before theirs.
     /// </summary>
     public async Task<IReadOnlyList<InboxItem>> DeliverPendingAsync(
-        string sessionId, Func<InboxItem, ChatMessage> render, CancellationToken ct = default)
+        string sessionId, Func<InboxItem, ChatMessage> render, Func<FeedActivity, ChatMessage>? renderActivity = null,
+        CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct);
         await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
@@ -46,7 +55,11 @@ public sealed partial class KernelStore
         if (items.Count > 0)
         {
             // Stamped with the time each input arrived, not when the session got to it.
-            await AppendAsync(connection, tx, sessionId, items.Select(render), ct, [.. items.Select(i => i.CreatedAt)]);
+            var messages = items.Select(i => (Message: render(i), At: i.CreatedAt)).ToList();
+            var first = items.FindIndex(i => i.Kind == InputKinds.User);
+            if (renderActivity is not null && first >= 0 && await TakeActivityAsync(connection, tx, sessionId, ct) is { } activity)
+                messages.Insert(first, (renderActivity(activity), items[first].CreatedAt));
+            await AppendAsync(connection, tx, sessionId, messages.Select(m => m.Message), ct, [.. messages.Select(m => m.At)]);
             await Execute(connection, $"""
                 UPDATE inbox SET state = 'delivered', delivered_at = '{Now()}'
                 WHERE id IN ({string.Join(",", items.Select(i => i.Id))});
@@ -54,6 +67,45 @@ public sealed partial class KernelStore
         }
         await tx.CommitAsync(ct);
         return items;
+    }
+
+    /// <summary>
+    /// What the feed got from other sessions since this thread was last told, and moves its marker past
+    /// it. Null when that is nothing, and for any session but a user's chat: a schedule, a background run
+    /// or another agent's session is never led to the user's history. A thread with no marker yet looks
+    /// back <see cref="ActivityNote.FirstLookBack"/>.
+    /// </summary>
+    private async Task<FeedActivity?> TakeActivityAsync(SqliteConnection connection, SqliteTransaction tx, string sessionId, CancellationToken ct)
+    {
+        if (await Scalar(connection, "SELECT kind FROM sessions WHERE id = $id;", ct, tx, ("$id", sessionId)) is not SessionKinds.User)
+            return null;
+
+        var items = new List<(Notification, string?)>();
+        long total = 0;
+        await using (var command = connection.CreateCommand())
+        {
+            command.Transaction = tx;
+            command.CommandText = """
+                SELECT n.id, n.session_id, n.run_id, n.kind, n.text, n.created_at, source.title, COUNT(*) OVER ()
+                FROM notifications n JOIN sessions chat ON chat.id = $id LEFT JOIN sessions source ON source.id = n.session_id
+                WHERE n.session_id <> $id AND IIF(chat.notifications_seen IS NULL, n.created_at >= $since, n.id > chat.notifications_seen)
+                ORDER BY n.id DESC LIMIT $limit;
+                """;
+            command.Parameters.AddWithValue("$id", sessionId);
+            command.Parameters.AddWithValue("$since", (_time.GetUtcNow() - ActivityNote.FirstLookBack).ToString("O"));
+            command.Parameters.AddWithValue("$limit", ActivityNote.MaxItems);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                items.Insert(0, (new Notification(reader.GetInt64(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
+                    reader.GetString(4), DateTimeOffset.Parse(reader.GetString(5))), reader.IsDBNull(6) ? null : reader.GetString(6)));
+                total = reader.GetInt64(7);
+            }
+        }
+
+        await Scalar(connection, "UPDATE sessions SET notifications_seen = (SELECT COALESCE(MAX(id), 0) FROM notifications) WHERE id = $id;",
+            ct, tx, ("$id", sessionId));
+        return items.Count == 0 ? null : new FeedActivity(items, total - items.Count);
     }
 
     /// <summary>Sessions with pending inputs or a run that a restart cut short.</summary>

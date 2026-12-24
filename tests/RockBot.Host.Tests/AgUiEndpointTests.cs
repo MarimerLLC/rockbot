@@ -103,6 +103,26 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task TheHistory_ShowsWhatReachedTheFeed_AsAnEvent_NotInTheUsersMessage()
+    {
+        _model.ReplyText("It is the review.");
+        using var client = AuthorizedClient();
+        await _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>()
+            .AddNotificationAsync("schedule-1", "r1", "schedule", "2. Review");
+
+        var events = await RunAsync(client, "thread-activity", "what is item 2?");
+
+        Assert.AreEqual("RUN_STARTED", (string?)events[0]["type"]);
+        Assert.DoesNotContain("[Event:", string.Concat(events.Select(e => e.ToJsonString())), "a run's stream carries no note");
+        var history = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-activity/messages");
+        Assert.IsNotNull(history);
+        Assert.HasCount(3, history);
+        StringAssert.StartsWith((string?)history[0]!["text"], "[Event: activity]\n");
+        StringAssert.Contains((string?)history[0]!["text"], "> 2. Review");
+        Assert.AreEqual("what is item 2?", (string?)history[1]!["text"]);
+    }
+
+    [TestMethod]
     public async Task AnUnknownModelAlias_IsRefused()
     {
         using var client = AuthorizedClient();

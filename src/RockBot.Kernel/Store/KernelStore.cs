@@ -147,6 +147,9 @@ public sealed partial class KernelStore
         """
         ALTER TABLE sessions ADD COLUMN title_tries INTEGER NOT NULL DEFAULT 0;
         """,
+        """
+        ALTER TABLE sessions ADD COLUMN notifications_seen INTEGER NULL;
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";

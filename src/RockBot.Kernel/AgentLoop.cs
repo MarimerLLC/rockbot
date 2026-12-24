@@ -177,10 +177,10 @@ public sealed class AgentLoop
         };
     }
 
-    private async Task<int> DeliverAsync(
+    internal async Task<int> DeliverAsync(
         string sessionId, string runId, Func<TurnEvent, ValueTask> emit, List<string> kinds, CancellationToken ct)
     {
-        var items = await _store.DeliverPendingAsync(sessionId, Render, ct);
+        var items = await _store.DeliverPendingAsync(sessionId, Render, a => ActivityNote.Render(a, _homeZone), ct);
         foreach (var item in items)
         {
             kinds.Add(item.Kind);

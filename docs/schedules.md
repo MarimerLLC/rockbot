@@ -20,6 +20,10 @@ Updating keeps the schedule's id and its session's history; a paused schedule's 
 not caught up on resume. `GET /schedules`, `PATCH /schedules/{id}` and the pause, resume and
 cancel endpoints on the Host do the same over JSON.
 
+A schedule's replies go to the notification feed. The next message you write in a chat also tells
+that chat what reached the feed from elsewhere since you last wrote there, so you can ask about a
+briefing in any chat. It carries the newest five, long ones shortened; a new chat looks back an hour.
+
 A schedule can have a gate: a command run in the workspace before each fire. Exit 10 means
 nothing new, and the model isn't called (up to `max_skips` fires in a row); exit 0 runs the fire
 with the gate's output. A gate can ask the [decision model](models.md#decision-model) a question
