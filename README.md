@@ -174,8 +174,8 @@ its Balanced tier:
 ```jsonc
 // Host (appsettings or Models__* environment variables; no keys)
 "Models": {
-  "sonnet": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["sonnet-openrouter", "terra"], ... },
-  "sonnet-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
+  "sonnet": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-6", "Fallbacks": ["sonnet-openrouter", "terra"], ... },
+  "sonnet-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.6", ... },
   "terra": { "Provider": "OpenAICompatible", "ModelId": "gpt-5.6-terra", "Images": true, "Pdfs": true, ... }
 }
 // Bridge (keys live only here)

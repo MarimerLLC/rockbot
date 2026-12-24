@@ -34,8 +34,8 @@ its Balanced tier:
 ```jsonc
 // Host (appsettings or Models__* environment variables; no keys)
 "Models": {
-  "sonnet": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-5", "Fallbacks": ["sonnet-openrouter", "terra"], ... },
-  "sonnet-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.5", ... },
+  "sonnet": { "Provider": "Anthropic", "ModelId": "claude-sonnet-5-6", "Fallbacks": ["sonnet-openrouter", "terra"], ... },
+  "sonnet-openrouter": { "Provider": "Anthropic", "ModelId": "anthropic/claude-sonnet-5.6", ... },
   "terra": { "Provider": "OpenAICompatible", "ModelId": "gpt-5.6-terra", "Images": true, "Pdfs": true, ... }
 }
 // Bridge (keys live only here)
@@ -55,6 +55,10 @@ answered, along with the alias it stood in for. `rockbot usage` and the web UI's
 tab show those calls and what they cost. A run's outcome, and the `rockbot.model_fallback`
 AG-UI event, say when a fallback answered.
 
+Claude 5 models tie their earlier thinking to the exact conversation that produced it, and Sonnet
+5.6 refuses a request where something before it changed. RockBot's prompt does change (the date,
+your memory, a compacted history), so it asks Anthropic to drop the thinking that no longer
+matches. Through OpenRouter it sends no earlier thinking.
 ## Decision model
 
 `rb decide` asks a cheap decision model (Microsoft-Decision-1 on Microsoft Foundry, about $0.042

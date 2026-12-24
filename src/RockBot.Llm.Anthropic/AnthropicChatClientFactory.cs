@@ -14,7 +14,7 @@ namespace RockBot.Llm.Anthropic;
 public static class AnthropicChatClientFactory
 {
     /// <param name="apiKey">Claude API key.</param>
-    /// <param name="modelId">Claude model id, e.g. <c>claude-sonnet-5-5</c>.</param>
+    /// <param name="modelId">Claude model id, e.g. <c>claude-sonnet-5-6</c>.</param>
     /// <param name="endpoint">
     /// Optional base URL. A trailing <c>/v1</c> (the compatibility endpoint's form) is removed,
     /// since the SDK adds it.
