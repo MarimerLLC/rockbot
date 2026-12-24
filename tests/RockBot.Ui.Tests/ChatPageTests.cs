@@ -559,6 +559,48 @@ public sealed class ChatThreadNamingTests
         Assert.Contains("thread-picker", cut.Markup, "the conversation stays");
     }
 
+    [TestMethod]
+    public async Task TheMoreMenu_HoldsWhatANarrowHeaderHides()
+    {
+        // app.css hides header-wide where the header doesn't fit, so each of those options needs
+        // an item in the More menu, or a phone can't reach it.
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+        CollectionAssert.AreEquivalent(
+            new[] { "Rename conversation", "Remove conversation", "Refresh", "Simple view: show agent details",
+                "Toggle dark/light mode", "Activity feed", "Operations" },
+            cut.FindAll(".chat-header button.header-wide").Select(b => b.GetAttribute("title")).ToArray(),
+            "an option added to the bar as header-wide needs a menu item, and a line here");
+
+        await cut.Find("#more-button").ClickAsync();
+
+        CollectionAssert.AreEqual(
+            new[] { "Rename conversation", "Remove conversation", "Activity", "Operations", "Files", "Schedules",
+                "Saved", "Agent info", "Refresh", "Show agent details", "🌙 Dark mode" },
+            cut.FindAll(".more-menu [role^=menuitem]").Select(b => b.TextContent.Trim()).ToArray());
+        Assert.IsNotNull(cut.Find("#menu-model-picker"));
+    }
+
+    [TestMethod]
+    public async Task TheMoreMenu_RenamesAndRemoves_AsTheHeaderButtonsDo()
+    {
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+        cut.WaitForAssertion(() => Assert.Contains("Trip plan", cut.Markup));
+
+        await cut.Find("#more-button").ClickAsync();
+        await MenuItem(cut, "Remove conversation").ClickAsync();
+        cut.WaitForAssertion(() => Assert.Contains("Remove this conversation?", cut.Markup));
+        Assert.IsEmpty(cut.FindAll(".more-menu-list"), "the menu closes");
+        await Button(cut, "Cancel").ClickAsync();
+
+        await cut.Find("#more-button").ClickAsync();
+        await MenuItem(cut, "Rename conversation").ClickAsync();
+        cut.WaitForAssertion(() => Assert.AreEqual("Trip plan", cut.Find("#thread-rename").GetAttribute("value")));
+        Assert.IsEmpty(cut.FindAll(".more-menu-list"), "the menu closes");
+    }
+
+    private static IElement MenuItem<T>(IRenderedComponent<T> cut, string text) where T : IComponent =>
+        cut.FindAll(".more-menu [role^=menuitem]").Single(b => b.TextContent.Trim() == text);
     /// <summary>A button by its accessible title, however the markup wraps it.</summary>
     private static IElement Button<T>(IRenderedComponent<T> cut, string title) where T : IComponent =>
         cut.FindAll("button").Single(b => b.GetAttribute("title") == title || b.TextContent.Trim() == title);

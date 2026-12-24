@@ -25,7 +25,7 @@
                  width="30" height="30" alt="" />
             <span class="chat-title-text">RockBot</span>
         </h1>
-        <div class="status-row">
+        <div class="status-row @(_renaming ? "renaming" : null)">
             @if (_renaming)
             {
                 @* The rename input in the picker's place: the conversation's current title to
@@ -75,12 +75,12 @@
                    conversation. Both wait on a thread the Host knows — a new conversation has no
                    name to give and nothing to remove yet — and Remove waits on the conversation
                    not working. *@
-                <button type="button" id="rename-thread" class="icon-btn" @ref="_renameButton"
+                <button type="button" id="rename-thread" class="icon-btn header-wide" @ref="_renameButton"
                         @onclick="StartRename" title="Rename conversation" aria-label="Rename conversation"
                         disabled="@(!CanRenameThread)">
                     <RbIcon Name="pencil" Size="15" />
                 </button>
-                <button type="button" id="remove-thread" class="icon-btn" @onclick="AskRemove"
+                <button type="button" id="remove-thread" class="icon-btn header-wide" @onclick="AskRemove"
                         title="@(_confirmRemove ? "Remove asked below" : OpenThreadWorking ? "Stop it first" : "Remove conversation")"
                         aria-label="Remove conversation" disabled="@(!CanRemoveThread || _confirmRemove)">
                     <RbIcon Name="trash" Size="15" />
@@ -93,7 +93,7 @@
             @if (_threads is { Models.Count: > 0 })
             {
                 <label class="visually-hidden" for="model-picker">Model</label>
-                <select id="model-picker" class="form-select form-select-sm model-picker" value="@_model"
+                <select id="model-picker" class="form-select form-select-sm model-picker header-wide" value="@_model"
                         title="The model this conversation uses from your next message"
                         @onchange="e => _model = e.Value?.ToString()">
                     @foreach (var model in _threads.Models)
@@ -102,24 +102,24 @@
                     }
                 </select>
             }
-            <button type="button" class="icon-btn" @onclick="RefreshAsync" title="Refresh" aria-label="Refresh">
+            <button type="button" class="icon-btn header-wide" @onclick="RefreshAsync" title="Refresh" aria-label="Refresh">
                 <RbIcon Name="refresh-cw" Size="15" />
             </button>
             @* Simple ↔ Detailed view (v1's toggle, UI.5b): the label stays put; aria-pressed
                carries the state. Simple hides the tool cards and the event lines; the choice is
                this browser's, Detailed until it chose. *@
-            <button type="button" class="icon-btn" @onclick="ToggleDetailAsync"
+            <button type="button" class="icon-btn header-wide" @onclick="ToggleDetailAsync"
                     aria-pressed="@(_detailed ? "true" : "false")" aria-label="Show agent details"
                     title="@(_detailed ? "Detailed view: showing agent details" : "Simple view: show agent details")">
                 <RbIcon Name="eye" Size="15" />
             </button>
-            <button type="button" class="icon-btn" @onclick="ToggleDarkModeAsync"
+            <button type="button" class="icon-btn header-wide" @onclick="ToggleDarkModeAsync"
                     title="Toggle dark/light mode" aria-label="@(_dark ? "Switch to light mode" : "Switch to dark mode")">
                 @(_dark ? "☀️" : "🌙")
             </button>
             @* The feed: the button opens the activity panel (badge = what's unread), the pill says
                where the feed stream stands with the Host. *@
-            <button type="button" class="icon-btn" @ref="_activityButton" @onclick="ToggleActivityAsync"
+            <button type="button" class="icon-btn header-wide" @ref="_activityButton" @onclick="ToggleActivityAsync"
                     title="Activity feed" aria-controls="rb-activity-panel" aria-expanded="@(_activityOpen ? "true" : "false")">
                 <RbIcon Name="activity" Size="15" />
                 @if (Feed.UnreadCount > 0)
@@ -129,7 +129,7 @@
             </button>
             @* Approvals (UI.4a): the button opens the approvals panel; the badge counts every
                waiting call, whatever session it came from, and every suggested rule. *@
-            <button type="button" class="icon-btn" @ref="_approvalsButton" @onclick="ToggleApprovalsAsync"
+            <button type="button" id="approvals-button" class="icon-btn" @ref="_approvalsButton" @onclick="ToggleApprovalsAsync"
                     title="Approvals" aria-controls="rb-approvals-panel" aria-expanded="@(_approvalsOpen ? "true" : "false")"
                     aria-label="@ApprovalText.ButtonLabel(WaitingCount, _proposals.Count)">
                 <RbIcon Name="shield-check" Size="15" />
@@ -141,7 +141,7 @@
             @* Operations (UI.4b): the button opens the operations panel; the badge counts the
                questions waiting for an answer, whatever session asked them (app.js's
                refreshCounts). *@
-            <button type="button" class="icon-btn" @ref="_operationsButton" @onclick="ToggleOperationsAsync"
+            <button type="button" class="icon-btn header-wide" @ref="_operationsButton" @onclick="ToggleOperationsAsync"
                     title="Operations" aria-controls="rb-operations-panel" aria-expanded="@(_operationsOpen ? "true" : "false")"
                     aria-label="@($"{WaitingQuestionCount} questions waiting")">
                 <RbIcon Name="list-tree" Size="15" />
@@ -152,37 +152,113 @@
             </button>
             @* More (UI.5a): Files, Schedules, Saved and Agent info would crowd the header as four
                more buttons, so they live behind this one; the menu is a role=menu of role=menuitem
-               buttons, with arrow keys and Escape. Activity, Approvals and Operations stay direct
-               buttons. *@
+               buttons, with arrow keys and Escape. Where the whole header doesn't fit (app.css,
+               header-wide / header-narrow) this is the hamburger menu, and it also holds everything
+               that leaves the bar there: the conversation, the new-chat button, Approvals and the
+               connection stay direct, and the button's badge carries the hidden buttons' counts. *@
             <div class="more-menu" @ref="_moreMenu" @onkeydown="OnMoreKeyDownAsync">
-                <button type="button" class="icon-btn" @ref="_moreButton" @onclick="ToggleMoreAsync"
-                        title="More" aria-label="More" aria-haspopup="menu"
+                <button type="button" id="more-button" class="icon-btn" @ref="_moreButton" @onclick="ToggleMoreAsync"
+                        title="More" aria-haspopup="menu"
                         aria-expanded="@(_moreOpen ? "true" : "false")">
-                    <RbIcon Name="more-horizontal" Size="15" />
+                    <span class="visually-hidden">More</span>
+                    <RbIcon Name="more-horizontal" Size="15" Class="header-wide" />
+                    <RbIcon Name="menu" Size="18" Class="header-narrow" />
+                    @if (Feed.UnreadCount + WaitingQuestionCount > 0)
+                    {
+                        <span class="activity-badge header-narrow">@(Feed.UnreadCount + WaitingQuestionCount)<span class="visually-hidden"> new</span></span>
+                    }
                 </button>
                 @if (_moreOpen)
                 {
                     @* A transparent backdrop: a click anywhere else closes the menu, as the
                        browser's own menus do. *@
                     <div class="more-menu-backdrop" aria-hidden="true" @onclick="CloseMoreAsync"></div>
-                    <div class="more-menu-list" role="menu" aria-label="More">
-                        <button type="button" role="menuitem" class="more-menu-item" @ref="_filesMenuItem"
-                                @onfocus="() => _moreItemIndex = 0" @onclick="OpenFilesFromMenuAsync">
-                            <RbIcon Name="folder" Size="14" /> Files
-                        </button>
-                        <button type="button" role="menuitem" class="more-menu-item" @ref="_schedulesMenuItem"
-                                @onfocus="() => _moreItemIndex = 1" @onclick="OpenSchedulesFromMenuAsync">
-                            <RbIcon Name="calendar" Size="14" /> Schedules
-                        </button>
-                        @* Saved responses (UI.5b): this browser's copies of agent replies. *@
-                        <button type="button" role="menuitem" class="more-menu-item" @ref="_savedMenuItem"
-                                @onfocus="() => _moreItemIndex = 2" @onclick="OpenSavedFromMenuAsync">
-                            <RbIcon Name="bookmark" Size="14" /> Saved
-                        </button>
-                        <button type="button" role="menuitem" class="more-menu-item" @ref="_infoMenuItem"
-                                @onfocus="() => _moreItemIndex = 3" @onclick="OpenInfoFromMenuAsync">
-                            <RbIcon Name="info" Size="14" /> Agent info
-                        </button>
+                    <div class="more-menu-list">
+                        @if (_threads is { Models.Count: > 0 })
+                        {
+                            @* Beside the role=menu, not in it: a menu may hold only menu items. *@
+                            <div class="more-menu-model header-narrow">
+                                <label for="menu-model-picker">Model</label>
+                                <select id="menu-model-picker" class="form-select form-select-sm" value="@_model"
+                                        title="The model this conversation uses from your next message"
+                                        @onchange="e => _model = e.Value?.ToString()">
+                                    @foreach (var model in _threads.Models)
+                                    {
+                                        <option value="@model" selected="@(model == _model)">@model</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                        <div role="menu" aria-label="More">
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    @onclick="() => FromMenu(StartRename)" disabled="@(!CanRenameThread || _renaming)">
+                                <RbIcon Name="pencil" Size="14" /> Rename conversation
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    title="@(OpenThreadWorking ? "Stop it first" : null)"
+                                    @onclick="AskRemoveFromMenuAsync" disabled="@(!CanRemoveThread || _confirmRemove || _renaming)">
+                                <RbIcon Name="trash" Size="14" /> Remove conversation
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    @onclick="() => FromMenuAsync(ToggleActivityAsync)">
+                                <RbIcon Name="activity" Size="14" /> Activity
+                                @if (Feed.UnreadCount > 0)
+                                {
+                                    <span class="more-menu-count">@Feed.UnreadCount<span class="visually-hidden"> unread</span></span>
+                                }
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    @onclick="() => FromMenuAsync(ToggleOperationsAsync)">
+                                <RbIcon Name="list-tree" Size="14" /> Operations
+                                @if (WaitingQuestionCount > 0)
+                                {
+                                    <span class="more-menu-count">@WaitingQuestionCount<span class="visually-hidden"> questions waiting</span></span>
+                                }
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenFilesFromMenuAsync">
+                                <RbIcon Name="folder" Size="14" /> Files
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenSchedulesFromMenuAsync">
+                                <RbIcon Name="calendar" Size="14" /> Schedules
+                            </button>
+                            @* Saved responses (UI.5b): this browser's copies of agent replies. *@
+                            <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenSavedFromMenuAsync">
+                                <RbIcon Name="bookmark" Size="14" /> Saved
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenInfoFromMenuAsync">
+                                <RbIcon Name="info" Size="14" /> Agent info
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    @onclick="RefreshFromMenuAsync">
+                                <RbIcon Name="refresh-cw" Size="14" /> Refresh
+                            </button>
+                            <button type="button" role="menuitemcheckbox" class="more-menu-item header-narrow"
+                                    aria-checked="@(_detailed ? "true" : "false")" @onclick="ToggleDetailFromMenuAsync">
+                                <RbIcon Name="eye" Size="14" /> Show agent details
+                                @if (_detailed)
+                                {
+                                    <RbIcon Name="check" Size="14" Class="more-menu-check" />
+                                }
+                            </button>
+                            <button type="button" role="menuitem" class="more-menu-item header-narrow"
+                                    @onclick="ToggleDarkModeFromMenuAsync">
+                                <span class="more-menu-emoji" aria-hidden="true">@(_dark ? "☀️" : "🌙")</span> @(_dark ? "Light mode" : "Dark mode")
+                            </button>
+                            <AuthorizeView>
+                                <Authorized Context="menuAuth">
+                                    @if (menuAuth.User.Identity?.IsAuthenticated == true)
+                                    {
+                                        <form method="post" action="/auth/logout" role="none" class="header-narrow">
+                                            <AntiforgeryToken />
+                                            <button type="submit" role="menuitem" class="more-menu-item"
+                                                    title="@($"Sign out {UserAllowlist.GetEmail(menuAuth.User)}")">
+                                                <RbIcon Name="log-out" Size="14" /> Sign out
+                                            </button>
+                                        </form>
+                                    }
+                                </Authorized>
+                            </AuthorizeView>
+                        </div>
                     </div>
                 }
             </div>
@@ -193,7 +269,7 @@
                 <Authorized>
                     @if (context.User.Identity?.IsAuthenticated == true)
                     {
-                        <form method="post" action="/auth/logout" class="d-inline">
+                        <form method="post" action="/auth/logout" class="header-wide">
                             <AntiforgeryToken />
                             <button type="submit" class="icon-btn text-btn"
                                     title="@($"Sign out {UserAllowlist.GetEmail(context.User)}")" aria-label="Sign out">
@@ -766,19 +842,14 @@
 
     // ── More menu, Files, Schedules and agent info (UI.5a) ────────────────
 
-    // The More menu: open state, the menu itself — the button it hangs from, the four menu
-    // items, and which one has focus (arrow keys move it, Escape closes the menu and returns
-    // focus to the button) — the DotNet reference chat.js holds to close the menu when focus
+    // The More menu: open state, the menu itself — the button it hangs from (chat.js moves
+    // focus between the items with the arrow keys; Escape closes the menu and returns focus to
+    // the button) — the DotNet reference chat.js holds to close the menu when focus
     // leaves it, and the flag that starts focus at the first item when the menu opens.
     private bool _moreOpen;
     private ElementReference _moreMenu;
     private ElementReference _moreButton;
-    private ElementReference _filesMenuItem;
-    private ElementReference _schedulesMenuItem;
-    private ElementReference _savedMenuItem;
-    private ElementReference _infoMenuItem;
     private DotNetObjectReference<Chat>? _moreMenuRef;
-    private int _moreItemIndex;
     private bool _focusMoreItem;
 
     // The Files and Schedules panels: open state only — each panel reads the Host and the browser
@@ -933,7 +1004,7 @@
                 _focusMoreItem = false;
                 try
                 {
-                    await FocusMoreItemAsync(); // the menu opened: focus starts at its first item
+                    await JS.InvokeVoidAsync("chatHelpers.focusFirstMenuItem", _moreMenu); // the menu opened: focus starts at its first item
                 }
                 catch (JSException)
                 {
@@ -972,7 +1043,7 @@
                 _focusRenameButton = false;
                 try
                 {
-                    await _renameButton.FocusAsync(); // the rename went: focus returns to the pencil
+                    await ReturnFocusAsync(_renameButton); // the rename went: focus returns to the pencil
                 }
                 catch (JSException)
                 {
@@ -984,8 +1055,8 @@
         }
         await JS.InvokeVoidAsync("chatHelpers.preventEnterNewline", _input);
         await JS.InvokeVoidAsync("chatHelpers.initInputHistory", _input);
-        // The More menu's keys (UI.5a): chat.js watches the menu — the arrow keys must not scroll
-        // the page, and focus leaving the menu closes it — through this page's close method.
+        // The More menu's keys (UI.5a): chat.js watches the menu — the arrow keys move
+        // between its items, and focus leaving the menu closes it — through this page's close method.
         _moreMenuRef = DotNetObjectReference.Create(this);
         await JS.InvokeVoidAsync("chatHelpers.watchMoreMenu", _moreMenu, _moreMenuRef);
         await JS.InvokeVoidAsync("chatHelpers.followEnd", ".chat-messages");
@@ -2142,7 +2213,7 @@
     {
         _activityOpen = false;
         StateHasChanged();
-        await _activityButton.FocusAsync(); // focus goes back to the button that opened the panel
+        await ReturnFocusAsync(_activityButton); // focus goes back to the button that opened the panel
     }
 
     /// <summary>The notification's or a card's session opens in the chat, as in the plain
@@ -2609,7 +2680,7 @@
     {
         _operationsOpen = false;
         StateHasChanged();
-        await _operationsButton.FocusAsync(); // focus goes back to the button that opened the panel
+        await ReturnFocusAsync(_operationsButton); // focus goes back to the button that opened the panel
     }
 
     /// <summary>"Show finished" on or off: the operations list is fetched again, the newest
@@ -3033,7 +3104,6 @@
             return;
         }
         _moreOpen = true;
-        _moreItemIndex = 0;
         _focusMoreItem = true;
         StateHasChanged();
     }
@@ -3051,8 +3121,9 @@
     [JSInvokable]
     public Task CloseMoreMenu() => _moreOpen ? InvokeAsync(CloseMoreAsync) : Task.CompletedTask;
 
-    /// <summary>The menu's keys (UI.5a): Escape closes it; the arrow keys move between the items,
-    /// wrapping. With the menu closed, Down or Up on the button opens it.</summary>
+    /// <summary>The menu's keys (UI.5a): Escape closes it; with the menu closed, Down or Up on the
+    /// button opens it. The arrow keys inside it are chat.js's (watchMoreMenu): only the browser
+    /// knows which items this width shows.</summary>
     private async Task OnMoreKeyDownAsync(KeyboardEventArgs e)
     {
         if (!_moreOpen)
@@ -3062,28 +3133,50 @@
             return;
         }
         if (e.Key == "Escape")
-        {
             await CloseMoreAsync();
-            return;
-        }
-        var step = e.Key switch { "ArrowDown" => 1, "ArrowUp" => -1, _ => 0 };
-        if (step == 0)
-            return;
-        _moreItemIndex = (_moreItemIndex + step + 4) % 4;
-        try
-        {
-            await FocusMoreItemAsync();
-        }
-        catch (JSException)
-        {
-            // The menu went before the render landed: nothing to focus.
-        }
     }
 
-    private async Task FocusMoreItemAsync()
+    /// <summary>Focus goes back to a header button or, where the header is too narrow to show it,
+    /// to the menu button that holds its item.</summary>
+    private ValueTask ReturnFocusAsync(ElementReference button) =>
+        JS.InvokeVoidAsync("chatHelpers.focusFirstVisible", button, _moreButton);
+
+    /// <summary>A narrow header's menu item doing what its header button does: the menu closes
+    /// first, and focus goes where the action puts it.</summary>
+    private void FromMenu(Action action)
     {
-        var item = _moreItemIndex switch { 0 => _filesMenuItem, 1 => _schedulesMenuItem, 2 => _savedMenuItem, _ => _infoMenuItem };
-        await item.FocusAsync();
+        _moreOpen = false;
+        action();
+    }
+
+    private async Task AskRemoveFromMenuAsync()
+    {
+        await CloseMoreAsync();
+        AskRemove();
+    }
+
+    private Task FromMenuAsync(Func<Task> action)
+    {
+        _moreOpen = false;
+        return action();
+    }
+
+    private async Task RefreshFromMenuAsync()
+    {
+        await CloseMoreAsync();
+        await RefreshAsync();
+    }
+
+    private async Task ToggleDetailFromMenuAsync()
+    {
+        await CloseMoreAsync();
+        await ToggleDetailAsync();
+    }
+
+    private async Task ToggleDarkModeFromMenuAsync()
+    {
+        await CloseMoreAsync();
+        await ToggleDarkModeAsync();
     }
 
     private async Task OpenFilesFromMenuAsync()
