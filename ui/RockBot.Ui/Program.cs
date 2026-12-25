@@ -7,7 +7,10 @@ using RockBot.Ui.Services;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+    .AddInteractiveServerComponents()
+    // The default, 32 KB, is less than a long text pasted into the composer, and a message over
+    // the limit closes the connection.
+    .AddHubOptions(hub => hub.MaximumReceiveMessageSize = 1024 * 1024);
 
 var hostConnection = builder.Configuration.GetSection("Host").Get<HostConnectionOptions>() ?? new HostConnectionOptions();
 HostClient.Validate(hostConnection); // fail at start, not on the first page

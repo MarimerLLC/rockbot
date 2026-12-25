@@ -963,6 +963,9 @@
     private Item? _savingItem;
     private string _saveLabel = "";
 
+    /// <summary>More than a browser's storage holds (about 5 million characters, 3 bytes each at most).</summary>
+    private const long MaxStorageBytes = 16 * 1024 * 1024;
+
     /// <summary>The JSON the browser's storage carries (transcript cache, saved responses):
     /// camelCase, as the rest of the UI's JSON is.</summary>
     private static readonly JsonSerializerOptions StorageJson = new(JsonSerializerDefaults.Web);
@@ -1245,6 +1248,26 @@
         return item;
     }
 
+    /// <summary>A stored list's JSON, streamed: it can be megabytes, and a plain interop result
+    /// larger than the circuit's message limit closes the connection, which leaves the page on
+    /// screen but dead, on every open. Null when nothing is stored or the read fails part-way.</summary>
+    private async Task<string?> ReadStorageAsync(string helper)
+    {
+        try
+        {
+            await using var reference = await JS.InvokeAsync<IJSStreamReference?>(helper, _storageUser);
+            if (reference is null or { Length: 0 })
+                return null;
+            await using var stream = await reference.OpenReadStreamAsync(MaxStorageBytes);
+            using var reader = new StreamReader(stream);
+            return await reader.ReadToEndAsync();
+        }
+        catch (Exception ex) when (ex is TimeoutException or IOException or OperationCanceledException or ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The transcript cache as this browser's storage holds it, read once (UI.5b). A
     /// storage that can't be read is a fresh browser's — nothing cached — and the page waits for
     /// the Host as it always did.</summary>
@@ -1254,7 +1277,7 @@
             return _transcriptCache;
         try
         {
-            var json = await JS.InvokeAsync<string?>("chatHelpers.getTranscriptCache", _storageUser);
+            var json = await ReadStorageAsync("chatHelpers.getTranscriptCache");
             _transcriptCache = string.IsNullOrEmpty(json)
                 ? []
                 : JsonSerializer.Deserialize<List<CachedThread>>(json, StorageJson) ?? [];
@@ -3008,7 +3031,7 @@
     {
         try
         {
-            var json = await JS.InvokeAsync<string?>("chatHelpers.getSavedResponses", _storageUser);
+            var json = await ReadStorageAsync("chatHelpers.getSavedResponses");
             _savedResponses = string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<SavedResponse>>(json, StorageJson) ?? [];
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)

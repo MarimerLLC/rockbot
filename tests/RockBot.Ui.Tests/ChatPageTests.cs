@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.JSInterop;
 using RockBot.Ui.Pages;
 using RockBot.Ui.Services;
 
@@ -502,9 +503,8 @@ public sealed class ChatThreadNamingTests
 
         // Asking again and confirming: the Host archives it, the page drops its transcript copy
         // from the browser's cache, reads the list again and opens the newest remaining thread.
-        _ctx.JSInterop.Setup<string?>("chatHelpers.getTranscriptCache").SetResult(
-            """[{"threadId":"main","messages":[{"role":"user","text":"cached","at":"2026-12-20T00:00:00Z"}]}]""");
         await cut.Find("#remove-thread").ClickAsync();
+
         await Button(cut, "Remove").ClickAsync();
 
         cut.WaitForAssertion(() => Assert.AreEqual(1, _handler.Of(HttpMethod.Delete, "/agui/threads/main").Count()));
@@ -518,6 +518,43 @@ public sealed class ChatThreadNamingTests
         // made carries no main.
         var lastWrite = _ctx.JSInterop.Invocations.Last(i => i.Identifier == "chatHelpers.setTranscriptCache");
         Assert.DoesNotContain("\"threadId\":\"main\"", lastWrite.Arguments[1] as string ?? "");
+    }
+
+    [TestMethod]
+    public void AStoredTranscriptCache_OverTheCircuitsMessageLimit_IsReadAsAStream()
+    {
+        // As a plain interop result, a stored cache over the circuit's message limit closed the
+        // connection on every open: the page stayed on screen but never followed the feed.
+        var text = new string('x', 2 * 1024 * 1024);
+        _ctx.JSInterop.Setup<IJSStreamReference?>("chatHelpers.getTranscriptCache", _ => true).SetResult(new StoredText(
+            $$"""[{"threadId":"elsewhere","messages":[{"role":"user","text":"{{text}}","at":"2026-12-20T00:00:00Z"}]}]"""));
+
+        var cut = _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+
+        // The page read it whole: remembering main's transcript keeps the other conversation's.
+        cut.WaitForAssertion(() =>
+        {
+            var write = _ctx.JSInterop.Invocations.Last(i => i.Identifier == "chatHelpers.setTranscriptCache").Arguments[1] as string ?? "";
+            Assert.Contains("\"threadId\":\"main\"", write);
+            Assert.IsTrue(write.Contains(text, StringComparison.Ordinal), "the other conversation's cached text is kept");
+        });
+        cut.WaitForAssertion(() => Assert.IsNotEmpty(_handler.Of(HttpMethod.Get, "/agui/notify"), "the page follows the feed"));
+    }
+
+    /// <summary>What chat.js hands the page for a stored list: its UTF-8 bytes, read as a stream.</summary>
+    private sealed class StoredText(string text) : IJSStreamReference
+    {
+        private readonly byte[] _bytes = Encoding.UTF8.GetBytes(text);
+
+        public long Length => _bytes.Length;
+
+        public ValueTask<Stream> OpenReadStreamAsync(long maxAllowedSize = 512000, CancellationToken cancellationToken = default)
+        {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(Length, maxAllowedSize);
+            return ValueTask.FromResult<Stream>(new MemoryStream(_bytes));
+        }
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
     [TestMethod]

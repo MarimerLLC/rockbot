@@ -327,6 +327,12 @@ function storageKey(prefix, user) {
     return 'rockbot.' + prefix + '.' + (user || storageUser);
 }
 
+// A stored list for the page to read as a stream (Chat.razor's ReadStorageAsync): returned as a
+// string, one over the circuit's message limit would close the connection. Empty when absent.
+function storedBytes(json) {
+    return new TextEncoder().encode(json || '');
+}
+
 // Removes every key a prefix carries — every user's, not only the registered one's: sign-out
 // takes the browser's copies of all of them, and the page may have registered a different user
 // than the one who last used this browser.
@@ -412,9 +418,9 @@ window.chatHelpers = {
     // Host. Cleared on sign-out.
     getTranscriptCache: function (user) {
         try {
-            return window.localStorage.getItem(storageKey('transcriptCache', user));
+            return storedBytes(window.localStorage.getItem(storageKey('transcriptCache', user)));
         } catch (e) {
-            return null;
+            return storedBytes(null);
         }
     },
 
@@ -459,9 +465,9 @@ window.chatHelpers = {
     // be unavailable, and reading then gives nothing. Cleared on sign-out.
     getSavedResponses: function (user) {
         try {
-            return window.localStorage.getItem(storageKey('savedResponses', user));
+            return storedBytes(window.localStorage.getItem(storageKey('savedResponses', user)));
         } catch (e) {
-            return null;
+            return storedBytes(null);
         }
     },
 
