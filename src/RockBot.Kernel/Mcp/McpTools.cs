@@ -182,22 +182,7 @@ public static class McpTools
 
     private static string Extension(McpContent item)
     {
-        var fromMime = item.MimeType?.Split(';')[0].Trim().ToLowerInvariant() switch
-        {
-            "image/png" => ".png",
-            "image/jpeg" => ".jpg",
-            "image/gif" => ".gif",
-            "image/webp" => ".webp",
-            "image/svg+xml" => ".svg",
-            "application/pdf" => ".pdf",
-            "audio/wav" or "audio/x-wav" => ".wav",
-            "audio/mpeg" => ".mp3",
-            "application/json" => ".json",
-            "text/plain" => ".txt",
-            "text/csv" => ".csv",
-            _ => null,
-        };
-        if (fromMime is not null)
+        if (FileMedia.Extension(item.MimeType) is { } fromMime)
             return fromMime;
         var fromUri = Uri.TryCreate(item.Uri, UriKind.Absolute, out var uri) ? Path.GetExtension(uri.AbsolutePath) : "";
         return fromUri.Length is > 1 and <= 6 && fromUri[1..].All(char.IsAsciiLetterOrDigit) ? fromUri.ToLowerInvariant() : ".bin";

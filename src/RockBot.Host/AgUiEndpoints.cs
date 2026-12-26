@@ -2,9 +2,11 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Threading.Channels;
 using AGUI.Abstractions;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.AI;
 using RockBot.Kernel;
 using RockBot.Kernel.Store;
+using RockBot.Kernel.Workspace;
 
 namespace RockBot.Host;
 
@@ -25,6 +27,9 @@ public static class AgUiEndpoints
 
     /// <summary>Most attachments one run may carry.</summary>
     private const int MaxAttachments = 20;
+
+    private const string UploadHint =
+        $"Send files with POST /workspace/uploads and name their paths in forwardedProps.{AttachmentsProperty}.";
 
     private static readonly AGUIJsonSerializerContext Json = new(
         new JsonSerializerOptions(AGUIJsonSerializerContext.Default.Options)
@@ -53,9 +58,11 @@ public static class AgUiEndpoints
 
     private static async Task RunAsync(
         HttpContext context, SessionRunner runner, KernelStore store, KernelOptions options, IModelCatalog models,
-        IHostApplicationLifetime lifetime)
+        ISandbox sandbox, HostOptions host, IHostApplicationLifetime lifetime)
     {
         var ct = context.RequestAborted;
+        // Clients resend the whole conversation, files included, so Kestrel's 30 MB default is soon met.
+        context.Features.Get<IHttpMaxRequestBodySizeFeature>()?.MaxRequestBodySize = host.MaxUploadBytes * 2;
         RunAgentInput? input;
         try
         {
@@ -66,8 +73,12 @@ public static class AgUiEndpoints
             await RefuseAsync(context, $"The body is not a valid RunAgentInput: {ex.Message}");
             return;
         }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            await RefuseAsync(context, $"The body is over the limit of {host.MaxUploadBytes * 2} bytes. {UploadHint}", ex.StatusCode);
+            return;
+        }
 
-        var text = input?.Messages?.OfType<AGUIUserMessage>().LastOrDefault()?.Content.ToString();
         if (input is null || string.IsNullOrWhiteSpace(input.ThreadId))
         {
             await RefuseAsync(context, "A run needs a threadId.");
@@ -79,8 +90,24 @@ public static class AgUiEndpoints
             await RefuseAsync(context, attachmentError);
             return;
         }
+        var (text, files, contentError) = ReadContent(input.Messages?.OfType<AGUIUserMessage>().LastOrDefault()?.Content ?? default);
+        if (contentError is not null)
+        {
+            await RefuseAsync(context, contentError);
+            return;
+        }
+        if (files.FirstOrDefault(file => file.Content.Length > host.MaxUploadBytes) is { } over)
+        {
+            await RefuseAsync(context, $"'{over.Name}' is over the upload limit of {host.MaxUploadBytes} bytes.", StatusCodes.Status413PayloadTooLarge);
+            return;
+        }
+        if (attachments.Count + files.Count > MaxAttachments)
+        {
+            await RefuseAsync(context, $"A run carries at most {MaxAttachments} attachments.");
+            return;
+        }
         // A run may carry attachments and no text; it is refused only when it carries neither.
-        if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
+        if (string.IsNullOrWhiteSpace(text) && attachments.Count + files.Count == 0)
         {
             await RefuseAsync(context, "A run needs a user message or an attachment.");
             return;
@@ -96,6 +123,19 @@ public static class AgUiEndpoints
             return;
         }
         alias = model.Alias; // what is stored, so the session follows its alias to a newer model
+
+        // Files in the message become uploads, so the agent reads them as it does any other.
+        try
+        {
+            foreach (var file in files)
+                attachments.Add((await WorkspaceEndpoints.StoreUploadAsync(sandbox, file.Name, file.Content, ct)).Path);
+        }
+        catch (SandboxException ex)
+        {
+            await RefuseAsync(context, $"The message's files could not be stored: {ex.Message}");
+            return;
+        }
+
         if (existing is null)
             await store.GetOrCreateSessionAsync(input.ThreadId, "user", alias, ct: ct);
         else if (existing.Model != alias)
@@ -349,7 +389,7 @@ public static class AgUiEndpoints
     /// The attachment paths a run carries in <c>forwardedProps</c>, or the reason they are refused.
     /// Each path must name a file under <c>inbox/uploads/</c>; whether the file exists is not checked.
     /// </summary>
-    private static (IReadOnlyList<string> Attachments, string? Error) ReadAttachments(JsonElement? forwardedProps)
+    private static (List<string> Attachments, string? Error) ReadAttachments(JsonElement? forwardedProps)
     {
         if (forwardedProps is not { ValueKind: JsonValueKind.Object } props
             || !props.TryGetProperty(AttachmentsProperty, out var value))
@@ -373,14 +413,65 @@ public static class AgUiEndpoints
         return (paths, null);
     }
 
+    /// <summary>A file carried inside a message.</summary>
+    private sealed record InlineFile(string Name, byte[] Content);
+
+    /// <summary>
+    /// A message's text, a line for each text part, and the files it carries inline; or the reason it
+    /// is refused. Nothing is dropped silently (#1020): a part the Host has no bytes for, such as a
+    /// URL, which it doesn't fetch, refuses the message.
+    /// </summary>
+    private static (string Text, IReadOnlyList<InlineFile> Files, string? Error) ReadContent(AGUIContent content)
+    {
+        var texts = new List<string>();
+        var files = new List<InlineFile>();
+        foreach (var part in content)
+        {
+            if (part is AGUITextInputContent text)
+            {
+                texts.Add(text.Text);
+                continue;
+            }
+            if (part is not AGUIMediaInputContent { Source: AGUIInputContentDataSource source } media)
+            {
+                var kind = (part as AGUIMediaInputContent)?.Source?.Type;
+                return ("", [], $"The message's '{part.Type}' part {(kind is null ? "has no source" : $"has a '{kind}' source")}; " +
+                    $"only a 'data' source (base64) is taken. {UploadHint}");
+            }
+
+            byte[] bytes;
+            try
+            {
+                bytes = Convert.FromBase64String(source.Value ?? "");
+            }
+            catch (FormatException)
+            {
+                return ("", [], $"The message's '{part.Type}' part is not valid base64.");
+            }
+            if (bytes.Length == 0)
+                return ("", [], $"The message's '{part.Type}' part is empty.");
+            files.Add(new InlineFile(FileName(media) ?? part.Type + FileMedia.Extension(source.MimeType), bytes));
+        }
+        return (string.Join("\n", texts), files, null);
+    }
+
+    /// <summary>The name in a part's <c>metadata.filename</c>, where AG-UI's .NET client puts it; null when it has none.</summary>
+    private static string? FileName(AGUIMediaInputContent media) =>
+        media.Metadata is { ValueKind: JsonValueKind.Object } metadata
+        && metadata.TryGetProperty("filename", out var name)
+        && name.ValueKind == JsonValueKind.String
+        && !string.IsNullOrWhiteSpace(name.GetString())
+            ? name.GetString()
+            : null;
+
     /// <summary>True for an upload path: not rooted, under <c>inbox/uploads/</c>, with no <c>.</c>, <c>..</c> or empty segment.</summary>
     private static bool IsUploadPath(string path) =>
         path.StartsWith("inbox/uploads/", StringComparison.Ordinal)
         && path.Split('/').All(segment => segment.Length > 0 && segment != "." && segment != "..");
 
-    private static async Task RefuseAsync(HttpContext context, string message)
+    private static async Task RefuseAsync(HttpContext context, string message, int status = StatusCodes.Status400BadRequest)
     {
-        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        context.Response.StatusCode = status;
         await context.Response.WriteAsJsonAsync(new { error = message }, context.RequestAborted);
     }
 }
