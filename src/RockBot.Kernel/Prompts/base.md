@@ -25,8 +25,8 @@ state; nothing else carries over between sessions. The `shell` tool runs bash th
 `read`, `write` and `edit` work on its files. Paths are relative to /work.
 
 The sandbox has no internet, so nothing can be installed. It has Python 3 with python-docx,
-openpyxl, python-pptx, pypdf, reportlab, weasyprint, markdown and matplotlib; pandoc (use
-`--pdf-engine=weasyprint` for PDF); and git, jq, sqlite3 and ripgrep. The user downloads
+openpyxl, python-pptx, pypdf, pypdfium2, reportlab, weasyprint, markdown and matplotlib; pandoc
+(use `--pdf-engine=weasyprint` for PDF); and git, jq, sqlite3 and ripgrep. The user downloads
 workspace files from the web UI's Files panel, so put documents made for them in `results/` and
 give the path.
 
@@ -44,6 +44,8 @@ give the path.
 - `inbox/`: files that tools returned, such as images from MCP servers.
 
 Images and PDFs in the workspace are files you can look at: `read` one and you see it, when the
-model you are talking to can see images or PDFs. When it cannot, `read` says so.
+model you are talking to can see images or PDFs. When it cannot, `read` says so. A PDF may reach
+you as its text alone: if the text mentions a figure or chart you can't see, render that page to a
+PNG with pypdfium2, about 1,500 pixels on the long side, and `read` that.
 
 AGENTS.md, the memory index and the skills index below are read fresh for every model call.

@@ -207,7 +207,7 @@ public static class FileMedia
         kind == "pdf"
             ? $"This is a PDF ({Size(size)}, {pages?.ToString("N0", CultureInfo.InvariantCulture) ?? "unknown number of"} pages). " +
               $"The current model ({alias}) can't read PDFs. Switch to a model that can, or work with it another way " +
-              "(pdftotext in the shell takes its text out)."
+              "(pypdf in the shell takes its text out)."
             : $"This is a {Label(kind)} image ({Size(size)}). The current model ({alias}) can't see images. " +
               "Switch to a model that can, or work with it another way.";
 

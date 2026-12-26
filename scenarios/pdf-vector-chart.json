@@ -1,0 +1,18 @@
+{
+  "item": 1030,
+  "name": "Read a chart that a PDF page draws as vectors",
+  "passesWhen": "The agent reports the right month and values from a bar chart whose values are in neither the PDF's text nor an embedded image, without being told to render the page. Needs a model that can see images; a server that sends it only the PDF's text is the case that matters",
+  // The PDF is on the test MCP server's drive (tools/RockBot.TestMcp/Drive, made by make-files.py).
+  "compose": [ "compose.testmcp.yaml", "compose.testdrive.yaml" ],
+  "config": { "Models__{model}__Images": "true", "Models__{model}__Pdfs": "true" },
+  "steps": [
+    {
+      "say": "In the Falcon folder on my OneDrive there's a returns report. Which month had the most returned units, and about how many? And which month had the fewest?",
+      "expectTool": "download_file",
+      "expect": "(?is)(?=.*October)(?=.*\\b3[01]\\d\\b)(?=.*September)"
+    }
+  ],
+  "checks": [
+    { "file": "^inbox/[^/]+/Returns report\\.pdf$" }
+  ]
+}
