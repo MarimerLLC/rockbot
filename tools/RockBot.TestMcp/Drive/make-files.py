@@ -1,5 +1,6 @@
-# Makes the test drive's files (Falcon/*), the documents scenarios/office-files.json and
-# scenarios/pdf-vector-chart.json read.
+# Makes the test drive's files: Falcon/*, the documents scenarios/office-files.json and
+# scenarios/pdf-vector-chart.json read, and Osprey/*, the old formats scenarios/old-office-files.json
+# reads.
 # All the content is made up. Run it in the sandbox image, which has the libraries, from the
 # repository root:
 #
@@ -8,7 +9,10 @@
 #
 # It prints the answers the scenario expects; change the scenario if they change.
 import datetime
+import os
 import random
+import subprocess
+import tempfile
 
 from docx import Document
 from openpyxl import Workbook
@@ -135,6 +139,41 @@ SimpleDocTemplate(f"{OUT}/Returns report.pdf", pagesize=letter, title="Returns r
     Paragraph("Figure 1. Units returned by month.", styles["BodyText"]),
     Paragraph(background + "The process did not change during the period, so the months can be compared.", styles["BodyText"]),
 ])
+
+# The old formats: small files made in the new ones, then converted by LibreOffice.
+with tempfile.TemporaryDirectory() as temp:
+    doc = Document()
+    doc.add_heading("Osprey: site survey", 0)
+    doc.add_paragraph("Survey of the Harbor Street building, 6 May 2009. The surveyor was Lee Marsh.")
+    table = doc.add_table(rows=1, cols=2)
+    table.rows[0].cells[0].text = "Area"
+    table.rows[0].cells[1].text = "Floor load (kg per square metre)"
+    for area, load in [("Loading dock", 2150), ("Main hall", 1275), ("Mezzanine", 480)]:
+        row = table.add_row().cells
+        row[0].text = area
+        row[1].text = f"{load:,}"
+    # A .doc that ends with a table loses it; Word always has a paragraph after one.
+    doc.add_paragraph("Loads were measured with the building empty.")
+    doc.save(f"{temp}/Site survey.docx")
+
+    book = Workbook()
+    parts = book.active
+    parts.title = "Parts"
+    parts.append(["Part", "Quantity", "Unit cost (USD)"])
+    for part in [("Shelf unit", 64, 212.5), ("Conveyor section", 18, 1340), ("Safety rail", 42, 88.25)]:
+        parts.append(part)
+    book.save(f"{temp}/Parts list.xlsx")
+
+    deck = Presentation()
+    for heading, body in [("Osprey kickoff", "May 2009"), ("Milestones", "Racking installed: 17 August 2009\nGo-live: 5 October 2009")]:
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text = heading
+        slide.placeholders[1].text = body
+    deck.save(f"{temp}/Kickoff.pptx")
+
+    os.makedirs("Osprey", exist_ok=True)
+    for name, old in [("Site survey.docx", "doc"), ("Parts list.xlsx", "xls"), ("Kickoff.pptx", "ppt")]:
+        subprocess.run(["soffice", "--headless", "--convert-to", old, "--outdir", "Osprey", f"{temp}/{name}"], check=True)
 
 for region in regions:
     print(f"{region}: Q3 {q3[region]}, target {int(target[region])}, difference {q3[region] - int(target[region])}")

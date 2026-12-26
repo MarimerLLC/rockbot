@@ -18,6 +18,7 @@ Dockerfile*    text eol=lf
 .dockerignore  text eol=lf
 # Scripts copied into Linux images, whose shebang a CR would break.
 src/RockBot.Sandbox/rb/rb text eol=lf
+src/RockBot.Sandbox/office/soffice text eol=lf
 
 # The mirror image: cmd.exe mis-parses a batch file that arrives LF-only.
 *.bat          text eol=crlf
@@ -31,6 +32,9 @@ src/RockBot.Sandbox/rb/rb text eol=lf
 *.gif    binary
 *.ico    binary
 *.pdf    binary
+*.doc    binary
+*.xls    binary
+*.ppt    binary
 *.docx   binary
 *.xlsx   binary
 *.pptx   binary

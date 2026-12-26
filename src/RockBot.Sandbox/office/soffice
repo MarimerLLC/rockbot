@@ -1,0 +1,6 @@
+#!/bin/bash
+# LibreOffice with a profile of its own for each call. Commands run in parallel, and a second
+# soffice that finds the shared profile in use exits 1, says nothing and converts nothing.
+profile=$(mktemp -d /tmp/soffice.XXXXXX) || exit 1
+trap 'rm -rf "$profile"' EXIT
+/usr/bin/soffice "-env:UserInstallation=file://$profile" "$@"

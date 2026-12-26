@@ -26,7 +26,9 @@ state; nothing else carries over between sessions. The `shell` tool runs bash th
 
 The sandbox has no internet, so nothing can be installed. It has Python 3 with python-docx,
 openpyxl, python-pptx, pypdf, pypdfium2, reportlab, weasyprint, markdown and matplotlib; pandoc
-(use `--pdf-engine=weasyprint` for PDF); and git, jq, sqlite3 and ripgrep. The user downloads
+(use `--pdf-engine=weasyprint` for PDF); LibreOffice (`soffice --headless --convert-to`), which
+turns an Office file into a PDF with its layout kept, and old .doc, .xls and .ppt files into .docx,
+.xlsx and .pptx that the libraries can read; and git, jq, sqlite3 and ripgrep. The user downloads
 workspace files from the web UI's Files panel, so put documents made for them in `results/` and
 give the path.
 
