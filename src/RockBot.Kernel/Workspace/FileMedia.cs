@@ -55,6 +55,28 @@ public static class FileMedia
     /// <summary>The media type to send for a kind.</summary>
     public static string MediaType(string kind) => kind == "pdf" ? PdfMediaType : $"image/{kind}";
 
+    /// <summary>The file extension for a media type, with its dot; null for one not known here.</summary>
+    public static string? Extension(string? mediaType) => mediaType?.Split(';')[0].Trim().ToLowerInvariant() switch
+    {
+        "image/png" => ".png",
+        "image/jpeg" => ".jpg",
+        "image/gif" => ".gif",
+        "image/webp" => ".webp",
+        "image/svg+xml" => ".svg",
+        PdfMediaType => ".pdf",
+        "audio/wav" or "audio/x-wav" => ".wav",
+        "audio/mpeg" => ".mp3",
+        "video/mp4" => ".mp4",
+        "application/json" => ".json",
+        "text/plain" => ".txt",
+        "text/markdown" => ".md",
+        "text/csv" => ".csv",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => ".docx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => ".xlsx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => ".pptx",
+        _ => null,
+    };
+
     /// <summary>The kind's name in a sentence: <c>WebP</c>, <c>PDF</c>.</summary>
     public static string Label(string kind) => kind switch
     {

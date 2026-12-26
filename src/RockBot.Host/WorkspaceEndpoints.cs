@@ -82,12 +82,9 @@ public static class WorkspaceEndpoints
             {
                 foreach (var file in form.Files)
                 {
-                    var name = SafeUploadName(file.FileName);
-                    var path = $"inbox/uploads/{Guid.NewGuid().ToString("N")[..12]}/{name}";
                     using var memory = new MemoryStream();
                     await file.CopyToAsync(memory, ct);
-                    await sandbox.WriteBytesAsync(path, memory.ToArray(), ct);
-                    stored.Add(new UploadedFile(path, name, file.Length));
+                    stored.Add(await StoreUploadAsync(sandbox, file.FileName, memory.ToArray(), ct));
                 }
             }
             catch (SandboxException ex)
@@ -97,6 +94,15 @@ public static class WorkspaceEndpoints
 
             return Results.Ok(new { files = stored });
         });
+    }
+
+    /// <summary>Stores a file the person hands the agent, in a new directory of its own under <c>inbox/uploads/</c>.</summary>
+    internal static async Task<UploadedFile> StoreUploadAsync(ISandbox sandbox, string? fileName, byte[] content, CancellationToken ct)
+    {
+        var name = SafeUploadName(fileName);
+        var path = $"inbox/uploads/{Guid.NewGuid().ToString("N")[..12]}/{name}";
+        await sandbox.WriteBytesAsync(path, content, ct);
+        return new UploadedFile(path, name, content.Length);
     }
 
     /// <summary>

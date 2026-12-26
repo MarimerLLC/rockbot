@@ -222,6 +222,129 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task AnImageInTheMessage_IsStoredAsAnUpload_AndAttached()
+    {
+        _model.ReplyText("A cat.");
+        using var client = AuthorizedClient();
+
+        await RunPartsAsync(client, "thread-image", ["inbox/uploads/abc123def456/report.pdf"],
+            TextPart("one"), MediaPart("image", "image/png", [1, 2, 3], "my cat.png"), TextPart("two"));
+
+        var (path, bytes) = _sandbox.Binaries.Single();
+        StringAssert.Matches(path, new("^inbox/uploads/[0-9a-f]{12}/my cat\\.png$"));
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, bytes);
+        Assert.AreEqual($"one\ntwo\n\nattached: inbox/uploads/abc123def456/report.pdf\nattached: {path}", await FirstMessageAsync(client, "thread-image"));
+    }
+
+    [TestMethod]
+    public async Task AFileInTheMessage_WithNoTextAndNoName_IsNamedForItsPart()
+    {
+        _model.ReplyText("Ok.");
+        using var client = AuthorizedClient();
+
+        await RunPartsAsync(client, "thread-doc", null, MediaPart("document", "application/pdf", [1]), MediaPart("audio", "audio/unheard-of", [2]));
+
+        CollectionAssert.AreEquivalent(new[] { "document.pdf", "audio" }, _sandbox.Binaries.Keys.Select(p => p.Split('/')[^1]).ToArray());
+        StringAssert.StartsWith(await FirstMessageAsync(client, "thread-doc"), "attached: inbox/uploads/");
+    }
+
+    [TestMethod]
+    public async Task AFileInAnEarlierMessage_IsNotStoredAgain()
+    {
+        _model.ReplyText("Ok.");
+        using var client = AuthorizedClient();
+        var body = BodyWithParts("thread-resent", null, TextPart("next"));
+        body["messages"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["id"] = "m0", ["role"] = "user", ["content"] = new JsonArray(MediaPart("image", "image/png", [1])),
+        });
+
+        using var response = await client.PostAsync("/agui", Json(body));
+
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, await response.Content.ReadAsStringAsync());
+        Assert.IsEmpty(_sandbox.Binaries);
+        Assert.AreEqual("next", await FirstMessageAsync(client, "thread-resent"));
+    }
+
+    [TestMethod]
+    public async Task APartTheHostCannotTake_RefusesTheMessage_AndStoresNothing()
+    {
+        using var client = AuthorizedClient();
+        var good = MediaPart("image", "image/png", [1]);
+        (JsonObject Part, string Says)[] cases =
+        [
+            (Part("image", new JsonObject { ["type"] = "url", ["value"] = "https://example.com/a.png" }), "'url' source"),
+            (Part("image", new JsonObject { ["type"] = "file", ["value"] = "file-1" }), "'file' source"),
+            (new JsonObject { ["type"] = "image" }, "no source"),
+            (Part("image", new JsonObject { ["type"] = "data", ["value"] = "data:image/png;base64,AQID", ["mimeType"] = "image/png" }), "not valid base64"),
+            (MediaPart("image", "image/png", []), "empty"),
+        ];
+
+        foreach (var (part, says) in cases)
+        {
+            using var response = await client.PostAsync("/agui", Json(BodyWithParts("thread-bad-part", null, TextPart("look"), good.DeepClone(), part)));
+
+            Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode, says);
+            var error = (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["error"];
+            StringAssert.Contains(error, says);
+        }
+        Assert.IsEmpty(_sandbox.Binaries);
+        Assert.IsNull(await GetThreadAsync(client, "thread-bad-part"));
+    }
+
+    [TestMethod]
+    public async Task FilesInTheMessage_CountAgainstTheAttachmentLimit()
+    {
+        using var client = AuthorizedClient();
+        var uploads = Enumerable.Range(0, 20).Select(i => $"inbox/uploads/{i:D12}/f.txt").ToArray();
+
+        using var response = await client.PostAsync("/agui", Json(BodyWithParts("thread-many", uploads, MediaPart("image", "image/png", [1]))));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "20");
+        Assert.IsEmpty(_sandbox.Binaries);
+    }
+
+    [TestMethod]
+    public async Task AFileOverTheUploadLimit_IsRefused()
+    {
+        using var factory = _factory.WithWebHostBuilder(b => b.UseSetting("Host:MaxUploadBytes", "64"));
+        using var client = Authorize(factory.CreateClient());
+
+        using var response = await client.PostAsync("/agui", Json(BodyWithParts("thread-big", null, TextPart("look"), MediaPart("image", "image/png", new byte[65], "big.png"))));
+
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "big.png");
+        Assert.IsEmpty(_sandbox.Binaries);
+    }
+
+    [TestMethod]
+    public async Task ABodyOverTheLimit_IsRefusedWithAReason()
+    {
+        // The test server has no body limit; Kestrel does.
+        using var factory = _factory.WithWebHostBuilder(b => b.UseSetting("Host:MaxUploadBytes", "1000"));
+        factory.UseKestrel(0);
+        using var client = Authorize(factory.CreateClient());
+
+        using var response = await client.PostAsync("/agui", Json(BodyWithParts("thread-huge", null, MediaPart("image", "image/png", new byte[3000]))));
+
+        Assert.AreEqual(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "/workspace/uploads");
+    }
+
+    [TestMethod]
+    public async Task AFileThatCannotBeStored_RefusesTheMessage()
+    {
+        _sandbox.Unreachable = "The sandbox is unreachable.";
+        using var client = AuthorizedClient();
+
+        using var response = await client.PostAsync("/agui", Json(BodyWithParts("thread-unstored", null, TextPart("look"), MediaPart("image", "image/png", [1]))));
+
+        Assert.AreEqual(HttpStatusCode.BadRequest, response.StatusCode);
+        StringAssert.Contains(await response.Content.ReadAsStringAsync(), "The sandbox is unreachable.");
+    }
+
+    [TestMethod]
     public async Task AMessageToABusyThread_JoinsTheRunningTurn_AndStreamsTheRestOfIt()
     {
         var started = new TaskCompletionSource();
@@ -509,11 +632,45 @@ public sealed class AgUiEndpointTests
         throw new AssertFailedException("The stream ended.");
     }
 
-    private HttpClient AuthorizedClient()
+    private static HttpClient Authorize(HttpClient client)
     {
-        var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
         return client;
+    }
+
+    private HttpClient AuthorizedClient() => Authorize(_factory.CreateClient());
+
+    private static async Task RunPartsAsync(HttpClient client, string threadId, string[]? attachments, params JsonNode[] parts)
+    {
+        using var response = await client.PostAsync("/agui", Json(BodyWithParts(threadId, attachments, parts)));
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.AreEqual(HttpStatusCode.OK, response.StatusCode, body);
+        StringAssert.Contains(body, "RUN_FINISHED");
+    }
+
+    private static async Task<string?> FirstMessageAsync(HttpClient client, string threadId) =>
+        (string?)(await client.GetFromJsonAsync<JsonArray>($"/agui/threads/{threadId}/messages"))![0]!["text"];
+
+    private static JsonObject BodyWithParts(string threadId, string[]? attachments, params JsonNode[] parts) => new()
+    {
+        ["threadId"] = threadId,
+        ["runId"] = "r1",
+        ["messages"] = new JsonArray(new JsonObject { ["id"] = "m1", ["role"] = "user", ["content"] = new JsonArray(parts) }),
+        ["forwardedProps"] = new JsonObject { ["attachments"] = new JsonArray((attachments ?? []).Select(path => (JsonNode)path).ToArray()) },
+    };
+
+    private static StringContent Json(JsonObject body) => new(body.ToJsonString(), Encoding.UTF8, "application/json");
+
+    private static JsonObject TextPart(string text) => new() { ["type"] = "text", ["text"] = text };
+
+    private static JsonObject Part(string type, JsonObject source) => new() { ["type"] = type, ["source"] = source };
+
+    private static JsonObject MediaPart(string type, string mimeType, byte[] content, string? fileName = null)
+    {
+        var part = Part(type, new JsonObject { ["type"] = "data", ["value"] = Convert.ToBase64String(content), ["mimeType"] = mimeType });
+        if (fileName is not null)
+            part["metadata"] = new JsonObject { ["filename"] = fileName };
+        return part;
     }
 
     /// <summary>Waits until the condition holds, up to 30 s; a run never settling fails the test.</summary>

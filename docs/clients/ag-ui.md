@@ -79,14 +79,41 @@ the body than some agents do:
 | Field | What RockBot does with it |
 |---|---|
 | `threadId` | Required. Names the conversation; a new id starts one, and any client that sends the same id continues it |
-| `messages` | Only the text of the last user message is read; the Host has the rest. Earlier messages are ignored, so resending or editing them changes nothing. Images and other non-text parts next to text are dropped without an error; a message with no text and no attachments gets a 400 |
+| `messages` | Only the last user message is read; the Host has the rest. Earlier messages are ignored, so resending or editing them changes nothing. Its text parts are joined with line breaks, and its files become attachments ([below](#images-and-files)). A message with no text and no files gets a 400 |
 | `forwardedProps.model` | A model alias, for a new thread or to switch an existing one. An unknown alias gets a 400 that lists the configured ones |
-| `forwardedProps.attachments` | Up to 20 workspace paths from `POST /workspace/uploads` (multipart; the paths are the reply's `files[].path`). This is how to send images and files |
+| `forwardedProps.attachments` | Workspace paths from `POST /workspace/uploads` (multipart; the paths are the reply's `files[].path`) |
 | `tools`, `context`, `state`, `runId` | Ignored. The agent can't call tools the client defines, and the Host makes its own run id |
+
+### Images and files
+
+An `image`, `audio`, `video` or `document` part with a `data` source (base64) is stored in the
+workspace as an upload, and the agent reads it from there:
+
+```json
+{
+  "role": "user",
+  "content": [
+    { "type": "text", "text": "What is in this picture?" },
+    {
+      "type": "image",
+      "source": { "type": "data", "value": "<base64>", "mimeType": "image/png" },
+      "metadata": { "filename": "kitchen.png" }
+    }
+  ]
+}
+```
+
+`metadata.filename` is optional; without it the file is named for its part, such as `image.png`.
+The Host doesn't fetch files, so a part with a `url` or `file` source gets a 400.
+
+One message takes up to 20 files, counting those in `forwardedProps.attachments`. Each can be up to
+50 MiB (`Host:MaxUploadBytes`), and the whole body up to twice that; over either is a 413. Clients
+resend earlier messages with their files, so for large files or long conversations,
+`POST /workspace/uploads` and `forwardedProps.attachments` keep the body small.
 
 ## What a run sends
 
-A request the Host refuses gets an HTTP 400 with a JSON `error`, and no events. Otherwise the
+A request the Host refuses gets an HTTP 400 (or 413) with a JSON `error`, and no events. Otherwise the
 response is a stream of server-sent events, each a `data:` line with one AG-UI event:
 
 - `RUN_STARTED` first, and `RUN_FINISHED` or `RUN_ERROR` last. If the run fails
