@@ -21,8 +21,8 @@ from v1.
 It chats (with the tool calls shown), lists conversations (schedule and agent sessions
 read-only), follows the notification feed, and handles approvals, operations and questions, MCP
 servers and their sign-ins, schedules and usage. Its Files panel browses the workspace and
-downloads files, such as Word documents and PDFs the agent made: the sandbox has pandoc and
-Python libraries for Word, Excel, PowerPoint and PDF baked in, since it has no internet to
+downloads files, such as Word documents and PDFs the agent made: the sandbox has pandoc,
+LibreOffice and Python libraries for Word, Excel, PowerPoint and PDF baked in, since it has no internet to
 install them. The Host itself serves no page; it used to embed a plain JavaScript client, which
 the web UI replaced.
 

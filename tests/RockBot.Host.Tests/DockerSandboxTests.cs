@@ -156,6 +156,38 @@ public sealed class DockerSandboxTests
         StringAssert.Contains(result.Stdout, "PNG image data");
     }
 
+    [TestMethod]
+    public async Task OldOfficeFiles_ConvertToOnesTheLibrariesRead_AndToPdf_SeveralAtOnce()
+    {
+        await _sandbox.WriteFileAsync("office.py", """
+            import docx, openpyxl, pptx
+            document = docx.Document(); document.add_paragraph("from Word"); document.save("a.docx")
+            book = openpyxl.Workbook(); book.active["A1"] = "from Excel"; book.save("b.xlsx")
+            deck = pptx.Presentation(); deck.slides.add_slide(deck.slide_layouts[0]).shapes.title.text = "from PowerPoint"; deck.save("c.pptx")
+            """, CancellationToken.None);
+        var made = await _sandbox.ExecAsync(
+            "python3 office.py && soffice --headless --convert-to doc a.docx && soffice --headless --convert-to xls b.xlsx && " +
+            "soffice --headless --convert-to ppt c.pptx && rm a.docx b.xlsx c.pptx", null, 120, CancellationToken.None);
+        Assert.AreEqual(0, made.ExitCode, made.Stderr);
+
+        // At once, as the model's parallel tool calls run them.
+        var results = await Task.WhenAll(new[] { "docx a.doc", "xlsx b.xls", "pptx c.ppt", "pdf a.doc", "pdf c.ppt" }
+            .Select(c => _sandbox.ExecAsync($"soffice --headless --convert-to {c}", null, 120, CancellationToken.None)));
+
+        foreach (var result in results)
+            Assert.AreEqual(0, result.ExitCode, result.Stdout + result.Stderr);
+        var read = await _sandbox.ExecAsync("""
+            python3 -c '
+            import docx, openpyxl, pptx, pypdf
+            print(docx.Document("a.docx").paragraphs[0].text)
+            print(openpyxl.load_workbook("b.xlsx").active["A1"].value)
+            print(pptx.Presentation("c.pptx").slides[0].shapes.title.text)
+            print(len(pypdf.PdfReader("a.pdf").pages), len(pypdf.PdfReader("c.pdf").pages))'
+            ls /tmp | grep -c soffice
+            """, null, 60, CancellationToken.None);
+        Assert.AreEqual("from Word\nfrom Excel\nfrom PowerPoint\n1 1\n0\n", read.Stdout, read.Stderr);
+    }
+
     private static string FindRepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

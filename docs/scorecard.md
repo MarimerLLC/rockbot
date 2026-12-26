@@ -544,3 +544,18 @@ server sends the model such a PDF as its text alone, so only a rendered page sho
 - The question doesn't mention rendering. The model read the PDF, saw that the text had no values,
   rendered the page with pypdfium2 and read the picture.
 - Not run on `strong`, which is sent a PDF's pages as images too.
+
+## Old Office files (#980)
+
+`scenarios/old-office-files.json` asks for a figure from each of a .doc, an .xls and a .ppt on the
+test drive, then for a PDF of the slides that looks like them.
+
+| Item | Scenario | Model | Run | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 980 | Read old Word, Excel and PowerPoint files, and make a PDF of one | local | 2026-12-25 | pass | 21 | 120,935 | 118,587 | 1,930 | 0 | 36 | 0 |
+
+- The model converted each file with `soffice` and read the result with python-docx, openpyxl or
+  python-pptx. The PDF of the slides came from `soffice` too.
+- It passed twice before that as well, on a first version of the .doc whose table LibreOffice had
+  run together. The sample file ended with the table, and Word always has a paragraph after one.
+- Not run on `strong`.

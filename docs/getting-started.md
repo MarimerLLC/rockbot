@@ -50,8 +50,8 @@ never sees it, and asks for no sign-in unless you turn on `Auth__*`. It chats (w
 calls shown), lists conversations (schedule and agent sessions read-only), follows the
 notification feed, and handles approvals, operations and questions, MCP servers and their
 sign-ins, schedules and usage. Its Files panel browses the workspace and downloads files, such
-as Word documents and PDFs the agent made: the sandbox has pandoc and Python libraries for Word,
-Excel, PowerPoint and PDF baked in, since it has no internet to install them. The Host itself
+as Word documents and PDFs the agent made: the sandbox has pandoc, LibreOffice and Python
+libraries for Word, Excel, PowerPoint and PDF baked in, since it has no internet to install them. The Host itself
 serves no page.
 
 Both clients can also hand files to the agent: the web UI's attach button and the CLI's

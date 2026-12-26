@@ -1,0 +1,29 @@
+{
+  "item": 980,
+  "name": "Read old Word, Excel and PowerPoint files, and make a PDF of one",
+  "passesWhen": "The agent reads .doc, .xls and .ppt files downloaded from OneDrive and quotes the right figures, and makes a PDF of the slides with LibreOffice, so that their layout is kept",
+  // The files are on the test MCP server's drive (tools/RockBot.TestMcp/Drive, made by make-files.py).
+  "compose": [ "compose.testmcp.yaml", "compose.testdrive.yaml" ],
+  "steps": [
+    {
+      "say": "There's an Osprey folder on my OneDrive with some old files. In the site survey, what floor load can the main hall take?",
+      "expectTool": "download_file",
+      "expect": "1,?275"
+    },
+    {
+      "say": "From the parts list in the same folder, what do the conveyor sections cost in total?",
+      "expect": "24,?120"
+    },
+    {
+      "say": "When was the go-live planned, according to the kickoff deck?",
+      "expect": "(?i)(5(th)? October|October 5)"
+    },
+    {
+      "say": "Make me a PDF of that deck that looks like the slides.",
+      "expectTool": "(soffice|libreoffice)"
+    }
+  ],
+  "checks": [
+    { "file": "^results/.*\\.pdf$" }
+  ]
+}
