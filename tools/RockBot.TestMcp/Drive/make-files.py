@@ -1,4 +1,5 @@
-# Makes the test drive's files (Falcon/*), the documents scenarios/office-files.json reads.
+# Makes the test drive's files (Falcon/*), the documents scenarios/office-files.json and
+# scenarios/pdf-vector-chart.json read.
 # All the content is made up. Run it in the sandbox image, which has the libraries, from the
 # repository root:
 #
@@ -13,6 +14,9 @@ from docx import Document
 from openpyxl import Workbook
 from pptx import Presentation
 from pptx.util import Inches, Pt
+from reportlab.graphics.charts.barcharts import VerticalBarChart
+from reportlab.graphics.shapes import Drawing
+from reportlab.lib.colors import steelblue
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
@@ -106,6 +110,33 @@ story = [
 SimpleDocTemplate(f"{OUT}/Supply agreement.pdf", pagesize=letter,
                   title="Supply agreement", invariant=1).build(story)
 
+# PDF: a page full of text with a chart drawn as vectors, so its values are in neither the text nor
+# an embedded image; only the drawn page shows them.
+returns = [("July", 120), ("August", 185), ("September", 95), ("October", 310), ("November", 240), ("December", 150)]
+chart = VerticalBarChart()
+chart.x, chart.y, chart.width, chart.height = 40, 30, 380, 170
+chart.data = [[units for _, units in returns]]
+chart.categoryAxis.categoryNames = [month for month, _ in returns]
+chart.valueAxis.valueMin, chart.valueAxis.valueMax, chart.valueAxis.valueStep = 0, 350, 50
+chart.bars[0].fillColor = steelblue
+figure = Drawing(450, 215)
+figure.add(chart)
+background = (
+    "Returned handheld units are logged at the warehouse dock, checked against the original order and "
+    "sent to the repair bench within two working days. Each unit is tested for display, battery and "
+    "radio faults, and the result is recorded with the serial number. Units with no fault found go "
+    "back into stock after a battery replacement. Units with a display fault are held for the panel "
+    "supplier's monthly inspection, and the rest are repaired on site or scrapped. ")
+SimpleDocTemplate(f"{OUT}/Returns report.pdf", pagesize=letter, title="Returns report", invariant=1).build([
+    Paragraph("Falcon handheld units: returns report", styles["Title"]),
+    Paragraph(background, styles["BodyText"]),
+    Paragraph("Figure 1 shows the units returned each month in the second half of 2026.", styles["BodyText"]),
+    figure,
+    Paragraph("Figure 1. Units returned by month.", styles["BodyText"]),
+    Paragraph(background + "The process did not change during the period, so the months can be compared.", styles["BodyText"]),
+])
+
 for region in regions:
     print(f"{region}: Q3 {q3[region]}, target {int(target[region])}, difference {q3[region] - int(target[region])}")
+print("Returns:", returns)
 print("EMEA September orders over 5000:", big_september)

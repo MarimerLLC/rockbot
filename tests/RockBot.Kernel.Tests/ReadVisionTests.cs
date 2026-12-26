@@ -77,7 +77,7 @@ public sealed class ReadVisionTests
         Assert.AreEqual(
             $"This is a PDF ({FileMedia.Size(VisionData.Pdf(pages: 3).Length)}, unknown number of pages). " +
             "The current model (test) can't read PDFs. " +
-            "Switch to a model that can, or work with it another way (pdftotext in the shell takes its text out).",
+            "Switch to a model that can, or work with it another way (pypdf in the shell takes its text out).",
             fx.Events.OfType<ToolCallFinished>().Single().Result);
         Assert.IsEmpty(sandbox.Commands, "nothing is loaded for a model that cannot be shown it");
     }

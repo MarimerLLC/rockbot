@@ -133,6 +133,29 @@ public sealed class DockerSandboxTests
         await Assert.ThrowsExactlyAsync<SandboxException>(() => _sandbox.ReadFileAsync("../etc/passwd", CancellationToken.None));
     }
 
+    [TestMethod]
+    public async Task APdfPage_RendersToAPng()
+    {
+        await _sandbox.WriteFileAsync("render.py", """
+            from reportlab.pdfgen.canvas import Canvas
+            import pypdfium2
+            canvas = Canvas("page.pdf", pagesize=(612, 792))
+            canvas.setFillColorRGB(1, 0, 0)
+            canvas.rect(100, 100, 400, 500, stroke=0, fill=1)
+            canvas.save()
+            page = pypdfium2.PdfDocument("page.pdf")[0]
+            image = page.render(scale=1500 / max(page.get_size())).to_pil()
+            image.save("page.png")
+            print(image.size, image.convert("RGB").getpixel((image.width // 2, image.height // 2)))
+            """, CancellationToken.None);
+
+        var result = await _sandbox.ExecAsync("python3 render.py && file page.png", null, 60, CancellationToken.None);
+
+        Assert.AreEqual(0, result.ExitCode, result.Stderr);
+        StringAssert.Contains(result.Stdout, "1500) (255, 0, 0)");
+        StringAssert.Contains(result.Stdout, "PNG image data");
+    }
+
     private static string FindRepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

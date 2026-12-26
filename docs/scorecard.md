@@ -529,3 +529,18 @@ What the transcripts show:
 - `local` is text-only, so `read` can't send the PDF's pages to it; it used pypdf without being
   told. `strong` could have had the pages read to it, but it used pypdf too, and pandoc for the
   Word brief.
+
+## Charts in PDFs (#1030)
+
+`scenarios/pdf-vector-chart.json` asks about a bar chart on a page full of text. The chart is drawn
+as vectors, so its values are in neither the PDF's text nor an embedded image. The local model's
+server sends the model such a PDF as its text alone, so only a rendered page shows the values.
+
+| Item | Scenario | Model | Run | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) | Interventions |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1030 | Read a chart that a PDF page draws as vectors | local | 2026-12-25 | pass | 8 | 37,851 | 29,398 | 672 | 0 | 20 | 0 |
+| 1030 | | local | 2026-12-25 | pass | 8 | 39,484 | 34,949 | 724 | 0 | 18 | 0 |
+
+- The question doesn't mention rendering. The model read the PDF, saw that the text had no values,
+  rendered the page with pypdfium2 and read the picture.
+- Not run on `strong`, which is sent a PDF's pages as images too.
