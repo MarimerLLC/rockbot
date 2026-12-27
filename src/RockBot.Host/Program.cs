@@ -134,6 +134,7 @@ app.MapServers();
 app.MapApprovals();
 app.MapUsage();
 app.MapSchedules();
+app.MapSaved();
 app.MapWorkspace();
 app.Run();
 

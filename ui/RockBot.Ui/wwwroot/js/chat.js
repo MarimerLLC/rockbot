@@ -460,9 +460,10 @@ window.chatHelpers = {
         clearStorageKeys('openThread');
     },
 
-    // The responses this browser saved from agent reply bubbles (UI.5b), as JSON the page writes
-    // and reads under the user's key. They are this browser's copies, not the Host's; storage can
-    // be unavailable, and reading then gives nothing. Cleared on sign-out.
+    // The saved responses an earlier version kept in this browser (UI.5b), as JSON under the
+    // user's key. The Host keeps them now: the page sends it these and writes back only the ones
+    // it didn't take, null when none are left. Storage can be unavailable, and reading then gives
+    // nothing. Cleared on sign-out.
     getSavedResponses: function (user) {
         try {
             return storedBytes(window.localStorage.getItem(storageKey('savedResponses', user)));
@@ -473,9 +474,12 @@ window.chatHelpers = {
 
     setSavedResponses: function (user, json) {
         try {
-            window.localStorage.setItem(storageKey('savedResponses', user), json);
+            if (json === null)
+                window.localStorage.removeItem(storageKey('savedResponses', user));
+            else
+                window.localStorage.setItem(storageKey('savedResponses', user), json);
         } catch (e) {
-            // Not remembered; the page still shows what it saved.
+            // Unchanged: the page sends them all again, which the Host takes as already saved.
         }
     },
 

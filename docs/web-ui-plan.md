@@ -34,6 +34,7 @@ exists in v2. v2's Host speaks AG-UI and plain HTTP:
 | `/workspace/files`, `/workspace/download` | Files tab and previews |
 | `POST /workspace/uploads` | attaching files to a message |
 | `/usage` | usage and spend |
+| `/saved`, `/saved/{id}` | saved responses: list, save (`PUT`, the client picks the id), delete |
 
 So the port keeps v1's look and components and replaces its plumbing: a new UI-side state
 model fed by AG-UI and HTTP, not v1's `ChatState`.
@@ -82,7 +83,8 @@ model fed by AG-UI and HTTP, not v1's `ChatState`.
    a side-by-side check against the plain client's tabs; live deploy behind its own ingress.
    UI.5b (rockbot issue #988) added the v1 extras: composer attachments (uploaded to the Host,
    sent as `forwardedProps.attachments`), a Simple/Detailed view toggle, a per-thread
-   transcript cache and browser-local saved responses. Thumbs up/down and plan display are left
+   transcript cache and saved responses (at first browser-local; now kept by the Host and
+   shared by every device). Thumbs up/down and plan display are left
    out on purpose: v2 has nowhere to record feedback and no plan tool.
 
 Each stage is checked live against a local Compose stack (Playwright, headless) before merge.

@@ -1,21 +1,18 @@
 namespace RockBot.Ui.Services;
 
 /// <summary>One response the user saved from an agent reply bubble (UI.5b): the text as it stood,
-/// an optional label, the thread it was saved in, and when. Saved responses live in this
-/// browser's storage (chat.js), not at the Host — they are this browser's copies.</summary>
+/// an optional label, the thread it was saved in, and when. The Host keeps them, so every browser
+/// shows the same list.</summary>
 public sealed record SavedResponse(string Id, string Label, string Text, string ThreadId, DateTimeOffset SavedAt);
 
 /// <summary>
-/// The list operations behind the Saved responses panel (UI.5b): adding keeps the newest first
-/// and the cap, removing drops one, and the panel's line for an entry is its label or — when it
-/// carries none — the response's first line. Pure helpers; the page reads and writes the storage.
+/// The list operations behind the Saved responses panel (UI.5b): moving the responses an earlier
+/// version kept in this browser's storage to the Host, showing the ones still waiting beside the
+/// Host's, and the panel's line for an entry — its label or, when it carries none, the response's
+/// first line. Pure helpers; the page reads and writes the storage and talks to the Host.
 /// </summary>
 public static class SavedResponses
 {
-    /// <summary>The most responses the list holds: the newest of them. An add past the cap drops
-    /// the oldest.</summary>
-    public const int Max = 200;
-
     /// <summary>The delete button's asking-again line, as the Schedules panel's cancel confirm is
     /// (app.js's confirmCancel): two clicks, not the browser's confirm.</summary>
     public const string DeleteConfirm = "Delete? Click again";
@@ -23,17 +20,43 @@ public static class SavedResponses
     /// <summary>How long the delete button waits before it asks again after being armed.</summary>
     public static readonly TimeSpan ConfirmTime = TimeSpan.FromSeconds(4);
 
-    /// <summary>Remembers a saved response, newest first; the oldest go past the cap.</summary>
-    public static IReadOnlyList<SavedResponse> Add(IReadOnlyList<SavedResponse> items, SavedResponse item)
+    /// <summary>
+    /// Sends this browser's responses to the Host, oldest first, and returns the ones it does not
+    /// have yet, with why. One the Host refuses doesn't hold up the rest; a Host that can't be
+    /// reached ends the attempt. Sending one twice is harmless, so a later try can start over.
+    /// </summary>
+    public static async Task<(IReadOnlyList<SavedResponse> Waiting, string? Error)> UploadAsync(
+        IReadOnlyList<SavedResponse> items, Func<SavedResponse, Task> send)
     {
-        var list = new List<SavedResponse>(items.Count + 1) { item };
-        list.AddRange(items);
-        return list.Count > Max ? list[..Max] : list;
+        var waiting = items.ToList();
+        string? error = null;
+        foreach (var item in items.Reverse())
+        {
+            try
+            {
+                await send(item);
+                waiting.Remove(item);
+            }
+            catch (HostRefusedException ex)
+            {
+                error = ex.Message;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+            {
+                return (waiting, ex.Message);
+            }
+        }
+        return (waiting, error);
     }
 
-    /// <summary>Removes a saved response; one that isn't there changes nothing.</summary>
-    public static IReadOnlyList<SavedResponse> Remove(IReadOnlyList<SavedResponse> items, string id) =>
-        [.. items.Where(item => item.Id != id)];
+    /// <summary>The panel's warning while responses wait in this browser: sign-out clears them.</summary>
+    public static string WaitingNote(int count) =>
+        $"{count} saved in this browser {(count == 1 ? "has" : "have")} not reached RockBot yet. Signing out would delete {(count == 1 ? "it" : "them")}. Open this panel again to retry.";
+
+    /// <summary>The Host's responses and the ones still waiting in this browser, newest first; one
+    /// that is in both shows once.</summary>
+    public static IReadOnlyList<SavedResponse> Merge(IReadOnlyList<SavedResponse> host, IReadOnlyList<SavedResponse> waiting) =>
+        [.. host.Concat(waiting).DistinctBy(item => item.Id).OrderByDescending(item => item.SavedAt)];
 
     /// <summary>The panel's line for an entry: its label, or the first line of its text when it
     /// carries no label.</summary>

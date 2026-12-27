@@ -435,6 +435,22 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     public Task CancelScheduleAsync(string id, CancellationToken ct = default) =>
         SendAsync(PostRequest($"schedules/{Uri.EscapeDataString(id)}/cancel", new { }), ct);
 
+    /// <summary>The saved responses (<c>GET /saved</c>), newest first: one list for every browser.</summary>
+    public Task<IReadOnlyList<SavedResponse>> ListSavedResponsesAsync(CancellationToken ct = default) =>
+        ReadListAsync<SavedResponse>(new HttpRequestMessage(HttpMethod.Get, "saved"), ct);
+
+    /// <summary>Saves a response (<c>PUT /saved/{id}</c>); sending one the Host already has changes
+    /// nothing. Throws <see cref="HostRefusedException"/> when the Host refuses it.</summary>
+    public Task SaveResponseAsync(SavedResponse saved, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Put, $"saved/{Uri.EscapeDataString(saved.Id)}")
+        {
+            Content = JsonContent.Create(new { saved.Label, saved.Text, saved.ThreadId, saved.SavedAt }),
+        }, ct);
+
+    /// <summary>Deletes a saved response (<c>DELETE /saved/{id}</c>), for every browser.</summary>
+    public Task DeleteSavedResponseAsync(string id, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"saved/{Uri.EscapeDataString(id)}"), ct);
+
     /// <summary>The JSON options a schedule PATCH is written with: camelCase property names, and
     /// the null fields left out, so the body carries only what changed (app.js's saveSchedule).</summary>
     private static readonly JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web)
