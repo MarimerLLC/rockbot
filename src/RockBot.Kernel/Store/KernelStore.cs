@@ -150,6 +150,16 @@ public sealed partial class KernelStore
         """
         ALTER TABLE sessions ADD COLUMN notifications_seen INTEGER NULL;
         """,
+        """
+        CREATE TABLE saved_responses (
+            id         TEXT PRIMARY KEY,
+            label      TEXT NOT NULL,
+            text       TEXT NOT NULL,
+            thread_id  TEXT NOT NULL,
+            saved_at   TEXT NOT NULL,
+            deleted_at TEXT NULL
+        );
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";

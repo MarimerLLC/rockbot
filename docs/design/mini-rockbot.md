@@ -102,7 +102,7 @@ about 120,000 characters: the system prompt plus 59 tool schemas.
 | Wisps (#899, #901, #914, #949) | Scripts in the sandbox calling `rb mcp` / `rb a2a`. A saved script reruns with no tokens |
 | Skill injection, unload rules, `Requires` links, dream / optimize / gap passes (#910) | `skills/*/SKILL.md`; the index is in the prompt and the model reads bodies on demand. Upkeep is a scheduled prompt |
 | Long-term memory store, hybrid search, tags, merge chains, observation framework | `memory/*.md` with a `MEMORY.md` index in the prompt, plus grep |
-| Saved responses (#418) | Files in `results/` |
+| Saved responses (#418) | Files in `results/`; replies the user bookmarks in the web UI are kept by the Host (`/saved`) |
 | Subagents, workers, wisps as three kinds of runner | One primitive: start a background run with a prompt and a model |
 | Plan / task-list tools (#921) | A file, if the model wants one |
 | Completion evaluator, synthesis gates, WispNudge, duplicate-fetch notes, capability-claim notes | Dropped at first. Each comes back only if a checklist item fails without it |

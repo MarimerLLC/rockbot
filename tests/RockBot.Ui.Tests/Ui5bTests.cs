@@ -269,33 +269,36 @@ public sealed class Ui5bHelperTests
         new(id, label, text, "main", new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero));
 
     [TestMethod]
-    public void Add_NewestFirst()
+    public async Task Upload_SendsOldestFirst_AndKeepsOnlyWhatTheHostRefused()
     {
-        var list = SavedResponses.Add([], Saved("a"));
-        list = SavedResponses.Add(list, Saved("b"));
-        CollectionAssert.AreEqual(new[] { "b", "a" }, list.Select(s => s.Id).ToArray());
+        var sent = new List<string>();
+        var (waiting, error) = await SavedResponses.UploadAsync([Saved("c"), Saved("b"), Saved("a")], item =>
+        {
+            sent.Add(item.Id);
+            return item.Id == "b" ? throw new HostRefusedException("no") : Task.CompletedTask;
+        });
+        CollectionAssert.AreEqual(new[] { "a", "b", "c" }, sent, "a refused one doesn't hold up the rest");
+        CollectionAssert.AreEqual(new[] { "b" }, waiting.Select(s => s.Id).ToArray());
+        Assert.AreEqual("no", error);
     }
 
     [TestMethod]
-    public void Add_PastTheCap_DropsTheOldest()
+    public async Task Upload_HostUnreachable_StopsAndKeepsTheRest()
     {
-        IReadOnlyList<SavedResponse> list = [];
-        for (var i = 0; i < SavedResponses.Max + 5; i++)
-            list = SavedResponses.Add(list, Saved($"s{i}"));
-
-        Assert.HasCount(SavedResponses.Max, list);
-        Assert.AreEqual($"s{SavedResponses.Max + 4}", list[0].Id, "the newest is first");
-        Assert.AreEqual("s5", list[^1].Id, "the five oldest went");
+        var sent = 0;
+        var (waiting, error) = await SavedResponses.UploadAsync([Saved("c"), Saved("b"), Saved("a")], item =>
+            ++sent == 2 ? throw new HttpRequestException("down") : Task.CompletedTask);
+        Assert.AreEqual(2, sent);
+        CollectionAssert.AreEqual(new[] { "c", "b" }, waiting.Select(s => s.Id).ToArray(), "only what the Host confirmed leaves");
+        Assert.AreEqual("down", error);
     }
 
     [TestMethod]
-    public void Remove_DropsOne_AnUnknownIdChangesNothing()
+    public void Merge_NewestFirst_OneInBothShowsOnce()
     {
-        var list = SavedResponses.Add(SavedResponses.Add([], Saved("a")), Saved("b"));
-        list = SavedResponses.Remove(list, "a");
-        CollectionAssert.AreEqual(new[] { "b" }, list.Select(s => s.Id).ToArray());
-        list = SavedResponses.Remove(list, "gone");
-        Assert.HasCount(1, list, "removing what isn't there changes nothing");
+        var newer = Saved("new") with { SavedAt = Saved("x").SavedAt.AddDays(1) };
+        var list = SavedResponses.Merge([Saved("a")], [newer, Saved("a")]);
+        CollectionAssert.AreEqual(new[] { "new", "a" }, list.Select(s => s.Id).ToArray());
     }
 
     [TestMethod]

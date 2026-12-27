@@ -221,7 +221,7 @@
                             <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenSchedulesFromMenuAsync">
                                 <RbIcon Name="calendar" Size="14" /> Schedules
                             </button>
-                            @* Saved responses (UI.5b): this browser's copies of agent replies. *@
+                            @* Saved responses (UI.5b): the Host's copies of agent replies, the same on every device. *@
                             <button type="button" role="menuitem" class="more-menu-item" @onclick="OpenSavedFromMenuAsync">
                                 <RbIcon Name="bookmark" Size="14" /> Saved
                             </button>
@@ -367,16 +367,24 @@
 
         @if (_savedOpen)
         {
-            @* The saved responses panel (UI.5b), opened from the More menu: this browser's copies
-               of agent replies — its own list, not the Host's; only one panel is open at a time.
+            @* The saved responses panel (UI.5b), opened from the More menu: copies of agent
+               replies the Host keeps, so every device has them; only one panel is open at a time.
                The look is v1's saved-responses list: the line, View and the two-click Delete. *@
             <Panel Id="rb-saved-panel" Label="Saved responses" Heading="Saved responses"
                    CloseLabel="Close saved responses" OnClose="CloseSavedAsync">
-                @if (_savedResponses.Count == 0)
+                @if (_savedError is { Length: > 0 } savedError)
                 {
-                    <p class="activity-empty">No saved responses yet.</p>
+                    <div class="mcp-question-error small" role="alert">@savedError</div>
                 }
-                @foreach (var saved in _savedResponses)
+                @if (_savedWaiting.Count > 0)
+                {
+                    <div class="mcp-question-error small" role="alert">@SavedResponses.WaitingNote(_savedWaiting.Count)</div>
+                }
+                @if (ShownSaved.Count == 0 && _savedError is null)
+                {
+                    <p class="activity-empty">@(_savedLoaded ? "No saved responses yet." : "Loading…")</p>
+                }
+                @foreach (var saved in ShownSaved)
                 {
                     var label = SavedResponses.DisplayLabel(saved);
                     <div class="saved-item d-flex justify-content-between align-items-center p-2 mb-1 rounded" @key="saved.Id">
@@ -475,8 +483,8 @@
                                 <div class="message-time">@TimeZoneInfo.ConvertTime(item.At, _displayZone).ToString("MMM d, h:mm tt")</div>
                                 @if (!fromUser && !_streamingText && item.Text.Length > 0 && (!_running || !item.FromRun))
                                 {
-                                    @* The save flow (UI.5b), v1's feedback bar's save button: this
-                                       browser's copy of the reply. Gated on the stream not running —
+                                    @* The save flow (UI.5b), v1's feedback bar's save button: a
+                                       copy of the reply, kept at the Host. Gated on the stream not running —
                                        a half-streamed reply has nothing to save yet — and, while a
                                        run goes here, on the reply not being part of it. *@
                                     <div class="feedback-bar">
@@ -496,9 +504,13 @@
                                                aria-label="Label for the saved response"
                                                @bind="_saveLabel" @bind:event="oninput"
                                                @onkeydown="HandleSaveLabelKeyDown" />
-                                        <button class="btn btn-sm btn-primary" @onclick="ConfirmSave">Save</button>
+                                        <button class="btn btn-sm btn-primary" disabled="@_saveBusy" @onclick="ConfirmSave">Save</button>
                                         <button class="btn btn-sm btn-outline-secondary" @onclick="CancelSave">Cancel</button>
                                     </div>
+                                    @if (_saveError is { Length: > 0 } saveError)
+                                    {
+                                        <div class="mcp-question-error small" role="alert">Not saved: @saveError</div>
+                                    }
                                 }
                             </div>
                         </div>
@@ -951,17 +963,25 @@
     // first storage read or write — RefreshAsync remembers the transcript when the page loads.
     private string _storageUser = "anonymous";
 
-    // The saved responses (UI.5b): this browser's copies of agent replies, newest first; the
-    // panel's open state; the entry being viewed (expanded); the delete button armed for its
-    // second click, with the timer that makes it ask again; and the save flow on a bubble — the
-    // item whose label is being asked for, and the label itself.
+    // The saved responses (UI.5b): the Host's list, the ones an earlier version left in this
+    // browser that the Host doesn't have yet, and why the last request failed; the gate that keeps
+    // a load, a save and a delete from overwriting each other's list; the panel's open state; the
+    // entry being viewed (expanded); the delete button armed for its second click, with the timer that makes it ask again; and the save flow on a bubble — the
+    // item whose label is being asked for, the label itself, and how sending it went.
     private IReadOnlyList<SavedResponse> _savedResponses = [];
+    private IReadOnlyList<SavedResponse> _savedWaiting = [];
+    private IReadOnlyList<SavedResponse> ShownSaved => SavedResponses.Merge(_savedResponses, _savedWaiting);
+    private bool _savedLoaded;
+    private string? _savedError;
+    private readonly SemaphoreSlim _savedGate = new(1, 1);
     private bool _savedOpen;
     private string? _viewingSaved;
     private string? _confirmDeleteSaved;
     private CancellationTokenSource? _deleteReset;
     private Item? _savingItem;
     private string _saveLabel = "";
+    private bool _saveBusy;
+    private string? _saveError;
 
     /// <summary>More than a browser's storage holds (about 5 million characters, 3 bytes each at most).</summary>
     private const long MaxStorageBytes = 16 * 1024 * 1024;
@@ -1069,12 +1089,11 @@
             _displayZone = found;
         // The Simple / Detailed view this browser last chose (UI.5b); Detailed until it chose.
         _detailed = await JS.InvokeAsync<string>("chatHelpers.getDetailLevel") == "detailed";
-        // This browser's saved responses (UI.5b), and — when the page's own load left the
-        // transcript empty (the Host unreachable) — its cached transcript, with the
+        // When the page's own load left the transcript empty (the Host unreachable), this
+        // browser's cached transcript (UI.5b), with the
         // "Showing a saved copy; reconnecting…" line and a retry of the Host load until the
         // history arrives. chat.js also holds the user, for the sign-out cleanup.
         await JS.InvokeVoidAsync("chatHelpers.setStorageUser", _storageUser);
-        await LoadSavedAsync();
         if (_items is null)
             await ShowCachedTranscriptAsync();
         if (_refreshing)
@@ -1093,6 +1112,8 @@
         Feed.Start(lastSeen, read);
         StartApprovalPoll();
         StateHasChanged();
+        // Last, as it can wait on the Host: moves this browser's own saved responses there.
+        await SyncSavedAsync();
     }
 
     /// <summary>Loads the thread list, the waiting calls and the open conversation's history —
@@ -2994,12 +3015,14 @@
     {
         _savingItem = item;
         _saveLabel = "";
+        _saveError = null;
     }
 
     private void CancelSave()
     {
         _savingItem = null;
         _saveLabel = "";
+        _saveError = null;
     }
 
     /// <summary>Esc on the label input cancels, as v1's.</summary>
@@ -3009,44 +3032,95 @@
             CancelSave();
     }
 
-    /// <summary>Saves the reply being labeled into this browser's list: the text as it stands,
-    /// the label if one was given — the panel shows the reply's first line without it — and
-    /// when. The oldest go past the cap (SavedResponses).</summary>
+    /// <summary>Saves the reply being labeled at the Host: the text as it stands, the label if one
+    /// was given — the panel shows the reply's first line without it — and when. A save that fails
+    /// says so under the label input, which stays open for another try.</summary>
     private async Task ConfirmSave()
     {
-        if (_savingItem is not { } item)
+        if (_saveBusy || _savingItem is not { } item)
             return;
         if (_threadId.Length == 0)
             return; // no conversation open: the copy would carry no thread
-        _savingItem = null;
         var saved = new SavedResponse(Guid.NewGuid().ToString("N"), _saveLabel.Trim(), item.Text.ToString(), _threadId, DateTimeOffset.UtcNow);
-        _saveLabel = "";
-        _savedResponses = SavedResponses.Add(_savedResponses, saved);
-        await PersistSavedAsync();
+        _saveBusy = true;
+        _saveError = null;
+        await _savedGate.WaitAsync();
+        try
+        {
+            await Host.SaveResponseAsync(saved);
+            _savedResponses = [saved, .. _savedResponses];
+            if (_savingItem == item)
+                CancelSave(); // done: the input closes, unless another reply's has opened meanwhile
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+            if (_savingItem == item)
+                _saveError = ex.Message;
+        }
+        finally
+        {
+            _savedGate.Release();
+            _saveBusy = false;
+        }
     }
 
-    /// <summary>The saved list as this browser's storage holds it (UI.5b), read once when the
-    /// page opens. A storage that can't be read is a fresh browser's — nothing saved.</summary>
-    private async Task LoadSavedAsync()
+    /// <summary>Reads the Host's saved list, after sending it the responses an earlier version kept
+    /// in this browser's storage. Those leave the storage only once the Host has them; any it
+    /// doesn't take stay, show in the panel, and are sent again on the next load.</summary>
+    private async Task SyncSavedAsync()
+    {
+        await _savedGate.WaitAsync();
+        try
+        {
+            _savedWaiting = await ReadWaitingSavedAsync();
+            string? uploadError = null;
+            if (_savedWaiting.Count > 0)
+            {
+                var before = _savedWaiting.Count;
+                (_savedWaiting, uploadError) = await SavedResponses.UploadAsync(_savedWaiting, saved => Host.SaveResponseAsync(saved));
+                if (_savedWaiting.Count < before)
+                    await WriteWaitingSavedAsync();
+            }
+            _savedResponses = await Host.ListSavedResponsesAsync();
+            _savedLoaded = true;
+            _savedError = uploadError;
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+            _savedError = ex.Message; // the list stays as it was
+        }
+        finally
+        {
+            _savedGate.Release();
+        }
+        if (!_disposed)
+            StateHasChanged();
+    }
+
+    /// <summary>The responses this browser's storage still holds from before the Host kept them. A
+    /// storage that can't be read has none to send, and is left as it is.</summary>
+    private async Task<IReadOnlyList<SavedResponse>> ReadWaitingSavedAsync()
     {
         try
         {
             var json = await ReadStorageAsync("chatHelpers.getSavedResponses");
-            _savedResponses = string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<SavedResponse>>(json, StorageJson) ?? [];
+            var list = string.IsNullOrEmpty(json) ? [] : JsonSerializer.Deserialize<List<SavedResponse?>>(json, StorageJson) ?? [];
+            return [.. list.OfType<SavedResponse>().Where(saved => !string.IsNullOrEmpty(saved.Id) && !string.IsNullOrWhiteSpace(saved.Text))];
         }
-        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
+        catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException or JsonException)
         {
-            _savedResponses = [];
+            return [];
         }
     }
 
-    /// <summary>Writes the saved list to this browser's storage; a write that fails only means
-    /// the next page open shows less.</summary>
-    private async Task PersistSavedAsync()
+    /// <summary>Leaves only the waiting responses in this browser's storage. A write that fails
+    /// means they are all sent again, which changes nothing at the Host.</summary>
+    private async Task WriteWaitingSavedAsync()
     {
         try
         {
-            await JS.InvokeVoidAsync("chatHelpers.setSavedResponses", _storageUser, JsonSerializer.Serialize(_savedResponses, StorageJson));
+            await JS.InvokeVoidAsync("chatHelpers.setSavedResponses", _storageUser,
+                _savedWaiting.Count == 0 ? null : JsonSerializer.Serialize(_savedWaiting, StorageJson));
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
         {
@@ -3087,8 +3161,26 @@
         _confirmDeleteSaved = null;
         if (_viewingSaved == saved.Id)
             _viewingSaved = null;
-        _savedResponses = SavedResponses.Remove(_savedResponses, saved.Id);
-        await PersistSavedAsync();
+        await _savedGate.WaitAsync();
+        try
+        {
+            await Host.DeleteSavedResponseAsync(saved.Id);
+            _savedResponses = [.. _savedResponses.Where(item => item.Id != saved.Id)];
+            if (_savedWaiting.Any(item => item.Id == saved.Id))
+            {
+                _savedWaiting = [.. _savedWaiting.Where(item => item.Id != saved.Id)];
+                await WriteWaitingSavedAsync();
+            }
+            _savedError = null;
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+            _savedError = ex.Message; // it stays in the list
+        }
+        finally
+        {
+            _savedGate.Release();
+        }
     }
 
     private void AskDeleteSaved(string id)
@@ -3236,6 +3328,7 @@
         _filesOpen = false;
         _schedulesOpen = false;
         StateHasChanged();
+        await SyncSavedAsync(); // another device may have saved or deleted since
     }
 
     private async Task CloseFilesAsync()
