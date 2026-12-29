@@ -158,6 +158,14 @@ public sealed record Schedule(
 /// saveSchedule sends only the fields that changed and are not empty.</summary>
 public sealed record ScheduleUpdate(string? Prompt = null, string? Cron = null, string? At = null, string? TimeZone = null, string? Model = null);
 
+/// <summary>One background run, as the Host lists it (<c>GET /runs</c>): what it is, who started it
+/// (<see cref="ParentId"/>, with its title when it has one), what it did (<see cref="Task"/>,
+/// <see cref="Steps"/>, <see cref="Latest"/>) and what state it is in (<see cref="Status"/>:
+/// running, queued or finished).</summary>
+public sealed record BackgroundRun(
+    string Id, string? ParentId, string? ParentTitle, string Model, string Status, DateTimeOffset Created,
+    DateTimeOffset LastActivity, long Steps, string Task, string? Latest);
+
 /// <summary>
 /// The UI's way to the Host. Every request carries the Host access token, which stays on this
 /// server: the browser talks only to the UI.
@@ -434,6 +442,24 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// <summary>Cancels a schedule: it never fires again. Its session and its history stay.</summary>
     public Task CancelScheduleAsync(string id, CancellationToken ct = default) =>
         SendAsync(PostRequest($"schedules/{Uri.EscapeDataString(id)}/cancel", new { }), ct);
+
+    /// <summary>The background runs (<c>GET /runs</c>), newest first, whoever started them.
+    /// <paramref name="all"/> also takes the finished ones, as the panel's "Show finished" does.</summary>
+    public Task<IReadOnlyList<BackgroundRun>> ListRunsAsync(bool all = false, CancellationToken ct = default) =>
+        ReadListAsync<BackgroundRun>(new HttpRequestMessage(HttpMethod.Get, all ? "runs?all=true" : "runs"), ct);
+
+    /// <summary>Stops a background run (<c>POST /runs/{id}/stop</c>): the run's parent hears of it
+    /// as an event, as it does when the user stops from the chat. Throws
+    /// <see cref="HostRefusedException"/> for an id that is not a run's, or when the run has already
+    /// finished and nothing was stopped; the message is the one to show.</summary>
+    public async Task StopBackgroundRunAsync(string id, CancellationToken ct = default)
+    {
+        var result = await ReadAsync<StopBackgroundRunResult>(PostRequest($"runs/{Uri.EscapeDataString(id)}/stop", new { }), ct);
+        if (!result.Stopped)
+            throw new HostRefusedException("This run is not running.");
+    }
+
+    private sealed record StopBackgroundRunResult(bool Stopped);
 
     /// <summary>The saved responses (<c>GET /saved</c>), newest first: one list for every browser.</summary>
     public Task<IReadOnlyList<SavedResponse>> ListSavedResponsesAsync(CancellationToken ct = default) =>

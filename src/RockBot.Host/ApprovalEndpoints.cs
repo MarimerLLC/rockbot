@@ -79,10 +79,7 @@ public static class ApprovalEndpoints
                 session = await store.GetOrCreateSessionAsync(SessionKinds.Operations, SessionKinds.Operations, options.DefaultModel, ct: ct);
                 text = $"(For session {e.Session}, which no longer exists.)\n{text}";
             }
-            // A background run that has finished takes no more input: its events go to the session that started it.
-            while (session is { Kind: SessionKinds.Run, ParentId: { } parent, OpenRun: null } && !await store.HasPendingAsync(session.Id, ct)
-                   && await store.GetSessionAsync(parent, ct) is { } started)
-                session = started;
+            session = await store.GetEventSessionAsync(session, ct);
             var id = await runner.SubmitAsync(session.Id, e.Kind, text, ct);
             return Results.Ok(new { inboxId = id, session = session.Id });
         });

@@ -47,7 +47,7 @@ public static class QuestionText
     public const string NoSignInNeeded = "The server let the bridge in without a sign-in.";
 
     /// <summary>The Operations panel's empty line (app.js's loadOperations).</summary>
-    public const string NothingRunning = "Nothing is running in the background, and nothing is watched.";
+    public const string NothingRunning = "No operations are running, and nothing is watched.";
 
     /// <summary>The Servers section's empty line (app.js's loadServers).</summary>
     public const string NoServers = "No server needs a sign-in.";

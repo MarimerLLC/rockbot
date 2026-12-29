@@ -349,6 +349,7 @@
                              OnShowFinished="SetShowFinishedAsync" DisplayZone="_displayZone" SessionLabel="SessionLabel"
                              OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
                              OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
+                             Runs="_runs" RunErrors="_runErrors" OnStopRun="StopBackgroundRunAsync"
                              SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
                              OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
         }
@@ -814,6 +815,10 @@
     private static readonly TimeSpan SignInPollInterval = TimeSpan.FromSeconds(5);
     private const int SignInPollTries = 60;
 
+    /// <summary>How often the background runs are refreshed while the panel is open and any of
+    /// them is active, so the cards follow what the runs do.</summary>
+    private static readonly TimeSpan RunPollInterval = TimeSpan.FromSeconds(5);
+
     // The operations as the bridge lists them: the running ones — whatever "Show finished" says,
     // they feed the inline question cards and the header's badge — and, only when the panel asks
     // for them (it is open and "Show finished" is ticked), the newest ended ones with them
@@ -835,6 +840,15 @@
     private int _operationsApplied;
     private int _allOperationsSequence;
     private int _allOperationsApplied;
+
+    // The background runs, whichever session started them, as the Operations panel lists them: the
+    // running and queued ones, the finished ones too with "Show finished" on (?all=true). The watch follows
+    // them while the panel is open and any of them is active, so the cards track what they do.
+    private IReadOnlyList<BackgroundRun> _runs = [];
+    private int _runsSequence;
+    private int _runsApplied;
+    private CancellationTokenSource? _runsPoll;
+    private readonly Dictionary<string, string> _runErrors = new(StringComparer.Ordinal);
 
     // The MCP servers that use sign-in, as the bridge lists them, and the page's state around
     // them: which starts are going, why they or the sign-outs failed, the links the browser
@@ -2506,6 +2520,13 @@
             {
             }
         }
+        // The background runs join only for the panel, only while it is open; "Show finished"
+        // covers the finished ones too.
+        if (_operationsOpen)
+        {
+            await LoadRunsAsync(token);
+            WatchRuns(); // the watch follows the runs while any of them is active
+        }
         if (signIn)
         {
             try
@@ -2723,6 +2744,7 @@
     private async Task CloseOperationsAsync()
     {
         _operationsOpen = false;
+        StopRunsPoll(); // the watch goes with the panel
         StateHasChanged();
         await ReturnFocusAsync(_operationsButton); // focus goes back to the button that opened the panel
     }
@@ -2853,6 +2875,90 @@
         {
             _cancelErrors[id] = ex.Message;
         }
+        StateHasChanged();
+    }
+
+    /// <summary>The background runs, tagged against a newer fetch the same
+    /// way the operations are: a list that was asked for before a newer one was applied is
+    /// dropped.</summary>
+    private async Task LoadRunsAsync(CancellationToken token)
+    {
+        var sequence = ++_runsSequence;
+        try
+        {
+            var runs = await Host.ListRunsAsync(_showFinished, token);
+            if (sequence > _runsApplied)
+            {
+                _runsApplied = sequence;
+                _runs = runs;
+            }
+        }
+        catch (Exception ex) when (IsQuietFailure(ex))
+        {
+        }
+    }
+
+    /// <summary>Watches the background runs while the panel is open and any of them is active, so
+    /// the cards follow what the runs do; it ends when the panel closes, when no run is active
+    /// any more, or when the page is disposed.</summary>
+    private void WatchRuns()
+    {
+        if (_runsPoll is not null || !_operationsOpen || !_runs.Any(run => run.Status != "finished"))
+            return;
+        var poll = new CancellationTokenSource();
+        _runsPoll = poll;
+        var token = poll.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var timer = new PeriodicTimer(RunPollInterval);
+                while (await timer.WaitForNextTickAsync(token))
+                {
+                    await InvokeAsync(async () =>
+                    {
+                        if (_disposed || !_operationsOpen)
+                        {
+                            StopRunsPoll(); // another panel took this one's place
+                            return;
+                        }
+                        await LoadRunsAsync(token);
+                        StateHasChanged();
+                        if (!_runs.Any(run => run.Status != "finished"))
+                            StopRunsPoll(); // nothing left to follow
+                    });
+                }
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or JSDisconnectedException or JSException
+                or InvalidOperationException or ObjectDisposedException)
+            {
+                // Cancelled on a panel close or a dispose, or the circuit is gone: the watch ends.
+            }
+        });
+    }
+
+    private void StopRunsPoll()
+    {
+        Stop(_runsPoll);
+        _runsPoll = null;
+    }
+
+    /// <summary>The user stopped a background run (the panel's Stop): the Host stops it and tells
+    /// its parent, as the chat's Stop tells the thread; the list is fetched again after. A run that
+    /// is not running shows its reason on the card, as a failed cancel shows its own.</summary>
+    private async Task StopBackgroundRunAsync(string id)
+    {
+        _runErrors.Remove(id);
+        StateHasChanged();
+        try
+        {
+            await Host.StopBackgroundRunAsync(id);
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _runErrors[id] = ex.Message;
+        }
+        await LoadRunsAsync(CancellationToken.None);
         StateHasChanged();
     }
 
@@ -3398,6 +3504,7 @@
         Stop(_feedRemember);
         Stop(_approvalsRefresh);
         Stop(_approvalPoll);
+        StopRunsPoll();
         foreach (var poll in _signInPolls.Values)
             Stop(poll);
         Stop(_stopPoll);

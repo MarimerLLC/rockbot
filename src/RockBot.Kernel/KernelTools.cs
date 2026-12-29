@@ -15,6 +15,7 @@ public static class KernelTools
         time ??= TimeProvider.System;
         location ??= new UserLocation(options, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserLocation>.Instance);
         var commands = new ScheduleCommands(store, models, location, time);
+        var runs = new RunCommands(store, models, runner, options);
         return
         [
             AIFunctionFactory.Create(
@@ -27,17 +28,13 @@ public static class KernelTools
                     var caller = ToolSet.SessionOf(arguments);
                     var alias = CheckModel(models, model ?? caller.Model);
                     var slots = runner().Slots;
-                    if (slots is not null && options.MaxWaitingBackgroundRuns > 0 && slots.Waiting >= options.MaxWaitingBackgroundRuns)
-                        throw new InvalidOperationException(
-                            $"Not started: {slots.Waiting} background runs are already waiting for a slot ({options.MaxConcurrentBackgroundRuns} running at once). Wait for some to finish before starting more.");
+                    if (WaitingRefusal(slots, options) is { } refusal)
+                        throw new InvalidOperationException(refusal);
                     // Asked before the run is submitted, so the run's own slot doesn't count as busy.
                     var busy = slots?.Busy(alias);
                     var id = $"run-{Guid.NewGuid().ToString("N")[..8]}";
                     await store.GetOrCreateSessionAsync(id, SessionKinds.Run, alias, caller.Id, ct);
-                    // A run the user started passes that on, so its watches quote the user (phase 3 plan, Instructions).
-                    var inputs = ToolSet.InputsOf(arguments);
-                    var kind = inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
-                    await runner().SubmitAsync(id, kind, prompt, ct);
+                    await runner().SubmitAsync(id, TaskKindOf(ToolSet.InputsOf(arguments)), prompt, ct);
                     KernelDiagnostics.Spawned(alias);
                     var started = $"Started background run {id} on model '{models.NameOf(alias)}'.";
                     if (busy is { } full)
@@ -49,6 +46,22 @@ public static class KernelTools
                 },
                 "spawn",
                 "Start a background run: a separate session that works on the prompt while this one goes on."),
+
+            AIFunctionFactory.Create(
+                async (
+                    AIFunctionArguments arguments,
+                    [Description("list, send or stop.")] string action,
+                    [Description("send or stop: the run's id.")] string? id = null,
+                    [Description("send: the message — more instructions, or a follow-up question after it finished.")] string? message = null,
+                    CancellationToken ct = default) => action switch
+                {
+                    "list" => await runs.ListAsync(ToolSet.SessionOf(arguments), ct),
+                    "send" => await runs.SendAsync(ToolSet.SessionOf(arguments), ToolSet.InputsOf(arguments), id ?? "", message ?? "", ct),
+                    "stop" => await runs.StopAsync(ToolSet.SessionOf(arguments), id ?? "", ct),
+                    _ => throw new InvalidOperationException($"Unknown action '{action}': use list, send or stop."),
+                },
+                "runs",
+                "List the background runs this session started (what each is doing), send one a message (more instructions, or a follow-up question after it finished), or stop one."),
 
             AIFunctionFactory.Create(
                 async (
@@ -82,4 +95,17 @@ public static class KernelTools
         models.Find(alias) is { } model
             ? model.Alias
             : throw new InvalidOperationException($"No model is configured with the name '{alias}'. Configured: {string.Join(", ", models.Names)}.");
+
+    /// <summary>The kind a background run's first input takes: a run the user started passes that
+    /// on, so its watches quote the user (phase 3 plan, Instructions); otherwise the task is the
+    /// session's own.</summary>
+    internal static string TaskKindOf(IReadOnlyList<string> inputs) =>
+        inputs.Contains(InputKinds.User) || inputs.Contains(InputKinds.UserTask) ? InputKinds.UserTask : InputKinds.Task;
+
+    /// <summary>Why a new background turn may not start — too many already wait for a slot — or
+    /// null when one may. <c>spawn</c> and <c>runs send</c> ask it the same way.</summary>
+    internal static string? WaitingRefusal(BackgroundSlots? slots, KernelOptions options) =>
+        slots is not null && options.MaxWaitingBackgroundRuns > 0 && slots.Waiting >= options.MaxWaitingBackgroundRuns
+            ? $"Not started: {slots.Waiting} background runs are already waiting for a slot ({options.MaxConcurrentBackgroundRuns} running at once). Wait for some to finish before starting more."
+            : null;
 }

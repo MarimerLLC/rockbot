@@ -205,6 +205,12 @@ In the Host's `Kernel` settings:
 - `Kernel:MaxConcurrentRunsPerModel` (none; e.g. `{ "local": 2 }`): an extra cap for one model alias.
 - `Kernel:MaxWaitingBackgroundRuns` (10; 0 or less: no limit): turns waiting before `spawn` refuses.
 
+The session that started a run can keep controlling it: the `runs` tool lists the runs that session
+started and what each is doing, sends one a message — more instructions, or a follow-up question
+after it finished — and stops one, with every run below it. A stop is noted in the run's history.
+When the user made it, the session that started the run hears of it. In the web UI, the Operations
+panel lists every run, whoever started it, and lets the user stop one.
+
 ### MCP servers
 
 The agent reaches MCP servers only through the bridge, with the `mcp_search` and `mcp_call`
