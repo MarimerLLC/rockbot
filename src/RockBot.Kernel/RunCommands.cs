@@ -46,6 +46,8 @@ public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<Se
         if (string.IsNullOrWhiteSpace(message))
             throw new InvalidOperationException("send needs a message.");
         var session = await ChildAsync(caller, id, ct);
+        if (runner().IsStopping(id))
+            throw new InvalidOperationException($"{id} is still stopping. Try again in a moment.");
         var working = session.OpenRun is not null;
         var queued = !working && await store.HasPendingAsync(id, ct);
         if (!working && !queued && KernelTools.WaitingRefusal(runner().Slots, options) is { } refusal)

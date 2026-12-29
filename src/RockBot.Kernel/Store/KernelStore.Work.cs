@@ -204,6 +204,44 @@ public sealed partial class KernelStore
         return calls.Count > 0 ? $"(calling {string.Join(", ", calls)})" : null;
     }
 
+    /// <summary>Where an event for this session goes: a background run that has finished takes no more
+    /// input, so its events go to the session that started it.</summary>
+    public async Task<SessionInfo> GetEventSessionAsync(SessionInfo session, CancellationToken ct = default)
+    {
+        while (session is { Kind: SessionKinds.Run, ParentId: { } parent, OpenRun: null } && !await HasPendingAsync(session.Id, ct)
+               && await GetSessionAsync(parent, ct) is { } started)
+            session = started;
+        return session;
+    }
+
+    /// <summary>Stores that the run is to stop, until <see cref="ClearStopAsync"/>: a row in its inbox
+    /// that is never delivered.</summary>
+    public async Task AddStopAsync(string sessionId, bool byUser, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await Scalar(connection, "INSERT INTO inbox (session_id, kind, payload, state, created_at) VALUES ($session, 'stop', $by, 'stopping', $now);",
+            ct, null, ("$session", sessionId), ("$by", byUser ? "user" : "session"), ("$now", Now()));
+    }
+
+    /// <summary>The stops that have not ended, oldest first, and whether the user made them.</summary>
+    public async Task<IReadOnlyList<(string SessionId, bool ByUser)>> GetStopsAsync(CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT session_id, payload FROM inbox WHERE state = 'stopping' ORDER BY id;";
+        var result = new List<(string, bool)>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            result.Add((reader.GetString(0), reader.GetString(1) == "user"));
+        return result;
+    }
+
+    public async Task ClearStopAsync(string sessionId, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await Scalar(connection, "DELETE FROM inbox WHERE state = 'stopping' AND session_id = $session;", ct, null, ("$session", sessionId));
+    }
+
     /// <summary>The running and queued runs anywhere below this session: started by it, or by a run
     /// below it, a finished one included.</summary>
     public async Task<IReadOnlyList<string>> GetActiveRunsBelowAsync(string sessionId, CancellationToken ct = default)

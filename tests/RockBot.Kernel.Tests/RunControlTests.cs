@@ -376,6 +376,99 @@ public sealed class RunControlTests
         Assert.HasCount(1, run.Requests, "the stopped run was not woken");
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task AShutdownDuringAStop_IsQuick_AndTheRestartEndsTheStop_NotTheRun(bool heldBelow)
+    {
+        var inTool = new TaskCompletionSource();
+        var hold = new TaskCompletionSource();
+        var slow = AIFunctionFactory.Create(async () => { inTool.TrySetResult(); await hold.Task; return "done"; }, "slow");
+        var held = new ScriptedChatClient().CallTool("c1", "slow").ReplyText("carried on");
+        var first = await new KernelFixture(models: Catalog(("test", held)), tools: [slow]).InitAsync();
+        await first.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await first.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await first.Store.GetOrCreateSessionAsync("run-2", SessionKinds.Run, "test", "run-1");
+        await first.Runner.SubmitAsync(heldBelow ? "run-2" : "run-1", InputKinds.Task, "work", CancellationToken.None);
+        await inTool.Task.WaitAsync(Patience);
+        Assert.IsTrue(await first.Runner.StopRunAsync("run-1", byUser: true)); // the tool still holds on
+
+        var down = first.Runner.StopAsync();
+        hold.SetResult();
+        await down.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var after = new ScriptedChatClient();
+        var chat = new ScriptedChatClient().ReplyText("Noted.");
+        using var second = await new KernelFixture(databasePath: first.DatabasePath, models: Catalog(("test", new ByFirstMessage(chat, after)))).InitAsync();
+        await second.Runner.StartAsync(CancellationToken.None);
+        foreach (var id in new[] { "run-2", "run-1", "s1" })
+            await second.Runner.IdleAsync(id).WaitAsync(Patience);
+
+        Assert.HasCount(0, after.Requests, "no stopped run went on");
+        Assert.AreEqual(Note, (await second.Store.GetMessagesAsync(heldBelow ? "run-2" : "run-1")).Last().Message.Text);
+        var heard = (await second.Store.GetMessagesAsync("s1")).Where(m => m.Message.Text.StartsWith("[Event:", StringComparison.Ordinal)).ToList();
+        StringAssert.Contains(heard.Single().Message.Text, "run-1 was stopped by the user");
+        Assert.IsEmpty(await second.Store.GetStopsAsync(), "the stop has ended");
+        first.Dispose();
+    }
+
+    [TestMethod]
+    public async Task ARunStillLettingGo_TakesNoMessage()
+    {
+        var inTool = new TaskCompletionSource();
+        var hold = new TaskCompletionSource();
+        var slow = AIFunctionFactory.Create(async () => { inTool.SetResult(); await hold.Task; return "done"; }, "slow");
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().CallTool("c1", "slow"), tools: [slow]).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "work", CancellationToken.None);
+        await inTool.Task.WaitAsync(Patience);
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var caller = (await fx.Store.GetSessionAsync("s1"))!;
+        await commands.StopAsync(caller, "run-1");
+
+        var refused = await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => commands.SendAsync(caller, [], "run-1", "and?"));
+        StringAssert.Contains(refused.Message, "still stopping");
+
+        hold.SetResult();
+        await fx.Runner.IdleAsync("run-1").WaitAsync(Patience);
+        Assert.IsFalse(fx.Runner.IsStopping("run-1"));
+    }
+
+    [TestMethod]
+    public async Task AFailedHistoryCopy_DoesNotKeepTheStopFromTheParent()
+    {
+        var chat = new ScriptedChatClient().ReplyText("Noted.");
+        using var fx = await new KernelFixture(model: chat, sandbox: new BrokenSandbox("sessions/run-1.jsonl")).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Store.EnqueueAsync("run-1", InputKinds.Task, "work");
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: true));
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        StringAssert.Contains((await fx.Store.GetMessagesAsync("s1"))[0].Message.Text, "run-1 was stopped by the user");
+        Assert.IsEmpty(await fx.Store.GetStopsAsync());
+    }
+
+    [TestMethod]
+    public async Task AStoppedRunsWaitingResult_SkipsAFinishedParent_AndReachesTheChat()
+    {
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().ReplyText("Noted.")).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1"); // finished, or its own stop has ended
+        await fx.Store.GetOrCreateSessionAsync("run-2", SessionKinds.Run, "test", "run-1");
+        await fx.Store.EnqueueAsync("run-2", InputKinds.OperationResult, "op-1 is done");
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-2", byUser: false));
+        await fx.Runner.IdleAsync("run-2");
+        await fx.Runner.IdleAsync("s1");
+
+        Assert.IsEmpty(await fx.Store.GetMessagesAsync("run-1"), "the run between them is not woken");
+        StringAssert.Contains((await fx.Store.GetMessagesAsync("s1"))[0].Message.Text, "op-1 is done");
+    }
+
     // ── What a stopped run had not taken yet ───────────────────────────────
 
     [TestMethod]
@@ -629,6 +722,33 @@ public sealed class RunControlTests
                 await Release.Task;
             }
             await base.AppendFileAsync(path, content, ct);
+        }
+    }
+
+    /// <summary>A workspace that fails, in a way no one expects, on every copy to one file.</summary>
+    private sealed class BrokenSandbox(string file) : InMemorySandbox
+    {
+        public override Task AppendFileAsync(string path, string content, CancellationToken ct) =>
+            path == file ? throw new InvalidOperationException("broken") : base.AppendFileAsync(path, content, ct);
+    }
+
+    /// <summary>One model for the chat, whose turns answer the stop's event, and another for every other session.</summary>
+    private sealed class ByFirstMessage(ScriptedChatClient chat, ScriptedChatClient other) : IChatClient
+    {
+        private ScriptedChatClient Pick(IEnumerable<ChatMessage> messages) =>
+            messages.Any(m => m.Text.Contains("was stopped by the user")) ? chat : other;
+
+        public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Pick(messages).GetResponseAsync(messages, options, cancellationToken);
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            Pick(messages).GetStreamingResponseAsync(messages, options, cancellationToken);
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
         }
     }
 
