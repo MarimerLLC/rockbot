@@ -13,16 +13,18 @@ namespace RockBot.Kernel;
 /// </summary>
 public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<SessionRunner> runner, KernelOptions options)
 {
+    private const int Shown = 10;
+
     /// <summary>The calling session's runs it may act on: running and queued ones plus the most
-    /// recent finished ones, 10 in all, active first.</summary>
+    /// recent finished ones, 10 in all, active first; it says when there are more.</summary>
     public async Task<string> ListAsync(SessionInfo caller, CancellationToken ct = default)
     {
-        var runs = await store.ListRunsAsync(caller.Id, all: true, limit: 10, ct);
+        var runs = await store.ListRunsAsync(caller.Id, all: true, limit: Shown + 1, ct);
         if (runs.Count == 0)
             return "This session has started no background runs.";
 
         var text = new StringBuilder();
-        foreach (var run in runs)
+        foreach (var run in runs.Take(Shown))
         {
             var started = run.Created.ToUniversalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             text.AppendLine($"- {run.Id} ({run.Status}, model {models.NameOf(run.Model)}, started {started} UTC, {run.Steps} steps):");
@@ -31,6 +33,8 @@ public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<Se
                 text.AppendLine($"  Latest: {Clip(OneLine(latest), 300)}");
             text.AppendLine($"  History: {HistoryMirror.PathFor(run.Id)}");
         }
+        if (runs.Count > Shown)
+            text.AppendLine($"(The first {Shown}; there are more.)");
         return text.ToString().TrimEnd();
     }
 

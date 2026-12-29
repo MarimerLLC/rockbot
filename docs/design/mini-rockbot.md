@@ -223,6 +223,7 @@ About ten, against 59 today:
 | `mcp_search`, `mcp_call` | Find and call MCP tools without going through a script |
 | `a2a_send` | Send to an A2A agent, or continue a task that is waiting for input |
 | `spawn` | Start a background run with a prompt and a model; its result comes back as an event |
+| `runs` | List the background runs this session started, send one a message, or stop one |
 | `ask_user`, `notify_user` | Ask a question that parks until answered; send an out-of-band notification |
 | `schedule` | Create, list, update, pause, resume, gate or cancel a schedule (cron or one-shot, in home or local time) |
 | `watch` | Watch an MCP resource with instructions for what to do on a change |

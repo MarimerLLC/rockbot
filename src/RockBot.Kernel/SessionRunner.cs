@@ -22,6 +22,9 @@ public sealed class SessionRunner(
     private readonly Dictionary<string, (Task Task, bool WokenAgain)> _workers = [];
     // Each running turn's own source, so CancelTurnAsync can stop one turn without stopping the others.
     private readonly Dictionary<string, CancellationTokenSource> _turns = [];
+    // The background runs being stopped. While one is here it starts no turn and hands no outcome on;
+    // its own worker ends the stop (EndStopAsync), once its turn is over.
+    private readonly Dictionary<string, RunStop> _stops = [];
     private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
     private readonly CancellationTokenSource _stopping = new();
 
@@ -114,82 +117,152 @@ public sealed class SessionRunner(
         return true;
     }
 
+    /// <summary>A stop asked for: who asked, the stops of the runs below, and whether there was anything to stop.</summary>
+    private sealed record RunStop(bool ByUser, IReadOnlyList<(string Id, RunStop Stop)> Below, TaskCompletionSource<bool> Done);
+
+    /// <summary>How long a stop waits for the turn or the run below it to let go; it goes on after that.</summary>
+    private static readonly TimeSpan StopPatience = TimeSpan.FromSeconds(2);
+
     /// <summary>
-    /// Stops a background run (the <c>runs</c> tool and the Host's stop endpoint): false for any
-    /// session but a run's, an unknown id, or a run that is neither working nor queued. A working
-    /// run has its turn's token cancelled, the run closes and the stop is noted; one waiting for a
-    /// slot ends its wait at once, with no model call made; one a restart left queued has its open
-    /// run cleared, so no worker loops on it. Its own running or queued child runs are stopped
-    /// first, because a child finishing would otherwise wake the stopped run. When <paramref name="byUser"/>
-    /// is set — the user stopped it, not the session that started it — one RunResult event says so
-    /// to the parent; a stop the parent made itself is told by the tool result instead.
+    /// Stops a background run (the <c>runs</c> tool and the Host's stop endpoint), and every run below
+    /// it, which would otherwise wake it. False for any session but a run's, an unknown id, or a run
+    /// that has finished with nothing below it still active. This only marks the run and cancels its
+    /// turn, or its wait for a slot; the run's worker does the rest, so a stop never races the turn.
+    /// When <paramref name="byUser"/> is set, one RunResult event tells the session that started the
+    /// run; a stop that session made itself is told by the tool result instead.
     /// </summary>
     public async Task<bool> StopRunAsync(string sessionId, bool byUser, CancellationToken ct = default)
     {
-        var session = await store.GetSessionAsync(sessionId, ct);
-        if (session is not { Kind: SessionKinds.Run })
+        if (await store.GetSessionAsync(sessionId, ct) is not { Kind: SessionKinds.Run })
             return false;
-        bool working;
-        lock (_gate)
-            working = _turns.ContainsKey(sessionId);
-        var queued = session.OpenRun is not null || await store.HasPendingAsync(sessionId, ct);
-        if (!working && !queued)
-            return false; // it has finished; there is nothing to stop
-
-        // From here on not cancellable: a caller that goes away must not leave the run half stopped.
-        // A child still running would wake this run when it ends; stop the children first. They get
-        // no event of their own: the run the user stopped is the one that reports.
-        foreach (var child in await store.ListRunsAsync(sessionId, all: false, limit: int.MaxValue, CancellationToken.None))
-            await StopRunAsync(child.Id, byUser: false, CancellationToken.None);
-
-        await store.DropPendingAsync(sessionId, CancellationToken.None);
-        if (session.OpenRun is not null)
-            await store.SetOpenRunAsync(sessionId, null, CancellationToken.None); // a queued run's open run must not loop a worker
-
-        CancellationTokenSource? turn;
-        lock (_gate)
-            _turns.TryGetValue(sessionId, out turn);
-        if (turn is not null)
+        var stop = RequestStop(sessionId, byUser, await store.GetActiveRunsBelowAsync(sessionId, ct));
+        try
         {
-            // A working run's worker notes the stop and ends the run's stream (StoppedAsync); one
-            // waiting for a slot ends the wait, and its worker notes the stop too.
+            return await stop.Done.Task.WaitAsync(StopPatience, CancellationToken.None);
+        }
+        catch (TimeoutException)
+        {
+            return true; // a tool or a run below is slow to let go; the stop holds and ends without us
+        }
+    }
+
+    /// <summary>Marks the run and those below it as stopping, in one step, then cancels their turns and wakes their workers.</summary>
+    private RunStop RequestStop(string sessionId, bool byUser, IReadOnlyList<string> below)
+    {
+        RunStop stop;
+        List<(string Id, CancellationTokenSource? Turn)> marked;
+        lock (_gate)
+        {
+            RunStop Mark(string id, bool user, IReadOnlyList<(string, RunStop)> stops) => _stops.TryGetValue(id, out var asked)
+                ? asked
+                : _stops[id] = new RunStop(user, stops, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            stop = Mark(sessionId, byUser, [.. below.Select(id => (id, Mark(id, false, [])))]);
+            marked = [.. below.Append(sessionId).Select(id => (id, _turns.GetValueOrDefault(id)))];
+        }
+        foreach (var (id, turn) in marked)
+        {
             try
             {
-                turn.Cancel(); // outside the gate: the turn's callbacks must not run under the lock
+                turn?.Cancel(); // outside the gate: the turn's callbacks must not run under the lock
             }
             catch (Exception ex) when (ex is AggregateException or ObjectDisposedException)
             {
-                logger.LogWarning("Stopping run {SessionId} hit a failed callback: {Error}", sessionId, ex.Message);
+                logger.LogWarning("Stopping run {SessionId} hit a failed callback: {Error}", id, ex.Message);
             }
+            Wake(id);
         }
-        else
+        return stop;
+    }
+
+    /// <summary>
+    /// Ends a stop, on the run's own worker with no turn running, so nothing here can start more work.
+    /// The runs below end first, with any started or woken since the stop was asked for. Inputs the run
+    /// never took are kept in its history, unanswered, and results among them also go to the session
+    /// that started it; then the stop is noted.
+    /// </summary>
+    /// <param name="cutRun">The turn the stop cut short (empty when it had opened no run), or null.</param>
+    /// <param name="handedOver">Whether that turn already handed the run's operations over.</param>
+    private async Task EndStopAsync(string sessionId, RunStop stop, string? cutRun, bool handedOver)
+    {
+        var stopped = false;
+        try
         {
-            // No worker is on this run (it was queued for no one, or its worker failed): note the
-            // stop here, so the history says why it has no answer.
+            var session = (await store.GetSessionAsync(sessionId, CancellationToken.None))!;
+            stopped = cutRun is not null || session.OpenRun is not null || await store.HasPendingAsync(sessionId, CancellationToken.None);
+
+            var below = stop.Below;
+            for (var pass = 0; pass < 10; pass++)
+            {
+                foreach (var (id, asked) in below)
+                {
+                    try
+                    {
+                        stopped |= await asked.Done.Task.WaitAsync(StopPatience);
+                        await IdleAsync(id).WaitAsync(StopPatience); // so whatever it was handing on is here by now
+                    }
+                    catch (TimeoutException)
+                    {
+                        stopped = true; // its mark stays until its worker is done, so it hands nothing on
+                    }
+                }
+                var active = await store.GetActiveRunsBelowAsync(sessionId, CancellationToken.None);
+                if (active.Count == 0)
+                    break;
+                below = [.. active.Select(id => (id, RequestStop(id, false, [])))];
+            }
+            if (!stopped)
+                return; // it had finished, and so had everything below it
+
+            var runId = cutRun is { Length: > 0 } ? cutRun : session.OpenRun ?? Guid.NewGuid().ToString("N");
+            await store.SetOpenRunAsync(sessionId, null, CancellationToken.None);
+            foreach (var item in await store.DeliverPendingAsync(sessionId, AgentLoop.Render, ct: CancellationToken.None))
+            {
+                await BroadcastAsync(sessionId, new InputDelivered(sessionId, runId, item.Id)); // whoever sent it gets the run's end too
+                if (session.ParentId is { } starter && item.Kind is (InputKinds.OperationResult or InputKinds.ApprovalResult))
+                    await SubmitAsync(starter, item.Kind, item.Payload, CancellationToken.None);
+            }
             await store.AppendMessagesAsync(sessionId,
                 [new ChatMessage(ChatRole.Assistant, "Stopped: this run was stopped before it finished.")], CancellationToken.None);
-            await HandOverOperationsAsync(session);
+            if (!handedOver)
+                await HandOverOperationsAsync(session);
             if (mirror is not null)
-                await mirror.SyncAsync(sessionId, CancellationToken.None);
+                await mirror.SyncAsync(sessionId, CancellationToken.None); // after the note, so the JSONL carries it too
+            await BroadcastAsync(sessionId, new RunFinished(sessionId, runId, "The run was stopped."));
+            if (stop.ByUser && session.ParentId is { } parent)
+                await SubmitAsync(parent, InputKinds.RunResult,
+                    $"Background run {sessionId} was stopped by the user before it finished. Don't start it again unless they ask. "
+                    + $"Its history is in {Workspace.HistoryMirror.PathFor(sessionId)}. Calls it had already made may have taken effect.",
+                    CancellationToken.None);
         }
-
-        if (byUser && session.ParentId is not null)
-            await SubmitAsync(session.ParentId, InputKinds.RunResult,
-                $"Background run {session.Id} was stopped by the user before it finished. Don't start it again unless they ask. "
-                + $"Its history is in {Workspace.HistoryMirror.PathFor(session.Id)}. Calls it had already made may have taken effect.",
-                CancellationToken.None);
-        return true;
+        finally
+        {
+            lock (_gate)
+                _stops.Remove(sessionId);
+            stop.Done.TrySetResult(stopped);
+        }
     }
 
     private async Task WorkAsync(string sessionId)
     {
         var ct = _stopping.Token;
+        string? cutRun = null; // the turn a stop cut short, for EndStopAsync
+        var handedOver = false;
         try
         {
             while (true)
             {
+                RunStop? stop;
                 lock (_gate)
+                {
                     _workers[sessionId] = _workers[sessionId] with { WokenAgain = false };
+                    _stops.TryGetValue(sessionId, out stop);
+                }
+                if (stop is not null)
+                {
+                    await EndStopAsync(sessionId, stop, cutRun, handedOver);
+                    (cutRun, handedOver) = (null, false);
+                    continue;
+                }
 
                 var session = await store.GetSessionAsync(sessionId, ct);
                 if (session is not null && (session.OpenRun is not null || await store.HasPendingAsync(sessionId, ct)))
@@ -204,7 +277,14 @@ public sealed class SessionRunner(
                     // shutdown's, so a stop stops this turn alone; the worker goes on either way.
                     var turn = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     lock (_gate)
+                    {
+                        if (_stops.ContainsKey(sessionId))
+                        {
+                            turn.Dispose();
+                            continue; // stopped before the turn began: the loop's top ends the stop
+                        }
                         _turns[sessionId] = turn;
+                    }
                     var runId = "";
                     var tookSlot = false;
                     try
@@ -214,23 +294,21 @@ public sealed class SessionRunner(
                             await background.AcquireAsync(session.Model, turn.Token);
                             tookSlot = true;
                         }
-                        if (session.Kind == SessionKinds.Run)
-                        {
-                            // A stop may have dropped the inputs after the worker first looked: check
-                            // again that there is still work, or the slot goes back and the loop goes round.
-                            turn.Token.ThrowIfCancellationRequested();
-                            var fresh = await store.GetSessionAsync(sessionId, ct);
-                            if (fresh is null || (fresh.OpenRun is null && !await store.HasPendingAsync(sessionId, ct)))
-                                continue;
-                        }
                         // Beside the turn, on the shutdown's token: neither waits for, nor stops, the other.
                         titler?.Start(session, ct);
                         await loop.RunTurnAsync(sessionId, e => { runId = e.RunId; return BroadcastAsync(sessionId, e); }, turn.Token,
-                            r => HandOnAsync(session, r, turn.Token, ct), ct);
+                            async r =>
+                            {
+                                if (!await HandOnAsync(session, r))
+                                    (cutRun, handedOver) = (r.RunId, true);
+                            }, ct);
                     }
                     catch (OperationCanceledException) when (turn.IsCancellationRequested && !ct.IsCancellationRequested)
                     {
-                        await StoppedAsync(session, runId);
+                        if (session.Kind == SessionKinds.Run)
+                            cutRun = runId;
+                        else
+                            await StoppedAsync(sessionId, runId);
                     }
                     finally
                     {
@@ -263,35 +341,32 @@ public sealed class SessionRunner(
         {
             logger.LogError(ex, "The worker for session {SessionId} failed; its pending inputs wait for the next one", sessionId);
             Remove(sessionId);
+            bool stopping;
+            lock (_gate)
+                stopping = _stops.ContainsKey(sessionId);
+            if (stopping)
+                Wake(sessionId); // the stop still has to be ended
             // A failure outside any run (an empty run id), so listeners waiting for their input stop waiting.
             await BroadcastAsync(sessionId, new RunFailed(sessionId, "", $"The session could not run: {ex.Message}"));
         }
     }
 
     /// <summary>
-    /// What a stop left behind: the loop's finally has closed the run the turn had opened; the stop
-    /// is noted in the history so the model sees it on its next turn — interrupted tool calls are
-    /// closed by <see cref="PromptBuilder"/> when the prompt is built — the run's operations pass to
-    /// the session that started it, the history is mirrored, and the listeners see the run's end, so
-    /// a client following it sees <c>rockbot.stopped</c> and its stream ends. The worker goes on:
-    /// pending inputs still run in the next turn. A background run is noted even when its turn only
-    /// waited for a slot, so its history says why it has no answer.
+    /// What CancelTurnAsync left behind: the loop's finally has closed the run the turn had opened;
+    /// the stop is noted in the history so the model sees it on its next turn — interrupted tool
+    /// calls are closed by <see cref="PromptBuilder"/> when the prompt is built — the history is
+    /// mirrored, and the listeners see the run's end, so a client following it sees
+    /// <c>rockbot.stopped</c> and its stream ends. The worker goes on: pending inputs still run in
+    /// the next turn.
     /// </summary>
-    private async Task StoppedAsync(SessionInfo session, string runId)
+    private async Task StoppedAsync(string sessionId, string runId)
     {
-        var userThread = session.Kind == SessionKinds.User;
-        if (runId.Length == 0 && userThread)
+        if (runId.Length == 0)
             return; // the turn was cancelled before it opened a run: its inputs wait for the next turn
-        await store.AppendMessagesAsync(session.Id,
-            [new ChatMessage(ChatRole.Assistant, userThread
-                ? "Stopped: the user stopped this run."
-                : "Stopped: this run was stopped before it finished.")], CancellationToken.None);
-        await HandOverOperationsAsync(session);
+        await store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Assistant, "Stopped: the user stopped this run.")], CancellationToken.None);
         if (mirror is not null)
-            await mirror.SyncAsync(session.Id, CancellationToken.None); // after the note, so the JSONL carries it too
-        if (runId.Length > 0)
-            await BroadcastAsync(session.Id, new RunFinished(session.Id, runId,
-                userThread ? "The user stopped the run." : "The run was stopped."));
+            await mirror.SyncAsync(sessionId, CancellationToken.None); // after the note, so the JSONL carries it too
+        await BroadcastAsync(sessionId, new RunFinished(sessionId, runId, "The user stopped the run."));
     }
 
     /// <summary>
@@ -318,24 +393,26 @@ public sealed class SessionRunner(
     /// it; a schedule's, or that of a run no user message started, to the notification channel.
     /// A user's own run needs neither: the client that sent the message streams it.
     /// </summary>
+    /// <returns>False when a stop came first: the outcome is not handed on, and the stop says what happened.</returns>
     /// <remarks>Not cancellable: the run is still open, and a hand-on half done is worse than a slow stop.</remarks>
-    private async Task HandOnAsync(SessionInfo session, TurnResult result, CancellationToken turn, CancellationToken shutdown)
+    private async Task<bool> HandOnAsync(SessionInfo session, TurnResult result)
     {
         await HandOverOperationsAsync(session);
-        // A stop that landed after a background run's work: it was stopped, so it hands no outcome on —
-        // the stop itself says what happened. A shutdown is not a stop: the run stays open, and its
-        // resumed run hands the outcome on.
-        if (session.Kind == SessionKinds.Run && turn.IsCancellationRequested && !shutdown.IsCancellationRequested)
-            return;
+        lock (_gate)
+        {
+            if (_stops.ContainsKey(session.Id))
+                return false;
+        }
         // A peer agent's request: the reply goes back to it. If it no longer waits, the user sees it instead.
         if (session.Kind == SessionKinds.A2A && inbound is not null && await inbound.ReplyAsync(session, result, CancellationToken.None))
-            return;
+            return true;
         if (result.Outcome is not { } outcome)
-            return;
+            return true;
         if (session.Kind == SessionKinds.Run && session.ParentId is not null)
             await SubmitAsync(session.ParentId, InputKinds.RunResult, $"Background run {session.Id} finished.\n\n{outcome}", CancellationToken.None);
         else if (session.Kind == SessionKinds.Schedule || !result.InputKinds.Contains(InputKinds.User))
             await notifier.PublishAsync(session.Id, result.RunId, session.Kind, outcome, CancellationToken.None);
+        return true;
     }
 
     private void Remove(string sessionId)

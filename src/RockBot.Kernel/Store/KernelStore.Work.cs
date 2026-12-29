@@ -160,7 +160,7 @@ public sealed partial class KernelStore
                         ELSE 'finished' END AS status,
                    s.created_at,
                    COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at),
-                   (SELECT i.payload FROM inbox i WHERE i.session_id = s.id ORDER BY i.id LIMIT 1),
+                   (SELECT i.payload FROM inbox i WHERE i.state IN ('pending', 'delivered') AND i.session_id = s.id ORDER BY i.id LIMIT 1), -- both states, so the index serves it
                    (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'),
                    (SELECT m.json FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' ORDER BY m.seq DESC LIMIT 1)
             FROM sessions s LEFT JOIN sessions p ON p.id = s.parent_id
@@ -204,15 +204,25 @@ public sealed partial class KernelStore
         return calls.Count > 0 ? $"(calling {string.Join(", ", calls)})" : null;
     }
 
-    /// <summary>Marks the session's pending inputs dropped, so a stop never runs them; returns how
-    /// many there were.</summary>
-    public async Task<int> DropPendingAsync(string sessionId, CancellationToken ct = default)
+    /// <summary>The running and queued runs anywhere below this session: started by it, or by a run
+    /// below it, a finished one included.</summary>
+    public async Task<IReadOnlyList<string>> GetActiveRunsBelowAsync(string sessionId, CancellationToken ct = default)
     {
         await using var connection = await OpenAsync(ct);
-        return Convert.ToInt32(await Scalar(connection, """
-            UPDATE inbox SET state = 'dropped' WHERE state = 'pending' AND session_id = $session;
-            SELECT changes();
-            """, ct, null, ("$session", sessionId)));
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH RECURSIVE below (id) AS (
+                SELECT id FROM sessions WHERE parent_id = $id AND kind = 'run'
+                UNION SELECT s.id FROM sessions s JOIN below b ON s.parent_id = b.id WHERE s.kind = 'run')
+            SELECT s.id FROM below JOIN sessions s ON s.id = below.id
+            WHERE s.open_run IS NOT NULL OR EXISTS (SELECT 1 FROM inbox i WHERE i.state = 'pending' AND i.session_id = s.id);
+            """;
+        command.Parameters.AddWithValue("$id", sessionId);
+        var result = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            result.Add(reader.GetString(0));
+        return result;
     }
 
     /// <summary>Marks a run as open (or, with null, closes it).</summary>
