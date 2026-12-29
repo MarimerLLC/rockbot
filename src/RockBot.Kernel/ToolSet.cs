@@ -22,6 +22,26 @@ public sealed class ToolSet(IEnumerable<AIFunction> functions)
     /// </summary>
     public const string AttachmentsKey = "attachments";
 
+    /// <summary>
+    /// Key under which the calls of one step share a count of the PDF pages they show. They run in
+    /// parallel and their results are one message, which a compaction can't split.
+    /// </summary>
+    public const string StepPagesKey = "step-pages";
+
+    /// <summary>Takes <paramref name="pages"/> from the step's allowance; false, taking none, when that is over <paramref name="most"/>.</summary>
+    public static bool TakePages(AIFunctionArguments arguments, int pages, int most)
+    {
+        if (arguments.Context?.TryGetValue(StepPagesKey, out var value) != true || value is not System.Runtime.CompilerServices.StrongBox<int> taken)
+            return true;
+        lock (taken)
+        {
+            if (taken.Value + pages > most)
+                return false;
+            taken.Value += pages;
+            return true;
+        }
+    }
+
     private readonly Dictionary<string, AIFunction> _byName = functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
 
     public IReadOnlyCollection<AIFunction> Functions => _byName.Values;

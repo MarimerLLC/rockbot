@@ -1,5 +1,5 @@
 # Makes the test drive's files: Falcon/*, the documents scenarios/office-files.json and
-# scenarios/pdf-vector-chart.json read, and Osprey/*, the old formats scenarios/old-office-files.json
+# the pdf-*.json scenarios read, and Osprey/*, the old formats scenarios/old-office-files.json
 # reads.
 # All the content is made up. Run it in the sandbox image, which has the libraries, from the
 # repository root:
@@ -19,8 +19,8 @@ from openpyxl import Workbook
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from reportlab.graphics.charts.barcharts import VerticalBarChart
-from reportlab.graphics.shapes import Drawing
-from reportlab.lib.colors import steelblue
+from reportlab.graphics.shapes import Drawing, Rect
+from reportlab.lib.colors import firebrick, seagreen, steelblue
 from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer
@@ -139,6 +139,23 @@ SimpleDocTemplate(f"{OUT}/Returns report.pdf", pagesize=letter, title="Returns r
     Paragraph("Figure 1. Units returned by month.", styles["BodyText"]),
     Paragraph(background + "The process did not change during the period, so the months can be compared.", styles["BodyText"]),
 ])
+
+# PDF: 90 pages of text, one with a small bar chart that has no words, so searching the text or the
+# embedded images can't find it.
+log_rng = random.Random(1034)
+log_words = background.replace(".", "").replace(",", "").lower().split()
+log = []
+for n in range(1, 91):
+    log.append(Paragraph(f"Falcon operations log: day {n}", styles["Heading2"]))
+    for _ in range(5):
+        log.append(Paragraph(" ".join(log_rng.choices(log_words, k=70)).capitalize() + ".", styles["BodyText"]))
+    if n == 71:
+        bars = Drawing(300, 150)
+        for x, height, color in [(20, 90, seagreen), (110, 40, firebrick), (200, 130, steelblue)]:
+            bars.add(Rect(x, 5, 50, height, fillColor=color, strokeColor=None))
+        log.append(bars)
+    log.append(PageBreak())
+SimpleDocTemplate(f"{OUT}/Operations log.pdf", pagesize=letter, title="Operations log", invariant=1).build(log)
 
 # The old formats: small files made in the new ones, then converted by LibreOffice.
 with tempfile.TemporaryDirectory() as temp:

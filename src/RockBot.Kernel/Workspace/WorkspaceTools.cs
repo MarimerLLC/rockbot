@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.AI;
 
@@ -50,11 +51,12 @@ public static class WorkspaceTools
                 [Description("File path, relative to /work.")] string path,
                 [Description("First line to read, from 1. Default 1.")] int offset = 1,
                 [Description("Most lines to read. Default 2000.")] int limit = DefaultReadLines,
+                [Description("For a PDF: the pages to look at, as text, such as \"12-20\", \"3,7-9\" or \"71\". Default: all of them.")] string? pages = null,
                 CancellationToken ct = default) =>
-                await ReadAsync(context, sandbox, models, path, offset, limit, ct),
+                await ReadAsync(context, sandbox, models, path, offset, limit, pages, ct),
             "read",
             "Read a file in the workspace. Text comes back as numbered lines; an image or PDF comes back " +
-            "for you to look at, when the current model can see it."),
+            "for you to look at, when the current model can see it. Look at a long PDF a few pages at a time."),
 
         AIFunctionFactory.Create(
             async (
@@ -105,7 +107,8 @@ public static class WorkspaceTools
     /// itself, when the session's model can be shown it.
     /// </summary>
     private static async Task<string> ReadAsync(
-        AIFunctionArguments context, ISandbox sandbox, IModelCatalog? models, string path, int offset, int limit, CancellationToken ct)
+        AIFunctionArguments context, ISandbox sandbox, IModelCatalog? models, string path, int offset, int limit,
+        string? pages, CancellationToken ct)
     {
         var kind = FileMedia.Kind(await HeadAsync(sandbox, path, ct));
         if (kind is null)
@@ -120,42 +123,89 @@ public static class WorkspaceTools
             // big it is, and what to switch to. A PDF's page count is not read either.
             return FileMedia.CannotSee(path, kind, await SizeAsync(sandbox, path, ct), null, model?.Name ?? session?.Model ?? "?");
 
-        var cap = pdf ? FileMedia.MaxPdfBytes : FileMedia.MaxImageBytes;
-        var bytes = await ReadCappedAsync(sandbox, path, cap, ct);
-        if (bytes is null)
-            return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct), cap);
+        if (pdf)
+            return await ReadPdfAsync(context, sandbox, model!, path, pages, ct);
 
-        var lines = new List<string> { $"{(kind == "pdf" ? "pdf" : "image")} {path}", FileMedia.Label(kind) };
-        int? pages = null;
+        var bytes = await ReadCappedAsync(sandbox, path, FileMedia.MaxImageBytes, ct);
+        if (bytes is null)
+            return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct));
+        var details = new List<string> { $"image {path}", FileMedia.Label(kind) };
         if (FileMedia.Dimensions(kind, bytes) is { } size)
         {
             if (size.Width > FileMedia.MaxImageSide || size.Height > FileMedia.MaxImageSide)
                 return FileMedia.TooBig(path, kind, $"{size.Width}x{size.Height}");
-            lines.Add($"{size.Width}x{size.Height}");
+            details.Add($"{size.Width}x{size.Height}");
         }
-        else if (pdf)
-        {
-            pages = await PageCountAsync(sandbox, path, bytes, ct);
-            if (pages > FileMedia.MaxPdfPages)
-                return FileMedia.TooBig(path, kind, $"{pages} pages");
-            lines.Add($"{pages.Value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} pages");
-        }
-        lines.Add(FileMedia.Size(bytes.Length));
-        lines.Add("attached");
-        ToolSet.Attach(context, [new ToolAttachment(mediaType, bytes, FileMedia.Estimate(mediaType, bytes, pages), path)]);
-        return $"[{string.Join(", ", lines)}]";
+        ToolSet.Attach(context, [new ToolAttachment(mediaType, bytes, FileMedia.Estimate(mediaType, bytes), path)]);
+        return $"[{string.Join(", ", details)}, {FileMedia.Size(bytes.Length)}, attached]";
     }
 
     /// <summary>
-    /// The PDF's page count: pypdf in the sandbox, which reads pages an object stream hides from a
-    /// byte scan; the scan over the file's bytes when the sandbox cannot answer (no pypdf, a bad
-    /// file, a failed command).
+    /// A PDF for the model to look at: all of it, or the pages asked for, taken out in the sandbox.
+    /// One that would fill too much of the model's context goes back as its page count instead.
     /// </summary>
-    private static async Task<int> PageCountAsync(ISandbox sandbox, string path, byte[] bytes, CancellationToken ct)
+    private static async Task<string> ReadPdfAsync(
+        AIFunctionArguments context, ISandbox sandbox, ModelEntry model, string path, string? pages, CancellationToken ct)
     {
-        var result = await sandbox.ExecAsync(
-            $"python3 -c 'import sys,pypdf; print(len(pypdf.PdfReader(sys.argv[1]).pages))' {Quoted(path)}", null, 30, ct);
-        return result.ExitCode == 0 && int.TryParse(result.Stdout.Trim(), out var pages) ? pages : FileMedia.PageCount(bytes);
+        var most = FileMedia.MostPages(model);
+        var counted = await PdfiumAsync(sandbox, "print(len(r))", Quoted(path), ct);
+        if (counted.ExitCode != 0 || !int.TryParse(counted.Stdout.Trim(), out var count))
+            throw new SandboxException($"Could not open the PDF '{path}': {Reason(counted)}");
+        var wanted = string.IsNullOrWhiteSpace(pages) ? null : FileMedia.Pages(pages, count);
+        var shown = wanted?.Count ?? count;
+        if (shown > most)
+            return FileMedia.TooManyPages(path, shown, most, wanted is null ? null : count);
+        if (!ToolSet.TakePages(context, shown, most))
+            return $"Not read: with the other PDF pages you asked for in this step, that is over the {most} you can look at at a time. " +
+                $"Read {path} again after you have looked at those.";
+
+        var bytes = wanted is null
+            ? await ReadCappedAsync(sandbox, path, FileMedia.MaxPdfBytes, ct)
+            : await PartAsync(sandbox, path, wanted, ct);
+        if (bytes is null)
+            return FileMedia.PdfTooLarge(path, wanted, shown);
+        var what = (wanted is null ? "" : $"pages {FileMedia.Ranges(wanted)} of ") + count.ToString("N0", CultureInfo.InvariantCulture)
+            + (wanted is null ? " pages" : "");
+        ToolSet.Attach(context, [new ToolAttachment(FileMedia.PdfMediaType, bytes, shown * FileMedia.PageTokens, path)]);
+        return $"[pdf {path}, PDF, {what}, {FileMedia.Size(bytes.Length)}, attached]";
+    }
+
+    /// <summary>
+    /// Runs Python on a PDF, open as <c>r</c>. pdfium, not pypdf: it opens an encrypted PDF that needs no
+    /// password, and a page it takes out doesn't bring along the pages it links to.
+    /// </summary>
+    private static Task<ExecResult> PdfiumAsync(ISandbox sandbox, string code, string arguments, CancellationToken ct) =>
+        sandbox.ExecAsync($"python3 -c 'import sys,pypdfium2 as p; r=p.PdfDocument(sys.argv[1]); {code}' {arguments}", null, 60, ct);
+
+    /// <summary>Why a command failed, for the model: the last line of its errors.</summary>
+    private static string Reason(ExecResult result) =>
+        result.TimedOut ? "it took too long." : result.Stderr.Trim().Split('\n')[^1] is { Length: > 0 } line ? line : "the sandbox gave no reason.";
+
+    /// <summary>Those pages as a PDF of their own, or null when it is over the size limit.</summary>
+    private static async Task<byte[]?> PartAsync(ISandbox sandbox, string path, IReadOnlyList<int> pages, CancellationToken ct)
+    {
+        var part = $".out/pages-{Guid.NewGuid():N}.pdf";
+        try
+        {
+            var result = await PdfiumAsync(sandbox,
+                "import os; os.makedirs(\".out\",exist_ok=True); w=p.PdfDocument.new(); " +
+                "w.import_pages(r,[int(n)-1 for n in sys.argv[3].split(\",\")]); w.save(sys.argv[2])",
+                $"{Quoted(path)} {part} {string.Join(',', pages)}", ct);
+            if (result.ExitCode != 0)
+                throw new SandboxException($"Could not take those pages out of '{path}': {Reason(result)}");
+            return await ReadCappedAsync(sandbox, part, FileMedia.MaxPdfBytes, ct);
+        }
+        finally
+        {
+            try
+            {
+                await sandbox.ExecAsync($"rm -f {part}", null, 30, CancellationToken.None);
+            }
+            catch (SandboxException)
+            {
+                // The sandbox went away: what stopped the read matters more than the file left behind.
+            }
+        }
     }
 
     /// <summary>The path as one bash word: single quotes around it, any quote inside closed, escaped and reopened.</summary>

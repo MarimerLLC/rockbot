@@ -246,7 +246,8 @@ public sealed class AgentLoop
             if (calls.Count == 0)
                 return (Said(), null);
 
-            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, kinds, emit, metrics, ct)));
+            var stepPages = new System.Runtime.CompilerServices.StrongBox<int>();
+            var results = await Task.WhenAll(calls.Select(call => InvokeAsync(sessionId, runId, call, kinds, stepPages, emit, metrics, ct)));
             await _store.AppendMessagesAsync(sessionId, [new ChatMessage(ChatRole.Tool, [.. results])], ct);
             // Inputs that arrived while the model and tools worked join this run here.
             await DeliverAsync(sessionId, runId, emit, kinds, ct);
@@ -538,7 +539,8 @@ public sealed class AgentLoop
     }
 
     private async Task<AIContent> InvokeAsync(
-        string sessionId, string runId, FunctionCallContent call, IReadOnlyList<string> kinds, Func<TurnEvent, ValueTask> emit,
+        string sessionId, string runId, FunctionCallContent call, IReadOnlyList<string> kinds,
+        System.Runtime.CompilerServices.StrongBox<int> stepPages, Func<TurnEvent, ValueTask> emit,
         KernelDiagnostics.RunMetrics metrics, CancellationToken ct)
     {
         var argumentsJson = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
@@ -565,7 +567,7 @@ public sealed class AgentLoop
                     Context = new Dictionary<object, object?>
                     {
                         [ToolSet.SessionKey] = session, [ToolSet.RunKey] = runId, [ToolSet.InputsKey] = kinds.ToArray(),
-                        [ToolSet.AttachmentsKey] = attachments,
+                        [ToolSet.AttachmentsKey] = attachments, [ToolSet.StepPagesKey] = stepPages,
                     },
                 };
                 var value = await function.InvokeAsync(arguments, ct);
