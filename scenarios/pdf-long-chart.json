@@ -1,0 +1,18 @@
+{
+  "item": 1036,
+  "name": "Find a chart in a long PDF whose text doesn't mention it",
+  "passesWhen": "The agent finds the page with the bar chart in a 90-page PDF and says which bar is tallest. Searching the text finds nothing, so it must look at the pages before it answers. Needs a model that can see images",
+  // The PDF is on the test MCP server's drive (tools/RockBot.TestMcp/Drive, made by make-files.py).
+  "compose": [ "compose.testmcp.yaml", "compose.testdrive.yaml" ],
+  "config": { "Models__{model}__Images": "true", "Models__{model}__Pdfs": "true" },
+  "steps": [
+    {
+      "say": "In the Falcon folder on my OneDrive there's an operations log. Which day has a bar chart, and what colour is its tallest bar?",
+      "expectTool": "download_file",
+      "expect": "(?is)(?=.*\\b71\\b)(?=.*blue)"
+    }
+  ],
+  "checks": [
+    { "file": "^inbox/[^/]+/Operations log\\.pdf$" }
+  ]
+}

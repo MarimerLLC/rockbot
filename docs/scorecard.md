@@ -500,7 +500,7 @@ is text-only unless its alias sets `Images`, and on one the read says the model 
 which the scenario's second step fails on. Run it with `-m strong`.
 
 A PDF looks the same way: `read` on one sends its pages to a model that takes PDFs, and says so
-when the current one does not. No scenario covers a PDF yet.
+when the current one does not. The PDF scenarios are below.
 
 ## Office files (#978)
 
@@ -544,6 +544,33 @@ server sends the model such a PDF as its text alone, so only a rendered page sho
 - The question doesn't mention rendering. The model read the PDF, saw that the text had no values,
   rendered the page with pypdfium2 and read the picture.
 - Not run on `strong`, which is sent a PDF's pages as images too.
+
+## Long PDFs (#1036)
+
+`scenarios/pdf-long-chart.json` asks which page of a 90-page PDF has a bar chart. The chart is drawn as
+vectors and has no words, so searching the text or the embedded images doesn't find it. `read` used to
+send such a PDF whole; now it gives the page count and asks for a range. The
+alias ran with `ModelId` `qwen4-35b-a3b`, a 262,144-token window and a server that takes PDFs. Main
+at 74ba005 is the version before the change.
+
+| Item | Version | Model | Run | Result | Model calls | Input | Cached | Output | Cost (USD) | Wall (s) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1036 | before | local | 2026-12-29 | pass | 13 | 235,169 | 43,008 | 4,913 | 0 | 64 |
+| 1036 | before | local | 2026-12-29 | pass | 12 | 226,270 | 34,816 | 2,933 | 0 | 53 |
+| 1036 | before | local | 2026-12-29 | pass | 26 | 378,749 | 164,416 | 9,486 | 0 | 87 |
+| 1036 | after | local | 2026-12-29 | pass | 13 | 73,071 | 59,136 | 1,412 | 0 | 19 |
+| 1036 | after | local | 2026-12-29 | pass | 16 | 142,981 | 118,784 | 2,943 | 0 | 27 |
+| 1036 | after | local | 2026-12-29 | pass | 10 | 66,680 | 54,272 | 1,105 | 0 | 17 |
+| 1036 | after | local | 2026-12-29 | pass | 18 | 223,359 | 186,368 | 3,197 | 0 | 40 |
+| 1036 | after | local | 2026-12-29 | pass | 15 | 119,470 | 96,256 | 2,033 | 0 | 31 |
+| 1036 | after | local | 2026-12-29 | pass | 19 | 164,335 | 131,072 | 5,062 | 0 | 124 |
+
+- The model finds the page with small pictures of many pages on one sheet or a scan for drawing
+  operators, then draws that page as a PNG and reads it. It didn't choose `pages` in these runs; it
+  uses it when asked to.
+- In a live chat before the change, the model searched only the text of a 95-page PDF and said that
+  it had no chart. That was one run, and this scenario didn't reproduce it.
+- Not run on `strong`.
 
 ## Old Office files (#980)
 
