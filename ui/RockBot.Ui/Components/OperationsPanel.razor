@@ -1,9 +1,10 @@
-@* The Operations panel (UI.4b), in the activity panel's place and style: what runs in the
-    background — MCP tasks, A2A messages, watches and the questions they ask — as the plain
-    client's Operations tab shows it (src/RockBot.Host/ui/app.js at 3d02433, since retired's loadOperations), with its
-    wording, then the Servers section its Servers tab has (loadServers). A running question gets
-    the question's form; anything else running a Cancel button with an inline confirm. The answers,
-    cancels and sign-ins are the page's; the panel says what they asked for. *@
+@* The Operations panel (UI.4b), in the activity panel's place and style: the background
+    runs, whichever session started them, then what runs in the background — MCP tasks, A2A messages, watches and
+    the questions they ask — as the plain client's Operations tab shows it
+    (src/RockBot.Host/ui/app.js at 3d02433, since retired's loadOperations), with its wording, then
+    the Servers section its Servers tab has (loadServers). A running run and a running question get
+    their forms; anything else running a Cancel or Stop button with an inline confirm. The answers,
+    cancels, stops and sign-ins are the page's; the panel says what they asked for. *@
 
 @using RockBot.Ui.Services
 
@@ -15,6 +16,60 @@
         <span class="form-check-label">Show finished</span>
     </label>
 
+    <h3 class="activity-section-title">Background runs</h3>
+    @if (Runs.Count == 0)
+    {
+        <p class="activity-empty">@RunText.NoRuns</p>
+    }
+    @foreach (var run in Runs)
+    {
+        var active = run.Status != "finished";
+        <article class="activity-card" @key="run.Id">
+            <h4 class="activity-card-name">@RunText.TaskOf(run)</h4>
+            <p class="activity-card-meta">
+                <span>@RunText.Meta(run, at => ApprovalText.When(at, DisplayZone))</span>
+                @if (run.ParentId is { Length: > 0 } parent)
+                {
+                    <span aria-hidden="true">·</span>
+                    <button type="button" class="activity-link" @onclick="() => OnOpenSession.InvokeAsync(parent)">
+                        @(SessionLabel is null ? parent : SessionLabel(parent))
+                    </button>
+                }
+                <span aria-hidden="true">·</span>
+                <button type="button" class="activity-link" @onclick="() => OnOpenSession.InvokeAsync(run.Id)">@run.Id</button>
+            </p>
+            @if (run.Latest is { Length: > 0 } latest)
+            {
+                <div class="activity-card-body">@latest</div>
+            }
+            @if (active)
+            {
+                @if (_confirmingStop == run.Id)
+                {
+                    <p class="approval-muted">@RunText.StopConfirm</p>
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                @onclick="() => ConfirmStopAsync(run.Id)">Yes</button>
+                        <button type="button" class="btn btn-sm btn-link"
+                                @onclick="() => _confirmingStop = null">No</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="approval-actions">
+                        <button type="button" class="btn btn-sm btn-outline-danger"
+                                @onclick="() => _confirmingStop = run.Id">Stop</button>
+                    </div>
+                }
+            }
+            @if (RunErrors.TryGetValue(run.Id, out var runError))
+            {
+                <div class="mcp-question-error small" role="alert">@runError</div>
+            }
+        </article>
+    }
+
+    <h3 class="activity-section-title">Operations</h3>
     @if (Operations.Count == 0)
     {
         <p class="activity-empty">@QuestionText.NothingRunning</p>
@@ -152,6 +207,16 @@
     /// <summary>Why a cancel failed, by operation id (the page keeps it).</summary>
     [Parameter] public IReadOnlyDictionary<string, string> CancelErrors { get; set; } = new Dictionary<string, string>();
 
+    /// <summary>The background runs, whichever session started them, as the Host lists them: the
+    /// running and queued ones, or the finished ones too with "Show finished" on (the page decides which list
+    /// to fetch).</summary>
+    [Parameter] public IReadOnlyList<BackgroundRun> Runs { get; set; } = [];
+
+    /// <summary>Why a stop failed, by run id (the page keeps it).</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> RunErrors { get; set; } = new Dictionary<string, string>();
+
+    [Parameter] public EventCallback<string> OnStopRun { get; set; }
+
     /// <summary>The MCP servers that use sign-in, as the bridge lists them.</summary>
     [Parameter] public IReadOnlyList<McpSignInServer> SignInServers { get; set; } = [];
 
@@ -172,12 +237,19 @@
     // One confirm at a time, as the browser's confirm() the plain client uses allows; the panel
     // keeps it while it is open, and it goes with the panel when it closes.
     private string? _confirmingCancel;
+    private string? _confirmingStop;
     private string? _confirmingSignOut;
 
     private Task ConfirmCancelAsync(string id)
     {
         _confirmingCancel = null;
         return OnCancel.InvokeAsync(id);
+    }
+
+    private Task ConfirmStopAsync(string id)
+    {
+        _confirmingStop = null;
+        return OnStopRun.InvokeAsync(id);
     }
 
     private Task ConfirmSignOutAsync(string name)

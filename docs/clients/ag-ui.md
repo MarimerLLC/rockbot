@@ -142,6 +142,8 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 | `PATCH /agui/threads/{id}` | Sets its title, `{"title": "..."}`; null clears it, and the next message gives it an [automatic one](../models.md#conversation-titles) |
 | `DELETE /agui/threads/{id}` | Archives it; 409 while it is working or an active schedule owns it |
 | `GET /agui/notify` | The notification feed, a stream that stays open |
+| `GET /runs` | Lists background runs, whoever started them. `?all=true` takes the finished ones too; `?limit=` is clamped 1..200 (default 50) |
+| `POST /runs/{id}/stop` | Stops a background run, answering `{"stopped": true}`, or false when it had already finished; the session that started it hears of the stop as an event |
 
 In the text history, a `user` message that starts with `[Event: kind]` is an event the conversation
 took, not the user's words, so show it differently (the web UI folds it). Kind `activity` lists what

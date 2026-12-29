@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.AI;
 
@@ -9,6 +10,14 @@ namespace RockBot.Kernel.Store;
 /// older ones are left out.
 /// </summary>
 public sealed record FeedActivity(IReadOnlyList<(Notification Item, string? Title)> Items, long LeftOut);
+
+/// <summary>One background run, as the listing shows it. <see cref="Status"/> is <c>running</c>,
+/// <c>queued</c> or <c>finished</c>; <see cref="Task"/> is the run's first input, whole — the caller
+/// clips it; <see cref="Steps"/> is its count of model calls; <see cref="Latest"/> is what its last
+/// assistant message said, or the tools it is calling.</summary>
+public sealed record RunInfo(
+    string Id, string? ParentId, string? ParentTitle, string Model, string Status, DateTimeOffset Created,
+    DateTimeOffset LastActivity, string Task, long Steps, string? Latest);
 
 // The inbox, open runs, usage, compaction and history mirroring.
 public sealed partial class KernelStore
@@ -130,6 +139,80 @@ public sealed partial class KernelStore
         return Convert.ToInt64(await Scalar(connection,
             "SELECT EXISTS (SELECT 1 FROM inbox WHERE state = 'pending' AND session_id = $session);",
             ct, null, ("$session", sessionId))) != 0;
+    }
+
+    /// <summary>The background runs, active ones first and then newest first: its own children when <paramref name="parentId"/>
+    /// is given, otherwise every run; only the running and queued ones unless <paramref name="all"/>.
+    /// Not archived. The task and the latest text come back whole; the caller clips them.</summary>
+    public async Task<List<RunInfo>> ListRunsAsync(string? parentId, bool all, int limit, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        var where = new List<string> { "s.kind = 'run'", "s.archived_at IS NULL" };
+        if (parentId is not null)
+            where.Add("s.parent_id = $parent");
+        if (!all)
+            where.Add("(s.open_run IS NOT NULL OR EXISTS (SELECT 1 FROM inbox i WHERE i.session_id = s.id AND i.state = 'pending'))");
+        command.CommandText = $"""
+            SELECT s.id, s.parent_id, p.title, s.model,
+                   CASE WHEN s.open_run IS NOT NULL THEN 'running'
+                        WHEN EXISTS (SELECT 1 FROM inbox i WHERE i.session_id = s.id AND i.state = 'pending') THEN 'queued'
+                        ELSE 'finished' END AS status,
+                   s.created_at,
+                   COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at),
+                   (SELECT i.payload FROM inbox i WHERE i.session_id = s.id ORDER BY i.id LIMIT 1),
+                   (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'),
+                   (SELECT m.json FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' ORDER BY m.seq DESC LIMIT 1)
+            FROM sessions s LEFT JOIN sessions p ON p.id = s.parent_id
+            WHERE {string.Join(" AND ", where)}
+            ORDER BY status = 'finished', s.created_at DESC LIMIT $limit;
+            """;
+        if (parentId is not null)
+            command.Parameters.AddWithValue("$parent", parentId);
+        command.Parameters.AddWithValue("$limit", limit);
+        var result = new List<RunInfo>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result.Add(new RunInfo(
+                reader.GetString(0),
+                reader.IsDBNull(1) ? null : reader.GetString(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.GetString(3),
+                reader.GetString(4),
+                DateTimeOffset.Parse(reader.GetString(5)),
+                DateTimeOffset.Parse(reader.GetString(6)),
+                reader.IsDBNull(7) ? "" : reader.GetString(7),
+                reader.GetInt64(8),
+                LatestText(reader.IsDBNull(9) ? null : reader.GetString(9))));
+        }
+        return result;
+    }
+
+    /// <summary>What a run's last assistant message shows as its latest: its text, or the tools it
+    /// is calling when it has none. Null when there is no assistant message.</summary>
+    private static string? LatestText(string? lastJson)
+    {
+        if (lastJson is null)
+            return null;
+        var message = JsonSerializer.Deserialize<ChatMessage>(lastJson, AIJsonUtilities.DefaultOptions);
+        if (message is null)
+            return null;
+        if (!string.IsNullOrWhiteSpace(message.Text))
+            return message.Text;
+        var calls = message.Contents.OfType<FunctionCallContent>().Select(call => call.Name).ToList();
+        return calls.Count > 0 ? $"(calling {string.Join(", ", calls)})" : null;
+    }
+
+    /// <summary>Marks the session's pending inputs dropped, so a stop never runs them; returns how
+    /// many there were.</summary>
+    public async Task<int> DropPendingAsync(string sessionId, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        return Convert.ToInt32(await Scalar(connection, """
+            UPDATE inbox SET state = 'dropped' WHERE state = 'pending' AND session_id = $session;
+            SELECT changes();
+            """, ct, null, ("$session", sessionId)));
     }
 
     /// <summary>Marks a run as open (or, with null, closes it).</summary>

@@ -12,11 +12,17 @@ scheduled job's message carries the instructions saved when the job was created:
 Sessions are of three kinds, named at the end of this prompt:
 
 - `user`: a conversation with the user.
-- `run`: a background run started with `spawn`. Its first message is its task. Your final reply
+- `run`: a background run started with `spawn`. Its first message is its task; later messages from
+  the session that started it add to or change the task. Your final reply
   goes to the session that started it.
 - `schedule`: one per schedule, kept between fires. Each fire's final reply goes to the user's
   notification feed, which their clients show; it is not pushed to their phone. Only `notify_user`, when
   you have it, reaches the phone, so a job meant to alert the user there must say to use it.
+
+When a request will take many steps or pull in a lot of text and the user needn't wait for it,
+`spawn` it with everything it needs and tell the user it started; the conversation stays free. Do
+quick things yourself. `runs` lists, messages and stops the runs this session started. Don't poll:
+the outcome arrives as an event.
 
 # The workspace
 

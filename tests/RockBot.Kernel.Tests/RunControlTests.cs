@@ -1,0 +1,493 @@
+using Microsoft.Extensions.AI;
+using RockBot.Kernel.Store;
+
+namespace RockBot.Kernel.Tests;
+
+/// <summary>
+/// Letting a chat control the background runs it started and let the user see and stop them:
+/// <see cref="SessionRunner.StopRunAsync"/>, the <c>runs</c> tool's <see cref="RunCommands"/>, and
+/// the store's run listing. A stop closes a working run and notes it, ends a queued run's wait at
+/// once, recurses to child runs, and hands the run's operations on; a message sent to a run joins a
+/// working run's turn or starts a finished one again on its history.
+/// </summary>
+[TestClass]
+public sealed class RunControlTests
+{
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+
+    private static ModelCatalog Catalog(params (string Alias, IChatClient Client)[] entries) =>
+        new([.. entries.Select(e => new ModelEntry(e.Alias, e.Client, 100_000))]);
+
+    private static async Task UntilAsync(Func<bool> condition, string? because = null)
+    {
+        using var timeout = new CancellationTokenSource(Patience);
+        while (!condition())
+        {
+            try
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException(because ?? "The condition never came true.");
+            }
+        }
+    }
+
+    private static async Task UntilAsync(Func<Task<bool>> condition, string? because = null)
+    {
+        using var timeout = new CancellationTokenSource(Patience);
+        while (!await condition())
+        {
+            try
+            {
+                await Task.Delay(20, timeout.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException(because ?? "The condition never came true.");
+            }
+        }
+    }
+
+    // ── Stopping a working run ─────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task AWorkingRunStoppedByItsParent_ClosesTheRun_NotesIt_AndSendsNoEvent()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var run = new ScriptedChatClient
+        {
+            Before = () => { inModel.TrySetResult(); return release.Task; },
+            Delay = TimeSpan.FromMilliseconds(50),
+        }.ReplyText("never answers");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "work it out", CancellationToken.None);
+        await inModel.Task.WaitAsync(Patience); // the run's turn is held in the model call
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        Assert.IsNull((await fx.Store.GetSessionAsync("run-1"))!.OpenRun, "the stopped run is closed");
+        var last = (await fx.Store.GetMessagesAsync("run-1")).Last();
+        Assert.AreEqual(ChatRole.Assistant, last.Message.Role);
+        Assert.AreEqual("Stopped: this run was stopped before it finished.", last.Message.Text);
+        Assert.IsEmpty(await fx.Store.GetMessagesAsync("s1"), "the parent stopped it itself: no event, the tool result says it");
+    }
+
+    [TestMethod]
+    public async Task AWorkingRunUserStop_ClosesTheRun_AndSendsOneResultEventToTheParent()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var run = new ScriptedChatClient
+        {
+            Before = () => { inModel.TrySetResult(); return release.Task; },
+            Delay = TimeSpan.FromMilliseconds(50),
+        }.ReplyText("never answers");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "work it out", CancellationToken.None);
+        await inModel.Task.WaitAsync(Patience);
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: true));
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        var result = (await fx.Store.GetMessagesAsync("s1")).Single(m => m.Message.Text.StartsWith("[Event: run-result]", StringComparison.Ordinal));
+        StringAssert.Contains(result.Message.Text, "run-1 was stopped by the user before it finished");
+        StringAssert.Contains(result.Message.Text, "Don't start it again unless they ask");
+        StringAssert.Contains(result.Message.Text, "sessions/run-1.jsonl");
+    }
+
+    // ── Stopping a queued run ──────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task AQueuedRun_Stop_MakesNoModelCall_EndsTheWait_AndLeavesTheSlotUsable()
+    {
+        var options = new KernelOptions { HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test", MaxConcurrentBackgroundRuns = 1 };
+        var slots = new BackgroundSlots(options);
+        var b = new ScriptedChatClient().ReplyText("b done");
+        using var fx = await new KernelFixture(
+            models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("run-b", b)),
+            options: options, slots: slots).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("run-b", SessionKinds.Run, "run-b");
+
+        // The only slot is held, so run-b's turn waits for it rather than racing another run for it.
+        await slots.AcquireAsync("held", CancellationToken.None);
+        await fx.Runner.SubmitAsync("run-b", InputKinds.Task, "task b", CancellationToken.None);
+        await UntilAsync(() => slots.Waiting == 1); // run-b waits for the slot
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-b", byUser: false));
+        await UntilAsync(async () => (await fx.Store.GetMessagesAsync("run-b")).Count > 0, "the stop was noted");
+        Assert.AreEqual(0, slots.Waiting, "the wait ended at once");
+        Assert.HasCount(0, b.Requests, "run-b made no model call");
+        Assert.AreEqual(1, slots.Running, "the held slot is untouched");
+        Assert.AreEqual("Stopped: this run was stopped before it finished.",
+            (await fx.Store.GetMessagesAsync("run-b")).Last().Message.Text, "the queued run's history says why it has no answer");
+
+        slots.Release("held"); // the slot is given back...
+        await slots.AcquireAsync("run-b", CancellationToken.None); // ...and the next run can still take it
+        Assert.AreEqual(1, slots.Running);
+        slots.Release("run-b");
+    }
+
+    // ── Stopping a run a restart left queued ───────────────────────────────
+
+    [TestMethod]
+    public async Task ARestartedQueuedRun_Stop_ClearsTheOpenRun_SoNoWorkerLoopsOnIt()
+    {
+        var run = new ScriptedChatClient().ReplyText("should not run");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Store.SetOpenRunAsync("run-1", "cut-short"); // a restart left it open, no turn yet
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        Assert.IsNull((await fx.Store.GetSessionAsync("run-1"))!.OpenRun, "the open run is cleared so the worker doesn't loop on it");
+        Assert.AreEqual("Stopped: this run was stopped before it finished.",
+            (await fx.Store.GetMessagesAsync("run-1")).Last().Message.Text);
+
+        await fx.Runner.StartAsync(CancellationToken.None); // a restart finds it has no work: no loop, no model call
+        Assert.HasCount(0, run.Requests);
+    }
+
+    [TestMethod]
+    public async Task ARestartedRunWaitingForASlot_Stop_EndsItsWorker_WithNoModelCall()
+    {
+        var options = new KernelOptions { HomeTimeZone = "UTC", DefaultModel = "test", MaxConcurrentBackgroundRuns = 1 };
+        var slots = new BackgroundSlots(options);
+        var run = new ScriptedChatClient().ReplyText("should not run");
+        using var fx = await new KernelFixture(models: Catalog(("test", run)), options: options, slots: slots).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test");
+        await fx.Store.SetOpenRunAsync("run-1", "cut-short");
+        await slots.AcquireAsync("held", CancellationToken.None);
+        await fx.Runner.StartAsync(CancellationToken.None); // the restart resumes it, and it waits for the slot
+        await UntilAsync(() => slots.Waiting == 1);
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        await fx.Runner.IdleAsync("run-1").WaitAsync(Patience); // its worker ends, and doesn't loop on the open run
+
+        Assert.IsNull((await fx.Store.GetSessionAsync("run-1"))!.OpenRun);
+        Assert.AreEqual(0, slots.Waiting);
+        Assert.HasCount(0, run.Requests);
+        Assert.HasCount(1, await fx.Store.GetMessagesAsync("run-1"), "the stop is noted once");
+        slots.Release("held");
+    }
+
+    [TestMethod]
+    public async Task List_KeepsAnActiveRun_OlderThanTheNewestFinishedOnes()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-old", SessionKinds.Run, "test", "s1");
+        await fx.Store.EnqueueAsync("run-old", InputKinds.Task, "still waiting");
+        for (var i = 0; i < 12; i++)
+            await fx.Store.GetOrCreateSessionAsync($"run-done{i}", SessionKinds.Run, "test", "s1");
+
+        var runs = await fx.Store.ListRunsAsync("s1", all: true, limit: 10);
+
+        Assert.HasCount(10, runs);
+        Assert.AreEqual(("run-old", "queued"), (runs[0].Id, runs[0].Status));
+    }
+
+    // ── A stop recurses to child runs ──────────────────────────────────────
+
+    [TestMethod]
+    public async Task AStop_RecursesToChildRuns_AndTheStoppedRunIsNotWoken()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var run = new ScriptedChatClient
+        {
+            Before = () => { inModel.TrySetResult(); return release.Task; },
+            Delay = TimeSpan.FromMilliseconds(50),
+        }.ReplyText("never answers");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Store.GetOrCreateSessionAsync("run-2", SessionKinds.Run, "runtest", "run-1"); // run-1's child, queued
+        await fx.Store.EnqueueAsync("run-2", InputKinds.Task, "child task");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "parent task", CancellationToken.None);
+        await inModel.Task.WaitAsync(Patience); // run-1 is working
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("run-2");
+
+        Assert.AreEqual("Stopped: this run was stopped before it finished.",
+            (await fx.Store.GetMessagesAsync("run-2")).Last().Message.Text, "the child was stopped too");
+        Assert.IsFalse(await fx.Store.HasPendingAsync("run-2"), "the child's queued task was dropped");
+        var parentTexts = (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text).ToList();
+        Assert.AreEqual("Stopped: this run was stopped before it finished.", parentTexts.Last());
+        Assert.IsFalse(parentTexts.Any(t => t.StartsWith("[Event: run-result]", StringComparison.Ordinal)),
+            "the child was stopped before it could finish and wake the stopped run");
+    }
+
+    // ── A stop landing after the turn's work ───────────────────────────────
+
+    [TestMethod]
+    public async Task AStopAfterTheTurnsWork_HandsNoOutcomeOn_AndHandsTheOperationsOnce()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var opsGate = new TaskCompletionSource();
+        var handOnReached = new TaskCompletionSource();
+        var owners = new GatedOwners(handOnReached, opsGate.Task);
+        var run = new ScriptedChatClient { Before = () => { inModel.TrySetResult(); return release.Task; } }.ReplyText("Answered.");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run)),
+            operations: owners).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "work it out", CancellationToken.None);
+        await inModel.Task.WaitAsync(Patience);
+        release.SetResult(); // the turn's work is done; it is handing the outcome on, held at the operations
+        await handOnReached.Task.WaitAsync(Patience); // the turn returned; the hand-on is under way
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false)); // the stop lands after the work
+        opsGate.SetResult(); // the hand-on resumes: it hands the operations over and skips the outcome
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        var (from, to) = owners.HandOvers.Single();
+        Assert.AreEqual("run-1", from);
+        Assert.AreEqual("s1", to);
+        Assert.IsEmpty(await fx.Store.GetMessagesAsync("s1"), "the stopped run handed no outcome on");
+    }
+
+    [TestMethod]
+    public async Task AStoppedRun_HandsItsOperationsToItsParent()
+    {
+        var inModel = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var owners = new RecordingOwners();
+        var run = new ScriptedChatClient
+        {
+            Before = () => { inModel.TrySetResult(); return release.Task; },
+            Delay = TimeSpan.FromMilliseconds(50),
+        }.ReplyText("never answers");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run)),
+            operations: owners).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "work it out", CancellationToken.None);
+        await inModel.Task.WaitAsync(Patience);
+        await fx.Runner.StopRunAsync("run-1", byUser: false);
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        var (from, to) = owners.HandOvers.Single();
+        Assert.AreEqual("run-1", from);
+        Assert.AreEqual("s1", to, "the stopped run's operations passed to the session that started it");
+    }
+
+    // ── Sending a message to a run ─────────────────────────────────────────
+
+    [TestMethod]
+    public async Task ASendToAWorkingRun_IsTakenInTheSameTurn()
+    {
+        var toolStarted = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var wait = AIFunctionFactory.Create(async () =>
+        {
+            toolStarted.SetResult();
+            await release.Task;
+            return "waited";
+        }, "wait");
+        var run = new ScriptedChatClient().CallTool("c1", "wait").ReplyText("Both done.");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run)),
+            tools: [wait]).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await toolStarted.Task.WaitAsync(Patience); // run-1 is working, held in the tool
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var caller = (await fx.Store.GetSessionAsync("s1"))!;
+        var text = await commands.SendAsync(caller, [InputKinds.User], "run-1", "more instructions", CancellationToken.None);
+        StringAssert.Contains(text, "joins its current turn");
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+
+        Assert.IsFalse(await fx.Store.HasPendingAsync("run-1"), "the running turn took the message");
+        var texts = (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text).ToList();
+        Assert.Contains("more instructions", texts);
+    }
+
+    [TestMethod]
+    public async Task ASendToAFinishedRun_StartsItAgain_AndItsOutcomeReachesTheParent()
+    {
+        var run = new ScriptedChatClient().ReplyText("First answer.").ReplyText("Second answer.");
+        using var fx = await new KernelFixture(models: Catalog(
+            ("test", new ScriptedChatClient().ReplyText("Noted.").ReplyText("Noted.").ReplyText("Noted.")),
+            ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1"); // the first outcome reached the parent
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var caller = (await fx.Store.GetSessionAsync("s1"))!;
+        var text = await commands.SendAsync(caller, [], "run-1", "follow-up", CancellationToken.None);
+        StringAssert.Contains(text, "runs again");
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        var runTexts = (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text).ToList();
+        Assert.Contains("follow-up", runTexts);
+        Assert.Contains("Second answer.", runTexts);
+        var parentTexts = (await fx.Store.GetMessagesAsync("s1")).Select(m => m.Message.Text).ToList();
+        Assert.IsTrue(parentTexts.Any(t => t.StartsWith("[Event: run-result]", StringComparison.Ordinal) && t.Contains("Second answer.")),
+            "the restarted run's outcome reached the parent");
+    }
+
+    [TestMethod]
+    public void TheSendKind_IsTheSpawnKindRule_FactoredOut()
+    {
+        Assert.AreEqual(InputKinds.UserTask, KernelTools.TaskKindOf([InputKinds.User]), "a message from a session the user spoke to carries the user on");
+        Assert.AreEqual(InputKinds.UserTask, KernelTools.TaskKindOf([InputKinds.UserTask, InputKinds.WatchChange]));
+        Assert.AreEqual(InputKinds.Task, KernelTools.TaskKindOf([]));
+        Assert.AreEqual(InputKinds.Task, KernelTools.TaskKindOf([InputKinds.Schedule]));
+    }
+
+    [TestMethod]
+    public async Task TheSendWaitingRefusal_IsTheSpawnOnes_FactoredOut()
+    {
+        var options = new KernelOptions { HomeTimeZone = "UTC", MaxConcurrentBackgroundRuns = 1, MaxWaitingBackgroundRuns = 1 };
+        var slots = new BackgroundSlots(options);
+        await slots.AcquireAsync("test", CancellationToken.None); // the only slot is held
+        using var cancel = new CancellationTokenSource();
+        var waiting = slots.AcquireAsync("test", cancel.Token); // another waits
+        await UntilAsync(() => slots.Waiting == 1);
+
+        StringAssert.Contains(KernelTools.WaitingRefusal(slots, options) ?? "", "already waiting for a slot");
+        Assert.IsNull(KernelTools.WaitingRefusal(new BackgroundSlots(new KernelOptions()), options), "with no limit there is no refusal");
+
+        cancel.Cancel();
+        try
+        {
+            await waiting;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        slots.Release("test");
+    }
+
+    // ── Ownership: another session's run ───────────────────────────────────
+
+    [TestMethod]
+    public async Task AnotherSessionsRun_CannotBeListedMessagedOrStopped()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("s2", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var stranger = (await fx.Store.GetSessionAsync("s2"))!;
+
+        Assert.AreEqual("This session has started no background runs.", await commands.ListAsync(stranger, CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+            await commands.SendAsync(stranger, [], "run-1", "message", CancellationToken.None));
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(async () =>
+            await commands.StopAsync(stranger, "run-1", CancellationToken.None));
+
+        var owner = (await fx.Store.GetSessionAsync("s1"))!;
+        Assert.Contains("run-1", await commands.ListAsync(owner, CancellationToken.None), "the session that started it sees it");
+    }
+
+    // ── Listing ────────────────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task List_ShowsActiveFirst_AndClipsTheTaskAndLatest()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-running", SessionKinds.Run, "test", "s1");
+        await fx.Store.EnqueueAsync("run-running", InputKinds.Task, new string('t', 250));
+        await fx.Store.AppendMessagesAsync("run-running", [new ChatMessage(ChatRole.Assistant, new string('l', 350))]);
+        await fx.Store.SetOpenRunAsync("run-running", "open");
+        await fx.Store.GetOrCreateSessionAsync("run-queued", SessionKinds.Run, "test", "s1");
+        await fx.Store.EnqueueAsync("run-queued", InputKinds.Task, "queued task");
+        await fx.Store.GetOrCreateSessionAsync("run-done", SessionKinds.Run, "test", "s1");
+        await fx.Store.GetOrCreateSessionAsync("run-tool", SessionKinds.Run, "test", "s1");
+        await fx.Store.AppendMessagesAsync("run-tool",
+            [new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("c1", "mytool")])]);
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var caller = (await fx.Store.GetSessionAsync("s1"))!;
+        var text = await commands.ListAsync(caller, CancellationToken.None);
+
+        var running = text.IndexOf("run-running", StringComparison.Ordinal);
+        var queued = text.IndexOf("run-queued", StringComparison.Ordinal);
+        var done = text.IndexOf("run-done", StringComparison.Ordinal);
+        var tool = text.IndexOf("run-tool", StringComparison.Ordinal);
+        Assert.IsTrue(running >= 0 && queued >= 0 && done >= 0 && tool >= 0, "all four runs are listed");
+        Assert.IsLessThan(Math.Min(done, tool), Math.Max(running, queued), "the running and queued runs come before the finished ones");
+        StringAssert.Contains(text, new string('t', 200) + "…");
+        Assert.DoesNotContain(new string('t', 250), text, "the task is clipped to 200 characters");
+        StringAssert.Contains(text, new string('l', 300) + "…");
+        Assert.DoesNotContain(new string('l', 350), text, "the latest is clipped to 300 characters");
+        StringAssert.Contains(text, "(calling mytool)");
+        StringAssert.Contains(text, "sessions/run-running.jsonl");
+    }
+
+    // ── Stopping a finished run ────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task AStopOfAFinishedRun_SaysItIsNotRunning()
+    {
+        using var fx = await new KernelFixture().InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var caller = (await fx.Store.GetSessionAsync("s1"))!;
+
+        StringAssert.Contains(await commands.StopAsync(caller, "run-1", CancellationToken.None), "is not running");
+        Assert.IsFalse(await fx.Runner.StopRunAsync("run-1", byUser: true), "a finished run is not stopped");
+        Assert.IsFalse(await fx.Runner.StopRunAsync("no-such-run", byUser: true), "an unknown id is not a run");
+        await fx.Store.GetOrCreateSessionAsync("s2", "user", "test");
+        Assert.IsFalse(await fx.Runner.StopRunAsync("s2", byUser: true), "a session that is not a run is not stopped");
+    }
+
+    private sealed class RecordingOwners : Mcp.IOperationOwners
+    {
+        public List<(string From, string To)> HandOvers { get; } = [];
+
+        public Task HandOverAsync(string from, string to, CancellationToken ct)
+        {
+            lock (HandOvers)
+                HandOvers.Add((from, to));
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>Owners whose hand-over signals it has begun and then waits for a gate, so a test can
+    /// hold a run's hand-on and land a stop on it.</summary>
+    private sealed class GatedOwners(TaskCompletionSource reached, Task gate) : Mcp.IOperationOwners
+    {
+        public List<(string From, string To)> HandOvers { get; } = [];
+
+        public async Task HandOverAsync(string from, string to, CancellationToken ct)
+        {
+            reached.TrySetResult();
+            await gate;
+            lock (HandOvers)
+                HandOvers.Add((from, to));
+        }
+    }
+}
