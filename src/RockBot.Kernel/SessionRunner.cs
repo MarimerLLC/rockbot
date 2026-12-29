@@ -255,11 +255,18 @@ public sealed class SessionRunner(
         }
         finally
         {
-            if (!_stopping.IsCancellationRequested)
-                await store.ClearStopAsync(sessionId, CancellationToken.None);
             lock (_gate)
                 _stops.Remove(sessionId);
             stop.Done.TrySetResult(stopped);
+            try
+            {
+                if (!_stopping.IsCancellationRequested)
+                    await store.ClearStopAsync(sessionId, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("The stop of run {SessionId} has ended but is still stored: {Error}", sessionId, ex.Message);
+            }
         }
     }
 
