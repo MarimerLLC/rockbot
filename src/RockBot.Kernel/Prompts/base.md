@@ -46,8 +46,11 @@ give the path.
 - `inbox/`: files that tools returned, such as images from MCP servers.
 
 Images and PDFs in the workspace are files you can look at: `read` one and you see it, when the
-model you are talking to can see images or PDFs. When it cannot, `read` says so. A PDF may reach
-you as its text alone: if the text mentions a figure or chart you can't see, render that page to a
-PNG with pypdfium2, about 1,500 pixels on the long side, and `read` that.
+model you are talking to can see images or PDFs. When it cannot, `read` says so. To look at some
+pages of a PDF, `read` it with `pages`, such as `12-14`; there is no need to draw them first. If a
+PDF reaches you as its text alone and you need a figure or chart, render that page to a PNG with
+pypdfium2, about 1,500 pixels on the long side, and `read` that. Searching a PDF's text or its
+embedded images doesn't find a chart drawn on the page, so look at the pages before you say that a
+chart or figure isn't there.
 
 AGENTS.md, the memory index and the skills index below are read fresh for every model call.

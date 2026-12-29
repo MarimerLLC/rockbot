@@ -211,10 +211,101 @@ public sealed class ReadVisionTests
         await fx.RunAsync("look at it");
 
         Assert.AreEqual(
-            $"results/huge.pdf is a PDF of 150 pages, over the 100-page limit for sending one to you. " +
-            "pypdf can split it into smaller files in the shell, and read those instead.",
+            "results/huge.pdf is a PDF of 150 pages, and you can look at 12 at a time. Read part of it with pages, such as 1-12. " +
+            "In the shell, pypdf finds the pages with the words you want, and pypdfium2 can draw small pictures of many " +
+            "pages on one sheet, to find a chart or figure that the text doesn't show.",
             fx.Events.OfType<ToolCallFinished>().Single().Result);
         Assert.IsEmpty(await fx.Store.LoadAttachmentsAsync([1]));
+    }
+
+    [TestMethod]
+    [DataRow(12, true)]
+    [DataRow(13, false)]
+    public async Task AWholePdf_IsAttached_OnlyWhenItFitsItsShareOfTheContext(int pages, bool attached)
+    {
+        // A quarter of the fixture's 100,000 tokens, at 2,000 a page.
+        var model = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/report.pdf" }).ReplyText("Done.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/report.pdf"] = VisionData.Pdf(pages: pages);
+        using var fx = await Fixture(model, sandbox, ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at the report");
+
+        Assert.HasCount(attached ? 1 : 0, await fx.Store.LoadAttachmentsAsync([1]));
+    }
+
+    [TestMethod]
+    public async Task PagesOfAPdf_GoBackAsAPdfOfTheirOwn()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "read", new() { ["path"] = "results/long.pdf", ["pages"] = "88-90, 3" }).ReplyText("A chart.");
+        var part = VisionData.Pdf(pages: 4);
+        var sandbox = PagesSandbox(count: 95, part);
+        // Over the limit whole, which doesn't matter: only the part is sent.
+        sandbox.Binaries["results/long.pdf"] = VisionData.Pdf(fill: FileMedia.MaxPdfBytes);
+        using var fx = await Fixture(model, sandbox, ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at page 88");
+
+        Assert.AreEqual($"[pdf results/long.pdf, PDF, pages 3,88-90 of 95, {FileMedia.Size(part.Length)}, attached]",
+            fx.Events.OfType<ToolCallFinished>().Single().Result);
+        var saved = (await fx.Store.LoadAttachmentsAsync([1], withData: true)).Single();
+        CollectionAssert.AreEqual(part, saved.Data);
+        Assert.AreEqual(4 * 2_000, saved.EstimatedTokens);
+        StringAssert.EndsWith(sandbox.Commands[1], " 3,88,89,90");
+        StringAssert.StartsWith(sandbox.Commands[^1], "rm -f .out/pages-", "the part is not left in the workspace");
+    }
+
+    [TestMethod]
+    public async Task MorePagesThanTheModelShouldTakeAtOnce_AreNotAttached()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "read", new() { ["path"] = "results/long.pdf", ["pages"] = "1-40" }).ReplyText("Too many.");
+        var sandbox = PagesSandbox(count: 95, VisionData.Pdf());
+        sandbox.Binaries["results/long.pdf"] = VisionData.Pdf(pages: 95);
+        using var fx = await Fixture(model, sandbox, ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at it");
+
+        StringAssert.StartsWith(fx.Events.OfType<ToolCallFinished>().Single().Result,
+            "That is 40 of the 95 pages of results/long.pdf, and you can look at 12 at a time.");
+        Assert.IsEmpty(await fx.Store.LoadAttachmentsAsync([1]));
+    }
+
+    [TestMethod]
+    public async Task PagesPypdfCannotTakeOut_SaysWhy()
+    {
+        var model = new ScriptedChatClient()
+            .CallTool("c1", "read", new() { ["path"] = "results/bad.pdf", ["pages"] = "2" }).ReplyText("It failed.");
+        var sandbox = new InMemorySandbox();
+        sandbox.Binaries["results/bad.pdf"] = VisionData.Pdf(pages: 5);
+        sandbox.OnExec = command => Task.FromResult(command.Contains("PdfWriter", StringComparison.Ordinal)
+            ? new ExecResult(1, false, "", "Traceback\nPdfReadError: broken xref\n", null, null)
+            : new ExecResult(0, false, "5\n", "", null, null));
+        using var fx = await Fixture(model, sandbox, ModelInputs.Pdfs).InitAsync();
+
+        await fx.RunAsync("look at page 2");
+
+        StringAssert.Contains(fx.Events.OfType<ToolCallFinished>().Single().Result,
+            "pypdf could not take those pages out of 'results/bad.pdf': PdfReadError: broken xref");
+    }
+
+    /// <summary>A sandbox whose pypdf counts <paramref name="count"/> pages and takes out <paramref name="part"/>.</summary>
+    private static InMemorySandbox PagesSandbox(int count, byte[] part)
+    {
+        var sandbox = new InMemorySandbox();
+        sandbox.OnExec = command =>
+        {
+            if (System.Text.RegularExpressions.Regex.Match(command, @"\.out/pages-\w+\.pdf") is { Success: true } match)
+            {
+                if (command.StartsWith("rm", StringComparison.Ordinal))
+                    sandbox.Binaries.TryRemove(match.Value, out _);
+                else
+                    sandbox.Binaries[match.Value] = part;
+            }
+            return Task.FromResult(new ExecResult(0, false, $"{count}\n", "", null, null));
+        };
+        return sandbox;
     }
 
     [TestMethod]
@@ -229,8 +320,7 @@ public sealed class ReadVisionTests
 
         Assert.AreEqual(
             $"results/big.pdf is a PDF of {FileMedia.Size(VisionData.Pdf(fill: FileMedia.MaxPdfBytes).Length)}, over the 8 MB limit " +
-            "for sending one to you. pypdf can split it into smaller files " +
-            "in the shell, and read that instead, or work with the file another way.",
+            "for sending one to you. Read part of it with pages, such as 1-10, or work with the file another way.",
             fx.Events.OfType<ToolCallFinished>().Single().Result);
     }
 

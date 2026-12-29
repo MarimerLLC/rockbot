@@ -213,16 +213,66 @@ public static class FileMedia
     /// <summary>Why nothing was attached: the file is over the cap, so say what it is and how to make one that fits.</summary>
     public static string TooLarge(string path, string kind, long size, int cap) =>
         $"{path} is a {(kind == "pdf" ? "PDF" : $"{Label(kind)} image")} of {Size(size)}, over the {cap / (1024 * 1024)} MB limit " +
-        $"for sending one to you. {(kind == "pdf" ? "pypdf can split it into smaller files" : "Pillow can make a smaller copy")} " +
-        "in the shell, and read that instead, or work with the file another way.";
+        $"for sending one to you. {(kind == "pdf" ? "Read part of it with pages, such as 1-10" : "Pillow can make a smaller copy in the shell, and read that instead")}, " +
+        "or work with the file another way.";
 
-    /// <summary>Why nothing was attached: an image too wide or tall, or a PDF with too many pages, for the model to take.</summary>
+    /// <summary>Why nothing was attached: an image too wide or tall for the model to take.</summary>
     public static string TooBig(string path, string kind, string what) =>
-        kind == "pdf"
-            ? $"{path} is a PDF of {what}, over the {MaxPdfPages}-page limit for sending one to you. " +
-              "pypdf can split it into smaller files in the shell, and read those instead."
-            : $"{path} is a {Label(kind)} image of {what} pixels, over the {MaxImageSide}-pixel limit on a side for sending one to you. " +
-              "Pillow can make a smaller copy in the shell, and read that instead.";
+        $"{path} is a {Label(kind)} image of {what} pixels, over the {MaxImageSide}-pixel limit on a side for sending one to you. " +
+        "Pillow can make a smaller copy in the shell, and read that instead.";
+
+    /// <summary>
+    /// The most pages of a PDF sent to this model at once: as many as fit in the share of its context
+    /// a compaction keeps. More would be dropped by the next compaction, and sent with every call until then.
+    /// </summary>
+    public static int MostPages(ModelEntry model) =>
+        Math.Clamp((int)(model.ContextWindowTokens * Compactor.KeepFraction / PageTokens), 1, MaxPdfPages);
+
+    /// <summary>
+    /// Why nothing was attached: the PDF, or the part of it asked for (<paramref name="of"/> is then
+    /// the whole count), is more pages than this model should be sent at once.
+    /// </summary>
+    public static string TooManyPages(string path, int pages, int most, int? of = null) =>
+        (of is null ? $"{path} is a PDF of {pages:N0} pages" : $"That is {pages:N0} of the {of:N0} pages of {path}") +
+        $", and you can look at {most} at a time. Read part of it with pages, such as 1-{most}. " +
+        "In the shell, pypdf finds the pages with the words you want, and pypdfium2 can draw small pictures of many " +
+        "pages on one sheet, to find a chart or figure that the text doesn't show.";
+
+    /// <summary>
+    /// The page numbers that <paramref name="text"/> names (<c>12-20</c>, <c>3,7-9</c>), in order and once
+    /// each. A range may run past the last page; one that starts there is refused, with the count.
+    /// </summary>
+    public static IReadOnlyList<int> Pages(string text, int count)
+    {
+        var pages = new SortedSet<int>();
+        foreach (var part in text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var ends = part.Split('-', StringSplitOptions.TrimEntries);
+            if (ends.Length > 2 || !Number(ends[0], out var first) || !Number(ends[^1], out var last) || first < 1 || last < first)
+                throw new SandboxException($"'{part}' is not a page or a range of pages; use numbers such as 12-20 or 3,7-9.");
+            if (first > count)
+                throw new SandboxException($"There is no page {first}: the PDF has {count:N0} pages.");
+            for (var page = first; page <= Math.Min(last, count); page++)
+                pages.Add(page);
+        }
+        return pages.Count > 0 ? [.. pages] : throw new SandboxException("No pages were named; use numbers such as 12-20 or 3,7-9.");
+
+        static bool Number(string text, out int value) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+    }
+
+    /// <summary>Sorted page numbers as text, runs shortened: <c>3,7-9</c>.</summary>
+    public static string Ranges(IReadOnlyList<int> pages)
+    {
+        var runs = new List<string>();
+        for (var i = 0; i < pages.Count; i++)
+        {
+            var first = pages[i];
+            while (i + 1 < pages.Count && pages[i + 1] == pages[i] + 1)
+                i++;
+            runs.Add(first == pages[i] ? $"{first}" : $"{first}-{pages[i]}");
+        }
+        return string.Join(',', runs);
+    }
 
     /// <summary>Why nothing was attached: the session's model cannot be shown this kind of file.</summary>
     public static string CannotSee(string path, string kind, long size, int? pages, string alias) =>

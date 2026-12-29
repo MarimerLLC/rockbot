@@ -95,4 +95,31 @@ public sealed class FileMediaTests
 
         Assert.AreEqual(without + 1_280, with);
     }
+
+    [TestMethod]
+    [DataRow("7", "7")]
+    [DataRow("12-14", "12-14")]
+    [DataRow(" 9, 2-3 ,3-4,", "2-4,9")]
+    [DataRow("18-99", "18-20")]
+    public void Pages_AreReadInOrderAndOnce_AndStopAtTheLastPage(string text, string expected) =>
+        Assert.AreEqual(expected, FileMedia.Ranges(FileMedia.Pages(text, count: 20)));
+
+    [TestMethod]
+    [DataRow("0", "not a page")]
+    [DataRow("5-2", "not a page")]
+    [DataRow("1-2-3", "not a page")]
+    [DataRow("-4", "not a page")]
+    [DataRow("all", "not a page")]
+    [DataRow("21-30", "There is no page 21: the PDF has 20 pages")]
+    [DataRow(",", "No pages were named")]
+    public void Pages_ThatNameNone_SayWhatIsWrong(string text, string expected) =>
+        StringAssert.Contains(Assert.ThrowsExactly<SandboxException>(() => FileMedia.Pages(text, count: 20)).Message, expected);
+
+    [TestMethod]
+    [DataRow(262_144, 32)]
+    [DataRow(200_000, 25)]
+    [DataRow(4_000, 1)]
+    [DataRow(1_000_000, FileMedia.MaxPdfPages)]
+    public void MostPages_IsAQuarterOfTheContext_WithinThePageLimit(int window, int expected) =>
+        Assert.AreEqual(expected, FileMedia.MostPages(new ModelEntry("m", new ScriptedChatClient(), window)));
 }

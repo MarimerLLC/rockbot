@@ -157,6 +157,41 @@ public sealed class DockerSandboxTests
     }
 
     [TestMethod]
+    public async Task PagesOfAPdf_AreTakenOutForTheModel()
+    {
+        await _sandbox.WriteFileAsync("long.py", """
+            from reportlab.pdfgen.canvas import Canvas
+            canvas = Canvas("it's long.pdf", pagesize=(612, 792))
+            for n in range(1, 61):
+                canvas.drawString(100, 700, f"This is page {n}.")
+                canvas.showPage()
+            canvas.save()
+            """, CancellationToken.None);
+        Assert.AreEqual(0, (await _sandbox.ExecAsync("python3 long.py", null, 60, CancellationToken.None)).ExitCode);
+        var read = Kernel.Workspace.WorkspaceTools.Create(_sandbox, new Kernel.ModelCatalog(
+            [new Kernel.ModelEntry("test", null!, 100_000, Inputs: Kernel.ModelInputs.Pdfs)])).Single(t => t.Name == "read");
+        var attached = new List<Kernel.ToolAttachment>();
+        async Task<string> Read(string? pages) => (await read.InvokeAsync(new Microsoft.Extensions.AI.AIFunctionArguments(
+            new Dictionary<string, object?> { ["path"] = "it's long.pdf", ["pages"] = pages })
+        {
+            Context = new Dictionary<object, object?>
+            {
+                [Kernel.ToolSet.SessionKey] = new Kernel.Store.SessionInfo("s1", "user", null, "test", DateTimeOffset.UtcNow, null),
+                [Kernel.ToolSet.AttachmentsKey] = attached,
+            },
+        }))!.ToString()!;
+
+        StringAssert.StartsWith(await Read(null), "it's long.pdf is a PDF of 60 pages, and you can look at 12 at a time.");
+        StringAssert.Contains(await Read("58-70,2"), "pages 2,58-60 of 60");
+
+        await _sandbox.WriteBytesAsync("part.pdf", attached.Single().Bytes, CancellationToken.None);
+        var text = await _sandbox.ExecAsync(
+            "python3 -c 'import pypdf; print([p.extract_text().strip() for p in pypdf.PdfReader(\"part.pdf\").pages])'; ls .out/pages-* 2>/dev/null",
+            null, 60, CancellationToken.None);
+        Assert.AreEqual("['This is page 2.', 'This is page 58.', 'This is page 59.', 'This is page 60.']", text.Stdout.Trim());
+    }
+
+    [TestMethod]
     public async Task OldOfficeFiles_ConvertToOnesTheLibrariesRead_AndToPdf_SeveralAtOnce()
     {
         await _sandbox.WriteFileAsync("office.py", """
