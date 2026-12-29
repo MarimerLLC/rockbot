@@ -72,7 +72,7 @@ matches. Through OpenRouter it sends no earlier thinking.
 OpenAI-compatible endpoint; set `Pdfs` there only when the server takes PDF file parts.
 
 The model looks at a PDF with its `read` tool, all of it or some pages (`pages`: `12-20`). It can look
-at as many pages at once as fit in a quarter of its `ContextWindowTokens`, at 2,000 tokens a page, and
+at as many pages in one step as fit in a quarter of its `ContextWindowTokens`, at 2,000 tokens a page, and
 never more than 100: 25 pages for a 200,000-token window. For a longer PDF, `read` answers with the
 page count and asks for a range.
 

@@ -160,10 +160,21 @@ public sealed class DockerSandboxTests
     public async Task PagesOfAPdf_AreTakenOutForTheModel()
     {
         await _sandbox.WriteFileAsync("long.py", """
+            import random
+            from PIL import Image
+            from reportlab.lib.pdfencrypt import StandardEncryption
+            from reportlab.lib.utils import ImageReader
             from reportlab.pdfgen.canvas import Canvas
-            canvas = Canvas("it's long.pdf", pagesize=(612, 792))
+            # Encrypted, but it opens without a password, as a PDF that may not be printed does.
+            canvas = Canvas("it's long.pdf", pagesize=(612, 792), encrypt=StandardEncryption("", "owner", canPrint=0, strength=128))
             for n in range(1, 61):
+                canvas.bookmarkPage(f"p{n}")
                 canvas.drawString(100, 700, f"This is page {n}.")
+                # Each page links to the next, which must not bring that page along, and all are over 8 MB.
+                if n < 60:
+                    canvas.linkRect("", f"p{n + 1}", (100, 100, 200, 120))
+                noise = Image.frombytes("RGB", (250, 250), random.randbytes(250 * 250 * 3))
+                canvas.drawImage(ImageReader(noise), 100, 200, 300, 300)
                 canvas.showPage()
             canvas.save()
             """, CancellationToken.None);
@@ -184,6 +195,7 @@ public sealed class DockerSandboxTests
         StringAssert.StartsWith(await Read(null), "it's long.pdf is a PDF of 60 pages, and you can look at 12 at a time.");
         StringAssert.Contains(await Read("58-70,2"), "pages 2,58-60 of 60");
 
+        Assert.IsLessThan(2_000_000, attached.Single().Bytes.Length, "four pages, not the pages they link to");
         await _sandbox.WriteBytesAsync("part.pdf", attached.Single().Bytes, CancellationToken.None);
         var text = await _sandbox.ExecAsync(
             "python3 -c 'import pypdf; print([p.extract_text().strip() for p in pypdf.PdfReader(\"part.pdf\").pages])'; ls .out/pages-* 2>/dev/null",

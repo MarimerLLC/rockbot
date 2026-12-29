@@ -51,7 +51,7 @@ public static class WorkspaceTools
                 [Description("File path, relative to /work.")] string path,
                 [Description("First line to read, from 1. Default 1.")] int offset = 1,
                 [Description("Most lines to read. Default 2000.")] int limit = DefaultReadLines,
-                [Description("For a PDF: the pages to look at, such as 12-20 or 3,7-9. Default: all of them.")] string? pages = null,
+                [Description("For a PDF: the pages to look at, as text, such as \"12-20\", \"3,7-9\" or \"71\". Default: all of them.")] string? pages = null,
                 CancellationToken ct = default) =>
                 await ReadAsync(context, sandbox, models, path, offset, limit, pages, ct),
             "read",
@@ -128,7 +128,7 @@ public static class WorkspaceTools
 
         var bytes = await ReadCappedAsync(sandbox, path, FileMedia.MaxImageBytes, ct);
         if (bytes is null)
-            return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct), FileMedia.MaxImageBytes);
+            return FileMedia.TooLarge(path, kind, await SizeAsync(sandbox, path, ct));
         var details = new List<string> { $"image {path}", FileMedia.Label(kind) };
         if (FileMedia.Dimensions(kind, bytes) is { } size)
         {
@@ -148,66 +148,63 @@ public static class WorkspaceTools
         AIFunctionArguments context, ISandbox sandbox, ModelEntry model, string path, string? pages, CancellationToken ct)
     {
         var most = FileMedia.MostPages(model);
-        byte[]? bytes;
-        string what;
-        int shown;
-        if (string.IsNullOrWhiteSpace(pages))
-        {
-            bytes = await ReadCappedAsync(sandbox, path, FileMedia.MaxPdfBytes, ct);
-            if (bytes is null)
-                return FileMedia.TooLarge(path, "pdf", await SizeAsync(sandbox, path, ct), FileMedia.MaxPdfBytes);
-            shown = await PypdfCountAsync(sandbox, path, ct) ?? FileMedia.PageCount(bytes);
-            if (shown > most)
-                return FileMedia.TooManyPages(path, shown, most);
-            what = $"{shown.ToString("N0", CultureInfo.InvariantCulture)} pages";
-        }
-        else
-        {
-            var count = await PypdfCountAsync(sandbox, path, ct)
-                ?? throw new SandboxException($"pypdf could not open '{path}', so its pages can't be read separately.");
-            var wanted = FileMedia.Pages(pages, count);
-            shown = wanted.Count;
-            if (shown > most)
-                return FileMedia.TooManyPages(path, shown, most, count);
-            bytes = await TakePagesAsync(sandbox, path, wanted, ct);
-            if (bytes is null)
-                return $"Pages {pages.Trim()} of {path} are over the {FileMedia.MaxPdfBytes / (1024 * 1024)} MB limit for sending. " +
-                    "Read fewer at a time, or render them to smaller images with pypdfium2 in the shell and read those.";
-            what = $"pages {FileMedia.Ranges(wanted)} of {count.ToString("N0", CultureInfo.InvariantCulture)}";
-        }
+        var counted = await PdfiumAsync(sandbox, "print(len(r))", Quoted(path), ct);
+        if (counted.ExitCode != 0 || !int.TryParse(counted.Stdout.Trim(), out var count))
+            throw new SandboxException($"Could not open the PDF '{path}': {Reason(counted)}");
+        var wanted = string.IsNullOrWhiteSpace(pages) ? null : FileMedia.Pages(pages, count);
+        var shown = wanted?.Count ?? count;
+        if (shown > most)
+            return FileMedia.TooManyPages(path, shown, most, wanted is null ? null : count);
+        if (!ToolSet.TakePages(context, shown, most))
+            return $"Not read: with the other PDF pages you asked for in this step, that is over the {most} you can look at at a time. " +
+                $"Read {path} again after you have looked at those.";
 
-        ToolSet.Attach(context, [new ToolAttachment(FileMedia.PdfMediaType, bytes, FileMedia.Estimate(FileMedia.PdfMediaType, bytes, shown), path)]);
+        var bytes = wanted is null
+            ? await ReadCappedAsync(sandbox, path, FileMedia.MaxPdfBytes, ct)
+            : await PartAsync(sandbox, path, wanted, ct);
+        if (bytes is null)
+            return FileMedia.PdfTooLarge(path, wanted, shown);
+        var what = (wanted is null ? "" : $"pages {FileMedia.Ranges(wanted)} of ") + count.ToString("N0", CultureInfo.InvariantCulture)
+            + (wanted is null ? " pages" : "");
+        ToolSet.Attach(context, [new ToolAttachment(FileMedia.PdfMediaType, bytes, shown * FileMedia.PageTokens, path)]);
         return $"[pdf {path}, PDF, {what}, {FileMedia.Size(bytes.Length)}, attached]";
     }
 
     /// <summary>
-    /// The PDF's page count from pypdf in the sandbox, which reads pages an object stream hides from
-    /// a byte scan; null when the sandbox cannot answer (no pypdf, a bad file, a failed command).
+    /// Runs Python on a PDF, open as <c>r</c>. pdfium, not pypdf: it opens an encrypted PDF that needs no
+    /// password, and a page it takes out doesn't bring along the pages it links to.
     /// </summary>
-    private static async Task<int?> PypdfCountAsync(ISandbox sandbox, string path, CancellationToken ct)
-    {
-        var result = await sandbox.ExecAsync(
-            $"python3 -c 'import sys,pypdf; print(len(pypdf.PdfReader(sys.argv[1]).pages))' {Quoted(path)}", null, 30, ct);
-        return result.ExitCode == 0 && int.TryParse(result.Stdout.Trim(), out var pages) ? pages : null;
-    }
+    private static Task<ExecResult> PdfiumAsync(ISandbox sandbox, string code, string arguments, CancellationToken ct) =>
+        sandbox.ExecAsync($"python3 -c 'import sys,pypdfium2 as p; r=p.PdfDocument(sys.argv[1]); {code}' {arguments}", null, 60, ct);
+
+    /// <summary>Why a command failed, for the model: the last line of its errors.</summary>
+    private static string Reason(ExecResult result) =>
+        result.TimedOut ? "it took too long." : result.Stderr.Trim().Split('\n')[^1] is { Length: > 0 } line ? line : "the sandbox gave no reason.";
 
     /// <summary>Those pages as a PDF of their own, or null when it is over the size limit.</summary>
-    private static async Task<byte[]?> TakePagesAsync(ISandbox sandbox, string path, IReadOnlyList<int> pages, CancellationToken ct)
+    private static async Task<byte[]?> PartAsync(ISandbox sandbox, string path, IReadOnlyList<int> pages, CancellationToken ct)
     {
         var part = $".out/pages-{Guid.NewGuid():N}.pdf";
         try
         {
-            var result = await sandbox.ExecAsync(
-                "mkdir -p .out && python3 -c 'import sys,pypdf; r=pypdf.PdfReader(sys.argv[1]); w=pypdf.PdfWriter(); " +
-                $"[w.add_page(r.pages[int(n)-1]) for n in sys.argv[3].split(\",\")]; w.write(sys.argv[2])' {Quoted(path)} {part} {string.Join(',', pages)}",
-                null, 60, ct);
+            var result = await PdfiumAsync(sandbox,
+                "import os; os.makedirs(\".out\",exist_ok=True); w=p.PdfDocument.new(); " +
+                "w.import_pages(r,[int(n)-1 for n in sys.argv[3].split(\",\")]); w.save(sys.argv[2])",
+                $"{Quoted(path)} {part} {string.Join(',', pages)}", ct);
             if (result.ExitCode != 0)
-                throw new SandboxException($"pypdf could not take those pages out of '{path}': {result.Stderr.Trim().Split('\n')[^1]}");
+                throw new SandboxException($"Could not take those pages out of '{path}': {Reason(result)}");
             return await ReadCappedAsync(sandbox, part, FileMedia.MaxPdfBytes, ct);
         }
         finally
         {
-            await sandbox.ExecAsync($"rm -f {part}", null, 30, CancellationToken.None);
+            try
+            {
+                await sandbox.ExecAsync($"rm -f {part}", null, 30, CancellationToken.None);
+            }
+            catch (SandboxException)
+            {
+                // The sandbox went away: what stopped the read matters more than the file left behind.
+            }
         }
     }
 

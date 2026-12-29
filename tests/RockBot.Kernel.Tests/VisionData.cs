@@ -33,14 +33,6 @@ internal static class VisionData
         return Bytes(System.Text.Encoding.ASCII.GetBytes(text), Fill(fill));
     }
 
-    /// <summary>
-    /// A PDF 1.5 and later holds its pages in an object stream: no <c>/Type /Page</c> is in the
-    /// clear for a byte scan to count, only the tree's <c>/Count</c>.
-    /// </summary>
-    internal static byte[] PdfObjectStreams(int pages = 1, int fill = 1024) =>
-        Bytes($"%PDF-1.5\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n" +
-              $"2 0 obj\n<< /Type /Pages /Kids [] /Count {pages} >>\nendobj\n", Fill(fill));
-
     /// <summary>The ids a tool result's attachments are stored under, as the loop stores them.</summary>
     internal static FunctionResultContent WithIds(FunctionResultContent result, IReadOnlyList<long> ids)
     {

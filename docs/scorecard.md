@@ -549,7 +549,7 @@ server sends the model such a PDF as its text alone, so only a rendered page sho
 
 `scenarios/pdf-long-chart.json` asks which page of a 90-page PDF has a bar chart. The chart is drawn as
 vectors and has no words, so searching the text or the embedded images doesn't find it. `read` used to
-send such a PDF whole, about 200,000 tokens; now it gives the page count and asks for a range. The
+send such a PDF whole; now it gives the page count and asks for a range. The
 alias ran with `ModelId` `qwen4-35b-a3b`, a 262,144-token window and a server that takes PDFs. Main
 at 74ba005 is the version before the change.
 
@@ -562,6 +562,8 @@ at 74ba005 is the version before the change.
 | 1036 | after | local | 2026-12-29 | pass | 16 | 142,981 | 118,784 | 2,943 | 0 | 27 |
 | 1036 | after | local | 2026-12-29 | pass | 10 | 66,680 | 54,272 | 1,105 | 0 | 17 |
 | 1036 | after | local | 2026-12-29 | pass | 18 | 223,359 | 186,368 | 3,197 | 0 | 40 |
+| 1036 | after | local | 2026-12-29 | pass | 15 | 119,470 | 96,256 | 2,033 | 0 | 31 |
+| 1036 | after | local | 2026-12-29 | pass | 19 | 164,335 | 131,072 | 5,062 | 0 | 124 |
 
 - The model finds the page with small pictures of many pages on one sheet or a scan for drawing
   operators, then draws that page as a PNG and reads it. It didn't choose `pages` in these runs; it

@@ -34,7 +34,7 @@ public static class FileMedia
     private const int DefaultImageTokens = 1_600;
 
     /// <summary>The tokens a page of a PDF is worth.</summary>
-    private const int PageTokens = 2_000;
+    public const int PageTokens = 2_000;
 
     private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -111,68 +111,11 @@ public static class FileMedia
         _ => null,
     };
 
-    /// <summary>
-    /// What the file costs in the token estimate: an image is worth its pixels over 750 (capped),
-    /// a PDF its pages. <paramref name="pages"/> is the page count when one is known beyond what
-    /// the bytes say, so the estimate matches what the attached line reports.
-    /// </summary>
-    public static int Estimate(string mediaType, ReadOnlySpan<byte> bytes, int? pages = null) =>
-        mediaType == PdfMediaType ? Math.Max(1, pages ?? PageCount(bytes)) * PageTokens
-            : Dimensions(MediaTypeToKind(mediaType), bytes) is { } size
-                ? Math.Min(DefaultImageTokens, size.Width * size.Height / 750)
-                : DefaultImageTokens;
-
-    /// <summary>
-    /// The pages a PDF holds: the page objects in the clear, or the <c>/Count</c> of their tree —
-    /// a PDF 1.5 and later can keep the pages in object streams, where the scan sees none — the
-    /// larger of the two; at least one.
-    /// </summary>
-    public static int PageCount(ReadOnlySpan<byte> bytes)
-    {
-        var scanned = 0;
-        var tree = 0;
-        for (var i = 0; i + 10 <= bytes.Length; i++)
-        {
-            if (!Matches(bytes, i, "/Type"))
-                continue;
-            var end = i + 5;
-            while (end < bytes.Length && bytes[end] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
-                end++;
-            if (!Matches(bytes, end, "/Page"))
-                continue;
-            if (end + 5 < bytes.Length && char.IsAsciiLetter((char)bytes[end + 5]))
-            {
-                // '/Pages' is the tree of them, not one: its /Count is the page count even when
-                // the pages themselves are compressed away.
-                tree = Math.Max(tree, CountNear(bytes, end + 6, "/Count"));
-                continue;
-            }
-            scanned++;
-        }
-        return Math.Max(Math.Max(scanned, tree), 1);
-    }
-
-    /// <summary>The number after <paramref name="key"/> near <paramref name="from"/>, or 0 when there is none.</summary>
-    private static int CountNear(ReadOnlySpan<byte> bytes, int from, string key)
-    {
-        var start = Math.Max(0, from - 512);
-        var stop = Math.Min(bytes.Length, from + 2048);
-        for (var i = start; i + key.Length <= stop; i++)
-        {
-            if (!Matches(bytes, i, key))
-                continue;
-            var j = i + key.Length;
-            while (j < stop && bytes[j] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
-                j++;
-            var value = 0;
-            var digits = j;
-            while (j < stop && (byte)(bytes[j] - '0') <= 9)
-                value = value * 10 + bytes[j++] - '0';
-            if (j > digits)
-                return value;
-        }
-        return 0;
-    }
+    /// <summary>What an image costs in the token estimate: its pixels over 750, capped.</summary>
+    public static int Estimate(string mediaType, ReadOnlySpan<byte> bytes) =>
+        Dimensions(MediaTypeToKind(mediaType), bytes) is { } size
+            ? Math.Min(DefaultImageTokens, size.Width * size.Height / 750)
+            : DefaultImageTokens;
 
     /// <summary>
     /// A JPEG's width and height from its first SOF marker (FFC0 to FFCF, minus FFC4, FFC8 and
@@ -210,11 +153,16 @@ public static class FileMedia
     /// <summary>How big a file is, for the model: <c>84 KB</c>.</summary>
     public static string Size(long bytes) => (bytes / 1024.0).ToString("N0", CultureInfo.InvariantCulture) + " KB";
 
-    /// <summary>Why nothing was attached: the file is over the cap, so say what it is and how to make one that fits.</summary>
-    public static string TooLarge(string path, string kind, long size, int cap) =>
-        $"{path} is a {(kind == "pdf" ? "PDF" : $"{Label(kind)} image")} of {Size(size)}, over the {cap / (1024 * 1024)} MB limit " +
-        $"for sending one to you. {(kind == "pdf" ? "Read part of it with pages, such as 1-10" : "Pillow can make a smaller copy in the shell, and read that instead")}, " +
-        "or work with the file another way.";
+    /// <summary>Why nothing was attached: the image is over the cap, so say what it is and how to make one that fits.</summary>
+    public static string TooLarge(string path, string kind, long size) =>
+        $"{path} is a {Label(kind)} image of {Size(size)}, over the {MaxImageBytes / (1024 * 1024)} MB limit " +
+        "for sending one to you. Pillow can make a smaller copy in the shell, and read that instead, or work with the file another way.";
+
+    /// <summary>Why nothing was attached: the PDF, or the <paramref name="wanted"/> pages of it, are over the cap.</summary>
+    public static string PdfTooLarge(string path, IReadOnlyList<int>? wanted, int shown) =>
+        $"{(wanted is null ? $"{path} is a PDF of {shown} pages," : $"Pages {Ranges(wanted)} of {path} are")} over the {MaxPdfBytes / (1024 * 1024)} MB limit " +
+        $"for sending to you. {(shown > 1 ? "Read fewer pages at a time with pages, or render" : "Render")} them to smaller images " +
+        "with pypdfium2 in the shell and read those.";
 
     /// <summary>Why nothing was attached: an image too wide or tall for the model to take.</summary>
     public static string TooBig(string path, string kind, string what) =>
@@ -222,8 +170,8 @@ public static class FileMedia
         "Pillow can make a smaller copy in the shell, and read that instead.";
 
     /// <summary>
-    /// The most pages of a PDF sent to this model at once: as many as fit in the share of its context
-    /// a compaction keeps. More would be dropped by the next compaction, and sent with every call until then.
+    /// The most pages of PDFs sent to this model in one step: about a quarter of its context, so that
+    /// they leave room for the work, are not sent whole with every later call, and outlast a compaction.
     /// </summary>
     public static int MostPages(ModelEntry model) =>
         Math.Clamp((int)(model.ContextWindowTokens * Compactor.KeepFraction / PageTokens), 1, MaxPdfPages);

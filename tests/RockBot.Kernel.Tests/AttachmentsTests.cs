@@ -95,6 +95,7 @@ public sealed class AttachmentsTests
         var first = new ScriptedChatClient().CallTool("c1", "read", new() { ["path"] = "results/report.pdf" }).ReplyText("Four pages.");
         var sandbox = new InMemorySandbox();
         sandbox.Binaries["results/report.pdf"] = VisionData.Pdf(pages: 2);
+        sandbox.OnExec = _ => Task.FromResult(new ExecResult(0, false, "2\n", "", null, null));
         using var looked = await ReadVisionTests.Fixture(first, sandbox, ModelInputs.Pdfs).InitAsync();
         await looked.RunAsync("look at the report");
 
