@@ -232,8 +232,10 @@ public sealed class AgentLoop
 
             var (session, history, messages) = await BuildAsync(sessionId, model, looked, ct);
             var estimated = await _compactor.EstimateAsync(messages, ct);
-            if (_compactor.IsDue(model, messages, estimated)
-                && await TryCompactAsync(session, runId, model, history, messages[0], metrics, ct))
+            // The Main conversation may have an earlier compaction limit; read only when it is set.
+            var isMain = _options.MainCompactAtTokens > 0 && await _store.GetMainThreadAsync(ct) == sessionId;
+            if (_compactor.IsDue(model, messages, estimated, isMain)
+                && await TryCompactAsync(session, runId, model, history, messages[0], isMain, metrics, ct))
                 (_, _, messages) = await BuildAsync(sessionId, model, looked, ct);
 
             var response = await CallAsync(sessionId, runId, model, messages, estimated, chatOptions, looked, emit, metrics, fellBack, ct);
@@ -334,13 +336,14 @@ public sealed class AgentLoop
 
     /// <summary>Compacts, or logs why it could not: a failed summary leaves the prompt as it was.</summary>
     private async Task<bool> TryCompactAsync(
-        SessionInfo session, string runId, ModelEntry model, IReadOnlyList<StoredMessage> history, ChatMessage system,
+        SessionInfo session, string runId, ModelEntry model, IReadOnlyList<StoredMessage> history, ChatMessage system, bool isMain,
         KernelDiagnostics.RunMetrics metrics, CancellationToken ct)
     {
         try
         {
             var compacted = await _compactor.CompactAsync(
-                session, model, history, Compactor.Estimate(system), r => RecordUsageAsync(session.Id, runId, model, r, metrics), ct);
+                session, model, history, Compactor.Estimate(system), isMain,
+                r => RecordUsageAsync(session.Id, runId, model, r, metrics), ct);
             KernelDiagnostics.Compacted(model.Alias, compacted ? "done" : "skipped");
             return compacted;
         }

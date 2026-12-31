@@ -8,8 +8,8 @@ internal sealed class StopCommand : AsyncCommand<StopCommand.Settings>
 {
     public sealed class Settings : HostSettings
     {
-        [CommandArgument(0, "<THREAD>"), Description("The thread (session) id whose run to stop.")]
-        public string Thread { get; init; } = "";
+        [CommandArgument(0, "[THREAD]"), Description("The thread (session) id whose run to stop. Default: the Main conversation, else cli.")]
+        public string? Thread { get; init; }
     }
 
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings)
@@ -17,9 +17,11 @@ internal sealed class StopCommand : AsyncCommand<StopCommand.Settings>
         using var http = settings.CreateClient();
         if (http is null)
             return 2;
+        if (await settings.ResolveThreadAsync(http, settings.Thread) is not { } thread)
+            return 1;
         return await ApprovalCalls.RunAsync(async () =>
         {
-            using var response = await http.PostAsync($"/agui/threads/{Uri.EscapeDataString(settings.Thread)}/cancel", null);
+            using var response = await http.PostAsync($"/agui/threads/{Uri.EscapeDataString(thread)}/cancel", null);
             var body = await response.Content.ReadAsStringAsync();
             if (!response.IsSuccessStatusCode)
             {
@@ -28,8 +30,8 @@ internal sealed class StopCommand : AsyncCommand<StopCommand.Settings>
             }
             var stopped = JsonNode.Parse(body)?["stopped"]?.GetValue<bool>() == true;
             AnsiConsole.MarkupLine(stopped
-                ? $"Stopped the run in {Markup.Escape(settings.Thread)}."
-                : $"Nothing was running in {Markup.Escape(settings.Thread)}.");
+                ? $"Stopped the run in {Markup.Escape(thread)}."
+                : $"Nothing was running in {Markup.Escape(thread)}.");
             return 0;
         });
     }

@@ -26,6 +26,8 @@ public sealed class SessionRunner(
     // its own worker ends the stop (EndStopAsync), once its turn is over.
     private readonly Dictionary<string, RunStop> _stops = [];
     private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
+    // Listeners of every session's events, whoever the session is (the Host's thread news).
+    private ImmutableList<Func<TurnEvent, ValueTask>> _allListeners = [];
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>The slots the runner's background turns take, or null when there are no limits.</summary>
@@ -67,6 +69,13 @@ public sealed class SessionRunner(
     {
         _listeners.AddOrUpdate(sessionId, _ => [listener], (_, list) => list.Add(listener));
         return new Subscription(() => _listeners.AddOrUpdate(sessionId, _ => [], (_, list) => list.Remove(listener)));
+    }
+
+    /// <summary>Sends every session's events to <paramref name="listener"/> until the result is disposed.</summary>
+    public IDisposable SubscribeAll(Func<TurnEvent, ValueTask> listener)
+    {
+        ImmutableInterlocked.Update(ref _allListeners, list => list.Add(listener));
+        return new Subscription(() => ImmutableInterlocked.Update(ref _allListeners, list => list.Remove(listener)));
     }
 
     /// <summary>Completes when the session has no worker running (for tests and shutdown).</summary>
@@ -463,9 +472,7 @@ public sealed class SessionRunner(
 
     private async ValueTask BroadcastAsync(string sessionId, TurnEvent e)
     {
-        if (!_listeners.TryGetValue(sessionId, out var listeners))
-            return;
-        foreach (var listener in listeners)
+        foreach (var listener in _allListeners.Concat(_listeners.GetValueOrDefault(sessionId) ?? []))
         {
             try
             {

@@ -59,6 +59,32 @@ internal class HostSettings : CommandSettings
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return http;
     }
+
+    /// <summary>
+    /// The thread a command uses: the one asked for, else the Host's Main conversation, else <c>cli</c>.
+    /// Null, with the reason printed, when the Host can't say: a chat never falls back to a thread the
+    /// user didn't mean.
+    /// </summary>
+    public async Task<string?> ResolveThreadAsync(HttpClient http, string? requested)
+    {
+        if (!string.IsNullOrWhiteSpace(requested))
+            return requested;
+        try
+        {
+            using var response = await http.GetAsync("/agui/threads?limit=1");
+            if (!response.IsSuccessStatusCode)
+            {
+                AnsiConsole.MarkupLine($"[red]{(int)response.StatusCode}: {Markup.Escape(await response.Content.ReadAsStringAsync())}[/]");
+                return null;
+            }
+            return JsonNode.Parse(await response.Content.ReadAsStringAsync())?["main"]?.GetValue<string>() ?? "cli";
+        }
+        catch (HttpRequestException ex)
+        {
+            AnsiConsole.MarkupLine($"[red]Cannot reach the host: {Markup.Escape(ex.Message)}[/]");
+            return null;
+        }
+    }
 }
 
 /// <summary>Chat with a RockBot host over AG-UI: a REPL, or one prompt with <c>-p</c>.</summary>
@@ -69,8 +95,8 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
         [CommandOption("-p|--prompt <TEXT>"), Description("Send one message, print the reply and exit.")]
         public string? Prompt { get; init; }
 
-        [CommandOption("--thread <ID>"), Description("Thread (session) id. Default: cli.")]
-        public string Thread { get; init; } = "cli";
+        [CommandOption("--thread <ID>"), Description("Thread (session) id. Default: the Main conversation, else cli.")]
+        public string? Thread { get; init; }
 
         [CommandOption("--model <NAME>"), Description("Model for a new thread, or to switch an existing thread to.")]
         public string? Model { get; init; }
@@ -88,6 +114,8 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
         if (http is null)
             return 2;
         var jsonl = settings.Output.Equals("jsonl", StringComparison.OrdinalIgnoreCase);
+        if (await settings.ResolveThreadAsync(http, settings.Thread) is not { } thread)
+            return 1;
 
         if (settings.Prompt is not null)
         {
@@ -95,12 +123,12 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
             var (paths, ok) = await UploadAsync(http, settings.Attach);
             if (!ok)
                 return 1;
-            return await RunAsync(http, settings, settings.Prompt, paths, jsonl) ? 0 : 1;
+            return await RunAsync(http, settings, thread, settings.Prompt, paths, jsonl) ? 0 : 1;
         }
 
         // With no prompt, the attachments go with the first message the user types.
         var pending = settings.Attach;
-        AnsiConsole.MarkupLine($"[grey]Thread [bold]{Markup.Escape(settings.Thread)}[/] at {Markup.Escape(settings.HostUrl)}. /exit to quit.[/]");
+        AnsiConsole.MarkupLine($"[grey]Thread [bold]{Markup.Escape(thread)}[/] at {Markup.Escape(settings.HostUrl)}. /exit to quit.[/]");
         while (true)
         {
             Console.Write("> ");
@@ -119,7 +147,7 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
                 paths = uploaded;
                 pending = [];
             }
-            await RunAsync(http, settings, line, paths, jsonl);
+            await RunAsync(http, settings, thread, line, paths, jsonl);
         }
     }
 
@@ -174,7 +202,8 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
     }
 
     /// <summary>Runs one turn and renders its events. True when the run finished without an error.</summary>
-    private static async Task<bool> RunAsync(HttpClient http, Settings settings, string text, IReadOnlyList<string> attachments, bool jsonl)
+    private static async Task<bool> RunAsync(HttpClient http, Settings settings, string thread, string text,
+        IReadOnlyList<string> attachments, bool jsonl)
     {
         var forwardedProps = new JsonObject();
         if (settings.Model is not null)
@@ -184,7 +213,7 @@ internal sealed class ChatCommand : AsyncCommand<ChatCommand.Settings>
 
         var body = new JsonObject
         {
-            ["threadId"] = settings.Thread,
+            ["threadId"] = thread,
             ["runId"] = Guid.NewGuid().ToString("N"),
             ["messages"] = new JsonArray(new JsonObject
             {

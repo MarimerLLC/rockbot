@@ -160,6 +160,9 @@ public sealed partial class KernelStore
             deleted_at TEXT NULL
         );
         """,
+        """
+        CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """,
     ];
 
     private const string SessionColumns = "id, kind, parent_id, model, created_at, summary, open_run, title, archived_at";
@@ -203,8 +206,9 @@ public sealed partial class KernelStore
         return await reader.ReadAsync(ct) ? ReadSession(reader) : null;
     }
 
-    /// <summary>Sessions of the given kinds that are not archived, most recently active first, with
-    /// the time of their last message.</summary>
+    /// <summary>Sessions of the given kinds that are not archived, most recently active first — the
+    /// Main conversation, if there is one, comes first whatever its last activity — with the time of
+    /// their last message.</summary>
     public async Task<IReadOnlyList<(SessionInfo Session, DateTimeOffset LastActivity)>> ListSessionsAsync(
         IReadOnlyCollection<string> kinds, int limit, CancellationToken ct = default)
     {
@@ -214,7 +218,9 @@ public sealed partial class KernelStore
         command.CommandText = $"""
             SELECT {SessionColumns}, COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at) AS last
             FROM sessions s WHERE kind IN ({string.Join(", ", names)}) AND s.archived_at IS NULL
-            ORDER BY last DESC LIMIT $limit;
+            ORDER BY COALESCE(s.kind = 'user' AND s.id = (SELECT value FROM settings WHERE key = 'main_thread'), 0) DESC,
+                     last DESC
+            LIMIT $limit;
             """;
         foreach (var (kind, i) in kinds.Select((k, i) => (k, i)))
             command.Parameters.AddWithValue($"$k{i}", kind);
@@ -394,6 +400,44 @@ public sealed partial class KernelStore
             result.Add(new StoredMessage(reader.GetInt64(0), message, reader.GetInt64(2) != 0,
                 DateTimeOffset.Parse(reader.GetString(3))));
         }
+        return result;
+    }
+
+    /// <summary>A message the threads' history shows: the user's or the agent's, with text.</summary>
+    public static bool IsInHistory(ChatMessage message) =>
+        (message.Role == ChatRole.User || message.Role == ChatRole.Assistant) && !string.IsNullOrEmpty(message.Text);
+
+    /// <summary>
+    /// The newest page of <see cref="IsInHistory"/> messages of a session: the newest
+    /// <paramref name="limit"/> of them, or only those with a sequence below <paramref name="before"/>
+    /// when it is given. The rows are read newest first and the reading stops when the page is full,
+    /// so a long thread is not loaded whole; the messages come back oldest first.
+    /// </summary>
+    public async Task<IReadOnlyList<StoredMessage>> GetHistoryPageAsync(
+        string sessionId, int limit, long? before = null, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT seq, json, compacted, created_at FROM messages
+            WHERE session_id = $id AND role IN ('user', 'assistant') {(before is null ? "" : "AND seq < $before")}
+            ORDER BY seq DESC;
+            """;
+        command.Parameters.AddWithValue("$id", sessionId);
+        if (before is not null)
+            command.Parameters.AddWithValue("$before", before.Value);
+
+        var result = new List<StoredMessage>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct) && result.Count < limit)
+        {
+            var message = JsonSerializer.Deserialize<ChatMessage>(reader.GetString(1), AIJsonUtilities.DefaultOptions)!;
+            if (!IsInHistory(message))
+                continue;
+            result.Add(new StoredMessage(reader.GetInt64(0), message, reader.GetInt64(2) != 0,
+                DateTimeOffset.Parse(reader.GetString(3))));
+        }
+        result.Reverse();
         return result;
     }
 

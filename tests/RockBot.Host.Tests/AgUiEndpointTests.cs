@@ -594,6 +594,253 @@ public sealed class AgUiEndpointTests
     }
 
     [TestMethod]
+    public async Task SetMain_AUserThread_Is204_AnUnknown_Is404_AndOthers_Are409()
+    {
+        _model.ReplyText("Hi.");
+        var store = _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>();
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-main", "hi");
+
+        using var set = await client.PutAsync("/agui/threads/thread-main/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, set.StatusCode);
+        var list = await client.GetFromJsonAsync<JsonObject>("/agui/threads");
+        Assert.AreEqual("thread-main", (string?)list!["main"], "the list carries the Main thread");
+
+        using var unknown = await client.PutAsync("/agui/threads/no-such-thread/main", null);
+        Assert.AreEqual(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        await store.CreateScheduleAsync(
+            new RockBot.Kernel.Store.ScheduleInfo("sched-1", "sched-session-1", null, "UTC", "morning report", null, Enabled: true),
+            "test", parentSessionId: null);
+        using var schedule = await client.PutAsync("/agui/threads/sched-session-1/main", null);
+        Assert.AreEqual(HttpStatusCode.Conflict, schedule.StatusCode);
+        StringAssert.Contains(await schedule.Content.ReadAsStringAsync(), "error");
+
+        await store.GetOrCreateSessionAsync("thread-old", "user", "test");
+        await store.ArchiveSessionAsync("thread-old");
+        using var archived = await client.PutAsync("/agui/threads/thread-old/main", null);
+        Assert.AreEqual(HttpStatusCode.Conflict, archived.StatusCode);
+    }
+
+    [TestMethod]
+    public async Task DeleteMain_ClearsTheMainOne_AndLeavesAnotherAlone()
+    {
+        _model.ReplyText("Hi.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-a", "hi");
+        await RunAsync(client, "thread-b", "hi");
+        using var setA = await client.PutAsync("/agui/threads/thread-a/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, setA.StatusCode);
+        using var setB = await client.PutAsync("/agui/threads/thread-b/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, setB.StatusCode);
+
+        using var clearA = await client.DeleteAsync("/agui/threads/thread-a/main"); // not Main anymore
+        Assert.AreEqual(HttpStatusCode.NoContent, clearA.StatusCode);
+        var list = await client.GetFromJsonAsync<JsonObject>("/agui/threads");
+        Assert.AreEqual("thread-b", (string?)list!["main"], "another thread is Main: nothing changes");
+
+        using var clearB = await client.DeleteAsync("/agui/threads/thread-b/main");
+        Assert.AreEqual(HttpStatusCode.NoContent, clearB.StatusCode);
+        list = await client.GetFromJsonAsync<JsonObject>("/agui/threads");
+        Assert.IsNull((string?)list!["main"]);
+    }
+
+    [TestMethod]
+    public async Task DeleteThread_TheMainOne_Is409_UntilAnotherIsMain()
+    {
+        _model.ReplyText("One.").ReplyText("Two.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-main", "hi");
+        // The run's stream ends with its last event, before the kernel closes the run: wait for it.
+        await WaitUntilAsync(async () => await OpenRunOfAsync("thread-main") is null);
+        using var set = await client.PutAsync("/agui/threads/thread-main/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, set.StatusCode);
+
+        using var refused = await client.DeleteAsync("/agui/threads/thread-main");
+        Assert.AreEqual(HttpStatusCode.Conflict, refused.StatusCode);
+        StringAssert.Contains(await refused.Content.ReadAsStringAsync(),
+            "This is the Main conversation. Make another conversation Main first.");
+        Assert.IsNotNull(await GetThreadAsync(client, "thread-main"), "the session stays listed");
+
+        await RunAsync(client, "thread-next", "hi");
+        using var setNext = await client.PutAsync("/agui/threads/thread-next/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, setNext.StatusCode);
+
+        using var removed = await client.DeleteAsync("/agui/threads/thread-main");
+        Assert.AreEqual(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.IsNull(await GetThreadAsync(client, "thread-main"), "and then it leaves the list");
+    }
+
+    [TestMethod]
+    public async Task PatchThread_RenamingTheMainOne_KeepsIt()
+    {
+        _model.ReplyText("Hi.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-renamed", "hi");
+        using var set = await client.PutAsync("/agui/threads/thread-renamed/main", null);
+        Assert.AreEqual(HttpStatusCode.NoContent, set.StatusCode);
+
+        using var patch = await client.PatchAsync("/agui/threads/thread-renamed",
+            new StringContent("""{"title":"New name"}""", Encoding.UTF8, "application/json"));
+
+        Assert.AreEqual(HttpStatusCode.NoContent, patch.StatusCode);
+        var list = await client.GetFromJsonAsync<JsonObject>("/agui/threads");
+        Assert.AreEqual("thread-renamed", (string?)list!["main"], "the pointer is the id; a rename changes nothing");
+    }
+
+    [TestMethod]
+    public async Task TheHistoryPage_TakesTheNewestMessages_AndTheSequenceBefore()
+    {
+        _model.ReplyText("One.").ReplyText("Two.").ReplyText("Three.");
+        using var client = AuthorizedClient();
+        await RunAsync(client, "thread-page", "one");
+        await RunAsync(client, "thread-page", "two");
+        await RunAsync(client, "thread-page", "three");
+
+        // With neither parameter the history is exactly what it was: the whole thread, oldest first.
+        var all = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-page/messages");
+        Assert.IsNotNull(all);
+        Assert.HasCount(6, all);
+        Assert.AreEqual("user", (string?)all[0]!["role"]);
+        Assert.AreEqual("one", (string?)all[0]!["text"]);
+
+        var newest = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-page/messages?limit=2");
+        Assert.IsNotNull(newest);
+        Assert.HasCount(2, newest);
+        Assert.AreEqual("three", (string?)newest[0]!["text"]);
+        Assert.AreEqual("Three.", (string?)newest[1]!["text"], "oldest first");
+
+        var before = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-page/messages?before=4");
+        Assert.IsNotNull(before);
+        Assert.HasCount(3, before);
+        Assert.AreEqual("one", (string?)before[0]!["text"]);
+        Assert.AreEqual("One.", (string?)before[1]!["text"]);
+        Assert.AreEqual("two", (string?)before[2]!["text"], "seq 4 and after are left out");
+
+        // Fewer than the limit at the start: the page carries all of them.
+        var pageOnly = await client.GetFromJsonAsync<JsonArray>("/agui/threads/thread-page/messages?limit=10&before=99");
+        Assert.IsNotNull(pageOnly);
+        Assert.HasCount(6, pageOnly);
+    }
+
+    [TestMethod]
+    public async Task TheNotificationsEndpoint_ReturnsTheStoredFeed_WithItsBounds()
+    {
+        var store = _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>();
+        using var client = AuthorizedClient();
+        await store.AddNotificationAsync("s1", "r1", "schedule", "first");
+        await store.AddNotificationAsync("s1", "r2", "schedule", "second");
+
+        using var missing = await client.GetAsync("/agui/notifications");
+        Assert.AreEqual(HttpStatusCode.BadRequest, missing.StatusCode, "?from= is required");
+
+        var items = await client.GetFromJsonAsync<JsonArray>("/agui/notifications?from=2000-01-01T00:00:00Z");
+        Assert.IsNotNull(items);
+        Assert.HasCount(2, items);
+        Assert.AreEqual("first", (string?)items[0]!["text"], "oldest first");
+        Assert.AreEqual("s1", (string?)items[0]!["sessionId"]);
+        Assert.IsNotNull(items[0]!["id"]);
+        Assert.AreEqual("r1", (string?)items[0]!["runId"]);
+        Assert.AreEqual("schedule", (string?)items[0]!["kind"]);
+        Assert.IsNotNull(items[0]!["at"]);
+
+        // Both bounds arrive (the store's own tests cover what they include).
+        var earlier = await client.GetFromJsonAsync<JsonArray>("/agui/notifications?from=2000-01-01T00:00:00Z&to=2001-01-01T00:00:00Z");
+        Assert.IsEmpty(earlier!);
+        var later = await client.GetFromJsonAsync<JsonArray>("/agui/notifications?from=2999-01-01T00:00:00Z");
+        Assert.IsEmpty(later!);
+
+        // The limit keeps the newest.
+        var limited = await client.GetFromJsonAsync<JsonArray>("/agui/notifications?from=2000-01-01T00:00:00Z&limit=1");
+        Assert.IsNotNull(limited);
+        Assert.HasCount(1, limited);
+        Assert.AreEqual("second", (string?)limited[0]!["text"]);
+    }
+
+    [TestMethod]
+    public async Task Notify_WithoutThreads_SendsNoThreadNews()
+    {
+        _model.ReplyText("Hi.");
+        using var client = AuthorizedClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/agui/notify");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+
+        await RunAsync(client, "thread-quiet", "hi"); // a user thread's run, while the stream is open
+        await _factory.Services.GetRequiredService<Notifier>().PublishAsync("s1", "r1", "schedule", "the last thing sent", timeout.Token);
+
+        var seen = "";
+        while (!seen.Contains("the last thing sent") && await reader.ReadLineAsync(timeout.Token) is { } line)
+            seen += line + "\n";
+        Assert.DoesNotContain("rockbot.thread", seen, "older clients read every custom event as a notification");
+    }
+
+    [TestMethod]
+    public async Task Notify_WithThreads_SendsThreadNews_WithoutAnId_OnlyForUserThreads()
+    {
+        _model.ReplyText("Done.").ReplyText("Hi.");
+        var store = _factory.Services.GetRequiredService<RockBot.Kernel.Store.KernelStore>();
+        using var client = AuthorizedClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/agui/notify?threads=true");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+
+        // A background run's session is not a thread: its events carry no news, however it ends.
+        await store.GetOrCreateSessionAsync("run-news", SessionKinds.Run, "test");
+        await store.EnqueueAsync("run-news", InputKinds.Task, "a task");
+        _factory.Services.GetRequiredService<SessionRunner>().Wake("run-news");
+        await WaitUntilAsync(async () =>
+            (await store.GetSessionAsync("run-news"))!.OpenRun is null && !await store.HasPendingAsync("run-news"));
+
+        await RunAsync(client, "thread-news", "hello"); // a user thread: its input and its end are news
+
+        var news = await ReadThreadNewsAsync(reader, timeout.Token);
+        CollectionAssert.AreEqual(new[] { "thread-news input", "thread-news end" }, news,
+            "one when the run takes the input, one when it ends — and none for the run's session");
+    }
+
+    [TestMethod]
+    public async Task TheNewEndpoints_WithoutTheToken_AreRefused()
+    {
+        using var client = _factory.CreateClient();
+
+        using var put = await client.PutAsync("/agui/threads/any-thread/main", null);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, put.StatusCode);
+        using var clear = await client.DeleteAsync("/agui/threads/any-thread/main");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, clear.StatusCode);
+        using var feed = await client.GetAsync("/agui/notifications?from=2000-01-01T00:00:00Z");
+        Assert.AreEqual(HttpStatusCode.Unauthorized, feed.StatusCode);
+    }
+
+    /// <summary>Reads the stream's thread news until the user thread's run has reported twice.</summary>
+    private static async Task<List<string>> ReadThreadNewsAsync(StreamReader reader, CancellationToken ct)
+    {
+        var news = new List<string>();
+        string? id = null;
+        while (news.Count < 2)
+        {
+            if (await reader.ReadLineAsync(ct) is not { } line)
+                throw new AssertFailedException("The stream ended.");
+            if (line.Length == 0)
+                id = null; // a new event starts: its id, if any, comes before its data
+            else if (line.StartsWith("id: ", StringComparison.Ordinal))
+                id = line[4..];
+            else if (line.StartsWith("data: ", StringComparison.Ordinal))
+            {
+                var e = JsonNode.Parse(line[6..])!;
+                if ((string?)e["name"] != "rockbot.thread")
+                    continue;
+                Assert.IsNull(id, "a thread news event carries no id, so Last-Event-ID stays the feed's");
+                Assert.IsFalse(string.IsNullOrEmpty((string?)e["value"]!["runId"]));
+                news.Add($"{e["value"]!["threadId"]} {e["value"]!["kind"]}");
+            }
+        }
+        return news;
+    }
+
+    [TestMethod]
     public async Task Notify_ReplaysAfterLastEventId_ThenStreamsNewOnes()
     {
         var notifier = _factory.Services.GetRequiredService<Notifier>();

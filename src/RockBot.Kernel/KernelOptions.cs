@@ -49,6 +49,12 @@ public sealed class KernelOptions
     /// <summary>Compact a session when its prompt is estimated past this fraction of the model's context window.</summary>
     public double CompactAtFraction { get; set; } = 0.6;
 
+    /// <summary>
+    /// Compact the Main conversation when its prompt is estimated past this many tokens, if that is
+    /// earlier than <see cref="CompactAtFraction"/>. 0: the same limit as every conversation.
+    /// </summary>
+    public int MainCompactAtTokens { get; set; } = 0;
+
     /// <summary>Further tries on the same model after a transient error (a 5xx, a timeout, no response) before the next in its chain.</summary>
     public int ModelRetries { get; set; } = 2;
 
