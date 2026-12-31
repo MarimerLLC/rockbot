@@ -2867,6 +2867,35 @@ body.dark-mode .remove-confirm {
     font-size: 0.875rem;
 }
 .rule-notice-text { margin-right: auto; }
+
+/* ── The Main chat: the way back from a side topic, feed items between the messages, older pages ── */
+
+.side-topic-bar {
+    padding: 0.15rem var(--rb-space-3);
+    border-bottom: 1px solid var(--rb-border);
+    background: var(--rb-bg-subtle);
+}
+.side-topic-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-height: 2rem;
+    padding: 0 0.25rem;
+    border: 0;
+    background: none;
+    color: var(--rb-primary);
+    font-size: 0.875rem;
+}
+.side-topic-back:hover { text-decoration: underline; }
+.show-older { display: block; margin: 0 auto var(--rb-space-3); }
+.feed-card { flex: 1 1 auto; min-width: 0; max-width: 46rem; }
+.feed-card-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rb-text-sm); }
+.feed-card-body { margin-top: 0.4rem; font-size: 0.9rem; overflow-wrap: anywhere; }
+.feed-card-body > summary { cursor: pointer; }
+.feed-card-body p:last-child { margin-bottom: 0; }
+body.dark-mode .side-topic-bar { background: var(--rb-bg-dark-subtle); border-bottom-color: var(--rb-border-dark); }
+body.dark-mode .side-topic-back { color: var(--rb-link-dark); }
+body.dark-mode .feed-card { color: var(--rb-fg-dark); }
 .workspace-page {
     display: block;
     width: 100%;

@@ -26,6 +26,25 @@ LibreOffice and Python libraries for Word, Excel, PowerPoint and PDF baked in, s
 install them. The Host itself serves no page; it used to embed a plain JavaScript client, which
 the web UI replaced.
 
+### The Main chat
+
+One conversation can be **Main**: the one every device opens. The Host keeps the choice, so there is
+nothing to set per browser. To choose it, open a conversation and pick **Make this Main** in the More
+menu; its history stays as it is, and it can be renamed freely. The same menu item stops it being
+Main, and choosing another conversation moves it. Main can't be removed until another conversation
+takes its place. While none is chosen, the UI opens the conversation the browser last had open.
+
+- **Side topics** start with New, as before. While one is open, a bar under the header leads **Back to
+  Main**. Reloading the page stays in the side topic; a new tab opens Main.
+- **Feed items** (a schedule's briefing, a finished operation) also appear in Main, at the time they
+  arrived, as cards that name the session they came from and open it. A long one is folded to its
+  first line. They are only shown there: they start no run and are not part of the conversation. The
+  agent hears of them with your next message, as it always did. The activity feed still lists them all.
+- **Older messages** load on demand: a conversation opens with its newest 100, and **Show older
+  messages** at the top brings the 100 before those.
+- **Other devices**: a message sent from one device, and its reply, show in the others that have the
+  conversation open, when the message is taken and when the reply is complete.
+
 ## The CLI
 
 [`src/RockBot.Cli`](https://github.com/MarimerLLC/rockbot/tree/main/src/RockBot.Cli) is the `rockbot` command line: chat, notifications, approvals, operations and

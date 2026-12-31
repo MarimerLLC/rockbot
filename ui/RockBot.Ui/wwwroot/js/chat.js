@@ -336,17 +336,18 @@ function storedBytes(json) {
 // Removes every key a prefix carries — every user's, not only the registered one's: sign-out
 // takes the browser's copies of all of them, and the page may have registered a different user
 // than the one who last used this browser.
-function clearStorageKeys(prefix) {
+function clearStorageKeys(prefix, storage) {
     try {
+        storage = storage || window.localStorage;
         const full = 'rockbot.' + prefix + '.';
         const keys = [];
-        for (let i = 0; i < window.localStorage.length; i++) {
-            const key = window.localStorage.key(i);
+        for (let i = 0; i < storage.length; i++) {
+            const key = storage.key(i);
             if (key !== null && key.startsWith(full))
                 keys.push(key);
         }
         for (const key of keys)
-            window.localStorage.removeItem(key);
+            storage.removeItem(key);
     } catch (e) {
         // Nothing to clear.
     }
@@ -448,7 +449,21 @@ window.chatHelpers = {
         }
     },
 
-    setOpenThread: function (user, threadId) {
+    // The side topic this tab has open: a reload stays in it, a new tab opens Main.
+    getTabThread: function (user) {
+        try {
+            return window.sessionStorage.getItem(storageKey('tabThread', user));
+        } catch (e) {
+            return null;
+        }
+    },
+
+    setOpenThread: function (user, threadId, isMain) {
+        try {
+            window.sessionStorage.setItem(storageKey('tabThread', user), isMain ? '' : threadId);
+        } catch (e) {
+            // Not remembered; a reload opens Main.
+        }
         try {
             window.localStorage.setItem(storageKey('openThread', user), threadId);
         } catch (e) {
@@ -458,6 +473,11 @@ window.chatHelpers = {
 
     clearOpenThread: function () {
         clearStorageKeys('openThread');
+        try {
+            clearStorageKeys('tabThread', window.sessionStorage);
+        } catch (e) {
+            // Blocked storage held nothing.
+        }
     },
 
     // The saved responses an earlier version kept in this browser (UI.5b), as JSON under the
@@ -595,6 +615,23 @@ window.chatHelpers = {
         el.scrollTop = el.scrollHeight;
         el.style.scrollBehavior = previous;
         if (el._follow) el._follow.pinned = true;
+    },
+
+    // Older messages are about to appear above: what the reader is looking at stays where it is.
+    // One change of the transcript, before it is painted.
+    keepPlace: function (selector) {
+        const el = document.querySelector(selector);
+        if (!el) return;
+        const fromEnd = el.scrollHeight - el.scrollTop;
+        if (el._follow) el._follow.pinned = false;
+        const observer = new MutationObserver(function () {
+            observer.disconnect();
+            const previous = el.style.scrollBehavior;
+            el.style.scrollBehavior = 'auto';
+            el.scrollTop = el.scrollHeight - fromEnd;
+            el.style.scrollBehavior = previous;
+        });
+        observer.observe(el, { childList: true });
     },
 
     preventEnterNewline: function (element) {

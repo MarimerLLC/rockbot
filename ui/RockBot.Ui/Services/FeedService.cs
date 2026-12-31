@@ -85,6 +85,9 @@ public sealed class FeedService : IDisposable
     /// <summary>Raised from the loop's thread after a new notification arrived.</summary>
     public event Action<Notification>? OnNotification;
 
+    /// <summary>Raised from the loop's thread with the news of a user's conversation.</summary>
+    public event Action<ThreadNews>? OnThread;
+
     /// <summary>Raised from the loop's thread after the feed's state or read point changed.</summary>
     public event Action? OnChanged;
 
@@ -149,7 +152,8 @@ public sealed class FeedService : IDisposable
             SetState(FeedState.Reconnecting);
             try
             {
-                await foreach (var notification in _host.FollowNotificationsAsync(after, ct, () => SetState(FeedState.Connected)))
+                await foreach (var notification in _host.FollowNotificationsAsync(
+                    after, ct, () => SetState(FeedState.Connected), news => OnThread?.Invoke(news)))
                 {
                     Add(notification);
                     after = _lastSeen; // a re-connect resumes from what this page has seen
