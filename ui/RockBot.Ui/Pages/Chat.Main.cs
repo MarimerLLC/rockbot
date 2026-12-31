@@ -170,6 +170,7 @@ public partial class Chat
         _feedConnections = Feed.Connections;
         if (_threadUnconfirmed || _refreshing || _error is not null)
         {
+            _reloadAfterRun |= _running;
             _ = RecoverAsync(); // the Host couldn't be reached: which conversation to open isn't settled either
             return;
         }
