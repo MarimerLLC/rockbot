@@ -13,7 +13,7 @@
     @if (Item.Text.Length > FoldOver)
     {
         <details class="feed-card-body">
-            <summary>@FirstLine(Feed.Text)</summary>
+            <summary><span class="feed-card-first">@FirstLine(Feed.Text)</span><span class="feed-card-fold">Show less</span></summary>
             <div class="message-content">@((MarkupString)Item.Html())</div>
         </details>
     }

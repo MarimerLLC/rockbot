@@ -152,9 +152,9 @@ public sealed class MainChatTests
         CollectionAssert.AreEqual(new[] { "question", "in between", "answer" }, entries[..3]);
         Assert.HasCount(1, cut.FindAll(".user-bubble"), "a feed item never looks like the user's words");
         var card = cut.FindAll(".feed-card")[0];
-        Assert.Contains("From Morning news (schedule)", card.TextContent);
+        Assert.Contains("From Morning news", card.TextContent);
         var folded = cut.FindAll(".feed-card details").Single();
-        Assert.AreEqual("Briefing", folded.QuerySelector("summary")!.TextContent);
+        Assert.AreEqual("Briefing", folded.QuerySelector(".feed-card-first")!.TextContent);
         Assert.IsFalse(folded.HasAttribute("open"), "a long item is folded");
 
         await card.QuerySelector(".activity-link")!.ClickAsync();

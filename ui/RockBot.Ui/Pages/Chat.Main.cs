@@ -41,6 +41,10 @@ public partial class Chat
     private Task<TimelinePage> LoadNewestAsync(string threadId, CancellationToken token = default) =>
         _timeline.FetchAsync(Host, threadId, MainSince(threadId), ct: token);
 
+    // The card's badge says what kind of session it is; the name is enough here.
+    private string FeedSource(string sessionId) =>
+        _threads?.Threads.FirstOrDefault(t => t.Id == sessionId) is { } thread ? ThreadListText.DisplayName(thread) : sessionId;
+
     private Task BackToMainAsync() => SelectThreadAsync(_threads?.Main);
 
     /// <summary>Makes the open conversation Main, or an ordinary one again. Its history stays as it is.</summary>

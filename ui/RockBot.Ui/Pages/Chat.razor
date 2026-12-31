@@ -569,7 +569,7 @@
                     case ItemKind.Feed:
                         <div class="message-wrapper agent-message" @key="item">
                             <CategoryAvatar />
-                            <FeedCard Item="item" DisplayZone="_displayZone" Source="@SavedThreadLabel(item.Feed!.SessionId)"
+                            <FeedCard Item="item" DisplayZone="_displayZone" Source="@FeedSource(item.Feed!.SessionId)"
                                       OnOpenSession="OpenSessionAsync" />
                         </div>
                         break;

@@ -2889,9 +2889,18 @@ body.dark-mode .remove-confirm {
 .side-topic-back:hover { text-decoration: underline; }
 .show-older { display: block; margin: 0 auto var(--rb-space-3); }
 .feed-card { flex: 1 1 auto; min-width: 0; max-width: 46rem; }
-.feed-card-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--rb-text-sm); }
+.feed-card-source { min-width: 0; font-size: var(--rb-text-sm); overflow-wrap: anywhere; }
+.feed-card-source .activity-link { text-align: left; }
 .feed-card-body { margin-top: 0.4rem; font-size: 0.9rem; overflow-wrap: anywhere; }
 .feed-card-body > summary { cursor: pointer; }
+.feed-card-body[open] > summary > .feed-card-first,
+.feed-card-body:not([open]) > summary > .feed-card-fold { display: none; }
+.feed-card-body :is(h1, h2, h3, h4, h5, h6) { font-size: 1rem; font-weight: var(--rb-weight-semi); }
+@media (max-width: 576px) {
+    /* The source gets a line of its own: beside the badge and the time there is no room for a name. */
+    .feed-card .activity-card-head-static { flex-wrap: wrap; row-gap: 0.15rem; }
+    .feed-card-source { order: 1; flex-basis: 100%; }
+}
 .feed-card-body p:last-child { margin-bottom: 0; }
 body.dark-mode .side-topic-bar { background: var(--rb-bg-dark-subtle); border-bottom-color: var(--rb-border-dark); }
 body.dark-mode .side-topic-back { color: var(--rb-link-dark); }
