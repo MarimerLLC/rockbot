@@ -343,7 +343,7 @@ public sealed class AgentLoop
         {
             var compacted = await _compactor.CompactAsync(
                 session, model, history, Compactor.Estimate(system), isMain,
-                r => RecordUsageAsync(session.Id, runId, model, r, metrics), ct);
+                (prompt, cancel) => SummarizeAsync(session.Id, runId, model, prompt, metrics, cancel), ct);
             KernelDiagnostics.Compacted(model.Alias, compacted ? "done" : "skipped");
             return compacted;
         }
@@ -353,6 +353,30 @@ public sealed class AgentLoop
             KernelDiagnostics.Compacted(model.Alias, "failed");
             return false;
         }
+    }
+
+    /// <summary>
+    /// One summary call, on the session's model or, when that fails, on its fallbacks in order: the
+    /// same chain a model step walks, but kept out of sight — no event, no text and no note in the
+    /// run's outcome. A fallback is skipped when the summary's own prompt is past its context
+    /// window; the files the session was shown don't matter here, since the transcript is text.
+    /// </summary>
+    private Task<ChatResponse> SummarizeAsync(
+        string sessionId, string runId, ModelEntry primary, List<ChatMessage> prompt, KernelDiagnostics.RunMetrics metrics,
+        CancellationToken ct)
+    {
+        var tokens = Compactor.Estimate(prompt);
+        return CallChainAsync(sessionId, runId, primary, prompt, "this summary is too long for its context window", null, null,
+            async (fallback, _) => tokens <= fallback.ContextWindowTokens ? prompt : null,
+            async (messages, model, stoodIn, cancel) =>
+            {
+                using var call = KernelDiagnostics.StartModelCall(model, stoodIn ? primary.Alias : null);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var response = await model.Client.GetResponseAsync(messages, cancellationToken: cancel);
+                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, null, stoodIn ? primary.Name : null);
+                return response;
+            },
+            ct);
     }
 
     /// <summary>
@@ -381,17 +405,51 @@ public sealed class AgentLoop
 
     /// <summary>
     /// One model step on the session's model or, when that fails, on its fallbacks in order. A
-    /// transient error is retried on the same model with backoff (or the provider's retry-after); a
-    /// rate limit pauses the model and moves on; out of quota or a refused key holds it out for the
-    /// cooldown; a content filter moves on for this step only. Any other error (a prompt too long,
-    /// say) would fail on every model, so it fails the step. A fallback is skipped when the spend cap
-    /// stops it, when its context window is too small, or when it can't be shown a file the session's
-    /// model was shown. Its usage is recorded under its own alias, with the alias it stood in for.
+    /// fallback is skipped when the spend cap stops it, when its context window is too small, or when
+    /// it can't be shown a file the session's model was shown.
     /// </summary>
-    private async Task<ChatResponse> CallAsync(
+    private Task<ChatResponse> CallAsync(
         string sessionId, string runId, ModelEntry primary, List<ChatMessage> messages, int estimated, ChatOptions? chatOptions,
         Dictionary<long, StoredAttachment> looked, Func<TurnEvent, ValueTask> emit, KernelDiagnostics.RunMetrics metrics,
         List<string> fellBack, CancellationToken ct)
+    {
+        var shown = Shown(messages);
+        return CallChainAsync(sessionId, runId, primary, messages, "it can't take this prompt (a file it can't see, or too long)", emit,
+            fellBack, async (fallback, cancel) =>
+            {
+                var rebuilt = (await BuildAsync(sessionId, fallback, looked, cancel)).Messages;
+                return Shown(rebuilt) < shown || estimated > fallback.ContextWindowTokens ? null : rebuilt;
+            },
+            async (prompt, model, stoodIn, cancel) =>
+            {
+                using var call = KernelDiagnostics.StartModelCall(model, stoodIn ? primary.Alias : null);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
+                var response = await StreamAsync(sessionId, runId, model, prompt, chatOptions, emit, cancel);
+                await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, estimated, stoodIn ? primary.Name : null);
+                return response;
+            },
+            ct);
+    }
+
+    /// <summary>
+    /// One call on <paramref name="primary"/> or, when that fails, on its fallbacks in order. A
+    /// transient error is retried on the same model with backoff (or the provider's retry-after); a
+    /// rate limit pauses the model and moves on; out of quota or a refused key holds it out for the
+    /// cooldown; a content filter moves on for this call only. Any other error (a prompt too long,
+    /// say) would fail on every model, so it fails the call. A fallback is skipped when the spend cap
+    /// stops it, or when <paramref name="prepare"/> finds it can't take this prompt. The model that
+    /// answers has its usage recorded under its own alias, with the alias it stood in for.
+    /// </summary>
+    /// <param name="prompt">What <paramref name="primary"/> is called with.</param>
+    /// <param name="cantTake">Why a fallback was passed over, for the log.</param>
+    /// <param name="announce">Tells the run about the model that stood in; null keeps the call to itself.</param>
+    /// <param name="fellBack">Gains a line about the model that stood in; null keeps it out of the run's outcome.</param>
+    /// <param name="prepare">The prompt for a fallback, or null when it can't take this one.</param>
+    /// <param name="call">Makes the call on the model chosen, with the prompt chosen for it.</param>
+    private async Task<ChatResponse> CallChainAsync(
+        string sessionId, string runId, ModelEntry primary, List<ChatMessage> prompt, string cantTake, Func<TurnEvent, ValueTask>? announce,
+        List<string>? fellBack, Func<ModelEntry, CancellationToken, Task<List<ChatMessage>?>> prepare,
+        Func<List<ChatMessage>, ModelEntry, bool, CancellationToken, Task<ChatResponse>> call, CancellationToken ct)
     {
         var chain = new List<ModelEntry> { primary };
         foreach (var alias in primary.Fallbacks ?? [])
@@ -399,7 +457,6 @@ public sealed class AgentLoop
             if (_models.Find(alias) is { } fallback && !chain.Contains(fallback))
                 chain.Add(fallback);
         }
-        var shown = Shown(messages);
         var maxWait = TimeSpan.FromSeconds(_options.MaxRetryAfterSeconds);
         Exception? failure = null;
         ModelEntry? from = null;
@@ -416,6 +473,7 @@ public sealed class AgentLoop
                 continue;
             }
 
+            var messages = prompt;
             if (i > 0)
             {
                 if (await SpendCapReachedAsync(model, ct))
@@ -423,25 +481,23 @@ public sealed class AgentLoop
                     _logger.LogWarning("Fallback {Alias} skipped in run {RunId}: the daily spend cap stops it", model.Alias, runId);
                     continue;
                 }
-                messages = (await BuildAsync(sessionId, model, looked, ct)).Messages;
-                if (Shown(messages) < shown || estimated > model.ContextWindowTokens)
+                messages = await prepare(model, ct);
+                if (messages is null)
                 {
-                    _logger.LogWarning("Fallback {Alias} skipped in run {RunId}: it can't take this prompt (a file it can't see, or too long)", model.Alias, runId);
+                    _logger.LogWarning("Fallback {Alias} skipped in run {RunId}: {Why}", model.Alias, runId, cantTake);
                     continue;
                 }
-                _logger.LogWarning("Run {RunId}: {To} answers in place of {From}, which was {Reason}", runId, model.Alias, from!.Alias, reason);
-                await emit(new ModelFallback(sessionId, runId, from.Name, model.Name, reason!));
+                _logger.LogWarning("Run {RunId}: {To} answers{What} in place of {From}, which was {Reason}", runId, model.Alias, announce is null ? " a summary" : "", from!.Alias, reason);
+                if (announce is not null)
+                    await announce(new ModelFallback(sessionId, runId, from.Name, model.Name, reason!));
             }
 
             for (var attempt = 0; ; attempt++)
             {
                 try
                 {
-                    using var call = KernelDiagnostics.StartModelCall(model, i > 0 ? primary.Alias : null);
-                    var started = System.Diagnostics.Stopwatch.GetTimestamp();
-                    var response = await StreamAsync(sessionId, runId, model, messages, chatOptions, emit, ct);
-                    await RecordUsageAsync(sessionId, runId, model, response, metrics, call, started, estimated, i > 0 ? primary.Name : null);
-                    if (i > 0)
+                    var response = await call(messages, model, i > 0, ct);
+                    if (i > 0 && fellBack is not null)
                         fellBack.Add($"Fallback model '{model.Name}' answered in place of '{from!.Name}', which was {reason}.");
                     return response;
                 }

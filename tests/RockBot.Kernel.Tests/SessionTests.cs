@@ -164,7 +164,10 @@ public sealed class SessionTests
     public async Task AFailedSummary_LeavesThePromptAsItWas_AndTheRunGoesOn()
     {
         var model = new ScriptedChatClient().ReplyText("Still answered.");
-        using var fx = await new KernelFixture(client: new NoSummaryClient(model), contextWindowTokens: 3_000).InitAsync();
+        using var fx = await new KernelFixture(client: new NoSummaryClient(model), contextWindowTokens: 3_000, options: new KernelOptions
+        {
+            HomeTimeZone = "America/Chicago", MaxIterationsPerRun = 10, DefaultModel = "test", ModelRetryDelaySeconds = 0.001,
+        }).InitAsync();
         await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
         await fx.Store.AppendMessagesAsync("s1", [new ChatMessage(ChatRole.User, new string('u', 6_000)), new ChatMessage(ChatRole.Assistant, "ok")]);
 

@@ -8,8 +8,10 @@ namespace RockBot.Kernel;
 
 /// <summary>
 /// Keeps a session inside its model's context window: when the prompt is estimated past the
-/// threshold, the same model summarizes the older messages, the summary is stored on the session
-/// and those messages are marked compacted. They stay in the database and the JSONL history.
+/// threshold, the older messages are summarized, the summary is stored on the session and those
+/// messages are marked compacted. They stay in the database and the JSONL history. What decides that
+/// compaction is due, and how much is kept, is the session's own model; the summary itself may be
+/// written by a model that took its place (see <see cref="AgentLoop.SummarizeAsync"/>).
 /// </summary>
 public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<Compactor> logger)
 {
@@ -86,11 +88,12 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
 
     /// <summary>
     /// Compacts the older part of <paramref name="history"/>. Returns false when nothing could be
-    /// compacted (the recent part alone is too large) or the model gave no summary.
+    /// compacted (the recent part alone is too large) or the model gave no summary, which is not
+    /// retried. <paramref name="summarize"/> makes the summary call on the prompt it is given.
     /// </summary>
     public async Task<bool> CompactAsync(
         SessionInfo session, ModelEntry model, IReadOnlyList<StoredMessage> history, int fixedTokens, bool isMain,
-        Func<ChatResponse, Task> recordUsage, CancellationToken ct)
+        Func<List<ChatMessage>, CancellationToken, Task<ChatResponse>> summarize, CancellationToken ct)
     {
         // Keep at most half the room, so the next compaction waits for the history to grow by the other half.
         var keep = (int)Math.Min(model.ContextWindowTokens * KeepFraction, Room(model, fixedTokens, isMain) / 2);
@@ -101,9 +104,8 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
             return false;
 
         var transcript = Transcript(session.Summary, history.Take(cut), looked, maxChars: model.ContextWindowTokens * 2);
-        var response = await model.Client.GetResponseAsync(
-            [new ChatMessage(ChatRole.System, Instructions), new ChatMessage(ChatRole.User, transcript)], cancellationToken: ct);
-        await recordUsage(response);
+        var response = await summarize(
+            [new ChatMessage(ChatRole.System, Instructions), new ChatMessage(ChatRole.User, transcript)], ct);
 
         var summary = response.Text.Trim();
         if (summary.Length == 0)
