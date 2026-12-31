@@ -20,22 +20,21 @@ public sealed partial class KernelStore
             : id;
     }
 
-    /// <summary>Sets the Main conversation, replacing any other; null removes the pointer.</summary>
-    public async Task SetMainThreadAsync(string? id, CancellationToken ct = default)
+    /// <summary>Sets the Main conversation, replacing any other.</summary>
+    public Task SetMainThreadAsync(string id, CancellationToken ct = default) =>
+        WriteMainAsync("INSERT INTO settings (key, value) VALUES ($key, $id) ON CONFLICT(key) DO UPDATE SET value = $id;", id, ct);
+
+    /// <summary>Removes the pointer when it is this conversation's; another's stays.</summary>
+    public Task ClearMainThreadAsync(string id, CancellationToken ct = default) =>
+        WriteMainAsync("DELETE FROM settings WHERE key = $key AND value = $id;", id, ct);
+
+    private async Task WriteMainAsync(string sql, string id, CancellationToken ct)
     {
         await using var connection = await OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        if (id is null)
-        {
-            command.CommandText = "DELETE FROM settings WHERE key = $key;";
-            command.Parameters.AddWithValue("$key", MainKey);
-        }
-        else
-        {
-            command.CommandText = "INSERT INTO settings (key, value) VALUES ($key, $value) ON CONFLICT(key) DO UPDATE SET value = $value;";
-            command.Parameters.AddWithValue("$key", MainKey);
-            command.Parameters.AddWithValue("$value", id);
-        }
+        command.CommandText = sql;
+        command.Parameters.AddWithValue("$key", MainKey);
+        command.Parameters.AddWithValue("$id", id);
         await command.ExecuteNonQueryAsync(ct);
     }
 }

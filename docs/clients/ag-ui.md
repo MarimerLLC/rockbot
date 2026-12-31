@@ -136,7 +136,7 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 
 | Endpoint | What it does |
 |---|---|
-| `GET /agui/threads` | Lists conversations and the model aliases, and `main`: the Main conversation's id or null. `?limit=` takes up to 500 (default 100) |
+| `GET /agui/threads` | Lists conversations and the model aliases, and `main`: the Main conversation's id or null. Main comes first, then the most recently active. `?limit=` takes up to 500 (default 100) |
 | `GET /agui/threads/{id}/messages` | A conversation's text history: `seq`, `role`, `text`, `at`. `?limit=` (clamped 1..500) takes the newest `limit` messages the history shows — tool messages and messages without text don't count — and `?before=` a sequence: only those before it; both oldest first. With neither parameter, the whole history |
 | `POST /agui/threads/{id}/cancel` | Stops the run the thread is working on |
 | `PATCH /agui/threads/{id}` | Sets its title, `{"title": "..."}`; null clears it, and the next message gives it an [automatic one](../models.md#conversation-titles) |
@@ -163,7 +163,7 @@ clears it. Archiving the Main conversation is refused until another one is Main.
 
 With `?threads=true`, `GET /agui/notify` also sends a `rockbot.thread` custom event
 for the user's own conversations when a run takes a message (`value.kind` is `input`) and when it ends
-(`end`), with `value.threadId` and `value.runId`, so a second device sees what was sent from the first:
+(`end`), with `value.threadId` and `value.runId` (empty when the conversation failed outside a run), so a second device sees what was sent from the first:
 it reads the history again. These events carry no id, so `Last-Event-ID` stays the
 feed's. Without `?threads=true` the stream is only the notifications.
 

@@ -66,21 +66,23 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     public bool IsDue(ModelEntry model, IReadOnlyList<ChatMessage> prompt, int? tokens = null, bool isMain = false)
     {
         var total = tokens ?? Estimate(prompt);
-        if (total <= Threshold(model, isMain))
+        var fixedTokens = Estimate(prompt[0]);
+        if (total <= Threshold(model, fixedTokens, isMain))
             return false;
-        if (Room(model, Estimate(prompt[0]), isMain) > 0)
+        if (Room(model, fixedTokens, isMain) > 0)
             return true;
         logger.LogWarning("The fixed prompt alone is past the compaction threshold of {Alias}; compacting cannot help", model.Alias);
         return false;
     }
 
-    private double Threshold(ModelEntry model, bool isMain) =>
-        isMain && options.MainCompactAtTokens > 0
+    // A Main limit the fixed prompt has outgrown is ignored: it would leave nothing to compact to.
+    private double Threshold(ModelEntry model, int fixedTokens, bool isMain) =>
+        isMain && options.MainCompactAtTokens > fixedTokens
             ? Math.Min(model.ContextWindowTokens * options.CompactAtFraction, options.MainCompactAtTokens)
             : model.ContextWindowTokens * options.CompactAtFraction;
 
     /// <summary>Tokens of history allowed under the threshold beside a fixed part of <paramref name="fixedTokens"/>.</summary>
-    private double Room(ModelEntry model, int fixedTokens, bool isMain) => Threshold(model, isMain) - fixedTokens;
+    private double Room(ModelEntry model, int fixedTokens, bool isMain) => Threshold(model, fixedTokens, isMain) - fixedTokens;
 
     /// <summary>
     /// Compacts the older part of <paramref name="history"/>. Returns false when nothing could be

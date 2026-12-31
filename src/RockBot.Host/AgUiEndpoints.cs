@@ -293,7 +293,7 @@ public static class AgUiEndpoints
         return n.Id;
     }
 
-    /// <summary>The user's threads, and the schedule, A2A and operations sessions whose replies they read; newest first.</summary>
+    /// <summary>The user's threads, and the schedule, A2A and operations sessions whose replies they read; Main first, then newest first.</summary>
     private static async Task<IResult> ThreadsAsync(int? limit, KernelStore store, KernelOptions options, IModelCatalog models, CancellationToken ct)
     {
         var sessions = await store.ListSessionsAsync(
@@ -348,8 +348,7 @@ public static class AgUiEndpoints
     /// the thread is Main — when another thread is, nothing changes.</summary>
     private static async Task<IResult> ClearMainAsync(string threadId, KernelStore store, CancellationToken ct)
     {
-        if (await store.GetMainThreadAsync(ct) == threadId)
-            await store.SetMainThreadAsync(null, ct);
+        await store.ClearMainThreadAsync(threadId, ct);
         return Results.NoContent();
     }
 

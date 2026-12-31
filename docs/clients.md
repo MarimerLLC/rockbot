@@ -42,7 +42,7 @@ dotnet run --project src/RockBot.Cli -- stop demo                        # stop 
 
 `--thread` picks the thread (session) id; without it, `chat` and `stop` use the
 [Main conversation](clients/ag-ui.md#beyond-a-run), or `cli` when none is chosen.
-`--model` picks the model alias for a new thread; `--attach` uploads a file to the message;
+`--model` sets the thread's model alias, which it then keeps, Main included; `--attach` uploads a file to the message;
 `--output jsonl` prints the raw AG-UI events, one per line.
 The rest of the commands cover what the other pages describe:
 

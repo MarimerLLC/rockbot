@@ -123,7 +123,9 @@ A long conversation is kept inside the model's context window by summarizing its
 of the model's context window. The Main conversation can be summarized
 earlier with `Kernel:MainCompactAtTokens` (0, the same limit as every conversation). A chat used now
 and then sends its whole history again uncached, so a lower limit costs less per message, but it
-summarizes more often, and each summary is made from the one before, so old detail fades sooner. The full text stays in the session's `sessions/<id>.jsonl` history.
+summarizes more often, and each summary is made from the one before, so old detail fades sooner.
+Set it well above the size of the fixed prompt (rules, memory, skills): a limit that prompt has outgrown is
+ignored, and the usual one applies. The full text stays in the session's `sessions/<id>.jsonl` history.
 
 ## Background runs
 

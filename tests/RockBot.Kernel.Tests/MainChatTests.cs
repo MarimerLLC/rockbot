@@ -41,7 +41,9 @@ public sealed class MainChatTests
         Assert.AreEqual("s1", await fx.Store.GetMainThreadAsync());
         await fx.Store.SetMainThreadAsync("s2"); // one at a time: the new one replaces it
         Assert.AreEqual("s2", await fx.Store.GetMainThreadAsync());
-        await fx.Store.SetMainThreadAsync(null);
+        await fx.Store.ClearMainThreadAsync("s1"); // not the one it is: nothing changes
+        Assert.AreEqual("s2", await fx.Store.GetMainThreadAsync());
+        await fx.Store.ClearMainThreadAsync("s2");
         Assert.IsNull(await fx.Store.GetMainThreadAsync());
     }
 
@@ -140,10 +142,12 @@ public sealed class MainChatTests
     {
         using var fx = await new KernelFixture(new ScriptedChatClient().ReplyText("one").ReplyText("two").ReplyText("three")).InitAsync();
         var heard = new ConcurrentQueue<TurnEvent>();
-        using var subscription = fx.Runner.SubscribeAll(e =>
+        var openAtEnd = new ConcurrentQueue<string?>();
+        using var subscription = fx.Runner.SubscribeAll(async e =>
         {
             heard.Enqueue(e);
-            return ValueTask.CompletedTask;
+            if (e is RunFinished)
+                openAtEnd.Enqueue((await fx.Store.GetSessionAsync(e.SessionId))!.OpenRun);
         });
 
         foreach (var id in new[] { "s1", "s2" })
@@ -156,6 +160,7 @@ public sealed class MainChatTests
 
         CollectionAssert.AreEqual(new[] { "s1", "s2" }, heard.OfType<RunFinished>().Select(e => e.SessionId).ToArray(),
             "both sessions' events reach the listener");
+        CollectionAssert.AreEqual(new string?[] { null, null }, openAtEnd.ToArray(), "a run is closed by the time its end is heard");
 
         subscription.Dispose();
         await fx.Store.EnqueueAsync("s1", InputKinds.User, "again");
@@ -195,6 +200,24 @@ public sealed class MainChatTests
         await fx.RunAsync("go", "main");
 
         Assert.IsNull((await fx.Store.GetSessionAsync("main"))!.Summary, "0: the same limit as every conversation");
+    }
+
+    [TestMethod]
+    public async Task AMainLimitTheFixedPromptHasOutgrown_LeavesTheUsualLimit()
+    {
+        var options = new KernelOptions { HomeTimeZone = "UTC", DefaultModel = "test", MainCompactAtTokens = 500 };
+        var model = new ScriptedChatClient().ReplyText("short reply").ReplyText("the summary").ReplyText("long reply");
+        using var fx = await new KernelFixture(model, options: options).InitAsync();
+        await SeedLongHistoryAsync(fx, "main");
+        await fx.Store.SetMainThreadAsync("main");
+
+        await fx.RunAsync("go", "main");
+        Assert.IsNull((await fx.Store.GetSessionAsync("main"))!.Summary, "under the usual limit, and 500 is below the fixed prompt");
+
+        for (var i = 0; i < 5; i++) // past the 60,000 tokens the window's fraction gives
+            await SeedLongHistoryAsync(fx, "main");
+        await fx.RunAsync("go", "main");
+        Assert.AreEqual("the summary", (await fx.Store.GetSessionAsync("main"))!.Summary, "the usual limit still compacts");
     }
 
     /// <summary>Five messages of 8,000 characters: a history worth compacting at 8,000 tokens.</summary>
