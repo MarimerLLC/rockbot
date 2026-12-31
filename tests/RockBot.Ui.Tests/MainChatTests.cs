@@ -362,6 +362,7 @@ public sealed class MainChatTests
     {
         _ctx.JSInterop.Setup<string?>("chatHelpers.getOpenThread", _ => true).SetResult("topic");
         _host.Down = true;
+        _host.HoldFeed = new TaskCompletionSource(); // connecting would settle on Main before the message is sent
         var cut = Open();
         cut.WaitForAssertion(() => Assert.Contains("reach RockBot", cut.Markup));
 
@@ -375,6 +376,21 @@ public sealed class MainChatTests
 
         cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "topic 1"));
         Assert.IsNotNull(cut.Find("#back-to-main"), "it did not jump to Main");
+    }
+
+    [TestMethod]
+    public void AHostBackBeforeTheCacheRetry_OpensMain_WithoutTheError()
+    {
+        _ctx.JSInterop.Setup<string?>("chatHelpers.getOpenThread", _ => true).SetResult("topic");
+        _host.Down = true;
+        var cut = Open();
+        cut.WaitForAssertion(() => Assert.Contains("reach RockBot", cut.Markup));
+
+        _host.Down = false; // the feed connects at its next try, 5 seconds after the first
+
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "main 1"), TimeSpan.FromSeconds(20));
+        Assert.DoesNotContain("reach RockBot", cut.Markup);
+        Assert.IsEmpty(cut.FindAll("#back-to-main"));
     }
 
     [TestMethod]

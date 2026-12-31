@@ -155,6 +155,12 @@ public partial class Chat
             ReloadOpenThreadSoon();
     }
 
+    private async Task RecoverAsync()
+    {
+        await RefreshAsync();
+        StateHasChanged();
+    }
+
     /// <summary>News sent while the feed's stream was down is lost, and so is what came between the
     /// page's first load and the first connection: look after each connection.</summary>
     private void CatchUpAfterConnect()
@@ -162,6 +168,11 @@ public partial class Chat
         if (_feedConnections == Feed.Connections)
             return;
         _feedConnections = Feed.Connections;
+        if (_threadUnconfirmed || _refreshing || _error is not null)
+        {
+            _ = RecoverAsync(); // the Host couldn't be reached: which conversation to open isn't settled either
+            return;
+        }
         RefreshThreadListSoon();
         if (_threadId.Length > 0)
             ReloadOpenThreadSoon();
