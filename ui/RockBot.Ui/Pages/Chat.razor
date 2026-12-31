@@ -81,7 +81,7 @@
                     <RbIcon Name="pencil" Size="15" />
                 </button>
                 <button type="button" id="remove-thread" class="icon-btn header-wide" @onclick="AskRemove"
-                        title="@(_confirmRemove ? "Remove asked below" : OpenThreadWorking ? "Stop it first" : "Remove conversation")"
+                        title="@(_confirmRemove ? "Remove asked below" : MainOpen ? RemoveMainTitle : OpenThreadWorking ? "Stop it first" : "Remove conversation")"
                         aria-label="Remove conversation" disabled="@(!CanRemoveThread || _confirmRemove)">
                     <RbIcon Name="trash" Size="15" />
                 </button>
@@ -195,9 +195,14 @@
                                 <RbIcon Name="pencil" Size="14" /> Rename conversation
                             </button>
                             <button type="button" role="menuitem" class="more-menu-item header-narrow"
-                                    title="@(OpenThreadWorking ? "Stop it first" : null)"
+                                    title="@(MainOpen ? RemoveMainTitle : OpenThreadWorking ? "Stop it first" : null)"
                                     @onclick="AskRemoveFromMenuAsync" disabled="@(!CanRemoveThread || _confirmRemove || _renaming)">
                                 <RbIcon Name="trash" Size="14" /> Remove conversation
+                            </button>
+                            <button type="button" role="menuitem" id="set-main" class="more-menu-item"
+                                    title="@(MainOpen ? null : "Every device opens this conversation, with the feed in it")"
+                                    @onclick="() => SetMainAsync(!MainOpen)" disabled="@(!CanSetMain)">
+                                <RbIcon Name="home" Size="14" /> @(MainOpen ? "Stop using as Main" : "Make this Main")
                             </button>
                             <button type="button" role="menuitem" class="more-menu-item header-narrow"
                                     @onclick="() => FromMenuAsync(ToggleActivityAsync)">
@@ -305,6 +310,14 @@
                 <span class="remove-confirm-text">Remove this conversation?</span>
                 <button type="button" class="btn btn-sm btn-danger" @onclick="ConfirmRemoveAsync">Remove</button>
                 <button type="button" class="btn btn-sm btn-secondary" @onclick="CancelRemove">Cancel</button>
+            </div>
+        }
+        @if (InSideTopic)
+        {
+            <div class="side-topic-bar">
+                <button type="button" id="back-to-main" class="side-topic-back" @onclick="BackToMainAsync" disabled="@_uploading">
+                    <RbIcon Name="arrow-left" Size="14" /> Back to Main
+                </button>
             </div>
         }
         @* The MCP sign-in prompts (UI.4b), under the header as v1's banner sits: the servers that
@@ -456,6 +469,11 @@
         {
             <p class="text-muted p-3">No messages in this conversation yet.</p>
         }
+        @if (CanShowOlder)
+        {
+            <button type="button" id="show-older" class="btn btn-sm btn-outline-secondary show-older"
+                    @onclick="ShowOlderAsync" disabled="@_loadingOlder">@(_loadingOlder ? "Loading…" : "Show older messages")</button>
+        }
         @if (_items is not null)
         {
             @* What the view draws (UI.5b): Simple leaves the agent's working detail out — the
@@ -541,10 +559,18 @@
                         <div class="message-wrapper agent-message tool-row" @key="item">
                             <details class="tool-call-card">
                                 <summary>
-                                    <span class="tool-call-name">@eventMessage.Kind</span>: @Clip(eventMessage.Body.Split('\n')[0], 160)
+                                    <span class="tool-call-name">@eventMessage.Kind</span>: @(eventMessage.Kind == "activity"
+                                        ? "feed items the agent was told about with your next message" : Clip(eventMessage.Body.Split('\n')[0], 160))
                                 </summary>
                                 <pre class="tool-call-field">@Clip(eventMessage.Body, 8000)</pre>
                             </details>
+                        </div>
+                        break;
+                    case ItemKind.Feed:
+                        <div class="message-wrapper agent-message" @key="item">
+                            <CategoryAvatar />
+                            <FeedCard Item="item" DisplayZone="_displayZone" Source="@FeedSource(item.Feed!.SessionId)"
+                                      OnOpenSession="OpenSessionAsync" />
                         </div>
                         break;
                     default:
@@ -1027,8 +1053,8 @@
         // circuit's pass opens the remembered one, a visible switch. It renders the loading state
         // instead; the circuit's pass that follows reads localStorage, chooses the thread
         // (ThreadChoice) and loads it.
-        var (remembered, readable) = await ReadOpenThreadAsync();
-        _rememberedThread = remembered;
+        bool readable;
+        (_rememberedThread, _tabThread, readable) = await ReadOpenThreadAsync();
         await RefreshAsync(readable);
     }
 
@@ -1122,6 +1148,7 @@
         if (_disposed)
             return;
         Feed.OnNotification += OnFeedNotification;
+        Feed.OnThread += OnThreadNews;
         Feed.OnChanged += OnFeedChanged;
         Feed.Start(lastSeen, read);
         StartApprovalPoll();
@@ -1149,7 +1176,7 @@
             // browser last had open while the Host still carries it as a user thread, else the
             // newest user thread, else a new conversation.
             if (_threadId.Length == 0)
-                _threadId = ThreadChoice.Choose(_threads.Threads, _rememberedThread) ?? ThreadChoice.NewThreadId();
+                _threadId = ThreadChoice.Choose(_threads.Threads, _rememberedThread, _threads.Main, _tabThread) ?? ThreadChoice.NewThreadId();
             // The list arrived after the page had fallen back on it (the Host was unreachable at
             // the load): the choice is confirmed against the list — the remembered thread stays
             // while the Host still carries it, else the newest user thread takes over. Only the
@@ -1157,7 +1184,7 @@
             else if (_threadUnconfirmed)
             {
                 _threadUnconfirmed = false;
-                if (ThreadChoice.Choose(_threads.Threads, _rememberedThread) is { } confirmed && confirmed != _threadId)
+                if (ThreadChoice.Choose(_threads.Threads, _rememberedThread, _threads.Main, _tabThread) is { } confirmed && confirmed != _threadId)
                 {
                     _threadId = confirmed;
                     _model = null; // the confirmed thread's own model
@@ -1173,11 +1200,19 @@
             // transcript. A failure here is not the page's (the next refresh tries again).
             await RefreshApprovalsAsync();
             if (_running)
+            {
+                _reloadAfterRun |= !TimelineShown; // sent before the history came: it is still missing
                 return; // the transcript on screen is ahead of the history until the run ends
+            }
             if (!loadHistory)
                 return; // the prerender pass: the circuit's pass loads the transcript
-            var history = await Host.GetHistoryAsync(_threadId);
-            await ShowHistoryAsync(_threadId, history);
+            var page = await LoadNewestAsync(_threadId);
+            if (page.ThreadId != _threadId)
+                return;
+            if (_running)
+                _reloadAfterRun = true; // a run started while the history loaded; its end reloads instead
+            else
+                await ShowHistoryAsync(page);
         }
         catch (Exception ex) when (IsHostFailure(ex))
         {
@@ -1187,7 +1222,7 @@
             // never "". The list's arrival confirms the choice against it (above).
             if (_threadId.Length == 0)
             {
-                _threadId = _rememberedThread ?? ThreadChoice.NewThreadId();
+                _threadId = (string.IsNullOrEmpty(_tabThread) ? _rememberedThread : _tabThread) ?? ThreadChoice.NewThreadId();
                 _threadUnconfirmed = true;
             }
         }
@@ -1196,11 +1231,14 @@
     /// <summary>Shows a thread's history from the Host, and remembers it in this browser's
     /// transcript cache (UI.5b), so the next page open or thread switch shows it at once until
     /// the Host's history arrives.</summary>
-    private async Task ShowHistoryAsync(string threadId, IReadOnlyList<HistoryMessage> history)
+    private async Task ShowHistoryAsync(TimelinePage page)
     {
-        _items = history.Select(FromHistory).ToList();
+        _items = _timeline.Show(page);
         _refreshing = false; // the Host's history replaces the cache on screen
-        await RememberTranscriptAsync(threadId, _items);
+        FoldFeed(); // what arrived while the page loaded
+        await RememberTranscriptAsync(page.ThreadId, _items);
+        if (MainOpen)
+            await MarkShownReadAsync();
     }
 
     /// <summary>Shows this browser's cached transcript for the open thread at once (UI.5b), with
@@ -1345,16 +1383,6 @@
         }
     }
 
-    private static Item FromHistory(HistoryMessage message)
-    {
-        // An event the session took isn't the user's words: shown folded, not as a bubble.
-        if (message.Role == "user" && EventMessage.Parse(message.Text) is { } eventMessage)
-            return new Item(ItemKind.Event, message.At) { Event = eventMessage };
-        var item = new Item(message.Role == "user" ? ItemKind.User : ItemKind.Assistant, message.At);
-        item.Text.Append(message.Text);
-        return item;
-    }
-
     private async Task SelectThreadAsync(string? threadId)
     {
         if (_uploading)
@@ -1410,17 +1438,19 @@
     /// transcript cache and the saved responses), and whether the browser's storage was readable:
     /// the read works on the circuit's pass, where localStorage is readable, and fails on the
     /// prerender pass, which has no JavaScript. A storage that reads as empty on the circuit is a
-    /// fresh browser's: null, and the page opens the newest user thread.</summary>
-    private async Task<(string? ThreadId, bool Readable)> ReadOpenThreadAsync()
+    /// fresh browser's: null, and the page opens Main or the newest user thread. The tab's own thread
+    /// comes with it.</summary>
+    private async Task<(string? ThreadId, string? TabThreadId, bool Readable)> ReadOpenThreadAsync()
     {
         try
         {
             var threadId = await JS.InvokeAsync<string?>("chatHelpers.getOpenThread", _storageUser);
-            return (string.IsNullOrWhiteSpace(threadId) ? null : threadId, true);
+            var tabThreadId = await JS.InvokeAsync<string?>("chatHelpers.getTabThread", _storageUser);
+            return (string.IsNullOrWhiteSpace(threadId) ? null : threadId, tabThreadId, true);
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
         {
-            return (null, false); // the prerender pass has no JavaScript
+            return (null, null, false); // the prerender pass has no JavaScript
         }
     }
 
@@ -1431,7 +1461,7 @@
     {
         try
         {
-            await JS.InvokeVoidAsync("chatHelpers.setOpenThread", _storageUser, _threadId);
+            await JS.InvokeVoidAsync("chatHelpers.setOpenThread", _storageUser, _threadId, MainOpen);
         }
         catch (Exception ex) when (ex is JSException or JSDisconnectedException or ObjectDisposedException or InvalidOperationException)
         {
@@ -1457,7 +1487,9 @@
 
     private bool CanRenameThread => !_uploading && OpenThreadKnown;
 
-    private bool CanRemoveThread => !_uploading && OpenThreadKnown && !OpenThreadWorking;
+    private const string RemoveMainTitle = "This is Main: make another conversation Main first";
+
+    private bool CanRemoveThread => !_uploading && OpenThreadKnown && !OpenThreadWorking && !MainOpen;
 
     /// <summary>The pencil swaps the picker for the rename input, with the open conversation's
     /// current title in it; focus moves into the input once the render that opened it has landed.
@@ -1585,6 +1617,7 @@
         _error = null;
         _model = null; // the thread the refresh chooses brings its own
         _threadId = ""; // the refresh chooses again, as at the page's load: ThreadChoice
+        _tabThread = null;
         await RefreshAsync();
         await RememberOpenThreadAsync(); // the thread the refresh chose
         if (_refreshing)
@@ -1703,6 +1736,7 @@
         var threadId = _threadId;
         var model = _model;
         var items = _items ??= [];
+        _threadUnconfirmed = false; // the reader writes here: no fallback to confirm
         _error = null;
         _attachmentError = null;
         IReadOnlyList<string>? attachments = null;
@@ -1746,6 +1780,7 @@
             }
             if (_attachmentError is not null)
                 return; // the chips stay for the next try; nothing goes to the Host
+            items = _items ??= []; // a reload during the upload made a new list
         }
 
         _draft = "";
@@ -1767,6 +1802,8 @@
             await JS.InvokeVoidAsync("chatHelpers.scrollToEnd", ".chat-messages", true);
             await foreach (var e in Host.RunAsync(threadId, text, model, attachments, run.Token))
             {
+                if (Str(e, "type") == "RUN_STARTED")
+                    _ownRun = Str(e, "runId");
                 var before = items.Count;
                 if (Apply(items, e))
                 {
@@ -1793,6 +1830,7 @@
         catch (Exception ex) when (IsHostFailure(ex) || ex is IOException)
         {
             items.Add(Note(ItemKind.Error, $"Lost the connection to RockBot's Host: {ex.Message}"));
+            _ownRun = null; // it may go on at the Host: its end reloads the conversation
         }
         finally
         {
@@ -1831,18 +1869,22 @@
         await RefreshApprovalsAsync();
         // A feed notification arrived during the run and its reload was skipped: show what it
         // brought now, while the thread is still the open one.
-        if (_reloadAfterRun && threadId == _threadId)
+        if ((_reloadAfterRun || TimelineStale) && threadId == _threadId && !_running)
         {
             _reloadAfterRun = false;
             try
             {
-                await ShowHistoryAsync(threadId, await Host.GetHistoryAsync(threadId));
+                var page = await LoadNewestAsync(threadId);
+                if (threadId == _threadId && !_running)
+                    await ShowHistoryAsync(page);
             }
             catch (Exception ex) when (IsHostFailure(ex))
             {
                 // The next notification (or the Refresh button) tries again.
             }
         }
+        FoldFeed(); // the feed items held back while the reply was written
+        await MarkShownReadAsync();
         StateHasChanged();
         await JS.InvokeVoidAsync("chatHelpers.focusSelector", ".composer textarea");
     }
@@ -1920,7 +1962,7 @@
                 if (threads.Threads.FirstOrDefault(t => t.Id == threadId)?.Running != true)
                 {
                     _threads = threads;
-                    await ShowHistoryAsync(threadId, await Host.GetHistoryAsync(threadId, token));
+                    await ShowHistoryAsync(await LoadNewestAsync(threadId, token));
                     break;
                 }
             }
@@ -1961,6 +2003,8 @@
                 _streamingText = true;
                 return true;
             case "TEXT_MESSAGE_END":
+                if (Last(items, ItemKind.Assistant, Str(e, "messageId")) is { } ended)
+                    ended.At = DateTimeOffset.Now;
                 _streamingText = false;
                 return true;
             case "TOOL_CALL_START":
@@ -2044,6 +2088,9 @@
     {
         _run?.Cancel();
         _run = null;
+        _ownRun = null; // no longer followed here: its end is news again
+        _runInputs.Clear();
+        _reloadAfterRun = false;
         _running = false;
         _streamingText = false;
         Stop(_stopPoll); // the stopped thread's watch ends with the thread it watched (#988)
@@ -2079,9 +2126,12 @@
         get
         {
             IReadOnlyList<(string Label, IReadOnlyList<ThreadInfo> Threads)> groups =
-                _threads is null ? [] : ThreadListText.Group(_threads.Threads);
+                _threads is null ? [] : ThreadListText.Group(_threads.Threads, _threads.Main);
             if (OpenThreadUnlisted && !groups.Any(g => g.Label == ThreadListText.ChatsLabel))
-                groups = [(ThreadListText.ChatsLabel, []), .. groups];
+            {
+                var main = groups.TakeWhile(g => g.Label == ThreadListText.MainLabel).ToArray();
+                groups = [.. main, (ThreadListText.ChatsLabel, []), .. groups.Skip(main.Length)];
+            }
             return groups;
         }
     }
@@ -2139,18 +2189,8 @@
             var rememberToken = (_feedRemember = new CancellationTokenSource()).Token;
             _ = RememberFeedSoonAsync(rememberToken);
             if (notification.SessionId == _threadId)
-            {
-                Stop(_historyReload);
-                var token = (_historyReload = new CancellationTokenSource()).Token;
-                _ = ReloadOpenThreadAsync(notification.SessionId, token);
-            }
-            Stop(_threadListRefresh);
-            var listToken = (_threadListRefresh = new CancellationTokenSource()).Token;
-            _ = RefreshThreadListAsync(listToken);
-            // The waiting calls may have moved with it (an outcome arrived, a run asked).
-            Stop(_approvalsRefresh);
-            var approvalsToken = (_approvalsRefresh = new CancellationTokenSource()).Token;
-            _ = RefreshApprovalsSoonAsync(approvalsToken);
+                ReloadOpenThreadSoon();
+            RefreshThreadListSoon();
         }
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
         {
@@ -2158,11 +2198,30 @@
         }
     });
 
+    private void ReloadOpenThreadSoon()
+    {
+        Stop(_historyReload);
+        _ = ReloadOpenThreadAsync(_threadId, (_historyReload = new CancellationTokenSource()).Token);
+    }
+
+    /// <summary>The thread list, and the waiting calls: they may have moved with it (an outcome
+    /// arrived, a run asked).</summary>
+    private void RefreshThreadListSoon()
+    {
+        Stop(_threadListRefresh);
+        _ = RefreshThreadListAsync((_threadListRefresh = new CancellationTokenSource()).Token);
+        Stop(_approvalsRefresh);
+        _ = RefreshApprovalsSoonAsync((_approvalsRefresh = new CancellationTokenSource()).Token);
+    }
+
     /// <summary>The feed's state or read point changed (the pill, the badge): re-render.</summary>
     private void OnFeedChanged() => _ = InvokeAsync(() =>
     {
+        if (_disposed)
+            return;
         try
         {
+            CatchUpAfterConnect();
             StateHasChanged();
         }
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
@@ -2192,7 +2251,7 @@
         }
         try
         {
-            var history = await Host.GetHistoryAsync(threadId);
+            var page = await LoadNewestAsync(threadId);
             if (threadId != _threadId)
                 return; // the reader moved on while the history loaded
             if (_running)
@@ -2200,7 +2259,7 @@
                 _reloadAfterRun = true; // a run started while the history loaded; its end reloads instead
                 return;
             }
-            await ShowHistoryAsync(threadId, history);
+            await ShowHistoryAsync(page);
             // A failed call's card stays: it goes when dismissed, with the next decision or
             // another thread, not with this reload.
             StateHasChanged();
@@ -2219,6 +2278,8 @@
         {
             await Task.Delay(FeedDebounceMs, token);
             _threads = await Host.GetThreadsAsync();
+            if (TimelineStale)
+                ReloadOpenThreadSoon();
             StateHasChanged();
         }
         catch (OperationCanceledException)
@@ -2242,10 +2303,8 @@
         {
             return;
         }
-        if (_activityOpen)
-            await MarkReadAsync(); // the panel is open: what arrived is read as it arrives
-        else if (_threadId is { } open && await PageVisibleAsync())
-            await MarkReadAsync(open); // the open conversation shows it: there is nothing to go and read
+        FoldFeed();
+        await MarkShownReadAsync();
         await RememberFeedLastSeenAsync(); // the browser remembers how far the feed has come
         StateHasChanged();
     }
@@ -2340,11 +2399,11 @@
         }
     }
 
-    /// <summary>Reads everything the feed shows, or one session's notifications, and remembers the
-    /// read point when it moved.</summary>
-    private async Task MarkReadAsync(string? sessionId = null)
+    /// <summary>Reads everything the feed shows, or the notifications that <paramref name="shown"/>
+    /// picks, and remembers the read point when it moved.</summary>
+    private async Task MarkReadAsync(Func<Notification, bool>? shown = null)
     {
-        if (!(sessionId is null ? Feed.MarkRead() : Feed.MarkRead(sessionId)))
+        if (!(shown is null ? Feed.MarkRead() : Feed.MarkRead(shown)))
             return;
         try
         {
@@ -2431,6 +2490,10 @@
         try
         {
             _threads = await Host.GetThreadsAsync();
+            if (TimelineStale)
+                ReloadOpenThreadSoon();
+            if (MainOpen)
+                await MarkShownReadAsync(); // the reader may have come back to the tab since the items arrived
             StateHasChanged();
         }
         catch (Exception ex) when (IsQuietFailure(ex))
@@ -3498,8 +3561,10 @@
         foreach (var staged in _staged)
             staged.Dispose(); // the buffered bytes go with the page
         Feed.OnNotification -= OnFeedNotification;
+        Feed.OnThread -= OnThreadNews;
         Feed.OnChanged -= OnFeedChanged;
         Stop(_historyReload);
+        Stop(_newsReload);
         Stop(_threadListRefresh);
         Stop(_feedRemember);
         Stop(_approvalsRefresh);

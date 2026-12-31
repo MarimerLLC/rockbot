@@ -1,0 +1,43 @@
+@* A feed item in Main's timeline: what a schedule, an operation or another agent said, in the activity
+   panel's card, so it never reads as something the user typed or as the agent's reply here. A long one
+   (a briefing) is folded to its first line. *@
+@using RockBot.Ui.Services
+
+<article class="activity-card feed-card @ActivityPanel.CardKind(Feed.Kind)" aria-label="@($"From {Source}")">
+    <div class="activity-card-head-static">
+        <span class="category-badge">@Feed.Kind</span>
+        <span class="feed-card-source">From <button type="button" class="activity-link" title="Open it"
+              @onclick="() => OnOpenSession.InvokeAsync(Feed.SessionId)">@Source</button></span>
+        <span class="activity-card-time">@TimeZoneInfo.ConvertTime(Feed.At, DisplayZone).ToString("MMM d, h:mm tt")</span>
+    </div>
+    @if (Item.Text.Length > FoldOver)
+    {
+        <details class="feed-card-body">
+            <summary><span class="feed-card-first">@FirstLine(Feed.Text)</span><span class="feed-card-fold">Show less</span></summary>
+            <div class="message-content">@((MarkupString)Item.Html())</div>
+        </details>
+    }
+    else
+    {
+        <div class="feed-card-body message-content">@((MarkupString)Item.Html())</div>
+    }
+</article>
+
+@code {
+    private const int FoldOver = 1500;
+
+    [Parameter, EditorRequired] public Item Item { get; set; } = null!;
+    [Parameter] public TimeZoneInfo DisplayZone { get; set; } = TimeZoneInfo.Utc;
+    /// <summary>The name of the session it came from.</summary>
+    [Parameter] public string Source { get; set; } = "";
+    [Parameter] public EventCallback<string> OnOpenSession { get; set; }
+
+    private Notification Feed => Item.Feed!;
+
+    /// <summary>The first line with words in it, without the Markdown that would show as signs.</summary>
+    internal static string FirstLine(string text)
+    {
+        var line = text.Split('\n').Select(l => l.Trim(' ', '\r', '#', '*', '_', '-', '>', '`')).FirstOrDefault(l => l.Length > 0) ?? "";
+        return line.Length > 160 ? line[..160] + "…" : line;
+    }
+}

@@ -14,6 +14,9 @@ public static class ThreadListText
     /// open thread the list doesn't know yet — a new conversation.</summary>
     public const string ChatsLabel = "Chats";
 
+    /// <summary>The group the Main conversation has to itself, first.</summary>
+    public const string MainLabel = "Main";
+
     // The kinds the picker knows a label for, in the order the plain client's sidebar shows
     // them; a kind outside this list gets a group of its own, last.
     private static readonly (string Kind, string Label)[] Known =
@@ -24,13 +27,18 @@ public static class ThreadListText
         ("operations", "Operations"),
     ];
 
-    /// <summary>The threads as groups, in the order above, empty groups left out; a group's
+    /// <summary>The threads as groups: Main, then the order above, empty groups left out; a group's
     /// threads keep the list's order. A kind the picker doesn't know goes in a last group of
     /// its own, labelled with the kind itself, in the order the list first shows them.</summary>
-    public static IReadOnlyList<(string Label, IReadOnlyList<ThreadInfo> Threads)> Group(IEnumerable<ThreadInfo> threads)
+    public static IReadOnlyList<(string Label, IReadOnlyList<ThreadInfo> Threads)> Group(IEnumerable<ThreadInfo> threads, string? main = null)
     {
         var all = threads.ToArray();
         var groups = new List<(string Label, IReadOnlyList<ThreadInfo> Threads)>();
+        if (all.FirstOrDefault(t => t.Id == main) is { } mainThread)
+        {
+            groups.Add((MainLabel, [mainThread]));
+            all = [.. all.Where(t => t.Id != main)];
+        }
         foreach (var (kind, label) in Known)
         {
             var members = all.Where(t => t.Kind == kind).ToArray();

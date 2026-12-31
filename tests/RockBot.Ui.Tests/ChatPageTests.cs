@@ -612,7 +612,7 @@ public sealed class ChatThreadNamingTests
         await cut.Find("#more-button").ClickAsync();
 
         CollectionAssert.AreEqual(
-            new[] { "Rename conversation", "Remove conversation", "Activity", "Operations", "Files", "Schedules",
+            new[] { "Rename conversation", "Remove conversation", "Make this Main", "Activity", "Operations", "Files", "Schedules",
                 "Saved", "Agent info", "Refresh", "Show agent details", "🌙 Dark mode" },
             cut.FindAll(".more-menu [role^=menuitem]").Select(b => b.TextContent.Trim()).ToArray());
         Assert.IsNotNull(cut.Find("#menu-model-picker"));

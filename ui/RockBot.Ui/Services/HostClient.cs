@@ -22,8 +22,9 @@ public sealed class HostConnectionOptions
 public sealed record ThreadInfo(
     string Id, string Kind, string Model, DateTimeOffset Created, DateTimeOffset LastActivity, bool Running, string? Title = null);
 
-/// <summary>The Host's thread list, with the model aliases it offers.</summary>
-public sealed record ThreadList(string DefaultModel, IReadOnlyList<string> Models, IReadOnlyList<ThreadInfo> Threads);
+/// <summary>The Host's thread list, with the model aliases it offers. <see cref="Main"/> is the id of the
+/// Main conversation, null when none is chosen.</summary>
+public sealed record ThreadList(string DefaultModel, IReadOnlyList<string> Models, IReadOnlyList<ThreadInfo> Threads, string? Main = null);
 
 /// <summary>One message of a thread's history.</summary>
 public sealed record HistoryMessage(long Seq, string Role, string Text, DateTimeOffset At);
@@ -37,6 +38,10 @@ public sealed record ThreadRemoval(bool Removed, string? Error);
 /// a finished operation, an event run), with the session it belongs to.
 /// </summary>
 public sealed record Notification(long Id, string SessionId, string RunId, string Kind, string Text, DateTimeOffset At);
+
+/// <summary>What the feed's stream says of a user's conversation: a run took a message
+/// (<see cref="Kind"/> "input") or ended ("end").</summary>
+public sealed record ThreadNews(string ThreadId, string RunId, string Kind);
 
 /// <summary>A call the bridge's approval gate holds for the user's decision, as the Host lists it
 /// (<c>GET /approvals?state=pending</c>). <see cref="Arguments"/> are the call's arguments with
@@ -192,15 +197,32 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
         await http.GetFromJsonAsync<ThreadList>("agui/threads", ct)
         ?? throw new InvalidOperationException("The Host returned no thread list.");
 
-    /// <summary>A thread's history, or an empty list for a thread the Host doesn't know yet.</summary>
-    public async Task<IReadOnlyList<HistoryMessage>> GetHistoryAsync(string threadId, CancellationToken ct = default)
+    /// <summary>The newest <paramref name="limit"/> messages of a thread, or those before the message
+    /// <paramref name="before"/>, oldest first; an empty list for a thread the Host doesn't know yet.</summary>
+    public async Task<IReadOnlyList<HistoryMessage>> GetHistoryAsync(
+        string threadId, long? before, int limit, CancellationToken ct = default)
     {
-        using var response = await http.GetAsync($"agui/threads/{Uri.EscapeDataString(threadId)}/messages", ct);
+        using var response = await http.GetAsync(
+            $"agui/threads/{Uri.EscapeDataString(threadId)}/messages?limit={limit}{(before is { } seq ? $"&before={seq}" : "")}", ct);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             return [];
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<List<HistoryMessage>>(ct) ?? [];
     }
+
+    /// <summary>The newest <paramref name="limit"/> feed items from <paramref name="from"/> until
+    /// <paramref name="to"/> (or now), oldest first (<c>GET /agui/notifications</c>).</summary>
+    public async Task<IReadOnlyList<Notification>> GetNotificationsAsync(
+        DateTimeOffset from, DateTimeOffset? to, int limit, CancellationToken ct = default) =>
+        await http.GetFromJsonAsync<List<Notification>>(
+            $"agui/notifications?limit={limit}&from={Uri.EscapeDataString(from.ToString("O"))}"
+            + (to is { } end ? $"&to={Uri.EscapeDataString(end.ToString("O"))}" : ""), ct) ?? [];
+
+    /// <summary>Makes a thread the Main conversation, for every device, or stops it being that
+    /// (<c>PUT</c> or <c>DELETE /agui/threads/{id}/main</c>).</summary>
+    public Task SetMainAsync(string threadId, bool main, CancellationToken ct = default) =>
+        SendAsync(new HttpRequestMessage(
+            main ? HttpMethod.Put : HttpMethod.Delete, $"agui/threads/{Uri.EscapeDataString(threadId)}/main"), ct);
 
     /// <summary>Names a thread (<c>PATCH /agui/threads/{id}</c>): the title it carries from then
     /// on, or null (or an empty one) to clear it back to its id. Throws
@@ -594,15 +616,17 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
     /// <summary>
     /// Follows the Host's notification feed (<c>GET /agui/notify</c>): it replays what came after
     /// <paramref name="after"/> (as the plain client's <c>?after=</c> does), then follows live.
-    /// Events that aren't a <c>rockbot.notification</c> custom event are skipped. When the stream
+    /// Events that aren't a <c>rockbot.notification</c> custom event are skipped;
+    /// <paramref name="onThread"/>, when given, also asks for the news of the user's threads. When the stream
     /// opens, <paramref name="onStreamOpen"/> runs once, before the first notification is yielded.
     /// Throws <see cref="HostRefusedException"/> (with the Host's status) when the Host refuses
     /// the request; the feed's loop stops retrying on 401/403 and reconnects after 5 s otherwise.
     /// </summary>
     public async IAsyncEnumerable<Notification> FollowNotificationsAsync(
-        long after, [EnumeratorCancellation] CancellationToken ct = default, Action? onStreamOpen = null)
+        long after, [EnumeratorCancellation] CancellationToken ct = default, Action? onStreamOpen = null,
+        Action<ThreadNews>? onThread = null)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"agui/notify?after={after}");
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"agui/notify?after={after}{(onThread is null ? "" : "&threads=true")}");
         request.Headers.Accept.ParseAdd("text/event-stream");
         // The feed runs as long as the page does: no client timeout, only the caller's token.
         var streams = streamFactory.CreateClient(StreamClientName);
@@ -624,8 +648,11 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
             {
                 continue;
             }
-            if (Str(e, "type") != "CUSTOM" || Str(e, "name") != "rockbot.notification"
-                || !e.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object)
+            if (Str(e, "type") != "CUSTOM" || !e.TryGetProperty("value", out var value) || value.ValueKind != JsonValueKind.Object)
+                continue;
+            if (Str(e, "name") == "rockbot.thread")
+                onThread?.Invoke(new ThreadNews(Str(value, "threadId"), Str(value, "runId"), Str(value, "kind")));
+            if (Str(e, "name") != "rockbot.notification")
                 continue;
             if (!value.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number
                 || !id.TryGetInt64(out var notificationId))
