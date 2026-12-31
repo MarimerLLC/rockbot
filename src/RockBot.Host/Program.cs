@@ -78,6 +78,10 @@ builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<UserLocati
 // The schedule commands the web UI and the CLI call (#972); the model's schedule tool holds its own.
 builder.Services.AddSingleton(sp => new ScheduleCommands(
     sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(), sp.GetRequiredService<UserLocation>()));
+// The rules for messaging a background run, which the Host's run endpoint calls with.
+builder.Services.AddSingleton(sp => new RunCommands(
+    sp.GetRequiredService<KernelStore>(), sp.GetRequiredService<IModelCatalog>(),
+    () => sp.GetRequiredService<SessionRunner>(), sp.GetRequiredService<KernelOptions>()));
 builder.Services.AddSingleton<Scheduler>();
 builder.Services.AddHostedService<KernelService>();
 // A sign-in's start and callback each wait up to a minute at the bridge.

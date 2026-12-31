@@ -7,9 +7,10 @@ namespace RockBot.Kernel;
 
 /// <summary>
 /// What the <c>runs</c> tool does with the background runs a session started: list them, send one a
-/// message, stop one. Every method takes the calling session and may touch only its OWN direct
+/// message, stop one. Every tool method takes the calling session and may touch only its OWN direct
 /// children — any other id throws the same "started no background run" message, so nothing about
-/// another session's runs is revealed.
+/// another session's runs is revealed. <see cref="MessageAsync"/> is the user's own message to a
+/// run, whoever started it.
 /// </summary>
 public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<SessionRunner> runner, KernelOptions options)
 {
@@ -38,25 +39,42 @@ public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<Se
         return text.ToString().TrimEnd();
     }
 
-    /// <summary>Sends the run a message with the same kind rule <c>spawn</c> uses. A working run
-    /// takes it at its next model step; a finished run starts again on its history, which a slot
-    /// wait may hold up, so the waiting cap applies as it does to <c>spawn</c>.</summary>
+    /// <summary>Sends the run a message with the same kind rule <c>spawn</c> uses.</summary>
     public async Task<string> SendAsync(SessionInfo caller, IReadOnlyList<string> inputs, string id, string message, CancellationToken ct = default)
+    {
+        await ChildAsync(caller, id, ct);
+        var what = await SendToAsync(id, KernelTools.TaskKindOf(inputs), message, ct) switch
+        {
+            RunState.Working => "it is working, so the message joins its current turn at the next model step",
+            RunState.Queued => "it is still queued, and takes the message when it starts",
+            _ => "it runs again on its history with the message",
+        };
+        return $"Sent to {id}: {what}. Its outcome will arrive in this session as an event.";
+    }
+
+    /// <summary>The user messages a run — any run, whoever started it — from the web UI or the CLI.
+    /// The message is the user's own, as a run started from a chat takes; the run's outcome still
+    /// goes to the session that started it, as an event, and nothing else is told of the message.</summary>
+    public Task<RunState> MessageAsync(string id, string message, CancellationToken ct = default) =>
+        SendToAsync(id, InputKinds.UserTask, message, ct);
+
+    /// <summary>The rules both of them share: a working run takes the message at its next model
+    /// step, a queued one takes it when it starts, and a finished one runs again on its history —
+    /// which a slot wait may hold up, so the waiting cap applies as it does to <c>spawn</c>. A run
+    /// being stopped takes nothing, and one that would make it wait when too many already do is
+    /// refused.</summary>
+    private async Task<RunState> SendToAsync(string id, string kind, string message, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(message))
             throw new InvalidOperationException("send needs a message.");
-        var session = await ChildAsync(caller, id, ct);
         if (runner().IsStopping(id))
             throw new InvalidOperationException($"{id} is still stopping. Try again in a moment.");
-        var working = session.OpenRun is not null;
+        var working = (await store.GetSessionAsync(id, ct))?.OpenRun is not null;
         var queued = !working && await store.HasPendingAsync(id, ct);
         if (!working && !queued && KernelTools.WaitingRefusal(runner().Slots, options) is { } refusal)
             throw new InvalidOperationException(refusal);
-        await runner().SubmitAsync(id, KernelTools.TaskKindOf(inputs), message, ct);
-        var what = working ? "it is working, so the message joins its current turn at the next model step"
-            : queued ? "it is still queued, and takes the message when it starts"
-            : "it runs again on its history with the message";
-        return $"Sent to {id}: {what}. Its outcome will arrive in this session as an event.";
+        await runner().SubmitAsync(id, kind, message, ct);
+        return working ? RunState.Working : queued ? RunState.Queued : RunState.Restarted;
     }
 
     /// <summary>Stops the run. The stop is not the user's — the tool result says so — so the parent
@@ -82,4 +100,17 @@ public sealed class RunCommands(KernelStore store, IModelCatalog models, Func<Se
     private static string OneLine(string text) => text.ReplaceLineEndings(" ").Trim();
 
     private static string Clip(string text, int max) => text.Length > max ? text[..max] + "…" : text;
+
+    /// <summary>What a run was doing when a message was sent to it.</summary>
+    public enum RunState
+    {
+        /// <summary>It is working, and the message joins its current turn at the next model step.</summary>
+        Working,
+
+        /// <summary>It is queued, and takes the message when it starts.</summary>
+        Queued,
+
+        /// <summary>It had finished, and runs again on its history with the message.</summary>
+        Restarted,
+    }
 }

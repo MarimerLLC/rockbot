@@ -17,6 +17,15 @@
     </label>
 
     <h3 class="activity-section-title">Background runs</h3>
+    @foreach (var (id, error) in RunErrors.Where(e => !Runs.Any(run => run.Id == e.Key)))
+    {
+        @* A stop the run has left the list for — a finished one, with "Show finished" off — whose
+           card is gone with the reason, so the reason shows here instead, and can be dismissed. *@
+        <div class="remove-confirm" role="alert">
+            <span class="remove-confirm-text">@error (@id)</span>
+            <button type="button" class="btn btn-sm btn-secondary" @onclick="() => OnDismissRun.InvokeAsync(id)">Dismiss</button>
+        </div>
+    }
     @if (Runs.Count == 0)
     {
         <p class="activity-empty">@RunText.NoRuns</p>
@@ -42,25 +51,48 @@
             {
                 <div class="activity-card-body">@latest</div>
             }
-            @if (active)
+            @if (active && _confirmingStop == run.Id)
             {
-                @if (_confirmingStop == run.Id)
+                <p class="approval-muted">@RunText.StopConfirm</p>
+            }
+            <div class="approval-actions">
+                @if (active && _confirmingStop == run.Id)
                 {
-                    <p class="approval-muted">@RunText.StopConfirm</p>
-                    <div class="approval-actions">
-                        <button type="button" class="btn btn-sm btn-outline-danger"
-                                @onclick="() => ConfirmStopAsync(run.Id)">Yes</button>
-                        <button type="button" class="btn btn-sm btn-link"
-                                @onclick="() => _confirmingStop = null">No</button>
-                    </div>
+                    <button type="button" class="btn btn-sm btn-outline-danger"
+                            @onclick="() => ConfirmStopAsync(run.Id)">Yes</button>
+                    <button type="button" class="btn btn-sm btn-link"
+                            @onclick="() => _confirmingStop = null">No</button>
                 }
                 else
                 {
-                    <div class="approval-actions">
+                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                            @onclick="() => _messaging = run.Id">@RunText.MessageLabel</button>
+                    @if (active)
+                    {
                         <button type="button" class="btn btn-sm btn-outline-danger"
                                 @onclick="() => _confirmingStop = run.Id">Stop</button>
-                    </div>
+                    }
                 }
+            </div>
+            @if (_messaging == run.Id)
+            {
+                @* The message box, one card's open at a time; the panel keeps what is typed in it, so
+                   a refresh of the run list leaves the typing where it was. *@
+                <textarea class="form-control form-control-sm" id="rb-run-message" rows="2"
+                          placeholder="@RunText.MessagePlaceholder" aria-label="@RunText.MessagePlaceholder"
+                          disabled="@(_sending == run.Id)" @bind:get="Draft(run.Id)"
+                          @bind:set="value => _drafts[run.Id] = value ?? string.Empty" @bind:event="oninput"></textarea>
+                <div class="approval-actions">
+                    <button type="button" class="btn btn-sm btn-primary" disabled="@(!CanSend(run.Id))"
+                            @onclick="() => SendMessageAsync(run.Id)">@RunText.SendLabel</button>
+                    <button type="button" class="btn btn-sm btn-link"
+                            @onclick="() => CancelMessageAsync(run.Id)">@RunText.CancelLabel</button>
+                </div>
+            }
+            @if (_sent.TryGetValue(run.Id, out var sent))
+            {
+                @* What happens next, after a message was sent: information, not an error. *@
+                <p class="approval-muted" role="status">@RunText.Sent(sent)</p>
             }
             @if (RunErrors.TryGetValue(run.Id, out var runError))
             {
@@ -212,10 +244,20 @@
     /// to fetch).</summary>
     [Parameter] public IReadOnlyList<BackgroundRun> Runs { get; set; } = [];
 
-    /// <summary>Why a stop failed, by run id (the page keeps it).</summary>
+    /// <summary>Why a stop failed, by run id (the page keeps it): on the run's card while the
+    /// list still has it, at the top of the section once it has not.</summary>
     [Parameter] public IReadOnlyDictionary<string, string> RunErrors { get; set; } = new Dictionary<string, string>();
 
     [Parameter] public EventCallback<string> OnStopRun { get; set; }
+
+    /// <summary>The user is done with a run's error — a refused stop or message (the page drops it).</summary>
+    [Parameter] public EventCallback<string> OnDismissRun { get; set; }
+
+    /// <summary>Sends a run the message the user typed, and answers what the run does next — the
+    /// page's words for "working", "queued" or "restarted" — or null when the Host refused it: the
+    /// reason then shows on the card in <see cref="RunErrors"/>, and the box stays open with the
+    /// text in it.</summary>
+    [Parameter] public Func<RunMessageRequest, Task<string?>>? OnMessage { get; set; }
 
     /// <summary>The MCP servers that use sign-in, as the bridge lists them.</summary>
     [Parameter] public IReadOnlyList<McpSignInServer> SignInServers { get; set; } = [];
@@ -240,6 +282,70 @@
     private string? _confirmingStop;
     private string? _confirmingSignOut;
 
+    // The message box: whose it is, what is typed for each run, whose send is under way, and the
+    // Host's answer to each run's last message. The panel keeps them across a refresh of the runs.
+    private string? _messaging;
+    private readonly Dictionary<string, string> _drafts = new(StringComparer.Ordinal);
+    private string? _sending;
+    private readonly Dictionary<string, string> _sent = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _refused = new(StringComparer.Ordinal); // whose error is a message's, not a stop's
+
+    private string Draft(string id) => _drafts.GetValueOrDefault(id, "");
+
+    private bool CanSend(string id) =>
+        _sending is null && _drafts.TryGetValue(id, out var draft) && !string.IsNullOrWhiteSpace(draft);
+
+    private async Task SendMessageAsync(string id)
+    {
+        if (!CanSend(id))
+            return;
+        _sending = id;
+        _sent.Remove(id);
+        _refused.Remove(id);
+        StateHasChanged();
+        try
+        {
+            if (OnMessage is not { } send)
+                return;
+            if (await send(new RunMessageRequest(id, _drafts[id])) is not { } state)
+            {
+                _refused.Add(id);
+            }
+            else
+            {
+                _sent[id] = state;
+                _drafts.Remove(id);
+                if (_messaging == id)
+                    _messaging = null; // another card's box, opened meanwhile, stays open
+            }
+        }
+        finally
+        {
+            _sending = null;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>Closes the box, and drops a refusal of its message with it; a refused stop's reason
+    /// stays. What was typed is kept.</summary>
+    private Task CancelMessageAsync(string id)
+    {
+        _messaging = null;
+        return _refused.Remove(id) ? OnDismissRun.InvokeAsync(id) : Task.CompletedTask;
+    }
+
+    /// <summary>What a card says happens next goes when the run has finished or left the list, and
+    /// when a queued one has started.</summary>
+    protected override void OnParametersSet()
+    {
+        foreach (var (id, state) in _sent.ToList())
+        {
+            var status = Runs.FirstOrDefault(run => run.Id == id)?.Status;
+            if (status is null or "finished" || (status == "running" && state == "queued"))
+                _sent.Remove(id);
+        }
+    }
+
     private Task ConfirmCancelAsync(string id)
     {
         _confirmingCancel = null;
@@ -248,6 +354,7 @@
 
     private Task ConfirmStopAsync(string id)
     {
+        _refused.Remove(id);
         _confirmingStop = null;
         return OnStopRun.InvokeAsync(id);
     }

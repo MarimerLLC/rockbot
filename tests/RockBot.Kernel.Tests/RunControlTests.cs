@@ -8,7 +8,9 @@ namespace RockBot.Kernel.Tests;
 /// <see cref="SessionRunner.StopRunAsync"/>, the <c>runs</c> tool's <see cref="RunCommands"/>, and
 /// the store's run listing. A stop closes a working run and notes it, ends a queued run's wait at
 /// once, recurses to child runs, and hands the run's operations on; a message sent to a run joins a
-/// working run's turn or starts a finished one again on its history.
+/// working run's turn or starts a finished one again on its history. The user's own message to a run
+/// (<see cref="RunCommands.MessageAsync"/>, from the web UI and the CLI) follows the same rules to
+/// any run, whoever started it, and its input is the user's.
 /// </summary>
 [TestClass]
 public sealed class RunControlTests
@@ -649,6 +651,75 @@ public sealed class RunControlTests
         Assert.Contains("run-1", await commands.ListAsync(owner, CancellationToken.None), "the session that started it sees it");
     }
 
+    // ── A stopped run's step count ─────────────────────────────────────────
+
+    private static async Task<Store.RunInfo> ListedAsync(KernelFixture fx, string id) =>
+        (await fx.Store.ListRunsAsync(null, all: true, limit: 50)).Single(run => run.Id == id);
+
+    [TestMethod]
+    public async Task ARunStoppedBeforeItsFirstModelCall_HasNoSteps()
+    {
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().ReplyText("should not run")).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Store.SetOpenRunAsync("run-1", "cut-short"); // a restart left it open, and no call was made
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        var run = await ListedAsync(fx, "run-1");
+        Assert.AreEqual(0, run.Steps, "the note its stop left is no model call");
+        Assert.AreEqual(Note, run.Latest, "the listing still shows the note");
+    }
+
+    [TestMethod]
+    public async Task ARunStoppedTwice_CountsNeitherOfTheTwoNotes()
+    {
+        var inCall = new TaskCompletionSource();
+        var held = new TaskCompletionSource();
+        var calls = 0;
+        var run = new ScriptedChatClient().ReplyText("First answer.").ReplyText("never answers");
+        run.Before = () =>
+        {
+            if (Interlocked.Increment(ref calls) is 1)
+                return Task.CompletedTask; // the run's first answer, which is a step
+            inCall.TrySetResult();
+            return held.Task;
+        };
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+        Assert.AreEqual(1, (await ListedAsync(fx, "run-1")).Steps, "its one answer is a step");
+
+        foreach (var message in new[] { "more work", "and more" })
+        {
+            (inCall, held) = (new TaskCompletionSource(), new TaskCompletionSource());
+            await fx.Runner.SubmitAsync("run-1", InputKinds.User, message, CancellationToken.None);
+            await inCall.Task.WaitAsync(Patience); // the run is held in its model call
+
+            Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+            held.SetResult();
+            await fx.Runner.IdleAsync("run-1");
+        }
+
+        var stopped = await ListedAsync(fx, "run-1");
+        Assert.AreEqual(1, stopped.Steps, "neither note is a step, and the answer it stopped for is");
+        Assert.AreEqual(Note, stopped.Latest);
+        Assert.AreEqual(2, (await fx.Store.GetMessagesAsync("run-1")).Count(m => m.Message.Text == Note), "both stops are noted");
+    }
+
+    [TestMethod]
+    public async Task AnAnswerWordForWordLikeTheNote_IsStillAStep()
+    {
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().ReplyText(Note)).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+
+        Assert.AreEqual(1, (await ListedAsync(fx, "run-1")).Steps, "the model wrote it, so it counts as it is");
+    }
+
     // ── Listing ────────────────────────────────────────────────────────────
 
     [TestMethod]
@@ -701,6 +772,153 @@ public sealed class RunControlTests
         Assert.IsFalse(await fx.Runner.StopRunAsync("no-such-run", byUser: true), "an unknown id is not a run");
         await fx.Store.GetOrCreateSessionAsync("s2", "user", "test");
         Assert.IsFalse(await fx.Runner.StopRunAsync("s2", byUser: true), "a session that is not a run is not stopped");
+    }
+
+    // ── The user's own message to a run ────────────────────────────────────
+
+    [TestMethod]
+    public async Task AUserMessageToAWorkingRun_JoinsItsTurnAndSaysSo()
+    {
+        var inTool = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var wait = AIFunctionFactory.Create(async () => { inTool.SetResult(); await release.Task; return "waited"; }, "wait");
+        var run = new ScriptedChatClient().CallTool("c1", "wait").ReplyText("Both done.");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run)),
+            tools: [wait]).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await inTool.Task.WaitAsync(Patience); // run-1 is working, held in the tool
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        Assert.AreEqual(RunCommands.RunState.Working, await commands.MessageAsync("run-1", "more instructions", CancellationToken.None));
+        release.SetResult();
+        await fx.Runner.IdleAsync("run-1");
+
+        Assert.IsFalse(await fx.Store.HasPendingAsync("run-1"), "the running turn took the message");
+        Assert.Contains("more instructions", (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text));
+        Assert.HasCount(2, run.Requests);
+        Assert.IsTrue(run.Requests[1].Any(m => m.Text.Contains("more instructions")), "the turn's next model step read it");
+    }
+
+    [TestMethod]
+    public async Task AUserMessageToAQueuedRun_WaitsWithIt_AndSaysSo()
+    {
+        var options = new KernelOptions { HomeTimeZone = "UTC", MaxConcurrentBackgroundRuns = 1 };
+        var slots = new BackgroundSlots(options);
+        await slots.AcquireAsync("held", CancellationToken.None); // the only slot is held, so the run waits
+        var run = new ScriptedChatClient().ReplyText("Both done.");
+        using var fx = await new KernelFixture(options: options, slots: slots,
+            models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await UntilAsync(() => slots.Waiting == 1);
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        Assert.AreEqual(RunCommands.RunState.Queued, await commands.MessageAsync("run-1", "and this", CancellationToken.None));
+        Assert.HasCount(0, run.Requests, "the run has not started");
+
+        slots.Release("held");
+        await fx.Runner.IdleAsync("run-1");
+        Assert.Contains("and this", (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text));
+    }
+
+    [TestMethod]
+    public async Task AUserMessageToAFinishedRun_RestartsIt_WithTheMessageAsTheUsersOwn()
+    {
+        IReadOnlyList<string>? kinds = null;
+        var kindsTool = AIFunctionFactory.Create((AIFunctionArguments arguments) =>
+        {
+            kinds = [.. ToolSet.InputsOf(arguments)];
+            return "noted";
+        }, "kinds");
+        var run = new ScriptedChatClient().ReplyText("First answer.").CallTool("c1", "kinds").ReplyText("Second answer.");
+        using var fx = await new KernelFixture(models: Catalog(
+            ("test", new ScriptedChatClient().ReplyText("Noted.").ReplyText("Noted.").ReplyText("Noted.")),
+            ("runtest", run)), tools: [kindsTool]).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("s2", "user", "test"); // another session: the run is not its
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1"); // the first outcome reached the session that started it
+
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        Assert.AreEqual(RunCommands.RunState.Restarted, await commands.MessageAsync("run-1", "follow-up", CancellationToken.None));
+        await fx.Runner.IdleAsync("run-1");
+        await fx.Runner.IdleAsync("s1");
+
+        Assert.HasCount(1, kinds!, "the message is the user's own, as a run from a chat takes");
+        Assert.AreEqual(InputKinds.UserTask, kinds!.Single());
+        var runTexts = (await fx.Store.GetMessagesAsync("run-1")).Select(m => m.Message.Text).ToList();
+        Assert.Contains("follow-up", runTexts);
+        Assert.Contains("Second answer.", runTexts);
+        var events = (await fx.Store.GetMessagesAsync("s1")).Where(m => m.Message.Text.StartsWith("[Event: run-result]", StringComparison.Ordinal)).ToList();
+        Assert.HasCount(2, events, "the restarted run's outcome reached the session that started it, as ever");
+        StringAssert.Contains(events[1].Message.Text, "Second answer.");
+        Assert.IsEmpty(await fx.Store.GetMessagesAsync("s2"), "the session that did not start it is told nothing");
+    }
+
+    [TestMethod]
+    public async Task AUserMessageToARunBeingStopped_IsRefused()
+    {
+        var inTool = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var wait = AIFunctionFactory.Create(async () => { inTool.SetResult(); await release.Task; return "waited"; }, "wait");
+        var run = new ScriptedChatClient().CallTool("c1", "wait").ReplyText("never answers");
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run)),
+            tools: [wait]).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await inTool.Task.WaitAsync(Patience);
+
+        var stop = fx.Runner.StopRunAsync("run-1", byUser: true); // the stop is marked before it is waited on
+        await UntilAsync(() => fx.Runner.IsStopping("run-1"));
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        try
+        {
+            var refused = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+                () => commands.MessageAsync("run-1", "one more thing", CancellationToken.None));
+            StringAssert.Contains(refused.Message, "is still stopping");
+            Assert.IsFalse(await fx.Store.HasPendingAsync("run-1"), "a refused message is not queued");
+        }
+        finally
+        {
+            release.SetResult(); // a failure above must not leave the run held
+        }
+        await stop;
+        await fx.Runner.IdleAsync("run-1");
+    }
+
+    [TestMethod]
+    public async Task AUserMessageThatWouldMakeARunWait_IsRefused()
+    {
+        var options = new KernelOptions { HomeTimeZone = "UTC", MaxConcurrentBackgroundRuns = 1, MaxWaitingBackgroundRuns = 1 };
+        var slots = new BackgroundSlots(options);
+        await slots.AcquireAsync("held", CancellationToken.None); // the only slot is held
+        using var cancel = new CancellationTokenSource();
+        var waiting = slots.AcquireAsync("held", cancel.Token); // another waits
+        await UntilAsync(() => slots.Waiting == 1);
+
+        using var fx = await new KernelFixture(options: options, slots: slots).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1"); // finished, so a message starts it again
+        var commands = new RunCommands(fx.Store, fx.Models, () => fx.Runner, fx.Options);
+        var refused = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            () => commands.MessageAsync("run-1", "again", CancellationToken.None));
+        StringAssert.Contains(refused.Message, "already waiting for a slot");
+        Assert.IsFalse(await fx.Store.HasPendingAsync("run-1"), "a refused message is not queued");
+
+        cancel.Cancel();
+        try
+        {
+            await waiting;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        slots.Release("held");
     }
 
     /// <summary>A workspace whose first copy to one file fails, and whose second waits to be released.</summary>

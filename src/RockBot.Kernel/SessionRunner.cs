@@ -249,8 +249,7 @@ public sealed class SessionRunner(
                     && await store.GetSessionAsync(starter, CancellationToken.None) is { } above)
                     await SubmitAsync((await store.GetEventSessionAsync(above, CancellationToken.None)).Id, item.Kind, item.Payload, CancellationToken.None);
             }
-            await store.AppendMessagesAsync(sessionId,
-                [new ChatMessage(ChatRole.Assistant, "Stopped: this run was stopped before it finished.")], CancellationToken.None);
+            await store.NoteStoppedAsync(sessionId, "Stopped: this run was stopped before it finished.", CancellationToken.None);
             await BroadcastAsync(sessionId, new RunFinished(sessionId, runId, "The run was stopped."));
             if (stop.ByUser && session.ParentId is { } parent)
                 await SubmitAsync(parent, InputKinds.RunResult,

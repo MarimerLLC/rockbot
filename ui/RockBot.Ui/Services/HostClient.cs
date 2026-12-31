@@ -483,6 +483,21 @@ public sealed class HostClient(HttpClient http, IHttpClientFactory streamFactory
 
     private sealed record StopBackgroundRunResult(bool Stopped);
 
+    /// <summary>Sends a background run a message (<c>POST /runs/{id}/messages</c>): more
+    /// instructions, or a follow-up question after it finished. Answers what the run does with it —
+    /// "working" (it joins the turn under way), "queued" (it takes it when it starts) or "restarted"
+    /// (it runs again on its history) — and its outcome still reaches the session that started the
+    /// run. Throws <see cref="HostRefusedException"/> for an id that is not a run's, for a blank
+    /// message, or when the run is stopping or too many would wait; the message is the one to show.</summary>
+    public async Task<string> MessageBackgroundRunAsync(string id, string message, CancellationToken ct = default)
+    {
+        var result = await ReadAsync<MessageBackgroundRunResult>(
+            PostRequest($"runs/{Uri.EscapeDataString(id)}/messages", new { message }), ct);
+        return result.State;
+    }
+
+    private sealed record MessageBackgroundRunResult(string State);
+
     /// <summary>The saved responses (<c>GET /saved</c>), newest first: one list for every browser.</summary>
     public Task<IReadOnlyList<SavedResponse>> ListSavedResponsesAsync(CancellationToken ct = default) =>
         ReadListAsync<SavedResponse>(new HttpRequestMessage(HttpMethod.Get, "saved"), ct);

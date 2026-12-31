@@ -13,8 +13,8 @@ public sealed record FeedActivity(IReadOnlyList<(Notification Item, string? Titl
 
 /// <summary>One background run, as the listing shows it. <see cref="Status"/> is <c>running</c>,
 /// <c>queued</c> or <c>finished</c>; <see cref="Task"/> is the run's first input, whole — the caller
-/// clips it; <see cref="Steps"/> is its count of model calls; <see cref="Latest"/> is what its last
-/// assistant message said, or the tools it is calling.</summary>
+/// clips it; <see cref="Steps"/> is its count of model calls, without the note a stop leaves in
+/// its history (a run stopped before notes were marked still counts it); <see cref="Latest"/> is what its last assistant message said, or the tools it is calling.</summary>
 public sealed record RunInfo(
     string Id, string? ParentId, string? ParentTitle, string Model, string Status, DateTimeOffset Created,
     DateTimeOffset LastActivity, string Task, long Steps, string? Latest);
@@ -161,7 +161,8 @@ public sealed partial class KernelStore
                    s.created_at,
                    COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.session_id = s.id), s.created_at),
                    (SELECT i.payload FROM inbox i WHERE i.state IN ('pending', 'delivered') AND i.session_id = s.id ORDER BY i.id LIMIT 1), -- both states, so the index serves it
-                   (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant'),
+                   (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant')
+                       - (SELECT COUNT(*) FROM inbox i WHERE i.session_id = s.id AND i.state = 'noted'), -- the stops' notes, no model call
                    (SELECT m.json FROM messages m WHERE m.session_id = s.id AND m.role = 'assistant' ORDER BY m.seq DESC LIMIT 1)
             FROM sessions s LEFT JOIN sessions p ON p.id = s.parent_id
             WHERE {string.Join(" AND ", where)}
@@ -221,6 +222,23 @@ public sealed partial class KernelStore
         await using var connection = await OpenAsync(ct);
         await Scalar(connection, "INSERT INTO inbox (session_id, kind, payload, state, created_at) VALUES ($session, 'stop', $by, 'stopping', $now);",
             ct, null, ("$session", sessionId), ("$by", byUser ? "user" : "session"), ("$now", Now()));
+    }
+
+    /// <summary>
+    /// Notes a stopped run in its history — the assistant message a stop ends with — and remembers
+    /// the note as one: a row in the run's inbox, in state <c>noted</c>, that is never delivered, as
+    /// the stop's own is. <see cref="ListRunsAsync"/> then takes the notes out of the run's steps,
+    /// while an assistant message the model wrote with the same words still counts as a model call.
+    /// </summary>
+    public async Task NoteStoppedAsync(string sessionId, string note, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var tx = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+        await AppendAsync(connection, tx, sessionId, [new ChatMessage(ChatRole.Assistant, note)], ct);
+        await Scalar(connection, """
+            INSERT INTO inbox (session_id, kind, payload, state, created_at) VALUES ($session, 'stop', '', 'noted', $now);
+            """, ct, tx, ("$session", sessionId), ("$now", Now()));
+        await tx.CommitAsync(ct);
     }
 
     /// <summary>The stops that have not ended, oldest first, and whether the user made them.</summary>

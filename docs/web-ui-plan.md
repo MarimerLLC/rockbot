@@ -30,7 +30,7 @@ exists in v2. v2's Host speaks AG-UI and plain HTTP:
 | `GET /agui/notify` (SSE, `Last-Event-ID`) | the feed: `rockbot.notification` (schedules, watches, finished operations, event runs) |
 | `/approvals`, `/approvals/proposals`, `/approvals/rules` | waiting calls, approve (once or `repeatMinutes`), reject, rule proposals |
 | `/operations`, `/operations/{id}/cancel|answer` | MCP tasks, A2A tasks, watches, questions |
-| `/runs`, `/runs/{id}/stop` | every background run, whichever session started it: list them and stop one (the Operations panel) |
+| `/runs`, `/runs/{id}/stop`, `/runs/{id}/messages` | every background run, whichever session started it: list them, stop one and send one a message (the Operations panel) |
 | `/mcp/signin`, `/mcp/signout` | OAuth sign-in to MCP servers |
 | `/workspace/files`, `/workspace/download` | Files tab and previews |
 | `POST /workspace/uploads` | attaching files to a message |
