@@ -33,6 +33,9 @@ When a model call fails, the kernel does the following:
 Pauses and cooldowns are shared by every session. The SDKs don't retry on their own. A
 stream that fails part-way is tried again, and only a complete answer is stored.
 
+Compaction's summary call is retried and handed to a fallback in the same way. A model that stands
+in for a summary shows only as a warning in the log and in the usage records.
+
 `Fallbacks` lists, in order, the aliases that answer when a model can't. Each fallback is a
 full alias of its own, in both the Host and the bridge. This is the chain RockBot v1 used for
 its Balanced tier:
