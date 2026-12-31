@@ -288,6 +288,7 @@
     private readonly Dictionary<string, string> _drafts = new(StringComparer.Ordinal);
     private string? _sending;
     private readonly Dictionary<string, string> _sent = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _refused = new(StringComparer.Ordinal); // whose error is a message's, not a stop's
 
     private string Draft(string id) => _drafts.GetValueOrDefault(id, "");
 
@@ -300,10 +301,17 @@
             return;
         _sending = id;
         _sent.Remove(id);
+        _refused.Remove(id);
         StateHasChanged();
         try
         {
-            if (OnMessage is { } send && await send(new RunMessageRequest(id, _drafts[id])) is { } state)
+            if (OnMessage is not { } send)
+                return;
+            if (await send(new RunMessageRequest(id, _drafts[id])) is not { } state)
+            {
+                _refused.Add(id);
+            }
+            else
             {
                 _sent[id] = state;
                 _drafts.Remove(id);
@@ -318,20 +326,23 @@
         }
     }
 
-    /// <summary>Closes the box, and drops a refusal with it. What was typed is kept.</summary>
+    /// <summary>Closes the box, and drops a refusal of its message with it; a refused stop's reason
+    /// stays. What was typed is kept.</summary>
     private Task CancelMessageAsync(string id)
     {
         _messaging = null;
-        return OnDismissRun.InvokeAsync(id);
+        return _refused.Remove(id) ? OnDismissRun.InvokeAsync(id) : Task.CompletedTask;
     }
 
-    /// <summary>What a card says happens next goes once it has happened.</summary>
+    /// <summary>What a card says happens next goes when the run has finished or left the list, and
+    /// when a queued one has started.</summary>
     protected override void OnParametersSet()
     {
-        foreach (var run in Runs)
+        foreach (var (id, state) in _sent.ToList())
         {
-            if (run.Status == "finished" || (run.Status == "running" && _sent.GetValueOrDefault(run.Id) == "queued"))
-                _sent.Remove(run.Id);
+            var status = Runs.FirstOrDefault(run => run.Id == id)?.Status;
+            if (status is null or "finished" || (status == "running" && state == "queued"))
+                _sent.Remove(id);
         }
     }
 
@@ -343,6 +354,7 @@
 
     private Task ConfirmStopAsync(string id)
     {
+        _refused.Remove(id);
         _confirmingStop = null;
         return OnStopRun.InvokeAsync(id);
     }

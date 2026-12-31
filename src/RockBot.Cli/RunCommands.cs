@@ -21,7 +21,7 @@ internal sealed class RunsCommand : AsyncCommand<RunsCommand.Settings>
             return 2;
         return await ApprovalCalls.RunAsync(async () =>
         {
-            var runs = await http.GetFromJsonAsync<JsonArray>(settings.All ? "/runs?all=true" : "/runs") ?? [];
+            var runs = await http.GetFromJsonAsync<JsonArray>(settings.All ? "/runs?all=true&limit=200" : "/runs?limit=200") ?? [];
             if (runs.Count == 0)
             {
                 AnsiConsole.MarkupLine(settings.All ? "There are no background runs." : "No background run is running or queued.");
@@ -33,6 +33,8 @@ internal sealed class RunsCommand : AsyncCommand<RunsCommand.Settings>
                 AnsiConsole.MarkupLine($"[bold]{Markup.Escape((string)run["id"]!)}[/] {Markup.Escape((string)run["status"]!)} " +
                     $"[grey]{Markup.Escape($"model {run["model"]}, {run["steps"]} steps, started {started}")}:[/] " +
                     Markup.Escape(ApprovalCalls.Short(((string)run["task"]!).ReplaceLineEndings(" "), 120)));
+                if ((string?)run["latest"] is { Length: > 0 } latest)
+                    AnsiConsole.MarkupLine($"  [grey]{Markup.Escape(ApprovalCalls.Short(latest.ReplaceLineEndings(" "), 160))}[/]");
             }
             return 0;
         });

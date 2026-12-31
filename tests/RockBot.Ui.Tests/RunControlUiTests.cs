@@ -333,7 +333,8 @@ public sealed class RunControlUiTests
     [DataRow("working", "running", "finished")]
     [DataRow("restarted", "queued", "finished")]
     [DataRow("queued", "queued", "running")]
-    public async Task Message_WhatHappensNext_GoesOnceItHasHappened(string state, string before, string after)
+    [DataRow("working", "running", null)] // it left the list, and may come back
+    public async Task Message_WhatHappensNext_GoesOnceItHasHappened(string state, string before, string? after)
     {
         var cut = PanelWith([Run("run-1", before, "Work on the report", null)], _ => Task.FromResult<string?>(state));
         await ClickMessageButton(cut);
@@ -342,19 +343,27 @@ public sealed class RunControlUiTests
 
         cut.Render(p => p.Add(o => o.Runs, new[] { Run("run-1", before, "Work on the report", null) }));
         Assert.Contains(RunText.Sent(state), cut.Markup, "a refresh that changes nothing keeps it");
-        cut.Render(p => p.Add(o => o.Runs, new[] { Run("run-1", after, "Work on the report", null) }));
+        cut.Render(p => p.Add(o => o.Runs, after is null ? [] : new[] { Run("run-1", after, "Work on the report", null) }));
+        cut.Render(p => p.Add(o => o.Runs, new[] { Run("run-1", after ?? before, "Work on the report", null) }));
         Assert.DoesNotContain(RunText.Sent(state), cut.Markup);
     }
 
     [TestMethod]
-    public async Task Message_Cancel_ClosesTheBox_AndDropsTheRefusal()
+    public async Task Message_Cancel_ClosesTheBox_AndDropsItsRefusal_ButNotAStops()
     {
         string? dismissed = null;
         var cut = _ctx.Render<OperationsPanel>(p => p
             .Add(o => o.Operations, Array.Empty<Operation>())
             .Add(o => o.Runs, new[] { Run("run-1", "running", "Work on the report", null) })
+            .Add(o => o.OnMessage, _ => Task.FromResult<string?>(null))
             .Add(o => o.OnDismissRun, id => dismissed = id));
         await ClickMessageButton(cut);
+        await cut.FindAll("button").Single(b => b.TextContent == RunText.CancelLabel).ClickAsync();
+        Assert.IsNull(dismissed, "nothing was refused here, so an error on the card is a stop's");
+
+        await ClickMessageButton(cut);
+        await cut.Find("#rb-run-message").InputAsync("more");
+        await cut.Find("button.btn-primary").ClickAsync();
         await cut.FindAll("button").Single(b => b.TextContent == RunText.CancelLabel).ClickAsync();
 
         Assert.IsEmpty(cut.FindAll("#rb-run-message"));
