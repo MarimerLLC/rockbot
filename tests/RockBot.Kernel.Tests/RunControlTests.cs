@@ -649,6 +649,75 @@ public sealed class RunControlTests
         Assert.Contains("run-1", await commands.ListAsync(owner, CancellationToken.None), "the session that started it sees it");
     }
 
+    // ── A stopped run's step count ─────────────────────────────────────────
+
+    private static async Task<Store.RunInfo> ListedAsync(KernelFixture fx, string id) =>
+        (await fx.Store.ListRunsAsync(null, all: true, limit: 50)).Single(run => run.Id == id);
+
+    [TestMethod]
+    public async Task ARunStoppedBeforeItsFirstModelCall_HasNoSteps()
+    {
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().ReplyText("should not run")).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Store.SetOpenRunAsync("run-1", "cut-short"); // a restart left it open, and no call was made
+
+        Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+        var run = await ListedAsync(fx, "run-1");
+        Assert.AreEqual(0, run.Steps, "the note its stop left is no model call");
+        Assert.AreEqual(Note, run.Latest, "the listing still shows the note");
+    }
+
+    [TestMethod]
+    public async Task ARunStoppedTwice_CountsNeitherOfTheTwoNotes()
+    {
+        var inCall = new TaskCompletionSource();
+        var held = new TaskCompletionSource();
+        var calls = 0;
+        var run = new ScriptedChatClient().ReplyText("First answer.").ReplyText("never answers");
+        run.Before = () =>
+        {
+            if (Interlocked.Increment(ref calls) is 1)
+                return Task.CompletedTask; // the run's first answer, which is a step
+            inCall.TrySetResult();
+            return held.Task;
+        };
+        using var fx = await new KernelFixture(models: Catalog(("test", new ScriptedChatClient().ReplyText("Noted.")), ("runtest", run))).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "runtest", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+        Assert.AreEqual(1, (await ListedAsync(fx, "run-1")).Steps, "its one answer is a step");
+
+        foreach (var message in new[] { "more work", "and more" })
+        {
+            (inCall, held) = (new TaskCompletionSource(), new TaskCompletionSource());
+            await fx.Runner.SubmitAsync("run-1", InputKinds.User, message, CancellationToken.None);
+            await inCall.Task.WaitAsync(Patience); // the run is held in its model call
+
+            Assert.IsTrue(await fx.Runner.StopRunAsync("run-1", byUser: false));
+            held.SetResult();
+            await fx.Runner.IdleAsync("run-1");
+        }
+
+        var stopped = await ListedAsync(fx, "run-1");
+        Assert.AreEqual(1, stopped.Steps, "neither note is a step, and the answer it stopped for is");
+        Assert.AreEqual(Note, stopped.Latest);
+        Assert.AreEqual(2, (await fx.Store.GetMessagesAsync("run-1")).Count(m => m.Message.Text == Note), "both stops are noted");
+    }
+
+    [TestMethod]
+    public async Task AnAnswerWordForWordLikeTheNote_IsStillAStep()
+    {
+        using var fx = await new KernelFixture(model: new ScriptedChatClient().ReplyText(Note)).InitAsync();
+        await fx.Store.GetOrCreateSessionAsync("s1", "user", "test");
+        await fx.Store.GetOrCreateSessionAsync("run-1", SessionKinds.Run, "test", "s1");
+        await fx.Runner.SubmitAsync("run-1", InputKinds.Task, "task", CancellationToken.None);
+        await fx.Runner.IdleAsync("run-1");
+
+        Assert.AreEqual(1, (await ListedAsync(fx, "run-1")).Steps, "the model wrote it, so it counts as it is");
+    }
+
     // ── Listing ────────────────────────────────────────────────────────────
 
     [TestMethod]

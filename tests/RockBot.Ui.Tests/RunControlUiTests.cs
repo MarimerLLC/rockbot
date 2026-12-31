@@ -109,6 +109,14 @@ public sealed class RunControlUiTests
     [TestCleanup]
     public void Cleanup() => _ctx.Dispose();
 
+    private IRenderedComponent<OperationsPanel> PanelWithStopErrors(
+        IReadOnlyList<BackgroundRun> runs, IReadOnlyDictionary<string, string> errors, Action<string>? onDismiss = null) =>
+        _ctx.Render<OperationsPanel>(p => p
+            .Add(o => o.Operations, Array.Empty<Operation>())
+            .Add(o => o.Runs, runs)
+            .Add(o => o.RunErrors, errors)
+            .Add(o => o.OnDismissRun, onDismiss is null ? default : EventCallback.Factory.Create<string>(this, onDismiss)));
+
     private IRenderedComponent<OperationsPanel> Panel(IReadOnlyList<BackgroundRun> runs, Action<string>? onStop = null) =>
         _ctx.Render<OperationsPanel>(p => p
             .Add(o => o.Operations, Array.Empty<Operation>())
@@ -158,6 +166,59 @@ public sealed class RunControlUiTests
         await cut.Find("button.btn-link").ClickAsync();           // No
         cut.WaitForAssertion(() => Assert.DoesNotContain(RunText.StopConfirm, cut.Markup));
         Assert.IsEmpty(stopped, "No stops nothing");
+    }
+
+    [TestMethod]
+    public void AStopErrorOnARunTheListHasLost_ShowsAtTheTop_WithItsId()
+    {
+        var cut = PanelWithStopErrors([], new Dictionary<string, string> { ["run-9"] = "This run is not running." });
+
+        StringAssert.Contains(cut.Markup, "This run is not running. (run-9)");
+        Assert.HasCount(1, cut.FindAll("[role=alert]"), "one alert, for the run whose card is gone");
+        Assert.IsLessThan(cut.Markup.IndexOf("No background runs.", StringComparison.Ordinal),
+            cut.Markup.IndexOf("(run-9)", StringComparison.Ordinal), "the reason is above the empty line");
+    }
+
+    [TestMethod]
+    public void AStopErrorOnAListedRun_StaysOnItsCard_Alone()
+    {
+        var cut = PanelWithStopErrors([Run("run-1", "running", "Work on the report", null)],
+            new Dictionary<string, string> { ["run-1"] = "This run is not running." });
+
+        Assert.Contains("This run is not running.", cut.Markup);
+        Assert.HasCount(1, cut.FindAll("[role=alert]"), "on the card, and not at the top as well");
+    }
+
+    [TestMethod]
+    public void TwoStopErrors_EachShowsOnce_WhereItsRunIs()
+    {
+        var cut = PanelWithStopErrors([Run("run-1", "running", "Work on the report", null)],
+            new Dictionary<string, string> { ["run-1"] = "On its card.", ["run-9"] = "This run is not running." });
+
+        var alerts = cut.FindAll("[role=alert]");
+        Assert.HasCount(2, alerts, "the listed run's on its card, the one that left the list at the top");
+        StringAssert.StartsWith(alerts[0].TextContent.Trim(), "This run is not running. (run-9)");
+        Assert.AreEqual("On its card.", alerts[1].TextContent.Trim());
+        Assert.DoesNotContain("Dismiss", alerts[1].OuterHtml, "only a reason at the top has a Dismiss");
+    }
+
+    [TestMethod]
+    public async Task AStopErrorAtTheTop_HasADismiss_ThatTellsThePage_AndTheReasonGoes()
+    {
+        var dismissed = new List<string>();
+        var errors = new Dictionary<string, string> { ["run-9"] = "This run is not running." };
+        var cut = PanelWithStopErrors([], errors, dismissed.Add);
+
+        var dismiss = cut.Find("[role=alert] button");
+        Assert.AreEqual("Dismiss", dismiss.TextContent.Trim());
+        await dismiss.ClickAsync();
+        Assert.HasCount(1, dismissed);
+        Assert.AreEqual("run-9", dismissed[0], "the page drops that run's reason");
+
+        errors.Remove("run-9");
+        cut.Render(p => p.Add(o => o.RunErrors, errors));
+        Assert.DoesNotContain("This run is not running.", cut.Markup);
+        Assert.Contains("No background runs.", cut.Markup);
     }
 
     [TestMethod]

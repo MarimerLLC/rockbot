@@ -17,6 +17,15 @@
     </label>
 
     <h3 class="activity-section-title">Background runs</h3>
+    @foreach (var (id, error) in RunErrors.Where(e => !Runs.Any(run => run.Id == e.Key)))
+    {
+        @* A stop the run has left the list for — a finished one, with "Show finished" off — whose
+           card is gone with the reason, so the reason shows here instead, and can be dismissed. *@
+        <div class="remove-confirm" role="alert">
+            <span class="remove-confirm-text">@error (@id)</span>
+            <button type="button" class="btn btn-sm btn-secondary" @onclick="() => OnDismissRun.InvokeAsync(id)">Dismiss</button>
+        </div>
+    }
     @if (Runs.Count == 0)
     {
         <p class="activity-empty">@RunText.NoRuns</p>
@@ -212,10 +221,14 @@
     /// to fetch).</summary>
     [Parameter] public IReadOnlyList<BackgroundRun> Runs { get; set; } = [];
 
-    /// <summary>Why a stop failed, by run id (the page keeps it).</summary>
+    /// <summary>Why a stop failed, by run id (the page keeps it): on the run's card while the
+    /// list still has it, at the top of the section once it has not.</summary>
     [Parameter] public IReadOnlyDictionary<string, string> RunErrors { get; set; } = new Dictionary<string, string>();
 
     [Parameter] public EventCallback<string> OnStopRun { get; set; }
+
+    /// <summary>The user closed a run's stop reason at the top of the section (the page drops it).</summary>
+    [Parameter] public EventCallback<string> OnDismissRun { get; set; }
 
     /// <summary>The MCP servers that use sign-in, as the bridge lists them.</summary>
     [Parameter] public IReadOnlyList<McpSignInServer> SignInServers { get; set; } = [];
