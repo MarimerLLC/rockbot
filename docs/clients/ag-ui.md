@@ -136,12 +136,15 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 
 | Endpoint | What it does |
 |---|---|
-| `GET /agui/threads` | Lists conversations and the model aliases. `?limit=` takes up to 500 (default 100) |
-| `GET /agui/threads/{id}/messages` | A conversation's text history: `seq`, `role`, `text`, `at` |
+| `GET /agui/threads` | Lists conversations and the model aliases, and `main`: the Main conversation's id or null. Main comes first, then the most recently active. `?limit=` takes up to 500 (default 100) |
+| `GET /agui/threads/{id}/messages` | A conversation's text history: `seq`, `role`, `text`, `at`. `?limit=` (clamped 1..500) takes the newest `limit` messages the history shows — tool messages and messages without text don't count — and `?before=` a sequence: only those before it; both oldest first. With neither parameter, the whole history |
 | `POST /agui/threads/{id}/cancel` | Stops the run the thread is working on |
 | `PATCH /agui/threads/{id}` | Sets its title, `{"title": "..."}`; null clears it, and the next message gives it an [automatic one](../models.md#conversation-titles) |
-| `DELETE /agui/threads/{id}` | Archives it; 409 while it is working or an active schedule owns it |
-| `GET /agui/notify` | The notification feed, a stream that stays open |
+| `PUT /agui/threads/{id}/main` | Makes it the Main conversation, the one the clients default to; no body, 204. 404 unknown; 409 for an archived conversation, or one that isn't the user's (a schedule's session) |
+| `DELETE /agui/threads/{id}/main` | It is no longer Main, 204; when another conversation is Main, nothing changes |
+| `DELETE /agui/threads/{id}` | Archives it; 409 while it is working, an active schedule owns it, or it is the Main conversation |
+| `GET /agui/notify` | The notification feed, a stream that stays open. `?threads=true` also sends `rockbot.thread` custom events, below |
+| `GET /agui/notifications?from=&to=&limit=` | The stored feed items, oldest first: `id`, `sessionId`, `runId`, `kind`, `text`, `at`, as the `rockbot.notification` events carry them. `from` is required; `to` and `limit` (clamped 1..500, default 200) narrow to the newest `limit` |
 | `GET /runs` | Lists background runs, whoever started them. `?all=true` takes the finished ones too; `?limit=` is clamped 1..200 (default 50) |
 | `POST /runs/{id}/stop` | Stops a background run, answering `{"stopped": true}`, or false when it had already finished; the session that started it hears of the stop as an event |
 
@@ -153,6 +156,16 @@ A run's stream carries only that run. Replies from [schedules](../schedules.md),
 such as a finished background operation, come on the feed as `rockbot.notification` custom events.
 Reconnect with the last event id you saw, in `Last-Event-ID` or `?after=`, and the feed replays
 what you missed.
+
+One conversation can be **Main**, the one RockBot's own clients open by default: `GET /agui/threads` carries
+its id as `main` (null when there is none), and `PUT`/`DELETE /agui/threads/{id}/main` sets or
+clears it. Archiving the Main conversation is refused until another one is Main.
+
+With `?threads=true`, `GET /agui/notify` also sends a `rockbot.thread` custom event
+for the user's own conversations when a run takes a message (`value.kind` is `input`) and when it ends
+(`end`), with `value.threadId` and `value.runId` (empty when the conversation failed outside a run), so a second device sees what was sent from the first:
+it reads the history again. These events carry no id, so `Last-Event-ID` stays the
+feed's. Without `?threads=true` the stream is only the notifications.
 
 [Approvals](../mcp-servers/approvals.md) and [questions](../mcp-servers/questions.md) aren't AG-UI
 events either, so a standard client won't prompt for them. Answer them in the web UI or the CLI.

@@ -60,34 +60,40 @@ public sealed class Compactor(KernelStore store, KernelOptions options, ILogger<
     /// <summary>
     /// True when the prompt is past the threshold and compaction can help: the fixed part (the
     /// system message, <paramref name="prompt"/>[0]) leaves room for history under the threshold.
-    /// <paramref name="tokens"/> is the estimate to use when it is known already, attachments counted.
+    /// <paramref name="tokens"/> is the estimate to use when it is known already, attachments counted;
+    /// <paramref name="isMain"/> gives the session the lower Main limit (<see cref="KernelOptions.MainCompactAtTokens"/>).
     /// </summary>
-    public bool IsDue(ModelEntry model, IReadOnlyList<ChatMessage> prompt, int? tokens = null)
+    public bool IsDue(ModelEntry model, IReadOnlyList<ChatMessage> prompt, int? tokens = null, bool isMain = false)
     {
         var total = tokens ?? Estimate(prompt);
-        if (total <= Threshold(model))
+        var fixedTokens = Estimate(prompt[0]);
+        if (total <= Threshold(model, fixedTokens, isMain))
             return false;
-        if (Room(model, Estimate(prompt[0])) > 0)
+        if (Room(model, fixedTokens, isMain) > 0)
             return true;
         logger.LogWarning("The fixed prompt alone is past the compaction threshold of {Alias}; compacting cannot help", model.Alias);
         return false;
     }
 
-    private double Threshold(ModelEntry model) => model.ContextWindowTokens * options.CompactAtFraction;
+    // A Main limit the fixed prompt has outgrown is ignored: it would leave nothing to compact to.
+    private double Threshold(ModelEntry model, int fixedTokens, bool isMain) =>
+        isMain && options.MainCompactAtTokens > fixedTokens
+            ? Math.Min(model.ContextWindowTokens * options.CompactAtFraction, options.MainCompactAtTokens)
+            : model.ContextWindowTokens * options.CompactAtFraction;
 
     /// <summary>Tokens of history allowed under the threshold beside a fixed part of <paramref name="fixedTokens"/>.</summary>
-    private double Room(ModelEntry model, int fixedTokens) => Threshold(model) - fixedTokens;
+    private double Room(ModelEntry model, int fixedTokens, bool isMain) => Threshold(model, fixedTokens, isMain) - fixedTokens;
 
     /// <summary>
     /// Compacts the older part of <paramref name="history"/>. Returns false when nothing could be
     /// compacted (the recent part alone is too large) or the model gave no summary.
     /// </summary>
     public async Task<bool> CompactAsync(
-        SessionInfo session, ModelEntry model, IReadOnlyList<StoredMessage> history, int fixedTokens,
+        SessionInfo session, ModelEntry model, IReadOnlyList<StoredMessage> history, int fixedTokens, bool isMain,
         Func<ChatResponse, Task> recordUsage, CancellationToken ct)
     {
         // Keep at most half the room, so the next compaction waits for the history to grow by the other half.
-        var keep = (int)Math.Min(model.ContextWindowTokens * KeepFraction, Room(model, fixedTokens) / 2);
+        var keep = (int)Math.Min(model.ContextWindowTokens * KeepFraction, Room(model, fixedTokens, isMain) / 2);
         var looked = await LoadAsync(history.Select(stored => stored.Message), ct);
         var estimates = history.Select(stored => Estimate(stored.Message) + AttachmentTokens(stored.Message, looked)).ToList();
         var cut = CutIndex(history, keep, estimates);

@@ -26,6 +26,8 @@ public sealed class SessionRunner(
     // its own worker ends the stop (EndStopAsync), once its turn is over.
     private readonly Dictionary<string, RunStop> _stops = [];
     private readonly ConcurrentDictionary<string, ImmutableList<Func<TurnEvent, ValueTask>>> _listeners = new();
+    // Listeners of every session's events, whoever the session is (the Host's thread news).
+    private ImmutableList<Func<TurnEvent, ValueTask>> _allListeners = [];
     private readonly CancellationTokenSource _stopping = new();
 
     /// <summary>The slots the runner's background turns take, or null when there are no limits.</summary>
@@ -67,6 +69,14 @@ public sealed class SessionRunner(
     {
         _listeners.AddOrUpdate(sessionId, _ => [listener], (_, list) => list.Add(listener));
         return new Subscription(() => _listeners.AddOrUpdate(sessionId, _ => [], (_, list) => list.Remove(listener)));
+    }
+
+    /// <summary>Sends every session's events to <paramref name="listener"/> until the result is disposed.
+    /// It hears of a turn's end once its run is closed, so what it then reads shows the session at rest.</summary>
+    public IDisposable SubscribeAll(Func<TurnEvent, ValueTask> listener)
+    {
+        ImmutableInterlocked.Update(ref _allListeners, list => list.Add(listener));
+        return new Subscription(() => ImmutableInterlocked.Update(ref _allListeners, list => list.Remove(listener)));
     }
 
     /// <summary>Completes when the session has no worker running (for tests and shutdown).</summary>
@@ -314,6 +324,7 @@ public sealed class SessionRunner(
                     }
                     cuttable = true;
                     var runId = "";
+                    TurnEvent? end = null;
                     var tookSlot = false;
                     try
                     {
@@ -324,7 +335,14 @@ public sealed class SessionRunner(
                         }
                         // Beside the turn, on the shutdown's token: neither waits for, nor stops, the other.
                         titler?.Start(session, ct);
-                        await loop.RunTurnAsync(sessionId, e => { runId = e.RunId; return BroadcastAsync(sessionId, e); }, turn.Token,
+                        await loop.RunTurnAsync(sessionId, e =>
+                            {
+                                runId = e.RunId;
+                                if (e is not (RunFinished or RunFailed))
+                                    return BroadcastAsync(sessionId, e);
+                                end = e;
+                                return SendAsync(_listeners.GetValueOrDefault(sessionId) ?? [], e);
+                            }, turn.Token,
                             async r =>
                             {
                                 if (!await HandOnAsync(session, r))
@@ -348,6 +366,8 @@ public sealed class SessionRunner(
                         }
                         if (tookSlot)
                             background!.Release(session.Model);
+                        if (end is not null)
+                            await SendAsync(_allListeners, end);
                     }
                     continue;
                 }
@@ -461,10 +481,11 @@ public sealed class SessionRunner(
             _workers.Remove(sessionId);
     }
 
-    private async ValueTask BroadcastAsync(string sessionId, TurnEvent e)
+    private ValueTask BroadcastAsync(string sessionId, TurnEvent e) =>
+        SendAsync(_allListeners.Concat(_listeners.GetValueOrDefault(sessionId) ?? []), e);
+
+    private async ValueTask SendAsync(IEnumerable<Func<TurnEvent, ValueTask>> listeners, TurnEvent e)
     {
-        if (!_listeners.TryGetValue(sessionId, out var listeners))
-            return;
         foreach (var listener in listeners)
         {
             try
@@ -473,7 +494,7 @@ public sealed class SessionRunner(
             }
             catch (Exception ex)
             {
-                logger.LogWarning(ex, "A listener for session {SessionId} failed", sessionId);
+                logger.LogWarning(ex, "A listener for session {SessionId} failed", e.SessionId);
             }
         }
     }

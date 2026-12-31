@@ -3,7 +3,6 @@ using System.Text.Json;
 using System.Threading.Channels;
 using AGUI.Abstractions;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.Extensions.AI;
 using RockBot.Kernel;
 using RockBot.Kernel.Store;
 using RockBot.Kernel.Workspace;
@@ -44,8 +43,11 @@ public static class AgUiEndpoints
         app.MapGet("/agui/threads/{threadId}/messages", HistoryAsync);
         app.MapPost("/agui/threads/{threadId}/cancel", CancelAsync);
         app.MapPatch("/agui/threads/{threadId}", PatchThreadAsync);
+        app.MapPut("/agui/threads/{threadId}/main", SetMainAsync);
+        app.MapDelete("/agui/threads/{threadId}/main", ClearMainAsync);
         app.MapDelete("/agui/threads/{threadId}", DeleteThreadAsync);
         app.MapGet("/agui/notify", NotifyAsync);
+        app.MapGet("/agui/notifications", NotificationsAsync);
     }
 
     /// <summary>
@@ -205,10 +207,13 @@ public static class AgUiEndpoints
     /// <summary>
     /// Server-sent notifications, each a <c>rockbot.notification</c> custom event with its id.
     /// With <c>Last-Event-ID</c> (or <c>?after=</c>) it first replays what came after that id;
-    /// without, it starts from now.
+    /// without, it starts from now. With <c>?threads=true</c> it also sends, for user threads only,
+    /// a <c>rockbot.thread</c> custom event — with no id, so <c>Last-Event-ID</c> stays the feed's —
+    /// when a run takes an input and when it ends, so a second device sees what was sent from the first.
     /// </summary>
     private static async Task NotifyAsync(
-        HttpContext context, Notifier notifier, KernelStore store, IHostApplicationLifetime lifetime, long? after)
+        HttpContext context, Notifier notifier, SessionRunner runner, KernelStore store, IHostApplicationLifetime lifetime,
+        long? after, bool? threads)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, lifetime.ApplicationStopping);
         var ct = stop.Token;
@@ -217,13 +222,23 @@ public static class AgUiEndpoints
         response.Headers.CacheControl = "no-cache";
         response.Headers["X-Accel-Buffering"] = "no";
 
-        // Subscribe first, then replay, so nothing published in between is missed.
-        var live = Channel.CreateUnbounded<Notification>();
+        // Subscribe first, then replay, so nothing published in between is missed. One writer loop
+        // writes everything the channel carries: null says a notification was stored, an event is
+        // thread news (whether it is a user's thread is read from the store here, not in the listener).
+        var live = Channel.CreateUnbounded<TurnEvent?>();
         using var subscription = notifier.Subscribe(n =>
         {
-            live.Writer.TryWrite(n);
+            live.Writer.TryWrite(null);
             return ValueTask.CompletedTask;
         });
+        using var threadNews = threads == true
+            ? runner.SubscribeAll(e =>
+            {
+                if (e is InputDelivered or RunFinished or RunFailed)
+                    live.Writer.TryWrite(e);
+                return ValueTask.CompletedTask;
+            })
+            : null;
 
         var last = long.TryParse(context.Request.Headers["Last-Event-ID"], out var header) ? header
             : after ?? await store.GetLastNotificationIdAsync(ct);
@@ -237,10 +252,27 @@ public static class AgUiEndpoints
             }
             // A push only says something new was stored: reading from the store keeps the ids in
             // order even when concurrent publishes are pushed out of order.
-            await foreach (var _ in live.Reader.ReadAllAsync(ct))
+            await foreach (var news in live.Reader.ReadAllAsync(ct))
             {
-                foreach (var n in await store.GetNotificationsAfterAsync(last, ct: ct))
-                    last = await WriteNotificationAsync(response, n, ct);
+                if (news is null)
+                {
+                    foreach (var n in await store.GetNotificationsAfterAsync(last, ct: ct))
+                        last = await WriteNotificationAsync(response, n, ct);
+                }
+                else if (await store.GetSessionAsync(news.SessionId, ct) is { Kind: SessionKinds.User })
+                {
+                    var e = new CustomEvent
+                    {
+                        Name = "rockbot.thread",
+                        Value = JsonSerializer.SerializeToElement(new
+                        {
+                            threadId = news.SessionId, runId = news.RunId, kind = news is InputDelivered ? "input" : "end",
+                        }),
+                        Timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                    };
+                    await response.WriteAsync($"data: {JsonSerializer.Serialize(e, Json.BaseEvent)}\n\n", ct);
+                    await response.Body.FlushAsync(ct);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -261,7 +293,7 @@ public static class AgUiEndpoints
         return n.Id;
     }
 
-    /// <summary>The user's threads, and the schedule, A2A and operations sessions whose replies they read; newest first.</summary>
+    /// <summary>The user's threads, and the schedule, A2A and operations sessions whose replies they read; Main first, then newest first.</summary>
     private static async Task<IResult> ThreadsAsync(int? limit, KernelStore store, KernelOptions options, IModelCatalog models, CancellationToken ct)
     {
         var sessions = await store.ListSessionsAsync(
@@ -270,6 +302,7 @@ public static class AgUiEndpoints
         {
             defaultModel = models.NameOf(options.DefaultModel),
             models = models.Names,
+            main = await store.GetMainThreadAsync(ct),
             threads = sessions.Select(s => new
             {
                 id = s.Session.Id, kind = s.Session.Kind, model = models.NameOf(s.Session.Model), created = s.Session.CreatedAt,
@@ -297,10 +330,33 @@ public static class AgUiEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>Makes a thread the Main conversation (<c>PUT /agui/threads/{id}/main</c>): the one
+    /// the clients open by default. 404 for a thread the Host doesn't know; 409 for an archived one or
+    /// one that isn't the user's (a schedule's, another agent's).</summary>
+    private static async Task<IResult> SetMainAsync(string threadId, KernelStore store, CancellationToken ct)
+    {
+        if (await store.GetSessionAsync(threadId, ct) is not { } session)
+            return Results.NotFound();
+        if (session.ArchivedAt is not null || session.Kind != SessionKinds.User)
+            return Results.Json(new { error = "Only a conversation that is not archived can be Main." },
+                statusCode: StatusCodes.Status409Conflict);
+        await store.SetMainThreadAsync(threadId, ct);
+        return Results.NoContent();
+    }
+
+    /// <summary>Removes the Main pointer (<c>DELETE /agui/threads/{id}/main</c>): 204 whether or not
+    /// the thread is Main — when another thread is, nothing changes.</summary>
+    private static async Task<IResult> ClearMainAsync(string threadId, KernelStore store, CancellationToken ct)
+    {
+        await store.ClearMainThreadAsync(threadId, ct);
+        return Results.NoContent();
+    }
+
     /// <summary>Removes a thread (<c>DELETE /agui/threads/{id}</c>): the Host archives it — it
     /// leaves the thread list, and nothing is deleted. 404 for a thread the Host doesn't know;
-    /// 409 while its run is working, or while an enabled schedule owns it — the message says
-    /// what to stop or cancel first. Archiving one already archived is 204 all the same.</summary>
+    /// 409 while its run is working, while an enabled schedule owns it, or while it is the Main
+    /// conversation — the message says what to stop, cancel or make Main first. Archiving one
+    /// already archived is 204 all the same.</summary>
     private static async Task<IResult> DeleteThreadAsync(string threadId, KernelStore store, CancellationToken ct)
     {
         var session = await store.GetSessionAsync(threadId, ct);
@@ -311,20 +367,39 @@ public static class AgUiEndpoints
         if (await store.GetActiveScheduleForSessionAsync(threadId, ct) is not null)
             return Results.Problem("This conversation belongs to an active schedule. Cancel the schedule first.",
                 statusCode: StatusCodes.Status409Conflict);
+        if (await store.GetMainThreadAsync(ct) == threadId)
+            return Results.Problem("This is the Main conversation. Make another conversation Main first.",
+                statusCode: StatusCodes.Status409Conflict);
         await store.ArchiveSessionAsync(threadId, ct);
         return Results.NoContent();
     }
 
-    private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, CancellationToken ct)
+    /// <summary>One thread's text history: <c>seq</c>, <c>role</c>, <c>text</c>, <c>at</c>, oldest
+    /// first. <c>?limit=</c> (1 to 500; 100 when only <c>before</c> is given) takes the newest ones, and
+    /// <c>?before=</c> those before a sequence; with neither, the whole history.</summary>
+    private static async Task<IResult> HistoryAsync(string threadId, KernelStore store, int? limit, long? before, CancellationToken ct)
     {
         if (await store.GetSessionAsync(threadId, ct) is null)
             return Results.NotFound();
 
-        var messages = await store.GetMessagesAsync(threadId, includeCompacted: true, ct: ct);
+        var messages = limit is null && before is null
+            ? await store.GetMessagesAsync(threadId, includeCompacted: true, ct: ct)
+            : await store.GetHistoryPageAsync(threadId, Math.Clamp(limit ?? 100, 1, 500), before, ct);
         return Results.Ok(messages
-            .Where(m => m.Message.Role == ChatRole.User || m.Message.Role == ChatRole.Assistant)
-            .Where(m => !string.IsNullOrEmpty(m.Message.Text))
+            .Where(m => KernelStore.IsInHistory(m.Message))
             .Select(m => new { seq = m.Sequence, role = m.Message.Role.Value, text = m.Message.Text, at = m.CreatedAt }));
+    }
+
+    /// <summary>The stored feed (<c>GET /agui/notifications</c>): the newest <c>?limit=</c> items (1 to
+    /// 500, default 200) stored from <c>?from=</c>, which is required, until before <c>?to=</c>, oldest
+    /// first, with the fields of a <c>rockbot.notification</c> event.</summary>
+    private static async Task<IResult> NotificationsAsync(KernelStore store, DateTimeOffset? from, DateTimeOffset? to, int? limit,
+        CancellationToken ct)
+    {
+        if (from is null)
+            return Results.BadRequest(new { error = "?from= is required: a date and time, e.g. 2026-12-31T00:00:00Z." });
+        var items = await store.GetNotificationsBetweenAsync(from.Value, to, Math.Clamp(limit ?? 200, 1, 500), ct);
+        return Results.Ok(items.Select(n => new { id = n.Id, sessionId = n.SessionId, runId = n.RunId, kind = n.Kind, text = n.Text, at = n.CreatedAt }));
     }
 
     internal static IEnumerable<BaseEvent> Map(TurnEvent turnEvent)

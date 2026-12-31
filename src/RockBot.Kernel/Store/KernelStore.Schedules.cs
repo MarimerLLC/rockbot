@@ -210,6 +210,35 @@ public sealed partial class KernelStore
             """;
         command.Parameters.AddWithValue("$after", afterId);
         command.Parameters.AddWithValue("$limit", limit);
+        return await ReadNotificationsAsync(command, ct);
+    }
+
+    /// <summary>
+    /// The newest <paramref name="limit"/> notifications with <c>created_at</c> at or after
+    /// <paramref name="from"/> and, when <paramref name="to"/> is given, before it — both compared as
+    /// the UTC text the store writes —, oldest first.
+    /// </summary>
+    public async Task<IReadOnlyList<Notification>> GetNotificationsBetweenAsync(
+        DateTimeOffset from, DateTimeOffset? to, int limit = 200, CancellationToken ct = default)
+    {
+        await using var connection = await OpenAsync(ct);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT id, session_id, run_id, kind, text, created_at FROM notifications
+            WHERE created_at >= $from {(to is null ? "" : "AND created_at < $to")}
+            ORDER BY id DESC LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$from", from.ToUniversalTime().ToString("O"));
+        if (to is { } until)
+            command.Parameters.AddWithValue("$to", until.ToUniversalTime().ToString("O"));
+        command.Parameters.AddWithValue("$limit", limit);
+        var result = (List<Notification>)await ReadNotificationsAsync(command, ct);
+        result.Reverse();
+        return result;
+    }
+
+    private static async Task<List<Notification>> ReadNotificationsAsync(SqliteCommand command, CancellationToken ct)
+    {
         var result = new List<Notification>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

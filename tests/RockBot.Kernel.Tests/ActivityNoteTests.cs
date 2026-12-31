@@ -289,8 +289,8 @@ public sealed class ActivityNoteTests
         await store.GetOrCreateSessionAsync("s1", SessionKinds.User, "test");
         await store.AppendMessagesAsync("s1", [new ChatMessage(ChatRole.User, "from before")]);
         await store.AddNotificationAsync("schedule-1", "r", "schedule", "an old report");
-        // The schema as it was: this column is migration 10.
-        await SqlAsync(fx, "ALTER TABLE sessions DROP COLUMN notifications_seen; DROP TABLE saved_responses; PRAGMA user_version = 9;");
+        // The schema as it was: this column is migration 10, and the settings table is migration 12.
+        await SqlAsync(fx, "ALTER TABLE sessions DROP COLUMN notifications_seen; DROP TABLE saved_responses; DROP TABLE settings; PRAGMA user_version = 9;");
         SqliteConnection.ClearAllPools(); // a restart: pooled connections still know the old schema
 
         await store.InitializeAsync();
