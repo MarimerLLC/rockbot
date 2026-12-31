@@ -13,8 +13,8 @@ public sealed record FeedActivity(IReadOnlyList<(Notification Item, string? Titl
 
 /// <summary>One background run, as the listing shows it. <see cref="Status"/> is <c>running</c>,
 /// <c>queued</c> or <c>finished</c>; <see cref="Task"/> is the run's first input, whole — the caller
-/// clips it; <see cref="Steps"/> is its count of model calls, and never the note a stop leaves in
-/// its history; <see cref="Latest"/> is what its last assistant message said, or the tools it is calling.</summary>
+/// clips it; <see cref="Steps"/> is its count of model calls, without the note a stop leaves in
+/// its history (a run stopped before notes were marked still counts it); <see cref="Latest"/> is what its last assistant message said, or the tools it is calling.</summary>
 public sealed record RunInfo(
     string Id, string? ParentId, string? ParentTitle, string Model, string Status, DateTimeOffset Created,
     DateTimeOffset LastActivity, string Task, long Steps, string? Latest);
