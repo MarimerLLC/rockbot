@@ -147,6 +147,7 @@ Chatting needs only `POST /agui`. These endpoints are RockBot's own, and take th
 | `GET /agui/notifications?from=&to=&limit=` | The stored feed items, oldest first: `id`, `sessionId`, `runId`, `kind`, `text`, `at`, as the `rockbot.notification` events carry them. `from` is required; `to` and `limit` (clamped 1..500, default 200) narrow to the newest `limit` |
 | `GET /runs` | Lists background runs, whoever started them. `?all=true` takes the finished ones too; `?limit=` is clamped 1..200 (default 50) |
 | `POST /runs/{id}/stop` | Stops a background run, answering `{"stopped": true}`, or false when it had already finished; the session that started it hears of the stop as an event |
+| `POST /runs/{id}/messages` | Sends a background run `{"message": "..."}`, whoever started it, and answers `{"state": "working" \| "queued" \| "restarted"}`: it takes the message at its next model step, when it starts, or runs again on its history. Its outcome still goes to the session that started it. 400 for a blank message, 409 while the run is stopping or too many runs would wait |
 
 In the text history, a `user` message that starts with `[Event: kind]` is an event the conversation
 took, not the user's words, so show it differently (the web UI folds it). Kind `activity` lists what
