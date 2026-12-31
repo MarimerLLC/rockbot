@@ -34,7 +34,7 @@ Pauses and cooldowns are shared by every session. The SDKs don't retry on their 
 stream that fails part-way is tried again, and only a complete answer is stored.
 
 Compaction's summary call is retried and handed to a fallback in the same way. A model that stands
-in for a summary shows only as a warning in the log and in the usage records.
+in for a summary shows in the log, the traces and the usage records, not in the chat.
 
 `Fallbacks` lists, in order, the aliases that answer when a model can't. Each fallback is a
 full alias of its own, in both the Host and the bridge. This is the chain RockBot v1 used for

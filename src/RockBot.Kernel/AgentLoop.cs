@@ -487,7 +487,7 @@ public sealed class AgentLoop
                     _logger.LogWarning("Fallback {Alias} skipped in run {RunId}: {Why}", model.Alias, runId, cantTake);
                     continue;
                 }
-                _logger.LogWarning("Run {RunId}: {To} answers in place of {From}, which was {Reason}", runId, model.Alias, from!.Alias, reason);
+                _logger.LogWarning("Run {RunId}: {To} answers{What} in place of {From}, which was {Reason}", runId, model.Alias, announce is null ? " a summary" : "", from!.Alias, reason);
                 if (announce is not null)
                     await announce(new ModelFallback(sessionId, runId, from.Name, model.Name, reason!));
             }

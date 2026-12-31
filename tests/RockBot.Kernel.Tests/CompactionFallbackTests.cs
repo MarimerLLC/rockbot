@@ -185,12 +185,12 @@ public sealed class CompactionFallbackTests
     public async Task ARefusedKey_InASummary_HoldsTheModelOutOfItsChain()
     {
         var primary = new Model().Fail(Status(401, "invalid x-api-key"));
-        primary.Steps.ReplyText("Blue.");
         var backup = new Model();
         backup.Summary.Reply(Answer("SUMMARY: written by the backup."));
+        backup.Steps.ReplyText("Blue."); // the model is held by then, so the step goes to the backup too
         using var fx = await Fixture(primary, backup, time: new ManualTime(Start));
 
-        await RunAsync(fx);
+        Assert.AreEqual("Blue.", (await RunAsync(fx)).Reply);
 
         Assert.AreEqual("refused by the provider (key or model id)", fx.Loop.Health.Held("test"), "the hold is the one every session reads");
         Assert.AreEqual(1, backup.SummaryCalls);

@@ -96,8 +96,8 @@ public static class KernelDiagnostics
     }
 
     /// <summary>
-    /// Records one model call: its tokens and cost and, for a loop step, its duration (from
-    /// <paramref name="started"/>, a <see cref="Stopwatch"/> timestamp) and prompt size.
+    /// Records one model call: its tokens and cost, its duration (from
+    /// <paramref name="started"/>, a <see cref="Stopwatch"/> timestamp) and, for a loop step, its prompt size.
     /// </summary>
     public static void ModelCalled(
         RunMetrics? run, ModelEntry model, ChatResponse response, double cost, Activity? activity = null, long? started = null,
