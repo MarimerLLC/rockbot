@@ -24,7 +24,13 @@ app.Configure(c =>
     c.AddCommand<StopCommand>("stop").WithDescription("Stop the run a thread is working on.");
     c.AddCommand<AnswerCommand>("answer").WithDescription("Answer a question an MCP server or the agent asks you.");
     c.AddCommand<UsageCommand>("usage").WithDescription("Tokens and estimated cost: totals, by model, and per run.");
+    c.AddCommand<RunsCommand>("runs").WithDescription("List the background runs: what each is doing.");
     c.AddCommand<SchedulesCommand>("schedules").WithDescription("List the schedules: when each fires and what it does.");
+    c.AddBranch<HostSettings>("run", branch =>
+    {
+        branch.AddCommand<RunSendCommand>("send").WithDescription("Send a background run a message: more instructions, or a follow-up question.");
+        branch.AddCommand<RunStopCommand>("stop").WithDescription("Stop a background run, and every run below it.");
+    });
     c.AddBranch<HostSettings>("schedule", branch =>
     {
         branch.AddCommand<SchedulePauseCommand>("pause").WithDescription("Pause a schedule: it does not fire until resumed.");

@@ -69,6 +69,7 @@ The rest of the commands cover what the other pages describe:
 - `rockbot approvals`, `approve`, `reject`, `rule` — [approvals](mcp-servers/approvals.md)
 - `rockbot ops`, `cancel`, `answer` — [operations](mcp-servers/operations.md) and [questions](mcp-servers/questions.md)
 - `rockbot signin`, `signout` — [OAuth sign-in](mcp-servers/oauth.md)
+- `rockbot runs`, `run send/stop` — [background runs](../README.md#background-runs)
 - `rockbot schedules`, `schedule pause/resume/update/cancel` — [schedules](schedules.md)
 - `rockbot usage` — [usage](usage.md)
 

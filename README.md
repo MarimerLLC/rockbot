@@ -208,8 +208,9 @@ In the Host's `Kernel` settings:
 The session that started a run can keep controlling it: the `runs` tool lists the runs that session
 started and what each is doing, sends one a message — more instructions, or a follow-up question
 after it finished — and stops one, with every run below it. A stop is noted in the run's history.
-When the user made it, the session that started the run hears of it. In the web UI, the Operations
-panel lists every run, whoever started it, and lets the user stop one.
+When the user made it, the session that started the run hears of it. The user can do the same with
+every run, whoever started it, in the web UI's Operations panel or with `rockbot runs`, `run send`
+and `run stop`. The outcome still goes to the session that started the run.
 
 ### MCP servers
 

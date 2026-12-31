@@ -363,7 +363,7 @@
                              OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
                              OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
                              Runs="_runs" RunErrors="_runErrors" OnStopRun="StopBackgroundRunAsync"
-                             OnDismissRun="DismissRunError"
+                             OnDismissRun="DismissRunError" OnMessage="MessageBackgroundRunAsync"
                              SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
                              OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
         }
@@ -3029,8 +3029,34 @@
         StateHasChanged();
     }
 
-    /// <summary>The user closed a run's stop reason at the top of the section: that one goes.</summary>
+    /// <summary>The user is done with a run's error: that one goes.</summary>
     private void DismissRunError(string id) => _runErrors.Remove(id);
+
+    /// <summary>The user sent a run a message (the panel's Message button), whoever started it: the
+    /// answer says what the run does next, and the card keeps it. A run that was finished and now
+    /// runs again is followed like any other, so the watch starts here too. Null on a refusal or a
+    /// failure, which the panel shows on the card and leaves its box open with the text in it.</summary>
+    private async Task<string?> MessageBackgroundRunAsync(RunMessageRequest message)
+    {
+        _runErrors.Remove(message.RunId);
+        StateHasChanged();
+        try
+        {
+            var state = await Host.MessageBackgroundRunAsync(message.RunId, message.Message);
+            await LoadRunsAsync(CancellationToken.None);
+            WatchRuns();
+            return state;
+        }
+        catch (Exception ex) when (ex is HostRefusedException or JSDisconnectedException or JSException || IsHostFailure(ex))
+        {
+            _runErrors[message.RunId] = ex.Message;
+            return null;
+        }
+        finally
+        {
+            StateHasChanged(); // the panel calls this itself, so nothing else renders the page after it
+        }
+    }
 
     /// <summary>The user started the sign-in to a server (app.js's signIn): ask the bridge for
     /// the link — it waits up to a minute for the server's authorization step, so the HostClient

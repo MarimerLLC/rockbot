@@ -125,4 +125,25 @@ public sealed class RunControlPageTests
         Button(cut, "Dismiss").Click();
         cut.WaitForAssertion(() => Assert.DoesNotContain("This run is not running.", cut.Markup), Patience);
     }
+
+    [TestMethod]
+    public void AFinishedRun_ThatRunsAgainOnAMessage_ShowsSoAtOnce_AndIsFollowed()
+    {
+        _host.Runs = Running.Replace("\"running\"", "\"finished\"");
+        var cut = OpenOperations();
+        _host.OnPost = _ =>
+        {
+            _host.Runs = Running;
+            return FakeHost.Json("""{"state":"restarted"}""");
+        };
+        Button(cut, "Message").Click();
+        cut.Find("#rb-run-message").Input("one more thing");
+        Button(cut, "Send").Click();
+        cut.WaitForAssertion(() => Button(cut, "Stop"), TimeSpan.FromSeconds(3)); // sooner than the watch's first look
+        Assert.Contains("/runs/run-1/messages", _host.Posts);
+        Assert.Contains(RunText.Sent("restarted"), cut.Markup);
+
+        _host.Runs = Running.Replace("Looking into it", "Second look");
+        cut.WaitForAssertion(() => Assert.Contains("Second look", cut.Markup), Patience);
+    }
 }
