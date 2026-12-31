@@ -363,6 +363,7 @@
                              OnClose="CloseOperationsAsync" OnOpenSession="OpenSessionAsync" OnAnswer="AnswerQuestionAsync"
                              OnCancel="CancelOperationAsync" CancelErrors="_cancelErrors"
                              Runs="_runs" RunErrors="_runErrors" OnStopRun="StopBackgroundRunAsync"
+                             OnDismissRun="DismissRunError"
                              SignInServers="_signInServers" Starting="_signInStarting" OnSignIn="StartSignInAsync"
                              OnSignOut="SignOutAsync" SignInErrors="_signInErrors" SignInNotices="_signInNotices" />
         }
@@ -2795,6 +2796,7 @@
             return;
         }
         _operationsOpen = true;
+        _runErrors.Clear(); // however the panel was closed, it opens without old reasons
         _activityOpen = false; // only one of the panels is open at a time
         _approvalsOpen = false;
         _filesOpen = false;
@@ -3008,7 +3010,9 @@
 
     /// <summary>The user stopped a background run (the panel's Stop): the Host stops it and tells
     /// its parent, as the chat's Stop tells the thread; the list is fetched again after. A run that
-    /// is not running shows its reason on the card, as a failed cancel shows its own.</summary>
+    /// is not running keeps its reason on the card while the list still has it, and at the top of
+    /// the section once the fetch has dropped it — a finished run is not listed with "Show finished"
+    /// off, and a reason that went with the card would be unread.</summary>
     private async Task StopBackgroundRunAsync(string id)
     {
         _runErrors.Remove(id);
@@ -3024,6 +3028,9 @@
         await LoadRunsAsync(CancellationToken.None);
         StateHasChanged();
     }
+
+    /// <summary>The user closed a run's stop reason at the top of the section: that one goes.</summary>
+    private void DismissRunError(string id) => _runErrors.Remove(id);
 
     /// <summary>The user started the sign-in to a server (app.js's signIn): ask the bridge for
     /// the link — it waits up to a minute for the server's authorization step, so the HostClient
