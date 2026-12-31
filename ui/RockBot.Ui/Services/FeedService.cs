@@ -82,6 +82,9 @@ public sealed class FeedService : IDisposable
         }
     }
 
+    /// <summary>How often the feed's stream has connected.</summary>
+    public int Connections { get; private set; }
+
     /// <summary>Raised from the loop's thread after a new notification arrived.</summary>
     public event Action<Notification>? OnNotification;
 
@@ -119,16 +122,16 @@ public sealed class FeedService : IDisposable
         return true;
     }
 
-    /// <summary>Reading one session's notifications, because its conversation is on screen and shows
-    /// them. The read point moves up to the oldest notification still unread; what was read past it
+    /// <summary>Reading the notifications that <paramref name="shown"/> picks, because the conversation
+    /// on screen shows them. The read point moves up to the oldest notification still unread; what was read past it
     /// is remembered here only. True when the read point moved.</summary>
-    public bool MarkRead(string sessionId)
+    public bool MarkRead(Func<Notification, bool> shown)
     {
         bool moved;
         lock (_gate)
         {
             var added = 0;
-            foreach (var n in _notifications.Where(n => n.Id > _read && n.SessionId == sessionId))
+            foreach (var n in _notifications.Where(n => n.Id > _read && shown(n)))
                 if (_readInThread.Add(n.Id))
                     added++;
             if (added == 0)
@@ -210,6 +213,8 @@ public sealed class FeedService : IDisposable
         if (State == state)
             return;
         State = state;
+        if (state == FeedState.Connected)
+            Connections++;
         RaiseChanged();
     }
 

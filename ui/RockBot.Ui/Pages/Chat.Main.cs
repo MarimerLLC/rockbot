@@ -19,7 +19,7 @@ public partial class Chat
     private readonly Dictionary<string, int> _runInputs = new(StringComparer.Ordinal);
     private string? _ownRun;
     private CancellationTokenSource? _newsReload;
-    private bool _feedDropped;
+    private int _feedConnections;
 
     private bool MainOpen => _threadId.Length > 0 && _threadId == _threads?.Main;
 
@@ -28,7 +28,10 @@ public partial class Chat
 
     private bool CanSetMain => !_uploading && _threads?.Threads.Any(t => t.Id == _threadId && t.Kind == "user") == true;
 
-    private bool CanShowOlder => _items is not null && !_refreshing && _timeline.ThreadId == _threadId && _timeline.HasOlder;
+    /// <summary>What is on screen is the Host's history, not a saved copy or a load still going.</summary>
+    private bool TimelineShown => _items is not null && !_refreshing && _timeline.ThreadId == _threadId;
+
+    private bool CanShowOlder => TimelineShown && _timeline.HasOlder;
 
     /// <summary>The open conversation became Main, or stopped being it, on another device: the
     /// transcript on screen has to gain or lose the feed items.</summary>
@@ -75,11 +78,13 @@ public partial class Chat
         try
         {
             var page = await _timeline.FetchAsync(Host, threadId, MainSince(threadId), older: true);
-            if (threadId != _threadId || _timeline.ThreadId != threadId || _timeline.Start != start || _items is null)
-                return; // the reader moved on, or a reload changed what this page would go before
             await JS.InvokeVoidAsync("chatHelpers.keepPlace", ".chat-messages");
+            // Checked after the last await, so nothing can come between this and the insert.
+            if (threadId != _threadId || !TimelineShown || _timeline.Start != start)
+                return; // the reader moved on, or a reload changed what this page would go before
             // Into the same list: a run in progress writes to it.
-            _items.InsertRange(0, _timeline.ShowOlder(page));
+            _items!.InsertRange(0, _timeline.ShowOlder(page));
+            await MarkShownReadAsync();
         }
         catch (Exception ex) when (IsHostFailure(ex))
         {
@@ -95,23 +100,23 @@ public partial class Chat
     /// a card must not split the reply that is being written.</summary>
     private void FoldFeed()
     {
-        if (_running || _items is null || !MainOpen || _timeline.ThreadId != _threadId)
+        if (_running || !MainOpen || !TimelineShown)
             return;
         foreach (var notification in Feed.Notifications.Reverse())
         {
             if (_timeline.Take(notification) is { } item)
-                Timeline.Insert(_items, item);
+                Timeline.Insert(_items!, item);
         }
     }
 
-    /// <summary>What is on screen counts as read: everything with the feed panel or Main open, else the
-    /// open conversation's own.</summary>
+    /// <summary>What is on screen counts as read: everything with the feed panel open, else the open
+    /// conversation's own and the feed items it shows. What Main leaves out stays unread.</summary>
     private async Task MarkShownReadAsync()
     {
         if (_activityOpen)
             await MarkReadAsync();
-        else if (!(MainOpen && _running) && await PageVisibleAsync())
-            await MarkReadAsync(MainOpen ? null : _threadId);
+        else if (await PageVisibleAsync())
+            await MarkReadAsync(n => n.SessionId == _threadId || (TimelineShown && _timeline.Shows(n.Id)));
     }
 
     /// <summary>A run took a message or ended in one of the user's conversations, here or on another
@@ -141,27 +146,24 @@ public partial class Chat
             return;
         }
         // This page shows its own run as it goes, and a reload would drop its tool cards. A second
-        // message in it came from somewhere else.
-        var others = _news.Any(n => n.ThreadId == _threadId
+        // message in it came from somewhere else. Without a run id nothing ran: there is nothing to load,
+        // and the page's own error note stays.
+        var others = _news.Any(n => n.ThreadId == _threadId && n.RunId.Length > 0
             && (n.RunId != _ownRun || (n.Kind == "input" && _runInputs.GetValueOrDefault(n.RunId) > 1)));
         _news.Clear();
         if (others)
             ReloadOpenThreadSoon();
     }
 
-    /// <summary>The news sent while the feed's stream was down is lost: once it is back, look.</summary>
-    private void CatchUpAfterDrop()
+    /// <summary>News sent while the feed's stream was down is lost, and so is what came between the
+    /// page's first load and the first connection: look after each connection.</summary>
+    private void CatchUpAfterConnect()
     {
-        if (Feed.State == FeedState.Reconnecting)
-        {
-            _feedDropped = true;
-        }
-        else if (_feedDropped && Feed.State == FeedState.Connected)
-        {
-            _feedDropped = false;
-            RefreshThreadListSoon();
-            if (_threadId.Length > 0)
-                ReloadOpenThreadSoon();
-        }
+        if (_feedConnections == Feed.Connections)
+            return;
+        _feedConnections = Feed.Connections;
+        RefreshThreadListSoon();
+        if (_threadId.Length > 0)
+            ReloadOpenThreadSoon();
     }
 }

@@ -168,12 +168,12 @@ public sealed class FeedTests
         using var scope = _ui.Services.CreateScope();
         using var feed = await FeedWithAsync(scope, (1, "main"), (2, "schedule-1"), (3, "main"));
 
-        Assert.IsTrue(feed.MarkRead("main"));
+        Assert.IsTrue(feed.MarkRead(n => n.SessionId == "main"));
         Assert.AreEqual(1, feed.UnreadCount, "only the schedule's is still unread");
         Assert.AreEqual(1L, feed.ReadId, "the read point stays before the unread one, so a reload still counts it");
 
-        Assert.IsFalse(feed.MarkRead("main"), "nothing new");
-        Assert.IsTrue(feed.MarkRead("schedule-1"));
+        Assert.IsFalse(feed.MarkRead(n => n.SessionId == "main"), "nothing new");
+        Assert.IsTrue(feed.MarkRead(n => n.SessionId == "schedule-1"));
         Assert.AreEqual(0, feed.UnreadCount);
         Assert.AreEqual(3L, feed.ReadId);
     }
@@ -184,7 +184,7 @@ public sealed class FeedTests
         using var scope = _ui.Services.CreateScope();
         using var feed = await FeedWithAsync(scope, (1, "schedule-1"), (2, "main"));
 
-        Assert.IsFalse(feed.MarkRead("main"), "the older one is unread, so the read point stays");
+        Assert.IsFalse(feed.MarkRead(n => n.SessionId == "main"), "the older one is unread, so the read point stays");
         Assert.AreEqual(1, feed.UnreadCount);
         Assert.IsTrue(feed.MarkRead());
         Assert.AreEqual(0, feed.UnreadCount);

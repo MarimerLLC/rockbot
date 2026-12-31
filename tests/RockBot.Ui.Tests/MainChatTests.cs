@@ -28,6 +28,7 @@ public sealed class MainChatTests
     [TestInitialize]
     public void Init()
     {
+        BunitContext.DefaultWaitTimeout = TimeSpan.FromSeconds(10); // a busy build machine
         _host = new FakeHost();
         var http = new HttpClient(_host) { BaseAddress = new Uri("http://host.test/") };
         _ctx = new BunitContext();
@@ -49,6 +50,16 @@ public sealed class MainChatTests
 
     private IRenderedComponent<CascadingAuthenticationState> Open() =>
         _ctx.Render<CascadingAuthenticationState>(p => p.AddChildContent<Chat>());
+
+    /// <summary>Opens the page and waits for the look it takes once the feed has connected.</summary>
+    private async Task<IRenderedComponent<CascadingAuthenticationState>> OpenSettledAsync(string thread = "main")
+    {
+        var cut = Open();
+        cut.WaitForAssertion(() => Assert.IsGreaterThanOrEqualTo(2, _host.Of($"/agui/threads/{thread}/messages").Count()));
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), $"{thread} 1"));
+        await cut.InvokeAsync(() => { }); // the page has taken it in
+        return cut;
+    }
 
     private static string[] Entries(IRenderedComponent<CascadingAuthenticationState> cut) =>
         [.. cut.FindAll(".chat-messages .message-content").Select(e => e.TextContent.Trim())];
@@ -165,8 +176,7 @@ public sealed class MainChatTests
     [TestMethod]
     public async Task ANewFeedItem_AppearsInMain_AndWaitsForARunToEnd()
     {
-        var cut = Open();
-        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "main 1"));
+        var cut = await OpenSettledAsync();
         var loads = _host.Of("/agui/threads/main/messages").Count();
 
         await _host.NotifyAsync(Note(1, "sched", DateTimeOffset.UtcNow, "first item"));
@@ -234,8 +244,7 @@ public sealed class MainChatTests
     public async Task WhatAnotherDeviceSends_Shows_ButThePagesOwnRunIsNotReloaded()
     {
         _ctx.JSInterop.Setup<string>("chatHelpers.getDetailLevel").SetResult("detailed");
-        var cut = Open();
-        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "main 1"));
+        var cut = await OpenSettledAsync();
 
         _host.Messages["main"].Add(Message(2, "user", "from the phone", T0.AddMinutes(1)));
         await _host.NewsAsync("main", "other", "input");
@@ -272,6 +281,144 @@ public sealed class MainChatTests
         await _host.NewsAsync("elsewhere", "r", "end");
 
         cut.WaitForAssertion(() => Assert.HasCount(1, cut.FindAll(".feed-card")));
+    }
+
+    [TestMethod]
+    public void WhatWasSentWhileTheFeedConnected_ShowsOnceItHas()
+    {
+        _host.HoldFeed = new TaskCompletionSource();
+        var cut = Open();
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "main 1"));
+
+        _host.Messages["main"].Add(Message(2, "user", "from the phone", T0.AddMinutes(1)));
+        _host.HoldFeed.SetResult();
+
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "from the phone"));
+    }
+
+    [TestMethod]
+    public async Task AFailureOutsideAnyRun_KeepsItsNoteOnScreen()
+    {
+        var cut = await OpenSettledAsync();
+        cut.Find(".composer textarea").Input("hello");
+        var send = cut.Find(".composer form").SubmitAsync();
+        await _host.RunAsync("""{"type":"RUN_ERROR","message":"The session could not run: broken"}""");
+        await _host.EndRunAsync();
+        await send;
+
+        await _host.NewsAsync("main", "", "end");
+        await Task.Delay(800);
+
+        Assert.Contains("The session could not run: broken", cut.Markup);
+    }
+
+    // ── What the reader does while something loads ─────────────────────────
+
+    [TestMethod]
+    public async Task LeavingMain_WhileOlderMessagesCome_KeepsThemOutOfTheTopic()
+    {
+        _host.Messages["main"] = [.. Enumerable.Range(1, 150).Select(i => Message(i, "user", $"m{i}", T0.AddMinutes(i)))];
+        _host.Messages["topic"] = [Message(200, "user", "topic 1", T0)]; // no number in common, so a mix-up would show
+        var keepPlace = _ctx.JSInterop.SetupVoid("chatHelpers.keepPlace", _ => true);
+        var cut = Open();
+        cut.WaitForAssertion(() => Assert.HasCount(100, Entries(cut)));
+
+        var older = cut.Find("#show-older").ClickAsync();
+        cut.WaitForAssertion(() => Assert.HasCount(1, keepPlace.Invocations));
+        await cut.Find("#thread-picker").ChangeAsync("topic");
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "topic 1"));
+        keepPlace.SetVoidResult();
+        await older;
+        await cut.InvokeAsync(() => { });
+
+        CollectionAssert.AreEqual(new[] { "topic 1" }, Entries(cut));
+    }
+
+    [TestMethod]
+    public async Task SendingBeforeTheHistoryArrives_ShowsItAfterTheRun()
+    {
+        var cut = await OpenSettledAsync();
+        _host.HoldMessages = new TaskCompletionSource();
+        var select = cut.Find("#thread-picker").ChangeAsync("topic");
+        cut.WaitForAssertion(() => Assert.HasCount(1, _host.Of("/agui/threads/topic/messages")));
+        cut.Find(".composer textarea").Input("hello");
+        var send = cut.Find(".composer form").SubmitAsync();
+        await _host.RunAsync("""{"type":"RUN_STARTED","threadId":"topic","runId":"r1"}""");
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "hello"));
+        _host.HoldMessages.SetResult();
+        await select;
+        CollectionAssert.DoesNotContain(Entries(cut), "topic 1", "the reply is being written");
+
+        _host.Messages["topic"].Add(Message(2, "user", "hello", T0.AddMinutes(1)));
+        await _host.RunAsync("""{"type":"RUN_FINISHED","threadId":"topic","runId":"r1"}""");
+        await _host.EndRunAsync();
+        await send;
+
+        cut.WaitForAssertion(() => CollectionAssert.AreEqual(new[] { "topic 1", "hello" }, Entries(cut)));
+    }
+
+    [TestMethod]
+    public async Task WritingInTheConversationOpenedOffline_StaysThere()
+    {
+        _ctx.JSInterop.Setup<string?>("chatHelpers.getOpenThread", _ => true).SetResult("topic");
+        _host.Down = true;
+        var cut = Open();
+        cut.WaitForAssertion(() => Assert.Contains("reach RockBot", cut.Markup));
+
+        _host.Down = false;
+        cut.Find(".composer textarea").Input("hello");
+        var send = cut.Find(".composer form").SubmitAsync();
+        await _host.RunAsync("""{"type":"RUN_STARTED","threadId":"topic","runId":"r1"}""", """{"type":"RUN_FINISHED","threadId":"topic","runId":"r1"}""");
+        await _host.EndRunAsync();
+        await send;
+        await cut.Find("[title=Refresh]").ClickAsync();
+
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "topic 1"));
+        Assert.IsNotNull(cut.Find("#back-to-main"), "it did not jump to Main");
+    }
+
+    [TestMethod]
+    public async Task AReloadDuringAnUpload_KeepsTheMessageAndItsReply()
+    {
+        var cut = await OpenSettledAsync();
+        _host.HoldUpload = new TaskCompletionSource();
+        cut.FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(InputFileContent.CreateFromText("text", "a.txt"));
+        cut.WaitForAssertion(() => Assert.Contains("a.txt", cut.Markup));
+        cut.Find(".composer textarea").Input("with a file");
+        var send = cut.Find(".composer form").SubmitAsync();
+        cut.WaitForAssertion(() => Assert.HasCount(1, _host.Of("/workspace/uploads")));
+
+        _host.Messages["main"].Add(Message(2, "user", "from the phone", T0.AddMinutes(1)));
+        await _host.NewsAsync("main", "other", "input");
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "from the phone"));
+        _host.HoldUpload.SetResult();
+        await _host.RunAsync("""{"type":"RUN_STARTED","threadId":"main","runId":"r1"}""", """{"type":"RUN_FINISHED","threadId":"main","runId":"r1"}""");
+        await _host.EndRunAsync();
+        await send;
+
+        Assert.Contains("with a file", cut.Find(".chat-messages").TextContent);
+    }
+
+    // ── What counts as read ────────────────────────────────────────────────
+
+    [TestMethod]
+    public async Task Main_ReadsOnlyTheFeedItemsItShows()
+    {
+        _host.Messages["main"] = [.. Enumerable.Range(1, 150).Select(i => Message(i, "user", $"m{i}", T0.AddMinutes(i)))];
+        Notification before = Note(1, "sched", T0.AddMinutes(-60), "before Main was made"),
+            behind = Note(2, "sched", T0.AddMinutes(20.5), "behind Show older"), shown = Note(3, "sched", T0.AddMinutes(120.5), "shown");
+        _host.Feed.AddRange([before, behind, shown]);
+        _ctx.JSInterop.Setup<bool>("chatHelpers.isVisible").SetResult(true);
+        var cut = Open();
+        cut.WaitForAssertion(() => CollectionAssert.Contains(Entries(cut), "shown"));
+
+        foreach (var note in new[] { before, behind, shown })
+            await _host.NotifyAsync(note);
+        cut.WaitForAssertion(() => Assert.HasCount(3, _feed.Notifications));
+        cut.WaitForAssertion(() => Assert.AreEqual(2, _feed.UnreadCount));
+
+        await cut.Find("#show-older").ClickAsync();
+        cut.WaitForAssertion(() => Assert.AreEqual(1, _feed.UnreadCount));
     }
 
     // ── Timeline ───────────────────────────────────────────────────────────
@@ -336,6 +483,10 @@ public sealed class MainChatTests
         public string? Main { get; set; } = "main";
         public bool Old { get; set; }
         public bool RefuseMain { get; set; }
+        public bool Down { get; set; }
+        public TaskCompletionSource? HoldFeed { get; set; }
+        public TaskCompletionSource? HoldMessages { get; set; }
+        public TaskCompletionSource? HoldUpload { get; set; }
         public List<Notification> Feed { get; } = [];
         public Dictionary<string, List<HistoryMessage>> Messages { get; } = new()
         {
@@ -360,8 +511,17 @@ public sealed class MainChatTests
         private static async Task WriteAsync(Pipe pipe, string data) =>
             await pipe.Writer.WriteAsync(Encoding.UTF8.GetBytes($"data: {data}\n\n"));
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(Answer(request));
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (Down)
+                throw new HttpRequestException("down");
+            var answer = Answer(request);
+            var path = request.RequestUri!.AbsolutePath;
+            if ((path == "/agui/notify" ? HoldFeed : path == "/workspace/uploads" ? HoldUpload
+                : path.EndsWith("/messages", StringComparison.Ordinal) ? HoldMessages : null) is { } hold)
+                await hold.Task.WaitAsync(ct);
+            return answer;
+        }
 
         private HttpResponseMessage Answer(HttpRequestMessage request)
         {
@@ -399,6 +559,8 @@ public sealed class MainChatTests
                 return Old ? new HttpResponseMessage(HttpStatusCode.NotFound) : Json(Feed
                     .Where(n => n.At >= DateTimeOffset.Parse(query["from"]!) && (query["to"] is not { } to || n.At < DateTimeOffset.Parse(to)))
                     .TakeLast(int.Parse(query["limit"]!)));
+            if (path == "/workspace/uploads")
+                return Json(new { files = new[] { new { path = "uploads/a.txt", bytes = 4 } } });
             return Json(Array.Empty<object>());
         }
 

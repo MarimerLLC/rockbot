@@ -40,6 +40,7 @@ takes its place. While none is chosen, the UI opens the conversation the browser
   arrived, as cards that name the session they came from and open it. A long one is folded to its
   first line. They are only shown there: they start no run and are not part of the conversation. The
   agent hears of them with your next message, as it always did. The activity feed still lists them all.
+  Those Main shows count as read; older ones it leaves out stay unread there.
 - **Older messages** load on demand: a conversation opens with its newest 100, and **Show older
   messages** at the top brings the 100 before those.
 - **Other devices**: a message sent from one device, and its reply, show in the others that have the

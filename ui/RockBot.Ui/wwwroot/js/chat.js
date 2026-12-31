@@ -632,6 +632,8 @@ window.chatHelpers = {
             el.style.scrollBehavior = previous;
         });
         observer.observe(el, { childList: true });
+        // The page can turn out to change nothing here: a later message must not move the reader.
+        setTimeout(function () { observer.disconnect(); }, 2000);
     },
 
     preventEnterNewline: function (element) {

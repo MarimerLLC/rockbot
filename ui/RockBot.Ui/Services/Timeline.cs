@@ -91,6 +91,8 @@ public sealed class Timeline
     public Item? Take(Notification notification) =>
         IsMain && notification.At >= Start && AddFeed(notification) ? _feed[notification.Id] : null;
 
+    public bool Shows(long notificationId) => _feed.ContainsKey(notificationId);
+
     /// <summary>Puts a feed item where its time belongs: after the last entry that isn't newer.</summary>
     public static void Insert(List<Item> items, Item item)
     {

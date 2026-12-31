@@ -1200,11 +1200,18 @@
             // transcript. A failure here is not the page's (the next refresh tries again).
             await RefreshApprovalsAsync();
             if (_running)
+            {
+                _reloadAfterRun |= !TimelineShown; // sent before the history came: it is still missing
                 return; // the transcript on screen is ahead of the history until the run ends
+            }
             if (!loadHistory)
                 return; // the prerender pass: the circuit's pass loads the transcript
             var page = await LoadNewestAsync(_threadId);
-            if (page.ThreadId == _threadId && !_running)
+            if (page.ThreadId != _threadId)
+                return;
+            if (_running)
+                _reloadAfterRun = true; // a run started while the history loaded; its end reloads instead
+            else
                 await ShowHistoryAsync(page);
         }
         catch (Exception ex) when (IsHostFailure(ex))
@@ -1729,6 +1736,7 @@
         var threadId = _threadId;
         var model = _model;
         var items = _items ??= [];
+        _threadUnconfirmed = false; // the reader writes here: no fallback to confirm
         _error = null;
         _attachmentError = null;
         IReadOnlyList<string>? attachments = null;
@@ -1772,6 +1780,7 @@
             }
             if (_attachmentError is not null)
                 return; // the chips stay for the next try; nothing goes to the Host
+            items = _items ??= []; // a reload during the upload made a new list
         }
 
         _draft = "";
@@ -2212,7 +2221,7 @@
             return;
         try
         {
-            CatchUpAfterDrop();
+            CatchUpAfterConnect();
             StateHasChanged();
         }
         catch (Exception ex) when (ex is JSDisconnectedException or JSException or InvalidOperationException)
@@ -2390,11 +2399,11 @@
         }
     }
 
-    /// <summary>Reads everything the feed shows, or one session's notifications, and remembers the
-    /// read point when it moved.</summary>
-    private async Task MarkReadAsync(string? sessionId = null)
+    /// <summary>Reads everything the feed shows, or the notifications that <paramref name="shown"/>
+    /// picks, and remembers the read point when it moved.</summary>
+    private async Task MarkReadAsync(Func<Notification, bool>? shown = null)
     {
-        if (!(sessionId is null ? Feed.MarkRead() : Feed.MarkRead(sessionId)))
+        if (!(shown is null ? Feed.MarkRead() : Feed.MarkRead(shown)))
             return;
         try
         {
